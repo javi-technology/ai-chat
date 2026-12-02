@@ -379,7 +379,7 @@ O teto por usuário é a franquia diária em pontos, que o bloco 2 vai fixar.
 
 **O que se reaproveita do `dindin`** (a conferir no repositório dele na
 implementação): estrutura do `firebase.json` (inclusive a seção de
-emuladores, padrão de Express em `onRequest`, inicialização do Firebase no
+emuladores), padrão de Express em `onRequest`, inicialização do Firebase no
 Angular, guarda de rota por usuário logado, testes de rules com emulador e o
 pipeline de deploy.
 
