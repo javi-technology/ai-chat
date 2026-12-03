@@ -56,6 +56,7 @@ describe('AccountPage', () => {
     expect(dialog.textContent).toContain('conversas');
     expect(dialog.textContent).toContain('não pode ser desfeita');
     expect(dialog.textContent).toContain('Seu login é compartilhado com outros apps');
+    expect(dialog.textContent).toContain('o celular confirmado');
     expect(dialog.textContent).toContain('como usuário novo do ai-chat');
     expect(dialog.textContent).toContain('sem saldo');
     expect(confirm).not.toHaveBeenCalled();
