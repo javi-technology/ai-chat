@@ -1,11 +1,16 @@
 # Opções para as pendências do bloco 3: `max_tokens`, contexto, anexos e cota do Free (issue #9)
 
 Material de apoio para as quatro pendências do bloco 3 de
-[`regras-de-negocio-chat-ia.md`](regras-de-negocio-chat-ia.md). **Nada aqui está
-decidido**: cada item traz 2 ou 3 opções com valores por plano, custo de
-inferência no pior caso, conferência contra a meta de 35% a 40% do preço,
-impacto no abuso e no contexto enviado ao modelo, prós e contras, e uma
-**recomendação** (não decisão). Quem decide é o Vinicius.
+[`regras-de-negocio-chat-ia.md`](regras-de-negocio-chat-ia.md). Cada item traz
+2 ou 3 opções com valores por plano, custo de inferência no pior caso,
+conferência contra a meta de 35% a 40% do preço, impacto no abuso e no contexto
+enviado ao modelo, prós e contras, e uma **recomendação**.
+
+**Decidido pelo Vinicius em 03/12/2026** (ver [Decisões](#decisões)): `max_tokens`
+na opção B, contexto na opção A (no Plus, 16 mil em vez dos 32 mil
+recomendados), anexos na opção A e cota do Free na opção B. As opções não
+escolhidas ficam abaixo como registro. O que o código da #9 ainda precisa
+ajustar está em [Pendências de código](#pendências-de-código).
 
 O que já está decidido e **não muda** aqui: preços (Free R$ 0, Plus R$ 29,90,
 Pro R$ 89,90), faixas por plano (Free no Básico, Plus no Básico e no Padrão,
@@ -91,47 +96,62 @@ causa do item 2 da lista acima.
 
 ---
 
-## Campos de `plans/{id}`: o que o código lê hoje
+## Pendências de código
 
-**Achado:** nenhum código da `main` lê `plans/{id}`. Não há branch `issue-9`
-no remoto nem PR aberto da #9 (`gh pr list --search "#9"` não devolveu PR da
-issue), então o chat ainda não consome esses campos. O que existe são
-**parâmetros de função** que o chat vai preencher a partir do plano, e o
-`planId` do perfil:
+Conferido em 03/12/2026 contra a branch `issue-9` (PR #33, commit `b9edee0`),
+o único código da #9: a `main` (`5fe21ee`) ainda não lê `plans/{id}`. Os
+caminhos abaixo são da `issue-9`.
 
-| Item | Nome no código hoje | Onde | Tipo e unidade | Padrão |
+O chat lê `plans/{planId}` em `readPlan`
+(`functions/src/catalog/catalog.ts:44-51`), validado pelo `planSchema`
+(`catalog.ts:15-21`). Documento ausente ou inválido falha fechado com
+`503 PLAN_UNAVAILABLE` (`functions/src/errors.ts:191-194`): **não há valor
+padrão no código** para nenhum campo do plano. Os documentos de produção são
+criados na operação; o seed do emulador (`functions/src/testing/seed-emulator.ts`)
+é só para desenvolvimento.
+
+| Campo | O código lê? | Nome, onde e padrão | Seed do emulador | Ajuste para bater com a decisão |
 | --- | --- | --- | --- | --- |
-| `max_tokens` | `maxTokens` (parâmetro de `worstCaseNanoUsd`) | `functions/src/billing/worst-case.ts:17-18` | inteiro ≥ 0, tokens de saída, **incluindo raciocínio** | nenhum: valor inválido lança `RangeError` (`worst-case.ts:59`) |
-| Contexto | **não existe** | — | — | — |
-| Anexos | **não existe** | — | — | — |
-| Cota do Free (e franquia dos pagos) | `allowanceNanoUsd` (parâmetro de `creditAllowance`) | `functions/src/billing/credits.ts:15-16` | inteiro, nano-USD de inferência por período; vira micropontos por `nanoUsdToMicropoints` (`credits.ts:33`) | nenhum |
-| Período da franquia | `periodId` (parâmetro de `creditAllowance`) | `functions/src/billing/credits.ts:13-14` | `AAAA-MM-DD` (diária, `America/Sao_Paulo`) ou id do ciclo | nenhum |
-| Plano do usuário | `planId` em `users/{uid}` | `shared/src/account.ts:15` (enum) e `functions/src/abuse/rate-limit-config.ts:60-67` | `'free' \| 'plus' \| 'pro'` | `free` quando ausente ou inválido |
+| `maxTokens` | sim | `maxTokens` inteiro > 0 (`catalog.ts:16`); vai à OpenRouter como `max_tokens` (`functions/src/openrouter/chat.ts:39`, via `send-message.ts:208`) e à reserva por `worstCaseNanoUsd` (`send-message.ts:189`, `90`). Sem padrão | Free 512, Plus 1.024, Pro 4.096 (`seed-emulator.ts:16, 22, 28`) | seed para 1.024 / 2.048 / 8.192; produção com os mesmos valores |
+| `contextTokens` | sim | `contextTokens` inteiro > 0 (`catalog.ts:17`); efetivo = `min(plano, modelo)` (`functions/src/chat/catalog-response.ts:6-8`); acima dele, `400 CONTEXT_TOO_LONG` (`send-message.ts:62-64`, `181`); aviso de conversa longa a 50% (`shared/src/chat.ts:57-60`). Sem padrão | Free 8.000, Plus 32.000, Pro 128.000 (`seed-emulator.ts:17, 23, 29`) | seed para 4.000 / 16.000 / 64.000; produção com os mesmos valores |
+| `attachments.*` | **não** | não existe no `planSchema`; o `z.object` descarta o campo sem erro, e o chat só aceita texto | ausente | nada a fazer no MVP (anexos fora). Opcional: gravar `attachments.maxPerMessage: 0` no documento de produção, sem ler no código, para o bloco 7 ligar depois |
+| `allowanceNanoUsd` (cota do Free e franquia dos pagos) | sim | `allowanceNanoUsd` inteiro ≥ 0 (`catalog.ts:19`), repassado a `creditAllowance` por `ensureAllowance` (`functions/src/chat/allowance.ts:18-22`). Sem padrão | Free 10.500.000, Plus 1.880.000.000, Pro 5.660.000.000 (`seed-emulator.ts:18, 24, 30`) | ver a nota sobre os 30 pontos exatos abaixo; os pagos já batem com o bloco 3 |
+| `allowancePeriod` | **não** | não existe; o período sai do `planId` em `allowancePeriodId` (`functions/src/billing/period.ts:15-17`): `free` → diário `AAAA-MM-DD`, pagos → mensal `AAAA-MM`, em `America/Sao_Paulo` | ausente | nenhum: o comportamento já segue o bloco 2. O campo só seria preciso se um plano mudar de período sem deploy |
+| `tiers` | sim | `tiers`, lista de faixas com ao menos 1 (`catalog.ts:20`); recusa com `403 MODEL_NOT_IN_PLAN` (`send-message.ts:176`) | Free `basic`; Plus `basic`, `standard`; Pro as quatro | nenhum (bloco 3 já decidido) |
+| `planId` (em `users/{uid}`) | sim | `planIdOf` (`functions/src/abuse/rate-limit-config.ts:61-68`) e `readPlanId` (`:71-73`); **padrão `free`** quando ausente ou inválido (com `logger.warn`) | `users/{uid}.planId` nos testes (`functions/src/testing/chat.ts:47-50`) | nenhum |
 
-Os limites de mensagem por plano (bloco 6) ficam em `config/rateLimits`
-(`functions/src/abuse/rate-limit-config.ts:30-39`), não em `plans/{id}`.
+### O que o código da #9 precisa ajustar
 
-### Proposta de nomes para `plans/{id}` (não implementada)
+1. **Seed do emulador** (`functions/src/testing/seed-emulator.ts:14-32`): trocar
+   `maxTokens` e `contextTokens` pelos valores decididos (Free 1.024 / 4.000,
+   Plus 2.048 / 16.000, Pro 8.192 / 64.000) e o comentário das linhas 5-6, que
+   ainda diz "ainda não decidida".
+2. **Comentário do `planSchema`** (`functions/src/catalog/catalog.ts:11-14`): diz
+   que os valores "ainda estão pendentes"; passa a apontar para a decisão do
+   bloco 3 (os valores continuam fora do código).
+3. **Cota do Free em pontos exatos:** com o fator 2857, `allowanceNanoUsd`
+   10.500.000 vira 29,9985 pontos (29.998.500 micropontos, por
+   `nanoUsdToMicropoints`). Para 30 pontos exatos, o documento `plans/free`
+   precisa de **10.500.525** nano-USD (`ceil(10.500.525 × 2857 ÷ 1000)` =
+   30.000.000 micropontos). Escolha de operação, não de código; se o fator
+   mudar, o valor muda junto.
+4. **Cota do Free para o assinante que zerou a franquia** (bloco 2): não existe
+   na `issue-9`. `ensureAllowance` credita só a franquia do próprio plano, e
+   não há caminho que dê ao Plus ou Pro zerado a cota diária do Free restrita
+   aos modelos do Free. É a regra que leva o Plus a 41,9% do preço no pior
+   caso; enquanto não existir, o pior caso real dos pagos é só a franquia
+   (35,9% e 36,0%). Fica para a #9 ou para uma issue própria.
+5. **Documentos de produção** `plans/free`, `plans/plus` e `plans/pro` (operação,
+   sem seed no código), com `maxTokens`, `contextTokens`, `allowanceNanoUsd` e
+   `tiers` decididos; sem eles o chat responde `503 PLAN_UNAVAILABLE`.
+6. **Conflito de merge esperado:** a `issue-9` também edita a linha
+   **Pendente** do bloco 3 em `regras-de-negocio-chat-ia.md` (acrescenta a
+   decisão do custo indicativo logo acima). Quem mergear depois resolve
+   mantendo as duas partes.
 
-Nomes alinhados aos identificadores que já existem no código, para o chat
-(#9) só repassar o valor. Todos inteiros, como o resto do dinheiro e dos
-limites:
-
-| Campo em `plans/{id}` | Tipo e unidade | Item | Observação |
-| --- | --- | --- | --- |
-| `maxTokens` | inteiro > 0, tokens de saída com raciocínio | 1 | repassado como `max_tokens` à OpenRouter e como `maxTokens` a `worstCaseNanoUsd` |
-| `contextTokens` | inteiro > 0, tokens de entrada (histórico + mensagem + prompt de sistema) | 2 | vale `min(contextTokens, contexto do modelo em models/{id})` |
-| `attachments.maxPerMessage` | inteiro ≥ 0 | 3 | `0` = plano sem anexos |
-| `attachments.maxPerDay` | inteiro ≥ 0 | 3 | contador diário, como a franquia do Free |
-| `attachments.maxBytes` | inteiro > 0, bytes por arquivo | 3 | |
-| `attachments.mimeTypes` | lista de strings MIME | 3 | |
-| `allowanceNanoUsd` | inteiro ≥ 0, nano-USD de inferência por período | 4 | repassado a `creditAllowance` |
-| `allowancePeriod` | `'daily' \| 'monthly'` | 4 | Free `daily`, pagos `monthly` (bloco 2) |
-
-Sem `plans/{id}` válido, a sugestão é **falhar fechado**, como o fator
-pontos/USD (`503 CONVERSION_RATE_UNAVAILABLE`): um padrão no código para
-`max_tokens` ou franquia seria um valor financeiro sem documento de origem.
-O código de erro (ex.: `PLAN_UNAVAILABLE`) fica para a #9.
+`attachments.*` e `allowancePeriod` ficam fora do `planSchema` por decisão: o
+primeiro porque anexos estão fora do MVP, o segundo porque o período já sai
+do `planId`.
 
 ---
 
@@ -163,7 +183,7 @@ o plano acessa (estimativas da tabela de preços acima):
   num "olá"; em perguntas difíceis, o raciocínio pode comer o teto, e a
   resposta vazia é **estornada** (o custo fica com a margem).
 
-### Opção B: intermediária
+### Opção B: intermediária (escolhida)
 
 | Plano | `maxTokens` | Pior saída (estimativa) | % da franquia |
 | --- | --- | --- | --- |
@@ -214,6 +234,8 @@ GPT-5.5 Pro como caso a tratar no teto por mensagem. Um `maxTokens` por faixa
 (em vez de por plano) fica como evolução, se o Pro precisar de mais folga só
 no raciocínio.
 
+**Decisão:** opção B, igual à recomendação: Free 1.024, Plus 2.048, Pro 8.192.
+
 ---
 
 ## 3.6 Limite de contexto por plano
@@ -228,7 +250,7 @@ devolve `400` em vez de truncar (spike #3).
 Custo de uma mensagem com o contexto **cheio**, já com o `max_tokens` da
 recomendação B (Free 1.024, Plus 2.048, Pro 8.192), em estimativa:
 
-### Opção A: enxuta (Free 4 mil, Plus 16 mil, Pro 64 mil tokens)
+### Opção A: enxuta (Free 4 mil, Plus 16 mil, Pro 64 mil tokens) (escolhida)
 
 | Plano | Mensagem com contexto cheio | Na franquia |
 | --- | --- | --- |
@@ -299,6 +321,13 @@ o "continuar em novo chat" (bloco 1) resolve o resto. No Plus, 32 mil custa
 subir para 128 mil sem deploy (campo em `plans/{id}`) quando o teto existir.
 Cada plano pode ser decidido separadamente.
 
+**Decisão:** opção A inteira: Free 4 mil, Plus **16 mil**, Pro 64 mil.
+**Difere da recomendação no Plus** (32 mil): a mensagem com contexto cheio
+custa ≈ 2,1% do mês (teto do Padrão) em vez de 3,6%, e a franquia rende
+≈ 47 a 99 mensagens cheias em vez de 28 a 60, em troca de memória de ≈ 25 a
+30 turnos em vez de quase toda a conversa. O aviso de conversa longa (50% do
+contexto efetivo) aparece no Plus a partir de ≈ 8 mil tokens.
+
 ---
 
 ## 3.7 Limite de anexos por plano
@@ -323,7 +352,7 @@ Custo de um anexo (todas **estimativas**, não medidas no spike):
   (conferir na tabela do Google). **Acumula**: cada mês de upload soma ao
   custo dos meses seguintes enquanto o arquivo existir.
 
-### Opção A: sem anexos no MVP, valores decididos no bloco 7
+### Opção A: sem anexos no MVP, valores decididos no bloco 7 (escolhida)
 
 | Plano | Anexos |
 | --- | --- |
@@ -391,6 +420,9 @@ mudar o esquema depois. Quando o bloco 7 decidir anexos, C é a base mais
 segura, porque o armazenamento fica limitado por mês; B só com retenção curta
 dos arquivos.
 
+**Decisão:** opção A, igual à recomendação: sem anexos no MVP. Os valores e a
+base (B ou C) ficam para o bloco 7.
+
 ---
 
 ## 3.8 Quantidade da cota diária do Free
@@ -422,7 +454,7 @@ Free, o pior caso do assinante (bloco 2), em % do preço.
 - **Contras:** 15 mensagens por dia é pouco para conhecer o produto; o Free é
   o teste (bloco 3: não há teste grátis), e um teste pobre converte menos.
 
-### Opção B: 30 pontos por dia
+### Opção B: 30 pontos por dia (escolhida)
 
 - **Custo no pior caso:** US$ 0,32 por conta por mês (o número que os blocos
   2, 3 e 6 já usaram); 100 contas falsas ≈ US$ 31,50/mês. O Plus zerado vai a
@@ -457,28 +489,25 @@ Free; isso alteraria a decisão do bloco 2 e precisa de escolha explícita. Como
 a cota é um campo de `plans/free`, o valor muda sem deploy depois de medir o
 uso real.
 
+**Decisão:** opção B, igual à recomendação: 30 pontos por dia. **Ressalva
+registrada:** no pior caso, o Plus que esgota a franquia e usa a cota do Free
+por 30 dias chega a **41,9% do preço**, acima da meta de 35% a 40%. A cota
+menor para o assinante zerado não foi adotada.
+
 ---
 
-## Resumo das recomendações
+## Decisões
 
-| Item | Free | Plus | Pro | Campo proposto |
-| --- | --- | --- | --- | --- |
-| `max_tokens` (3.5) | 1.024 | 2.048 | 8.192 | `maxTokens` |
-| Contexto (3.6) | 4 mil | 32 mil | 64 mil (128 mil depois do teto por mensagem) | `contextTokens` |
-| Anexos (3.7) | nenhum | nenhum no MVP | nenhum no MVP | `attachments.*` com `0` |
-| Cota do Free (3.8) | 30 pontos/dia (10.500.000 nUSD) | — | — | `allowanceNanoUsd` + `allowancePeriod: 'daily'` |
+Decididas pelo Vinicius em 03/12/2026.
+
+| Item | Opção | Free | Plus | Pro | Campo em `plans/{id}` | Igual à recomendação? |
+| --- | --- | --- | --- | --- | --- | --- |
+| `max_tokens` (3.5) | B | 1.024 | 2.048 | 8.192 | `maxTokens` | sim |
+| Contexto (3.6) | A | 4 mil | 16 mil | 64 mil | `contextTokens` | **não no Plus** (recomendado: 32 mil) |
+| Anexos (3.7) | A | nenhum | nenhum | nenhum | não lido no MVP | sim |
+| Cota do Free (3.8) | B | 30 pontos/dia | — | — | `allowanceNanoUsd` (período diário pelo `planId`) | sim, com a ressalva do Plus zerado a 41,9% |
 
 Pendências ligadas que este documento **não** resolve: o valor do teto de
-custo por mensagem (bloco 1), o freio global diário (#11) e os anexos em si
-(bloco 7).
-
-## O que falta o Vinicius decidir
-
-1. **`max_tokens` por plano:** A (512 / 1.024 / 4.096), B (1.024 / 2.048 /
-   8.192, recomendada) ou C (1.024 / 4.096 / 16.384).
-2. **Contexto por plano:** A (4 / 16 / 64 mil), B (8 / 32 / 128 mil), C (16 /
-   64 / 200 mil) ou a combinação recomendada (4 / 32 / 64 mil).
-3. **Anexos por plano:** A (nenhum no MVP, recomendada), B (por mensagem e por
-   dia) ou C (por mês), e se C vira a base quando o bloco 7 liberar.
-4. **Cota diária do Free:** A (15 pontos), B (30 pontos, recomendada, com o
-   Plus zerado a 41,9% no pior caso) ou C (50 pontos).
+custo por mensagem (bloco 1), o freio global diário (#11), os anexos em si
+(bloco 7) e a cota do Free para o assinante zerado no código
+([Pendências de código](#pendências-de-código), item 4).
