@@ -10,7 +10,8 @@
   "scripts": {
     "typecheck": "tsc -p tsconfig.json",
     "test": "firebase emulators:exec --only firestore,auth --project demo-ai-chat 'vitest run'",
-    "build": "tsup"
+    "build": "tsup",
+    "seed:emulator": "FIRESTORE_EMULATOR_HOST=${FIRESTORE_EMULATOR_HOST:-127.0.0.1:8080} node scripts/seed-emulator.ts"
   },
   "dependencies": {
     "eventsource-parser": "^4.1.3",
