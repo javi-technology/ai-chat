@@ -5,6 +5,7 @@ import { accountRoutes } from './account/routes';
 import type { VerifyIdToken } from './auth/authenticate';
 import { authEmailRoutes } from './auth/email-routes';
 import type { SendOobEmail } from './auth/oob-email';
+import { chatRoutes } from './chat/routes';
 import { corsFor } from './cors';
 import { errorHandler } from './errors';
 
@@ -16,24 +17,31 @@ export interface AppDeps {
   ipHashSecret: () => string;
   /** Pede ao Firebase os e-mails de nova senha e de verificação. */
   sendOobEmail: SendOobEmail;
+  /** Chave da OpenRouter (`OPENROUTER_API_KEY`), lida só na hora da chamada. */
+  openrouterApiKey: () => string;
+  /** `fetch` da OpenRouter; os testes passam uma OpenRouter simulada. */
+  openrouterFetch?: typeof fetch;
   now?: () => Date;
   /** Origens liberadas no CORS (site `ai-chat` do Hosting). */
   allowedOrigins?: readonly string[];
 }
 
-/** App Express servido pela função `chatApi`. As rotas do chat entram nas próximas issues. */
+/** App Express servido pela função `chatApi`. */
 export function createApp({
   db,
   verifyIdToken,
   ipHashSecret,
   sendOobEmail,
+  openrouterApiKey,
+  openrouterFetch,
   now = () => new Date(),
   allowedOrigins = [],
 }: AppDeps): Express {
   const app = express();
   app.disable('x-powered-by');
   app.use(corsFor(allowedOrigins));
-  app.use(express.json());
+  // Folga para `MAX_MESSAGE_CHARS` em UTF-8; acima disso, 413 MESSAGE_TOO_LONG.
+  app.use(express.json({ limit: '1mb' }));
 
   app.get('/health', (_req, res) => {
     const body: HealthResponse = { status: 'ok' };
@@ -42,6 +50,16 @@ export function createApp({
 
   app.use(accountRoutes({ db, verifyIdToken, ipHashSecret, now }));
   app.use(authEmailRoutes({ db, verifyIdToken, ipHashSecret, now, sendOobEmail }));
+  app.use(
+    chatRoutes({
+      db,
+      verifyIdToken,
+      now,
+      ipHashSecret,
+      openrouterApiKey,
+      ...(openrouterFetch ? { openrouterFetch } : {}),
+    }),
+  );
 
   app.use((_req, res) => {
     res.status(404).json({ code: 'ROUTE_NOT_FOUND', message: 'Rota não encontrada.' });

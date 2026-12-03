@@ -2,7 +2,12 @@ import { logger } from 'firebase-functions';
 import type { GenerationResult } from '../openrouter/generation';
 import { testDb, seedConversionRate, testUid } from '../testing/firestore';
 import { creditTopUp, readWallet } from './credits';
-import { releaseReservation, markPendingCost, reconcileReservations } from './reconciliation';
+import {
+  markPendingCost,
+  reconcileReservations,
+  recordGenerationId,
+  releaseReservation,
+} from './reconciliation';
 import { reserve } from './reservation';
 import { settle } from './settlement';
 
@@ -44,6 +49,54 @@ describe('markPendingCost', () => {
       deliveredText: true,
     });
     expect(await readWallet(db, uid)).toMatchObject({ heldMicropoints: 600 });
+  });
+});
+
+describe('recordGenerationId', () => {
+  it('grava o generationId na reserva aberta, sem mudar o status', async () => {
+    const { uid, requestId } = await openReservation();
+
+    await recordGenerationId(db, { uid, requestId, generationId: 'gen-1' });
+
+    expect(await reservation(uid, requestId)).toMatchObject({
+      status: 'open',
+      generationId: 'gen-1',
+    });
+  });
+
+  it('não mexe em reserva que já saiu de open', async () => {
+    const { uid, requestId } = await openReservation();
+    await releaseReservation(db, { uid, requestId });
+
+    await recordGenerationId(db, { uid, requestId, generationId: 'gen-1' });
+
+    expect(await reservation(uid, requestId)).toMatchObject({
+      status: 'released',
+      generationId: null,
+    });
+  });
+
+  it('a reserva aberta que venceu com generationId é acertada pelo custo, não liberada', async () => {
+    const { uid, requestId } = await openReservation();
+    await recordGenerationId(db, { uid, requestId, generationId: 'gen-1' });
+
+    await reconcileReservations(db, {
+      now: new Date(NOW.getTime() + 60 * 60_000),
+      lookup: lookupReturning({
+        'gen-1': {
+          kind: 'cost',
+          costNanoUsd: 200,
+          model: 'm',
+          tokensIn: 1,
+          tokensOut: 1,
+          finishReason: 'stop',
+        },
+      }),
+      maxAttempts: MAX_ATTEMPTS,
+    });
+
+    expect((await reservation(uid, requestId))?.['status']).toBe('settled');
+    expect((await readWallet(db, uid)).topupMicropoints).toBe(800);
   });
 });
 

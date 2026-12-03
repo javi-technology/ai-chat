@@ -98,6 +98,7 @@ function app() {
       db,
       ...adminAuthDeps(auth),
       ipHashSecret: () => randomUUID(),
+      openrouterApiKey: () => 'sk-test',
       sendOobEmail: adminOobSender(() => PROJECT_ID),
     }),
   );

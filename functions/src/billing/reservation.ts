@@ -3,8 +3,10 @@ import {
   insufficientBalanceError,
   requestAlreadyProcessedError,
   requestInProgressError,
+  tooManyStreamsError,
+  planUnavailableError,
 } from '../errors';
-import { writeWallet, readWalletInTransaction, availableBalance } from './wallet';
+import { writeWallet, readWalletInTransaction, availableBalance, freeQuotaBalance } from './wallet';
 import { nanoUsdToMicropoints } from './conversion';
 import { readCurrentConversionRate } from './conversion-rate';
 
@@ -25,6 +27,11 @@ export interface Reservation {
   generationId: string | null;
   /** O stream entregou texto ao usuário antes do abort (para o estorno). */
   deliveredText: boolean | null;
+  /**
+   * Modelo do Free: o acerto pode debitar da cota do Free (bloco 2). Reserva
+   * sem o campo (anterior à cota) nunca toca a cota.
+   */
+  freeQuotaAllowed?: boolean;
   attempts: number;
   expiresAt: Timestamp;
 }
@@ -33,6 +40,8 @@ export interface Reservation {
 const CHAT_TIMEOUT_MS = 900_000;
 /** Margem depois do timeout antes de a reconciliação assumir a reserva. */
 const EXPIRATION_MARGIN_MS = 120_000;
+/** Respostas simultâneas por usuário (ADR 0001): reservas `open` no prazo. */
+export const MAX_OPEN_STREAMS = 2;
 
 export function reservationRef(db: Firestore, uid: string, requestId: string) {
   return db.doc(`reservations/${uid}_${requestId}`);
@@ -58,8 +67,25 @@ export interface ReservationInput {
   requestId: string;
   /** Pior caso do pedido (ver `worstCaseNanoUsd`). */
   worstCaseNanoUsd: number;
-  /** Modelos liberados no plano, para sugerir os que o saldo cobre. */
-  alternatives: readonly Alternative[];
+  /**
+   * Modelos liberados no plano, para sugerir os que o saldo cobre. Como
+   * função, só é chamada no caminho do `402` (fora da transação).
+   */
+  alternatives: readonly Alternative[] | (() => Promise<readonly Alternative[]>);
+  /**
+   * Cota do Free (bloco 2): só modelo do Free (`modelAllowed`) conta o saldo
+   * da cota; sem isso, a reserva usa só o saldo pago. O `402` também sugere as
+   * `alternatives` do Free que cabem no pago mais a cota.
+   */
+  freeQuota?: {
+    modelAllowed: boolean;
+    alternatives: ReservationInput['alternatives'];
+    /**
+     * `plans/free` ilegível: sem como conceder ou usar a cota. Se o saldo pago
+     * não cobrir, `503 PLAN_UNAVAILABLE` (falha fechado), não `402`.
+     */
+    eligibilityUnknown?: boolean;
+  };
   now: Date;
 }
 
@@ -69,14 +95,64 @@ export interface ReservationInput {
  * `REQUEST_IN_PROGRESS` com a reserva `open` dentro do prazo,
  * `REQUEST_ALREADY_PROCESSED` com ela vencida (`expiresAt`) ou nos demais
  * status.
+ * Com `MAX_OPEN_STREAMS` respostas em andamento, lança `429 TOO_MANY_STREAMS`.
  * Sem saldo livre, lança `402 INSUFFICIENT_BALANCE` sem bloquear nada.
  */
+/** Saldo livre não cobre o pior caso; as alternativas saem fora da transação. */
+class Shortfall extends Error {
+  constructor(
+    readonly paid: number,
+    readonly quota: number,
+    readonly pointsPerUsd: number,
+  ) {
+    super('Saldo livre não cobre o pior caso.');
+    this.name = 'Shortfall';
+  }
+}
+
+async function listOf(alternatives: ReservationInput['alternatives'] | undefined) {
+  if (alternatives === undefined) return [];
+  return typeof alternatives === 'function' ? await alternatives() : alternatives;
+}
+
+/** Modelos do plano que cabem no pago e modelos do Free que cabem no pago mais a cota. */
+async function alternativesThatFit(
+  input: ReservationInput,
+  { paid, quota, pointsPerUsd }: Shortfall,
+): Promise<string[]> {
+  const candidates = [
+    ...(await listOf(input.alternatives)).map((a) => ({ ...a, budget: paid })),
+    ...(await listOf(input.freeQuota?.alternatives)).map((a) => ({ ...a, budget: paid + quota })),
+  ];
+  const fits = new Map<string, number>();
+  for (const a of candidates) {
+    const micropoints = nanoUsdToMicropoints(a.worstCaseNanoUsd, pointsPerUsd);
+    if (micropoints <= a.budget) fits.set(a.modelId, micropoints);
+  }
+  return [...fits.entries()].sort((a, b) => a[1] - b[1]).map(([modelId]) => modelId);
+}
+
 export async function reserve(db: Firestore, input: ReservationInput): Promise<Reservation> {
+  try {
+    return await reserveInTransaction(db, input);
+  } catch (error) {
+    if (!(error instanceof Shortfall)) throw error;
+    if (input.freeQuota?.eligibilityUnknown === true) throw planUnavailableError();
+    const alternativeModels = await alternativesThatFit(input, error);
+    // Recarga só existe depois do gateway (#10).
+    throw insufficientBalanceError({ alternativeModels, topupAvailable: false });
+  }
+}
+
+async function reserveInTransaction(db: Firestore, input: ReservationInput): Promise<Reservation> {
   const { uid, requestId, now } = input;
   return db.runTransaction(async (tx) => {
     const wallet = await readWalletInTransaction(tx, db, uid);
     const existing = await readReservationInTransaction(tx, db, uid, requestId);
     const rate = await readCurrentConversionRate(tx, db);
+    const open = await tx.get(
+      db.collection('reservations').where('uid', '==', uid).where('status', '==', 'open'),
+    );
     // Nenhum reenvio do mesmo requestId chama o modelo de novo: aberta pode
     // estar em uso por outra requisição dentro do mesmo bloqueio do pior caso;
     // vencida, a requisição original já não está em andamento.
@@ -86,19 +162,19 @@ export async function reserve(db: Firestore, input: ReservationInput): Promise<R
       throw inProgress ? requestInProgressError() : requestAlreadyProcessedError();
     }
 
+    const streaming = open.docs.filter(
+      (doc) => now.getTime() < (doc.get('expiresAt') as Timestamp).toMillis(),
+    ).length;
+    if (streaming >= MAX_OPEN_STREAMS) throw tooManyStreamsError();
+
     const worstCase = nanoUsdToMicropoints(input.worstCaseNanoUsd, rate.pointsPerUsd);
-    const available = availableBalance(wallet);
-    if (worstCase > available) {
-      const alternativeModels = [...input.alternatives]
-        .map((a) => ({
-          ...a,
-          micropoints: nanoUsdToMicropoints(a.worstCaseNanoUsd, rate.pointsPerUsd),
-        }))
-        .filter((a) => a.micropoints <= available)
-        .sort((a, b) => a.micropoints - b.micropoints)
-        .map((a) => a.modelId);
-      // Recarga só existe depois do gateway (#10).
-      throw insufficientBalanceError({ alternativeModels, topupAvailable: false });
+    // A cota do Free só entra para modelo do Free: modelo de fora dele usa só
+    // o saldo pago, com ou sem marca e em qualquer dia.
+    const paid = availableBalance(wallet);
+    const quota = Math.max(freeQuotaBalance(wallet), 0);
+    const freeQuotaAllowed = input.freeQuota?.modelAllowed === true;
+    if (worstCase > paid + (freeQuotaAllowed ? quota : 0)) {
+      throw new Shortfall(paid, quota, rate.pointsPerUsd);
     }
 
     const reservation: Reservation = {
@@ -110,6 +186,7 @@ export async function reserve(db: Firestore, input: ReservationInput): Promise<R
       status: 'open',
       generationId: null,
       deliveredText: null,
+      freeQuotaAllowed,
       attempts: 0,
       expiresAt: Timestamp.fromMillis(now.getTime() + CHAT_TIMEOUT_MS + EXPIRATION_MARGIN_MS),
     };

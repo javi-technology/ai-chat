@@ -1,6 +1,6 @@
 import { FieldValue, type Firestore } from 'firebase-admin/firestore';
 import { logger } from 'firebase-functions';
-import { writeWallet, readWalletInTransaction, type Wallet } from './wallet';
+import { writeWallet, readWalletInTransaction, freeQuotaBalance, type Wallet } from './wallet';
 import { nanoUsdToMicropoints } from './conversion';
 import { createLedgerEntry, type LedgerEntry } from './ledger';
 import { readReservationInTransaction, reservationRef } from './reservation';
@@ -30,12 +30,29 @@ function negate(value: number): number {
   return value === 0 ? 0 : -value;
 }
 
-/** Divide o débito: franquia primeiro, depois recarga; o que sobrar negativa a franquia. */
-function splitDebit(wallet: Wallet, micropoints: number) {
-  const fromAllowance = Math.min(micropoints, Math.max(wallet.franchiseMicropoints, 0));
-  const fromTopUp = Math.min(micropoints - fromAllowance, Math.max(wallet.topupMicropoints, 0));
-  const excess = micropoints - fromAllowance - fromTopUp;
-  return { allowance: fromAllowance + excess, topUp: fromTopUp };
+/**
+ * Divide o débito. Reserva de modelo do Free gasta primeiro a cota do Free
+ * (expira no dia); depois franquia e recarga. O excesso negativa a cota
+ * (modelo do Free) ou a franquia. Reserva de outro modelo nunca toca a cota.
+ */
+function splitDebit(wallet: Wallet, micropoints: number, freeQuotaAllowed: boolean) {
+  const fromQuota = freeQuotaAllowed
+    ? Math.min(micropoints, Math.max(freeQuotaBalance(wallet), 0))
+    : 0;
+  const fromAllowance = Math.min(micropoints - fromQuota, Math.max(wallet.franchiseMicropoints, 0));
+  const fromTopUp = Math.min(
+    micropoints - fromQuota - fromAllowance,
+    Math.max(wallet.topupMicropoints, 0),
+  );
+  const excess = micropoints - fromQuota - fromAllowance - fromTopUp;
+  return freeQuotaAllowed
+    ? { quota: fromQuota + excess, allowance: fromAllowance, topUp: fromTopUp }
+    : { quota: 0, allowance: fromAllowance + excess, topUp: fromTopUp };
+}
+
+/** Parte da cota no lançamento: o campo só aparece quando mexeu nela. */
+function quotaPart(value: number): { freeQuotaMicropoints?: number } {
+  return value === 0 ? {} : { freeQuotaMicropoints: value };
 }
 
 /**
@@ -59,7 +76,7 @@ export async function settle(db: Firestore, input: SettlementInput): Promise<voi
     }
 
     const micropoints = nanoUsdToMicropoints(costNanoUsd, reservation.pointsPerUsd);
-    const debit = splitDebit(wallet, micropoints);
+    const debit = splitDebit(wallet, micropoints, reservation.freeQuotaAllowed === true);
     const base: Omit<
       LedgerEntry,
       'type' | 'amountMicropoints' | 'franchiseMicropoints' | 'topupMicropoints'
@@ -79,6 +96,7 @@ export async function settle(db: Firestore, input: SettlementInput): Promise<voi
       amountMicropoints: negate(micropoints),
       franchiseMicropoints: negate(debit.allowance),
       topupMicropoints: negate(debit.topUp),
+      ...quotaPart(negate(debit.quota)),
     });
 
     const shouldRefund = isEmptyResponse(input);
@@ -89,6 +107,7 @@ export async function settle(db: Firestore, input: SettlementInput): Promise<voi
         amountMicropoints: micropoints,
         franchiseMicropoints: debit.allowance,
         topupMicropoints: debit.topUp,
+        ...quotaPart(debit.quota),
       });
     }
 
@@ -97,8 +116,12 @@ export async function settle(db: Firestore, input: SettlementInput): Promise<voi
     }
 
     writeWallet(tx, db, uid, {
+      ...wallet,
       franchiseMicropoints: wallet.franchiseMicropoints - (shouldRefund ? 0 : debit.allowance),
       topupMicropoints: wallet.topupMicropoints - (shouldRefund ? 0 : debit.topUp),
+      ...(debit.quota === 0 || shouldRefund
+        ? {}
+        : { freeQuotaMicropoints: freeQuotaBalance(wallet) - debit.quota }),
       heldMicropoints: wallet.heldMicropoints - reservation.heldMicropoints,
     });
     tx.update(reservationRef(db, uid, requestId), {

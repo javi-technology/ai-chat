@@ -1,0 +1,97 @@
+import { randomUUID } from 'node:crypto';
+import { logger } from 'firebase-functions';
+import { HttpError } from '../errors';
+import { testDb } from '../testing/firestore';
+import { indicativeNanoUsd, listModels, readModel, readPlan } from './catalog';
+
+const db = testDb();
+
+const PLAN = {
+  maxTokens: 512,
+  contextTokens: 8000,
+  allowanceNanoUsd: 10_000_000,
+  tiers: ['basic'],
+};
+
+function model(overrides: Record<string, unknown> = {}) {
+  return {
+    openrouterId: 'meta-llama/llama-3.1-8b-instruct',
+    name: 'Llama 3.1 8B',
+    tier: 'basic',
+    contextTokens: 128_000,
+    promptNanoUsdPerMTokens: 20_000_000,
+    completionNanoUsdPerMTokens: 50_000_000,
+    ...overrides,
+  };
+}
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+describe('readPlan', () => {
+  it('lê plans/{planId}', async () => {
+    await db.doc('plans/free').set(PLAN);
+    expect(await readPlan(db, 'free')).toEqual(PLAN);
+  });
+
+  it('falha fechado com 503 PLAN_UNAVAILABLE quando o plano falta ou é inválido', async () => {
+    const error = vi.spyOn(logger, 'error').mockImplementation(() => undefined);
+    await db.doc('plans/pro').delete();
+    await expect(readPlan(db, 'pro')).rejects.toMatchObject({
+      status: 503,
+      code: 'PLAN_UNAVAILABLE',
+    });
+    await db.doc('plans/plus').set({ ...PLAN, maxTokens: 0 });
+    const failure: unknown = await readPlan(db, 'plus').catch((e: unknown) => e);
+    expect(failure).toBeInstanceOf(HttpError);
+    expect(error).toHaveBeenCalledWith('catalog.plan_unavailable', { planId: 'plus' });
+  });
+});
+
+describe('readModel', () => {
+  it('lê models/{id} com o id do documento', async () => {
+    const id = `m-${randomUUID()}`;
+    await db.doc(`models/${id}`).set(model());
+    expect(await readModel(db, id)).toEqual({ id, ...model() });
+  });
+
+  it('falha fechado com 503 MODEL_UNAVAILABLE quando falta, é inválido ou está oculto', async () => {
+    vi.spyOn(logger, 'warn').mockImplementation(() => undefined);
+    const missing = `m-${randomUUID()}`;
+    await expect(readModel(db, missing)).rejects.toMatchObject({
+      status: 503,
+      code: 'MODEL_UNAVAILABLE',
+    });
+    const invalid = `m-${randomUUID()}`;
+    await db.doc(`models/${invalid}`).set(model({ promptNanoUsdPerMTokens: -1 }));
+    await expect(readModel(db, invalid)).rejects.toMatchObject({ code: 'MODEL_UNAVAILABLE' });
+    const hidden = `m-${randomUUID()}`;
+    await db.doc(`models/${hidden}`).set(model({ hidden: true }));
+    await expect(readModel(db, hidden)).rejects.toMatchObject({ code: 'MODEL_UNAVAILABLE' });
+  });
+});
+
+describe('listModels', () => {
+  it('lista os modelos válidos e visíveis, ignorando os inválidos com aviso', async () => {
+    const warn = vi.spyOn(logger, 'warn').mockImplementation(() => undefined);
+    const tag = randomUUID();
+    await db.doc(`models/a-${tag}`).set(model({ name: 'A' }));
+    await db.doc(`models/b-${tag}`).set(model({ tier: 'nenhuma' }));
+    await db.doc(`models/c-${tag}`).set(model({ hidden: true }));
+
+    const ids = (await listModels(db)).map((m) => m.id);
+
+    expect(ids).toContain(`a-${tag}`);
+    expect(ids).not.toContain(`b-${tag}`);
+    expect(ids).not.toContain(`c-${tag}`);
+    expect(warn).toHaveBeenCalledWith('catalog.invalid_model', { modelId: `b-${tag}` });
+  });
+});
+
+describe('indicativeNanoUsd', () => {
+  it('é o custo da mensagem típica: 1.000 tokens de entrada e 500 de saída', () => {
+    // 1000 × 20 nUSD + 500 × 50 nUSD por token = 45.000 nUSD.
+    expect(indicativeNanoUsd({ id: 'm', ...model() } as never)).toBe(45_000);
+  });
+});

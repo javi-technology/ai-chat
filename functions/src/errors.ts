@@ -1,6 +1,6 @@
 import type { ErrorRequestHandler } from 'express';
 import { logger } from 'firebase-functions';
-import type { ApiError, InsufficientBalanceError } from '@ai-chat/shared';
+import { MAX_MESSAGE_CHARS, type ApiError, type InsufficientBalanceError } from '@ai-chat/shared';
 
 type Details = Readonly<Record<string, unknown>>;
 
@@ -46,6 +46,15 @@ export function requestAlreadyProcessedError(): HttpError {
     409,
     'REQUEST_ALREADY_PROCESSED',
     'Esta mensagem já foi processada. Envie de novo para tentar outra vez.',
+  );
+}
+
+/** Já há `MAX_OPEN_STREAMS` respostas em andamento para o usuário (ADR 0001). */
+export function tooManyStreamsError(): HttpError {
+  return new HttpError(
+    429,
+    'TOO_MANY_STREAMS',
+    'Você já tem respostas em andamento. Aguarde uma terminar para enviar outra.',
   );
 }
 
@@ -160,6 +169,66 @@ export function phoneNotVerifiedError(): HttpError {
   );
 }
 
+/** Corpo da requisição fora do contrato. */
+export function invalidRequestError(): HttpError {
+  return new HttpError(400, 'INVALID_REQUEST', 'Dados inválidos. Confira e tente de novo.');
+}
+
+/** Mensagem acima de `MAX_MESSAGE_CHARS` ou corpo acima do limite do JSON. */
+export function messageTooLongError(): HttpError {
+  return new HttpError(
+    413,
+    'MESSAGE_TOO_LONG',
+    `Sua mensagem passou de ${MAX_MESSAGE_CHARS.toLocaleString('pt-BR')} caracteres. Encurte e tente de novo.`,
+  );
+}
+
+/** Contexto da conversa acima do limite efetivo: sugere novo chat (bloco 1). */
+export function contextTooLongError(): HttpError {
+  return new HttpError(
+    400,
+    'CONTEXT_TOO_LONG',
+    'Esta conversa ficou longa demais para o modelo. Continue em um novo chat.',
+  );
+}
+
+/** Modelo de uma faixa que o plano não libera (bloco 3). */
+export function modelNotInPlanError(): HttpError {
+  return new HttpError(403, 'MODEL_NOT_IN_PLAN', 'Este modelo não está disponível no seu plano.');
+}
+
+/** `plans/{planId}` ausente ou inválido: o chat falha fechado. */
+export function planUnavailableError(): HttpError {
+  return new HttpError(503, 'PLAN_UNAVAILABLE', 'Plano indisponível no momento.');
+}
+
+/** Modelo fora do catálogo, oculto ou que falhou na OpenRouter antes do stream. */
+export function modelUnavailableError(): HttpError {
+  return new HttpError(
+    503,
+    'MODEL_UNAVAILABLE',
+    'Este modelo está indisponível no momento. Escolha outro modelo.',
+  );
+}
+
+/** Moderação da OpenRouter ou do provedor (bloco 6). */
+export function contentBlockedError(): HttpError {
+  return new HttpError(
+    422,
+    'CONTENT_BLOCKED',
+    'Sua mensagem foi bloqueada pela moderação do provedor. Reformule e tente de novo.',
+  );
+}
+
+/** Falha que derruba o chat para todos (ex.: crédito da OpenRouter acabou). */
+export function serviceUnavailableError(): HttpError {
+  return new HttpError(
+    503,
+    'SERVICE_UNAVAILABLE',
+    'O serviço de IA está indisponível no momento. Tente de novo em alguns minutos.',
+  );
+}
+
 const SERVER_ERROR_MESSAGE = 'Serviço temporariamente indisponível. Tente novamente.';
 
 /**
@@ -167,7 +236,12 @@ const SERVER_ERROR_MESSAGE = 'Serviço temporariamente indisponível. Tente nova
  * O Express só reconhece tratador de erro com quatro parâmetros.
  */
 // eslint-disable-next-line @typescript-eslint/no-unused-vars
-export const errorHandler: ErrorRequestHandler = (error: unknown, req, res, _next) => {
+export const errorHandler: ErrorRequestHandler = (caught: unknown, req, res, _next) => {
+  // Corpo acima do limite do `express.json()` (body-parser).
+  const error =
+    caught instanceof Error && (caught as { type?: unknown }).type === 'entity.too.large'
+      ? messageTooLongError()
+      : caught;
   if (error instanceof HttpError) {
     if (error.status >= 500) {
       logger.error('api.server_error', { code: error.code, method: req.method, path: req.path });

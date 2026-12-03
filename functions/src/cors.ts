@@ -12,7 +12,7 @@ export function corsFor(allowedOrigins: readonly string[]): RequestHandler {
     if (origin && allowed.has(origin)) {
       res.set('Access-Control-Allow-Origin', origin);
       if (req.method === 'OPTIONS') {
-        res.set('Access-Control-Allow-Methods', 'GET, POST, DELETE');
+        res.set('Access-Control-Allow-Methods', 'GET, POST, PATCH, DELETE');
         res.set('Access-Control-Allow-Headers', 'Authorization, Content-Type');
         res.set('Access-Control-Max-Age', '3600');
         res.status(204).end();

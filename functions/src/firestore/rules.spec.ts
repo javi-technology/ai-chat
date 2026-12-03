@@ -7,12 +7,25 @@ import {
   type RulesTestContext,
   type RulesTestEnvironment,
 } from '@firebase/rules-unit-testing';
-import { doc, getDoc, setDoc, deleteDoc, type Firestore } from 'firebase/firestore';
+import {
+  collection,
+  deleteDoc,
+  doc,
+  getDoc,
+  getDocs,
+  orderBy,
+  query,
+  setDoc,
+  where,
+  type Firestore,
+} from 'firebase/firestore';
 
 const OWNER_DOCUMENTS = [
   'wallets/ana',
   'reservations/ana_req-1',
   'users/ana/ledger/req-1_usage',
+  'conversations/c1',
+  'conversations/c1/messages/m1',
 ] as const;
 
 /** Início da conta atual: o ledger de uma conta excluída antes fica oculto. */
@@ -52,6 +65,9 @@ beforeEach(async () => {
       createdAt: new Date('2026-12-02T09:00:00Z'),
     });
     await setDoc(doc(db, 'conversionRates/2026-12'), { pointsPerUsd: 1 });
+    await setDoc(doc(db, 'conversations/c1'), { uid: 'ana', updatedAt: ACCOUNT_EPOCH });
+    await setDoc(doc(db, 'conversations/c1/messages/m1'), { role: 'user', position: 0 });
+    await setDoc(doc(db, 'conversations/c2'), { uid: 'bia', updatedAt: ACCOUNT_EPOCH });
   });
 });
 
@@ -79,6 +95,17 @@ describe('firestore.rules', () => {
       await assertFails(deleteDoc(doc(db, docPath)));
     },
   );
+
+  it('deixa o dono listar só as próprias conversas', async () => {
+    const db = getDb(testEnv.authenticatedContext('ana'));
+    const conversations = collection(db, 'conversations');
+    await assertSucceeds(
+      getDocs(query(conversations, where('uid', '==', 'ana'), orderBy('updatedAt', 'desc'))),
+    );
+    await assertFails(getDocs(conversations));
+    await assertSucceeds(getDocs(query(collection(db, 'conversations/c1/messages'))));
+    await assertFails(getDocs(query(collection(db, 'conversations/c2/messages'))));
+  });
 
   it('não deixa ler o ledger de uma conta anterior, excluída antes do recadastro', async () => {
     const db = getDb(testEnv.authenticatedContext('ana'));

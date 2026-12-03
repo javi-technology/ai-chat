@@ -28,6 +28,19 @@ service cloud.firestore {
       allow write: if false;
     }
 
+    // Histórico do chat (#9): o dono lê as conversas e as mensagens; só as
+    // Functions escrevem. Listagem precisa filtrar `uid == request.auth.uid`.
+    match /conversations/{conversationId} {
+      allow read: if request.auth != null && resource.data.uid == request.auth.uid;
+      allow write: if false;
+
+      match /messages/{messageId} {
+        allow read: if request.auth != null
+          && get(/databases/$(database)/documents/conversations/$(conversationId)).data.uid == request.auth.uid;
+        allow write: if false;
+      }
+    }
+
     match /{document=**} {
       allow read, write: if false;
     }

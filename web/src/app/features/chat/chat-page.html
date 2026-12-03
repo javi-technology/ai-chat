@@ -1,0 +1,255 @@
+<div class="flex min-h-dvh flex-col md:flex-row">
+  <aside class="flex flex-col gap-3 border-border p-4 md:w-72 md:border-r">
+    <div class="flex items-center justify-between">
+      <h1 class="text-xl font-semibold">ai-chat</h1>
+      <a routerLink="/account" class="text-sm text-primary underline">Minha conta</a>
+    </div>
+    <button
+      #newChatButton
+      type="button"
+      class="rounded-md border border-border px-3 py-2 text-sm disabled:opacity-50"
+      [disabled]="sending()"
+      (click)="newChat()"
+    >
+      Novo chat
+    </button>
+
+    <nav aria-label="Conversas" class="flex flex-col gap-1">
+      @if (conversationsFailed()) {
+        <p class="text-sm text-danger">Não foi possível carregar as conversas.</p>
+      } @else if (conversations() === null) {
+        <p class="text-sm text-text-muted">Carregando conversas…</p>
+      } @else if (conversations()?.length === 0) {
+        <p class="text-sm text-text-muted">Nenhuma conversa ainda.</p>
+      } @else {
+        @for (conversation of conversations(); track conversation.id) {
+          @if (renamingId() === conversation.id) {
+            <form class="flex gap-1" (submit)="$event.preventDefault(); saveRename()">
+              <input
+                #renameInput
+                name="title"
+                aria-label="Novo título"
+                maxlength="100"
+                class="min-w-0 flex-1 rounded-md border border-border bg-surface px-2 py-1 text-sm"
+                [formControl]="renameTitle"
+              />
+              <button type="submit" class="rounded-md bg-primary px-2 py-1 text-sm text-on-primary">
+                Salvar
+              </button>
+              <button
+                type="button"
+                class="rounded-md border border-border px-2 py-1 text-sm"
+                (click)="cancelRename()"
+              >
+                Cancelar
+              </button>
+            </form>
+          } @else {
+            <div
+              class="flex items-center gap-1 rounded-md"
+              [class.bg-surface-raised]="activeId() === conversation.id"
+            >
+              <button
+                type="button"
+                class="min-w-0 flex-1 truncate px-2 py-1 text-left text-sm"
+                [attr.aria-current]="activeId() === conversation.id ? 'true' : null"
+                (click)="openConversation(conversation.id)"
+              >
+                {{ conversation.title }}
+              </button>
+              <button
+                type="button"
+                class="px-1 text-sm text-text-muted"
+                [attr.aria-label]="'Renomear ' + conversation.title"
+                (click)="startRename(conversation)"
+              >
+                ✎
+              </button>
+              <button
+                type="button"
+                class="px-1 text-sm text-text-muted"
+                [attr.aria-label]="'Apagar ' + conversation.title"
+                (click)="askDelete(conversation)"
+              >
+                ✕
+              </button>
+            </div>
+          }
+        }
+      }
+    </nav>
+  </aside>
+
+  <main class="flex min-h-0 flex-1 flex-col gap-3 p-4">
+    <header class="flex flex-wrap items-center gap-3">
+      @if (catalogFailed()) {
+        <p class="text-sm text-danger">Não foi possível carregar os modelos.</p>
+        <button
+          type="button"
+          class="rounded-md border border-border px-3 py-1 text-sm"
+          (click)="loadCatalog()"
+        >
+          Tentar de novo
+        </button>
+      } @else if (catalog(); as catalog) {
+        <label class="flex items-center gap-2 text-sm">
+          Modelo
+          <select
+            name="model"
+            class="rounded-md border border-border bg-surface px-2 py-1"
+            [formControl]="modelId"
+          >
+            @for (tier of catalog.tiers; track tier.tier) {
+              <optgroup [label]="tierLabels[tier.tier]">
+                @for (model of tier.models; track model.id) {
+                  <option [value]="model.id" [disabled]="!tier.available">
+                    {{ model.name }}{{ tier.available ? '' : ' (não incluso no seu plano)' }}
+                  </option>
+                }
+              </optgroup>
+            }
+          </select>
+        </label>
+        @if (selectedModel(); as model) {
+          <span data-testid="indicative-cost" class="text-sm text-text-muted">
+            ~{{ formatPoints(model.indicativeMicropoints) }} pontos por mensagem
+          </span>
+        }
+      } @else {
+        <p class="text-sm text-text-muted">Carregando modelos…</p>
+      }
+      <span data-testid="balance" class="ml-auto text-sm">
+        Saldo:
+        @switch (balance().kind) {
+          @case ('loading') {
+            <span class="text-text-muted">carregando…</span>
+          }
+          @case ('missing') {
+            <span class="text-text-muted">— (sem dado)</span>
+          }
+          @case ('failed') {
+            <span class="text-danger">indisponível</span>
+          }
+          @default {
+            @if (balance(); as b) {
+              @if (b.kind === 'value') {
+                <strong>{{ formatPoints(b.micropoints) }} pontos</strong>
+              }
+            }
+          }
+        }
+      </span>
+    </header>
+
+    @if (onFreeQuota()) {
+      <p
+        data-testid="free-quota"
+        role="status"
+        class="border-b border-border bg-surface px-4 py-2 text-sm text-text-muted"
+      >
+        Seu saldo do plano acabou. Você está usando a cota diária do Free, que só paga modelos do
+        Free e renova todo dia.
+      </p>
+    }
+
+    <section
+      aria-label="Mensagens"
+      aria-live="polite"
+      class="flex flex-1 flex-col gap-3 overflow-y-auto"
+    >
+      @for (message of messages(); track message.id) {
+        <article
+          class="max-w-3xl rounded-lg px-3 py-2 whitespace-pre-wrap"
+          [class.self-end]="message.role === 'user'"
+          [class.bg-surface-raised]="message.role === 'user'"
+        >
+          {{ message.content }}
+          @if (message.status === 'interrupted') {
+            <p class="mt-1 text-xs text-text-muted">Resposta interrompida.</p>
+          } @else if (message.status === 'error') {
+            <p class="mt-1 text-xs text-danger">A resposta falhou no meio.</p>
+          }
+        </article>
+      }
+      @if (pending(); as reply) {
+        @if (showPendingUser()) {
+          <article
+            class="max-w-3xl self-end rounded-lg bg-surface-raised px-3 py-2 whitespace-pre-wrap"
+          >
+            {{ reply.userContent }}
+          </article>
+        }
+        @if (showPendingReply() && (reply.text !== '' || sending())) {
+          <article class="max-w-3xl rounded-lg px-3 py-2 whitespace-pre-wrap">
+            {{ reply.text }}
+            @if (sending() && reply.text === '') {
+              <span class="text-text-muted">Gerando resposta…</span>
+            }
+          </article>
+        }
+      }
+    </section>
+
+    @if (longConversation()) {
+      <div
+        data-testid="long-conversation"
+        class="flex flex-wrap items-center gap-3 rounded-md border border-border bg-surface-raised p-3 text-sm"
+      >
+        <p>
+          Esta conversa está longa: cada mensagem reenvia o histórico e custa mais pontos. Continuar
+          em um novo chat economiza pontos.
+        </p>
+        <button
+          type="button"
+          class="rounded-md border border-border px-3 py-1 disabled:opacity-50"
+          [disabled]="sending()"
+          (click)="newChat()"
+        >
+          Novo chat
+        </button>
+      </div>
+    }
+
+    @if (error(); as message) {
+      <p role="alert" class="text-sm text-danger">{{ message }}</p>
+    }
+    @if (notice(); as message) {
+      <p role="status" class="text-sm text-text-muted">{{ message }}</p>
+    }
+
+    <form class="flex flex-col gap-2 sm:flex-row" (submit)="$event.preventDefault(); send()">
+      <textarea
+        name="draft"
+        aria-label="Mensagem"
+        rows="3"
+        class="flex-1 rounded-md border border-border bg-surface p-2"
+        placeholder="Escreva sua mensagem"
+        [formControl]="draft"
+      ></textarea>
+      @if (sending()) {
+        <button type="button" class="rounded-md border border-border px-4 py-2" (click)="stop()">
+          Parar
+        </button>
+      }
+      <button
+        type="submit"
+        class="rounded-md bg-primary px-4 py-2 font-medium text-on-primary disabled:opacity-50"
+        [disabled]="!canSend()"
+      >
+        Enviar
+      </button>
+    </form>
+  </main>
+</div>
+
+@if (deleteTarget(); as target) {
+  <app-confirm-dialog
+    title="Apagar a conversa?"
+    confirmLabel="Apagar"
+    [busy]="deleting()"
+    (confirmed)="confirmDelete()"
+    (cancelled)="cancelDelete()"
+  >
+    "{{ target.title }}" e todas as mensagens serão apagadas de vez.
+  </app-confirm-dialog>
+}

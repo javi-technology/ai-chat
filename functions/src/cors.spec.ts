@@ -20,7 +20,7 @@ describe('corsFor', () => {
 
     expect(response.status).toBe(204);
     expect(response.headers['access-control-allow-origin']).toBe('https://ai-chat.web.app');
-    expect(response.headers['access-control-allow-methods']).toBe('GET, POST, DELETE');
+    expect(response.headers['access-control-allow-methods']).toBe('GET, POST, PATCH, DELETE');
     expect(response.headers['access-control-allow-headers']).toBe('Authorization, Content-Type');
     expect(response.headers['vary']).toContain('Origin');
   });

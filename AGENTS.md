@@ -90,19 +90,31 @@ Antes de cada commit: `npm run format`, `npm run lint`, `npm run typecheck` e
   `conversionRates/{id}.pointsPerUsd`. Sem fator configurado o billing falha
   fechado (`503 CONVERSION_RATE_UNAVAILABLE`); o documento é criado na operação, não
   por seed no código.
-- **Chat (#9)**: usar `worstCaseNanoUsd` → `reserve` antes da OpenRouter,
-  `settle` com o `usage` do último chunk, `markPendingCost` no abort,
-  `releaseReservation` em erro antes do stream, `providerPreference(tier)` no
-  corpo da chamada e ligar o `errorHandler` no `createApp`.
-- **SSE e desconexão do cliente**: detectar com `res.on('close')` checando
-  `res.writableEnded` (fechou antes de terminarmos = cliente desconectou);
-  nesse caso abortar a chamada à OpenRouter e deixar a reserva
-  `pending_cost` para a reconciliação.
-- **Cota do plano Free**: o mecanismo é `creditAllowance` (completa até a
-  franquia do período); o valor por plano ainda é pendente do bloco 3.
-- Configuração da `chatApi` (timeout 900 s, `concurrency`, memória) entra com a
-  issue do chat, conforme o ADR. O CORS das origens do Hosting já existe
-  (`functions/src/cors.ts`, desde a #8).
+- **Chat (desde a #9)**: rotas em `functions/src/chat/` (`GET /catalog`,
+  `PATCH/DELETE /conversations/:id`, `POST /conversations/:id/messages` e
+  `POST /messages` para chat novo, com SSE `start`/`delta`/`done`/`error`).
+  Não há `POST /conversations`: a conversa nova nasce na transação da
+  primeira mensagem aceita e o id vai no `start`, então envio recusado não
+  deixa conversa vazia. O envio faz `worstCaseNanoUsd` →
+  `reserve` (no máximo 2 reservas `open` por usuário, `429 TOO_MANY_STREAMS`)
+  antes da OpenRouter, `settle` com o `usage` do último chunk,
+  `markPendingCost` no abort ou sem `usage`, `releaseReservation` em erro
+  antes do stream. Desconexão: `res.on('close')` com `!res.writableEnded`
+  aborta a OpenRouter. O cliente gera um `requestId` novo a cada envio.
+- **Catálogo**: `plans/{planId}` e `models/{id}` criados na operação, sem seed
+  no código (README, "Documentos criados na operação"); faltando, `503
+PLAN_UNAVAILABLE`/`MODEL_UNAVAILABLE`. No emulador, `npm run seed:emulator
+-w functions`. A franquia do período entra em `GET /catalog` e no envio
+  (`ensureAllowance`); o valor por plano ainda é pendente do bloco 3.
+- **Testes do chat**: a OpenRouter é sempre simulada
+  (`functions/src/testing/openrouter.ts` e `testing/chat.ts`); o `createApp`
+  recebe `openrouterFetch`. Nunca chamar a API real nos testes.
+- **Web do chat**: conversas, mensagens e saldo vêm do Firestore em tempo real
+  (`ChatData`, rules só de leitura do dono); catálogo e envio pela API
+  (`ChatApi`, `fetch` com `AbortController` no envio).
+- Configuração da `chatApi` (timeout 900 s, concorrência 80, 1 vCPU, 512 MiB)
+  está no `index.ts`, conforme o ADR. O CORS das origens do Hosting fica em
+  `functions/src/cors.ts`.
 - **Autenticação (desde a #8)**: rota do chat usa `requireAiChatUser`
   (`functions/src/account/require-user.ts`): ID token válido, e-mail verificado
   (`403 EMAIL_NOT_VERIFIED`) e perfil `users/{uid}` (`403 PROFILE_REQUIRED`). O
@@ -114,8 +126,8 @@ Antes de cada commit: `npm run format`, `npm run lint`, `npm run typecheck` e
   operação, sem seed; sem ele `503 TERMS_VERSION_UNAVAILABLE`).
 - **Exclusão de conta**: `DELETE /me` apaga `users/{uid}`, carteira e as
   conversas em `conversations/{id}` (campo `uid`, subcoleção `messages`); o
-  chat (#9) deve gravar nesse formato ou atualizar `CONVERSATIONS` em
-  `functions/src/account/deletion.ts`. **Nunca** apagar o usuário do Firebase
+  chat grava nesse formato (`functions/src/chat/conversations.ts`, que usa o
+  `CONVERSATIONS` de `functions/src/account/deletion.ts`). **Nunca** apagar o usuário do Firebase
   Auth (compartilhado com outros apps); um teste confere.
   A exclusão grava `accountDeletions/{uid}` na transação e o apaga no fim;
   rota nova do chat recusa com `409 ACCOUNT_DELETION_PENDING` enquanto ele
@@ -124,9 +136,9 @@ Antes de cada commit: `npm run format`, `npm run lint`, `npm run typecheck` e
   (rules): a tela que listar o ledger precisa expor esse campo no `/me` e
   filtrar `createdAt >= accountEpoch`.
 - **Rate limit e abuso (bloco 6, desde a #8)**: a rota de mensagem do chat
-  (#9) usa `requireAiChatUser` seguido de `rateLimitMessages`
+  usa `requireAiChatUser` seguido de `rateLimitMessages`
   (`functions/src/abuse/rate-limit.ts`), com um `MemoryRateLimiter` criado no
-  `createApp`; `POST /me` já tem `rateLimitProfileCreation`, e as rotas
+  `chatRoutes`; `POST /me` já tem `rateLimitProfileCreation`, e as rotas
   autenticadas passam por `detectAutomation`. Limites em `config/rateLimits`
   (padrão no código); o IP só entra como HMAC com o segredo `IP_HASH_SECRET`.
   `rateLimits` e `abuseSignals` têm TTL por `expiresAt`

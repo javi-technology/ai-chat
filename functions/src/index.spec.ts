@@ -6,10 +6,20 @@ describe('chatApi', () => {
     expect(chatApi.__endpoint.region).toEqual(['southamerica-east1']);
   });
 
-  it('recebe o segredo do HMAC do IP para o rate limit', () => {
+  it('recebe o segredo do HMAC do IP e a chave da OpenRouter', () => {
     expect(chatApi.__endpoint.secretEnvironmentVariables).toEqual([
       expect.objectContaining({ key: 'IP_HASH_SECRET' }),
+      expect.objectContaining({ key: 'OPENROUTER_API_KEY' }),
     ]);
+  });
+
+  it('usa a configuração do ADR 0001: 900 s, concorrência 80, 1 vCPU e 512 MiB', () => {
+    expect(chatApi.__endpoint).toMatchObject({
+      timeoutSeconds: 900,
+      concurrency: 80,
+      cpu: 1,
+      availableMemoryMb: 512,
+    });
   });
 });
 

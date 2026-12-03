@@ -37,6 +37,7 @@ export async function creditAllowance(db: Firestore, input: AllowanceInput): Pro
     createLedgerEntry(tx, db, {
       uid,
       type: 'allowance',
+      source: 'plan',
       requestId,
       amountMicropoints: shortfall,
       franchiseMicropoints: shortfall,
@@ -47,7 +48,16 @@ export async function creditAllowance(db: Firestore, input: AllowanceInput): Pro
       tokensIn: null,
       tokensOut: null,
     });
-    writeWallet(tx, db, uid, { ...wallet, franchiseMicropoints: allowance });
+    // A renovação completa a franquia cheia do plano e encerra a cota do Free.
+    // A marca da cota (aviso na tela) sai; o saldo da cota fica como está.
+    writeWallet(tx, db, uid, {
+      franchiseMicropoints: allowance,
+      topupMicropoints: wallet.topupMicropoints,
+      heldMicropoints: wallet.heldMicropoints,
+      ...(wallet.freeQuotaMicropoints === undefined
+        ? {}
+        : { freeQuotaMicropoints: wallet.freeQuotaMicropoints }),
+    });
   });
 }
 
