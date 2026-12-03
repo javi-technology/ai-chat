@@ -520,6 +520,30 @@ desenho acima; o resto do ADR continua valendo.
 - **Catálogo.** Modelos de raciocínio só em Avançado e Premium; a
   `sincronizarModelos` não os coloca em Básico, Padrão nem no Free.
 
+## Atualização da implementação do billing (#7)
+
+O billing (`functions/src/billing/`) seguiu o desenho acima com estes nomes e
+unidades, que prevalecem sobre os da seção "Modelo de dados do dinheiro":
+
+- **Unidade de ponto:** micropontos inteiros (1 ponto = 1.000.000), conversão
+  `ceil(custoNanoUsd × fator / 1000)` (bloco 1 das regras de negócio).
+- **`wallets/{uid}`:** `franchiseMicropoints`, `topupMicropoints` (bloco 2) e
+  `heldMicropoints`; o saldo livre é a soma das origens menos o reservado.
+- **`users/{uid}/ledger/{requestId}_{tipo}`:** `amountMicropoints` (com sinal)
+  e a divisão por origem em `franchiseMicropoints` e `topupMicropoints`, além
+  de `costNanoUsd`, `conversionRateId`, `pointsPerUsd`, `model`, `tokensIn` e
+  `tokensOut`. O consumo gasta a franquia antes da recarga; o que passar das
+  duas deixa a franquia negativa. O estorno devolve às mesmas origens.
+- **`reservations/{uid}_{requestId}`:** guarda `uid`, `heldMicropoints`,
+  `worstCaseNanoUsd`, o fator usado (o acerto converte com ele, mesmo que o
+  vigente mude), `deliveredText` (para o estorno de resposta vazia no abort) e
+  `attempts`.
+- **Fator vigente:** `config/billing.conversionRateId` aponta para
+  `conversionRates/{id}` (`pointsPerUsd`). Sem fator válido, o billing falha
+  fechado com `503 FATOR_INDISPONIVEL`.
+- **`reconciliarReservas`:** depois de 10 tentativas sem custo registra o
+  alerta `billing.reconciliacao_sem_custo` e mantém o saldo bloqueado.
+
 ## Fontes
 
 - Firebase, locais das Functions (São Paulo com 1ª e 2ª geração):

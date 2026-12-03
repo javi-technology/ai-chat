@@ -64,8 +64,13 @@ Antes de cada commit: `npm run format`, `npm run lint`, `npm run typecheck` e
   `functions/.secret.local` no emulador. Nada de chave em arquivo versionado.
 - **Ausência de dado não é zero**: custo, saldo ou cotação desconhecidos são
   "sem dado", nunca `0`.
-- **Dinheiro** em inteiros (pontos e micro-USD); toda mutação passa pelo módulo
-  `billing`, em `runTransaction`, e o ledger só recebe `create()` (ADR 0001).
+- **Dinheiro** em inteiros: micropontos (1 ponto = 1.000.000) e nano-USD. A
+  conversão de custo em pontos é só `nanoUsdParaMicropontos`
+  (`functions/src/billing/conversao.ts`), com arredondamento para cima. Toda
+  mutação passa pelo módulo `billing`, em `runTransaction`, e o ledger só
+  recebe `create()` (ADR 0001); o teste `imutabilidade.spec.ts` confere.
+- **Erros de negócio** pela classe `ErroHttp` e suas fábricas
+  (`functions/src/erros.ts`), com o `tratadorDeErros` no fim do app.
 - **Erros da API**: `{ code, message }`, `code` em inglês maiúsculo e `message`
   em pt-BR; 5xx não expõe detalhe interno.
 - **Log estruturado** com o `logger` do `firebase-functions` (evento + campos).
@@ -74,15 +79,24 @@ Antes de cada commit: `npm run format`, `npm run lint`, `npm run typecheck` e
 
 ## Notas para as próximas issues
 
-- **Firestore**: o banco nomeado `ai-chat` (`southamerica-east1`), o
-  `firestore.rules` e os testes de rules com `@firebase/rules-unit-testing`
-  sob `firebase emulators:exec` entram com a primeira issue que usar o
-  Firestore. Essa issue também adiciona a seção `firestore` ao `firebase.json`
-  e o Java ao CI.
+- **Firestore** (desde a #7): banco nomeado `ai-chat` na seção `firestore` do
+  `firebase.json`, `firestore.rules` e `firestore.indexes.json` na raiz. Os
+  testes das Functions rodam sob `firebase emulators:exec` (Java 21+ local e no
+  CI) e dividem o emulador, por isso sem paralelismo entre arquivos; use
+  `uidDeTeste()` de `functions/src/testes/firestore.ts` para isolar carteiras.
+- **Fator pontos/USD**: lido de `config/billing.conversionRateId` →
+  `conversionRates/{id}.pointsPerUsd`. Sem fator configurado o billing falha
+  fechado (`503 FATOR_INDISPONIVEL`); o documento é criado na operação, não
+  por seed no código.
+- **Chat (#9)**: usar `piorCasoNanoUsd` → `reservar` antes da OpenRouter,
+  `acertar` com o `usage` do último chunk, `marcarPendenteCusto` no abort,
+  `liberarReserva` em erro antes do stream, `preferenciaDeProvedor(faixa)` no
+  corpo da chamada e ligar o `tratadorDeErros` no `criarApp`.
 - **SSE e desconexão do cliente**: detectar com `res.on('close')` checando
   `res.writableEnded` (fechou antes de terminarmos = cliente desconectou);
   nesse caso abortar a chamada à OpenRouter e deixar a reserva
   `pendente_custo` para a reconciliação.
-- **Cota do plano Free**: depende da issue #4; não implementar antes dela.
+- **Cota do plano Free**: o mecanismo é `creditarFranquia` (completa até a
+  franquia do período); o valor por plano ainda é pendente do bloco 3.
 - Configuração da `chatApi` (timeout 900 s, `concurrency`, memória, CORS só
   das origens do Hosting) entra com a issue do chat, conforme o ADR.

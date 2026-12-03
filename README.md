@@ -18,9 +18,8 @@ docs/       regras de negócio, análises e ADRs
 ## Pré-requisitos
 
 - Node 22 (versão em `.nvmrc`) e npm 11
-- Para os emuladores: [Firebase CLI](https://firebase.google.com/docs/cli)
-  (`npm install -g firebase-tools`) e Java 21+ (exigido pelo emulador do
-  Firestore)
+- Java 21+, exigido pelo emulador do Firestore (os testes das Functions rodam
+  nele). A Firebase CLI vem nos devDependencies (`npx firebase`).
 
 ## Instalar
 
@@ -56,7 +55,7 @@ está no `.gitignore`).
 ```sh
 npm test                 # todos os workspaces
 npm test -w web          # Angular com Vitest + jsdom (sem navegador)
-npm test -w functions    # Vitest + supertest
+npm test -w functions    # Vitest + supertest sob o emulador do Firestore
 npm test -w shared       # Vitest
 ```
 
