@@ -95,6 +95,15 @@ export function profileRequiredError(): HttpError {
   );
 }
 
+/** Exclusão de conta com mensagem em andamento ou custo ainda não acertado. */
+export function accountDeletionBlockedError(): HttpError {
+  return new HttpError(
+    409,
+    'ACCOUNT_DELETION_BLOCKED',
+    'Há uma mensagem sendo processada. Tente excluir a conta de novo em instantes.',
+  );
+}
+
 const SERVER_ERROR_MESSAGE = 'Serviço temporariamente indisponível. Tente novamente.';
 
 /**
