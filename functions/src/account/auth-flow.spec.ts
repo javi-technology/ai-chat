@@ -176,6 +176,21 @@ describe('fluxo de conta com o Firebase Auth', () => {
     expect(secondUser.phoneNumber).toBeUndefined();
   });
 
+  it('recusa com 401 UNAUTHENTICATED o token de sessão revogada', async () => {
+    const account = await verifiedAccount();
+    const auth = getAuth(getApps()[0]);
+    // O emulador compara a revogação com a emissão do token em segundos inteiros.
+    await new Promise((resolve) => setTimeout(resolve, 1100));
+    await auth.revokeRefreshTokens(account.localId);
+
+    const response = await request(app())
+      .get('/me')
+      .set('Authorization', `Bearer ${account.idToken}`);
+
+    expect(response.status).toBe(401);
+    expect(apiErrorSchema.parse(response.body).code).toBe('UNAUTHENTICATED');
+  });
+
   it('rejeita token inválido com o Admin SDK real', async () => {
     const response = await request(app()).get('/me').set('Authorization', 'Bearer nao-e-um-jwt');
 
