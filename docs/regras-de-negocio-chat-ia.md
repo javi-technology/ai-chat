@@ -58,6 +58,8 @@ Opções avaliadas em [`opcoes-bloco-3-planos.md`](opcoes-bloco-3-planos.md).
 
 ## 4. Dados e privacidade
 
+Opções avaliadas em [`opcoes-bloco-4-dados-privacidade.md`](opcoes-bloco-4-dados-privacidade.md).
+
 - [ ] Por quanto tempo guarda o histórico? O usuário pode apagar tudo?
   - **Decisão:**
 - [ ] Usa as conversas para treino? (Provavelmente não; pode virar argumento de venda.)
