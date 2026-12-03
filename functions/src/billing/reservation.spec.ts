@@ -1,7 +1,10 @@
 import type { Timestamp } from 'firebase-admin/firestore';
 import { testDb, seedConversionRate, testUid } from '../testing/firestore';
 import { creditTopUp, readWallet } from './credits';
+import { HttpError } from '../errors';
+import { markPendingCost, releaseReservation } from './reconciliation';
 import { reserve } from './reservation';
+import { settle } from './settlement';
 
 const db = testDb();
 const NOW = new Date('2026-12-02T12:00:00Z');
@@ -66,22 +69,65 @@ describe('reserve', () => {
     expect(ledger.docs.map((d) => d.id)).toEqual(['initial-balance_top_up']);
   });
 
-  it('é idempotente por requestId: o reenvio devolve a reserva existente', async () => {
-    const uid = await walletWith(1_000);
-    const input = {
-      uid,
-      requestId: 'req-1',
-      worstCaseNanoUsd: 600,
-      alternatives: [],
-      now: NOW,
-    };
+  it.each([
+    [
+      'open',
+      'REQUEST_IN_PROGRESS',
+      'Esta mensagem ainda está sendo processada. Aguarde a resposta.',
+    ],
+    [
+      'pending_cost',
+      'REQUEST_ALREADY_PROCESSED',
+      'Esta mensagem já foi processada. Envie de novo para tentar outra vez.',
+    ],
+    [
+      'settled',
+      'REQUEST_ALREADY_PROCESSED',
+      'Esta mensagem já foi processada. Envie de novo para tentar outra vez.',
+    ],
+    [
+      'released',
+      'REQUEST_ALREADY_PROCESSED',
+      'Esta mensagem já foi processada. Envie de novo para tentar outra vez.',
+    ],
+  ] as const)(
+    'recusa o reenvio do mesmo requestId com reserva %s (409 %s), sem bloquear saldo',
+    async (status, code, message) => {
+      const uid = await walletWith(1_000);
+      const input = { uid, requestId: 'req-1', worstCaseNanoUsd: 600, alternatives: [], now: NOW };
+      await reserve(db, input);
+      if (status === 'pending_cost') {
+        await markPendingCost(db, {
+          uid,
+          requestId: 'req-1',
+          generationId: 'gen-1',
+          deliveredText: true,
+        });
+      } else if (status === 'settled') {
+        await settle(db, {
+          uid,
+          requestId: 'req-1',
+          costNanoUsd: 450,
+          model: 'google/gemini-2.5-flash-lite',
+          tokensIn: 18,
+          tokensOut: 70,
+          finishReason: 'stop',
+          deliveredText: true,
+        });
+      } else if (status === 'released') {
+        await releaseReservation(db, { uid, requestId: 'req-1' });
+      }
+      const before = await readWallet(db, uid);
 
-    await reserve(db, input);
-    const second = await reserve(db, input);
+      const error: unknown = await reserve(db, input).catch((e: unknown) => e);
 
-    expect(second.heldMicropoints).toBe(600);
-    expect((await readWallet(db, uid)).heldMicropoints).toBe(600);
-  });
+      expect(error).toBeInstanceOf(HttpError);
+      expect(error).toMatchObject({ status: 409, code, message });
+      expect(await readWallet(db, uid)).toEqual(before);
+      const doc = await db.doc(`reservations/${uid}_req-1`).get();
+      expect(doc.get('status')).toBe(status);
+    },
+  );
 
   it('recusa com 402 INSUFFICIENT_BALANCE e alternativas que cabem, sem bloquear nada', async () => {
     const uid = await walletWith(1_000);

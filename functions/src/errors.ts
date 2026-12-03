@@ -31,6 +31,24 @@ export function insufficientBalanceError(
   );
 }
 
+/** Reenvio de um `requestId` cuja reserva ainda está aberta. */
+export function requestInProgressError(): HttpError {
+  return new HttpError(
+    409,
+    'REQUEST_IN_PROGRESS',
+    'Esta mensagem ainda está sendo processada. Aguarde a resposta.',
+  );
+}
+
+/** Reenvio de um `requestId` cuja reserva já saiu de `open`. */
+export function requestAlreadyProcessedError(): HttpError {
+  return new HttpError(
+    409,
+    'REQUEST_ALREADY_PROCESSED',
+    'Esta mensagem já foi processada. Envie de novo para tentar outra vez.',
+  );
+}
+
 const SERVER_ERROR_MESSAGE = 'Serviço temporariamente indisponível. Tente novamente.';
 
 /**

@@ -1,5 +1,9 @@
 import { FieldValue, Timestamp, type Firestore, type Transaction } from 'firebase-admin/firestore';
-import { insufficientBalanceError } from '../errors';
+import {
+  insufficientBalanceError,
+  requestAlreadyProcessedError,
+  requestInProgressError,
+} from '../errors';
 import { writeWallet, readWalletInTransaction, availableBalance } from './wallet';
 import { nanoUsdToMicropoints } from './conversion';
 import { readCurrentConversionRate } from './conversion-rate';
@@ -61,7 +65,9 @@ export interface ReservationInput {
 
 /**
  * Reserva o pior caso antes de chamar a OpenRouter, em transação sobre a
- * carteira. Reenvio com o mesmo `requestId` devolve a reserva existente.
+ * carteira. Reenvio com o mesmo `requestId` lança `409`, sem bloquear nada:
+ * `REQUEST_IN_PROGRESS` com a reserva `open`, `REQUEST_ALREADY_PROCESSED` nos
+ * demais status.
  * Sem saldo livre, lança `402 INSUFFICIENT_BALANCE` sem bloquear nada.
  */
 export async function reserve(db: Firestore, input: ReservationInput): Promise<Reservation> {
@@ -70,7 +76,11 @@ export async function reserve(db: Firestore, input: ReservationInput): Promise<R
     const wallet = await readWalletInTransaction(tx, db, uid);
     const existing = await readReservationInTransaction(tx, db, uid, requestId);
     const rate = await readCurrentConversionRate(tx, db);
-    if (existing) return existing;
+    // Nenhum reenvio do mesmo requestId chama o modelo de novo: aberta pode
+    // estar em uso por outra requisição dentro do mesmo bloqueio do pior caso.
+    if (existing) {
+      throw existing.status === 'open' ? requestInProgressError() : requestAlreadyProcessedError();
+    }
 
     const worstCase = nanoUsdToMicropoints(input.worstCaseNanoUsd, rate.pointsPerUsd);
     const available = availableBalance(wallet);

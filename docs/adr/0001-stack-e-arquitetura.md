@@ -199,8 +199,11 @@ uma segunda transação do mesmo usuário espera (ou é repetida pelo SDK) e
 enxerga o resultado da primeira. Usuários diferentes não disputam entre si.
 
 - **Reserva** (na transação): lê carteira, franquia do dia e reserva com o
-  mesmo `requestId`. Se a reserva já existe, devolve a existente (reenvio
-  idempotente). Se `balancePoints - heldPoints < worstCase`, responde `402`
+  mesmo `requestId`. Se a reserva já existe, recusa o reenvio com `409`, sem
+  bloquear saldo: `REQUEST_IN_PROGRESS` se ela está `open` e
+  `REQUEST_ALREADY_PROCESSED` nos demais status (decisão da #7: nenhum reenvio
+  chama o modelo de novo; para tentar outra vez, o cliente gera outro
+  `requestId`). Se `balancePoints - heldPoints < worstCase`, responde `402`
   com `code: 'INSUFFICIENT_BALANCE'` e as alternativas (modelo mais barato,
   recarga), sem chamar a OpenRouter. Senão, incrementa `heldPoints` e cria a
   reserva com `expiresAt`.
