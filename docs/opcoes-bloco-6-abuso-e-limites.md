@@ -285,10 +285,10 @@ cadastro só se paga se tirar muitas contas falsas.
   do bloco 4 e na política (#12). Guardar só o hash do número para checar
   duplicata reduz o risco, mas o Firebase guarda o número em claro no Auth.
   **Revisão jurídica.**
-- **Depende de:** escolher onde o telefone é verificado (Auth compartilhado do
-  `javitech-8797d` ou só no ai-chat, ver
+- **Depende de:** plano Blaze no `javitech-8797d`, onde o telefone é
+  verificado pelo Firebase Phone Auth no Auth compartilhado (escolhido, ver
   [Onde verificar o telefone](#onde-verificar-o-telefone-auth-compartilhado-ou-só-no-ai-chat));
-  cobrança de SMS na conta do projeto ou do provedor externo.
+  cobrança de SMS na conta do projeto.
 
 ### Opção C: e-mail verificado + sinais sem dado novo (descartável, reCAPTCHA, IP)
 
@@ -390,9 +390,17 @@ Leitura:
 
 Pergunta da Forja. O Firebase Auth do `javitech-8797d` é compartilhado com
 outros apps do Vinicius; vincular o telefone ao usuário no Auth afeta essa
-conta em todos eles. **Análise, não decisão.**
+conta em todos eles.
 
-| Critério | (1) Telefone vinculado no Auth compartilhado (Firebase Phone Auth, `linkWithPhoneNumber` / `linkWithCredential`) | (2) Telefone só no ai-chat: provedor externo (ex.: Twilio Verify) e HMAC do número no Firestore do ai-chat |
+**Escolhida: opção (1)**, Firebase Phone Auth com o telefone vinculado ao
+usuário no Auth compartilhado (decisão do Vinicius, 03/12/2026). Ressalvas
+aceitas: exige o plano Blaze no projeto; o telefone fica vinculado à conta da
+pessoa em todos os apps do projeto; custo de US$ 0,02 por SMS, cerca de
+R$ 0,13 por cadastro, com 10 SMS grátis por dia; sem Identity Platform até
+3.000 SMS/dia. O Firebase já impede o mesmo número em duas contas do projeto.
+A análise abaixo fica como registro.
+
+| Critério | (1) Telefone vinculado no Auth compartilhado (escolhida) (Firebase Phone Auth, `linkWithPhoneNumber` / `linkWithCredential`) | (2) Telefone só no ai-chat: provedor externo (ex.: Twilio Verify) e HMAC do número no Firestore do ai-chat |
 | --- | --- | --- |
 | Custo | ≈ US$ 0,024 por cadastro (R$ 0,13); 10 SMS por dia grátis, divididos com os outros apps | de ≈ US$ 0,021 (Zenvia) a ≈ US$ 0,122 (Twilio Verify) por cadastro; na Twilio, ≈ 5× o Firebase |
 | Esforço | baixo no fluxo: o SDK do cliente envia e confere o código, com o reCAPTCHA do Firebase; ligar o provedor Phone no console e a política de regiões de SMS. Ainda precisa de um endpoint que confira o telefone no token antes de criar `users/{uid}` | médio: dois endpoints na API (enviar e conferir), credencial no Secret Manager, rate limit por `uid` e IP, normalização para E.164, documento `phoneClaims/{hmac}` criado com `create()` numa transação. Sem SDK de cliente nem reCAPTCHA do Firebase |
@@ -400,7 +408,7 @@ conta em todos eles. **Análise, não decisão.**
 | LGPD (**revisão jurídica**, #12) | o número fica em claro no Auth, com finalidade de prevenção a fraude declarada pelo ai-chat mas visível e utilizável pelos outros apps (desvio de finalidade a justificar); na exclusão da conta do ai-chat, não dá para apagar o telefone sem mexer na conta dos outros apps | o número passa pelo provedor (subprocessador; na Twilio e na AWS, transferência internacional a declarar) e o ai-chat guarda só o HMAC com segredo. HMAC de telefone ainda é dado pessoal pseudonimizado (o espaço de números é pequeno, por isso hash sem segredo não basta). Para bloquear reuso depois da exclusão da conta, o HMAC precisa ficar guardado por um prazo a justificar (legítimo interesse) |
 | Bloqueia o mesmo número em várias contas | em parte: o Auth não deixa vincular a um usuário um telefone que já é de outro usuário do projeto, mas o número fica livre se for desvinculado (pelo próprio abusador) ou se a conta for apagada, e a unicidade vale para o projeto inteiro (um número usado em outro app, por outra conta, bloqueia o cadastro no ai-chat). Para ser firme, precisaria do mesmo registro do HMAC no Firestore | sim, sob nosso controle: `create()` em `phoneClaims/{hmac}` falha se o número já foi usado, inclusive depois de exclusão de conta, enquanto o HMAC for retido |
 
-**Recomendação técnica (não é decisão):** a opção (2), telefone só no
+**Recomendação técnica anterior (recomendação não seguida):** a opção (2), telefone só no
 ai-chat com o HMAC do número no Firestore. Ela não mexe no Auth compartilhado
 nem em outros apps, deixa a finalidade do telefone restrita ao ai-chat e é a
 única que bloqueia reuso do número de forma confiável. O custo maior por
@@ -578,10 +586,10 @@ caminho do stream e só incrementa o contador da conta por categoria.
 1. **Rate limit:** opção B (limites por plano, folgados, IP só como rede de
    segurança). Aberto: se o projeto `javitech-8797d` sobe para Identity
    Platform (necessário para limitar login por conta e IP).
-2. **Múltiplas contas no Free:** opção B (e-mail verificado + SMS). Aberto:
-   onde verificar o telefone (Auth compartilhado ou só no ai-chat; há
-   recomendação técnica acima), qual provedor e se entram fingerprint ou
-   cartão.
+2. **Múltiplas contas no Free:** opção B (e-mail verificado + SMS), com o
+   SMS pelo Firebase Phone Auth e o telefone vinculado no Auth compartilhado
+   (opção (1) de "Onde verificar o telefone"; a recomendação técnica da
+   opção (2) não foi seguida). Aberto: se entram fingerprint ou cartão.
 3. **Automação e revenda:** opção A (proibir as duas nos termos, com detecção
    passiva). Aberto: texto da cláusula (#12).
 4. **Moderação:** opção A (só a da OpenRouter e dos provedores). Aberto: ação
