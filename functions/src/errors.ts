@@ -169,6 +169,25 @@ export function phoneNotVerifiedError(): HttpError {
   );
 }
 
+/** Corpo da requisição fora do contrato. */
+export function invalidRequestError(): HttpError {
+  return new HttpError(400, 'INVALID_REQUEST', 'Dados inválidos. Confira e tente de novo.');
+}
+
+/** Contexto da conversa acima do limite efetivo: sugere novo chat (bloco 1). */
+export function contextTooLongError(): HttpError {
+  return new HttpError(
+    400,
+    'CONTEXT_TOO_LONG',
+    'Esta conversa ficou longa demais para o modelo. Continue em um novo chat.',
+  );
+}
+
+/** Modelo de uma faixa que o plano não libera (bloco 3). */
+export function modelNotInPlanError(): HttpError {
+  return new HttpError(403, 'MODEL_NOT_IN_PLAN', 'Este modelo não está disponível no seu plano.');
+}
+
 /** `plans/{planId}` ausente ou inválido: o chat falha fechado. */
 export function planUnavailableError(): HttpError {
   return new HttpError(503, 'PLAN_UNAVAILABLE', 'Plano indisponível no momento.');

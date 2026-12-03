@@ -1,44 +1,24 @@
 import { Router } from 'express';
 import type { Firestore } from 'firebase-admin/firestore';
-import { conversationTitleRequestSchema, type PlanId } from '@ai-chat/shared';
-import { detectAutomation } from '../abuse/rate-limit';
+import { conversationTitleRequestSchema } from '@ai-chat/shared';
+import { MemoryRateLimiter } from '../abuse/memory-limiter';
+import { detectAutomation, rateLimitMessages } from '../abuse/rate-limit';
 import { readPlanId } from '../abuse/rate-limit-config';
 import { requireAiChatUser } from '../account/require-user';
 import { currentUser, type VerifyIdToken } from '../auth/authenticate';
 import { readCurrentConversionRate } from '../billing/conversion-rate';
-import { creditAllowance } from '../billing/credits';
-import { allowancePeriodId } from '../billing/period';
-import { listModels, readPlan, type Plan } from '../catalog/catalog';
-import { HttpError } from '../errors';
+import { listModels, readPlan } from '../catalog/catalog';
+import { invalidRequestError } from '../errors';
+import { ensureAllowance } from './allowance';
 import { buildCatalog } from './catalog-response';
+import { sendMessage, type SendMessageDeps } from './send-message';
 import { createConversation, deleteConversation, renameConversation } from './conversations';
 
-export interface ChatRoutesDeps {
+export interface ChatRoutesDeps extends Omit<SendMessageDeps, 'db' | 'now'> {
   db: Firestore;
   verifyIdToken: VerifyIdToken;
   now: () => Date;
-}
-
-export function invalidRequestError(): HttpError {
-  return new HttpError(400, 'INVALID_REQUEST', 'Dados inválidos. Confira e tente de novo.');
-}
-
-/**
- * Credita a franquia do período (diária no Free, mensal nos pagos), só o que
- * falta para completá-la (bloco 2). Idempotente por período.
- */
-export async function ensureAllowance(
-  db: Firestore,
-  uid: string,
-  planId: PlanId,
-  plan: Plan,
-  now: Date,
-): Promise<void> {
-  await creditAllowance(db, {
-    uid,
-    periodId: allowancePeriodId(planId, now),
-    allowanceNanoUsd: plan.allowanceNanoUsd,
-  });
+  ipHashSecret: () => string;
 }
 
 function titleOf(body: unknown): string {
@@ -53,8 +33,16 @@ function idParam(id: string | string[] | undefined): string {
 }
 
 /** Rotas do chat: catálogo, conversas e envio de mensagem. */
-export function chatRoutes({ db, verifyIdToken, now }: ChatRoutesDeps): Router {
+export function chatRoutes({
+  db,
+  verifyIdToken,
+  now,
+  ipHashSecret,
+  ...openrouter
+}: ChatRoutesDeps): Router {
   const router = Router();
+  // Contador por IP em memória, por instância (bloco 6).
+  const memory = new MemoryRateLimiter();
   const chatUser = [...requireAiChatUser({ db, verifyIdToken }), detectAutomation({ db, now })];
 
   router.get('/catalog', ...chatUser, async (_req, res) => {
@@ -87,6 +75,13 @@ export function chatRoutes({ db, verifyIdToken, now }: ChatRoutesDeps): Router {
     await deleteConversation(db, currentUser(res).uid, idParam(req.params['id']));
     res.status(204).end();
   });
+
+  router.post(
+    '/conversations/:id/messages',
+    ...chatUser,
+    rateLimitMessages({ db, ipHashSecret, now, memory }),
+    sendMessage({ db, now, ...openrouter }),
+  );
 
   return router;
 }

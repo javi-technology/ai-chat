@@ -1,0 +1,298 @@
+import type { RequestHandler, Response } from 'express';
+import type { Firestore } from 'firebase-admin/firestore';
+import { logger } from 'firebase-functions';
+import {
+  estimateContextTokens,
+  sendMessageRequestSchema,
+  type SendMessageRequest,
+  type StreamEvent,
+} from '@ai-chat/shared';
+import { readPlanId } from '../abuse/rate-limit-config';
+import { currentUser } from '../auth/authenticate';
+import { markPendingCost, releaseReservation } from '../billing/reconciliation';
+import { reserve } from '../billing/reservation';
+import { settle } from '../billing/settlement';
+import { worstCaseNanoUsd } from '../billing/worst-case';
+import {
+  listModels,
+  modelPrice,
+  readModel,
+  readPlan,
+  type CatalogEntry,
+  type Plan,
+} from '../catalog/catalog';
+import {
+  contextTooLongError,
+  HttpError,
+  invalidRequestError,
+  modelNotInPlanError,
+  modelUnavailableError,
+} from '../errors';
+import {
+  chatCompletionBody,
+  openChatStream,
+  readChatStream,
+  type ChatMessage,
+  type ChatUsage,
+} from '../openrouter/chat';
+import { effectiveContextTokens } from './catalog-response';
+import {
+  appendUserMessage,
+  listMessages,
+  requireOwnConversation,
+  saveAssistantMessage,
+  type MessageSlots,
+  type StoredMessage,
+} from './conversations';
+import { ensureAllowance } from './allowance';
+
+export interface SendMessageDeps {
+  db: Firestore;
+  now: () => Date;
+  openrouterApiKey: () => string;
+  openrouterFetch?: typeof fetch;
+  /** Intervalo do comentário SSE de keep-alive durante silêncio (ADR: 15 s). */
+  heartbeatMs?: number;
+}
+
+/**
+ * Comportamento acima do limite de contexto (bloco 1): recusa e sugere novo
+ * chat, sem truncar nem resumir.
+ */
+export function checkContextLimit(contextTokens: number, limit: number): void {
+  if (contextTokens > limit) throw contextTooLongError();
+}
+
+function parseBody(body: unknown): SendMessageRequest {
+  const parsed = sendMessageRequestSchema.safeParse(body);
+  if (!parsed.success) throw invalidRequestError();
+  return parsed.data;
+}
+
+function toContext(history: readonly StoredMessage[], content: string): ChatMessage[] {
+  return [
+    ...history
+      .filter((message) => message.content !== '')
+      .map(({ role, content: text }) => ({ role, content: text })),
+    { role: 'user', content },
+  ];
+}
+
+/** Modelos do plano que caberiam no saldo, para a sugestão do `402`. */
+async function alternativesFor(db: Firestore, plan: Plan, inputTokens: number) {
+  const models = await listModels(db);
+  return models
+    .filter((model) => plan.tiers.includes(model.tier))
+    .map((model) => ({
+      modelId: model.id,
+      worstCaseNanoUsd: worstCaseNanoUsd({
+        inputTokens,
+        maxTokens: plan.maxTokens,
+        models: [modelPrice(model)],
+      }),
+    }));
+}
+
+function writeEvent(res: Response, event: StreamEvent): void {
+  res.write(`data: ${JSON.stringify(event)}\n\n`);
+}
+
+interface StreamOutcome {
+  text: string;
+  generationId: string | null;
+  servedModel: string | null;
+  finishReason: string | null;
+  usage: ChatUsage | null;
+  failed: boolean;
+  aborted: boolean;
+}
+
+/**
+ * Fecha o custo da mensagem depois do stream. Com `usage`, acerta na hora;
+ * sem ele (abort, erro, stream sem usage), deixa `pending_cost` com o
+ * `generationId` para a reconciliação. Sem `generationId` não há o que
+ * consultar: libera, com aviso. Ausência de custo nunca vira cobrança zero.
+ */
+async function closeCost(
+  db: Firestore,
+  key: { uid: string; requestId: string },
+  outcome: StreamOutcome,
+): Promise<void> {
+  const deliveredText = outcome.text !== '';
+  if (outcome.usage && !outcome.aborted) {
+    try {
+      await settle(db, {
+        ...key,
+        ...outcome.usage,
+        model: outcome.servedModel ?? 'unknown',
+        finishReason: outcome.finishReason,
+        deliveredText,
+      });
+      return;
+    } catch {
+      logger.error('chat.settle_failed', { requestId: key.requestId });
+    }
+  }
+  if (outcome.generationId) {
+    await markPendingCost(db, { ...key, generationId: outcome.generationId, deliveredText });
+    return;
+  }
+  logger.warn('chat.released_without_generation', { requestId: key.requestId });
+  await releaseReservation(db, key);
+}
+
+/**
+ * `POST /conversations/:id/messages`: reserva o pior caso, chama a
+ * OpenRouter e repassa a resposta em SSE (`start`, `delta`, `done`,
+ * `error`). Erro antes do stream libera a reserva e responde JSON; o
+ * fechamento da conexão pelo cliente aborta a OpenRouter.
+ */
+export function sendMessage({
+  db,
+  now,
+  openrouterApiKey,
+  openrouterFetch,
+  heartbeatMs = 15_000,
+}: SendMessageDeps): RequestHandler {
+  return async (req, res) => {
+    const { uid } = currentUser(res);
+    const conversationId = req.params['id'];
+    if (typeof conversationId !== 'string') throw invalidRequestError();
+    const body = parseBody(req.body);
+    await requireOwnConversation(db, uid, conversationId);
+
+    const planId = await readPlanId(db, uid);
+    const plan = await readPlan(db, planId);
+    const model: CatalogEntry = await readModel(db, body.modelId);
+    if (!plan.tiers.includes(model.tier)) throw modelNotInPlanError();
+
+    const history = await listMessages(db, conversationId);
+    const context = toContext(history, body.content);
+    const inputTokens = estimateContextTokens(context.map((message) => message.content));
+    checkContextLimit(inputTokens, effectiveContextTokens(plan, model));
+
+    await ensureAllowance(db, uid, planId, plan, now());
+    const key = { uid, requestId: body.requestId };
+    await reserve(db, {
+      ...key,
+      worstCaseNanoUsd: worstCaseNanoUsd({
+        inputTokens,
+        maxTokens: plan.maxTokens,
+        models: [modelPrice(model)],
+      }),
+      alternatives: await alternativesFor(db, plan, inputTokens),
+      now: now(),
+    });
+
+    // O cliente fechou antes de terminarmos = desconectou ou cancelou.
+    const upstream = new AbortController();
+    res.on('close', () => {
+      if (!res.writableEnded) upstream.abort();
+    });
+
+    let stream: ReadableStream<Uint8Array>;
+    let slots: MessageSlots;
+    try {
+      stream = await openChatStream(
+        chatCompletionBody({
+          model: model.openrouterId,
+          tier: model.tier,
+          maxTokens: plan.maxTokens,
+          messages: context,
+        }),
+        {
+          apiKey: openrouterApiKey(),
+          signal: upstream.signal,
+          ...(openrouterFetch ? { fetch: openrouterFetch } : {}),
+        },
+      );
+      slots = await appendUserMessage(
+        db,
+        conversationId,
+        { content: body.content, requestId: body.requestId, modelId: model.id },
+        now(),
+      );
+    } catch (error) {
+      const clientGone = upstream.signal.aborted;
+      upstream.abort();
+      await releaseReservation(db, key);
+      if (clientGone) return;
+      if (error instanceof HttpError) throw error;
+      throw modelUnavailableError();
+    }
+
+    res.status(200).set({
+      'Content-Type': 'text/event-stream',
+      'Cache-Control': 'no-cache',
+      Connection: 'keep-alive',
+      'X-Accel-Buffering': 'no',
+    });
+    res.flushHeaders();
+    writeEvent(res, {
+      type: 'start',
+      userMessageId: slots.userMessageId,
+      assistantMessageId: slots.assistantMessageId,
+    });
+    const heartbeat = setInterval(() => res.write(': keep-alive\n\n'), heartbeatMs);
+
+    const outcome: StreamOutcome = {
+      text: '',
+      generationId: null,
+      servedModel: null,
+      finishReason: null,
+      usage: null,
+      failed: false,
+      aborted: false,
+    };
+    try {
+      for await (const chunk of readChatStream(stream)) {
+        outcome.generationId ??= chunk.generationId;
+        outcome.servedModel = chunk.model ?? outcome.servedModel;
+        outcome.finishReason = chunk.finishReason ?? outcome.finishReason;
+        outcome.usage = chunk.usage ?? outcome.usage;
+        if (chunk.error) outcome.failed = true;
+        if (chunk.text !== '') {
+          outcome.text += chunk.text;
+          writeEvent(res, { type: 'delta', text: chunk.text });
+        }
+      }
+    } catch {
+      if (upstream.signal.aborted) outcome.aborted = true;
+      else outcome.failed = true;
+    } finally {
+      clearInterval(heartbeat);
+    }
+
+    const status: StoredMessage['status'] = outcome.aborted
+      ? 'interrupted'
+      : outcome.failed
+        ? 'error'
+        : 'complete';
+    await saveAssistantMessage(
+      db,
+      conversationId,
+      slots,
+      {
+        content: outcome.text,
+        status,
+        requestId: body.requestId,
+        modelId: model.id,
+        servedModel: outcome.servedModel,
+      },
+      now(),
+    );
+    await closeCost(db, key, outcome);
+    if (outcome.aborted) return;
+
+    if (outcome.failed) {
+      const { code, message } = modelUnavailableError();
+      writeEvent(res, { type: 'error', code, message });
+    } else {
+      writeEvent(res, {
+        type: 'done',
+        emptyResponse: outcome.finishReason === 'length' && outcome.text === '',
+      });
+    }
+    res.end();
+  };
+}

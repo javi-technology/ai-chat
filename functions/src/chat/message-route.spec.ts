@@ -1,0 +1,370 @@
+import { randomUUID } from 'node:crypto';
+import type { AddressInfo } from 'node:net';
+import type { Timestamp } from 'firebase-admin/firestore';
+import { logger } from 'firebase-functions';
+import request from 'supertest';
+import { streamEventSchema, type StreamEvent } from '@ai-chat/shared';
+import { readWallet } from '../billing/credits';
+import { BROWSER_UA, chatApp, chatUser, seedChat, TEST_PLAN, testModel } from '../testing/chat';
+import { testDb } from '../testing/firestore';
+import {
+  contentChunk,
+  controlledSse,
+  sseResponse,
+  usageChunk,
+  type SseItem,
+} from '../testing/openrouter';
+
+const db = testDb();
+const NOW = new Date('2026-12-03T15:00:00Z');
+
+function parseEvents(text: string): StreamEvent[] {
+  return text
+    .split('\n\n')
+    .filter((block) => block.startsWith('data: '))
+    .map((block) => streamEventSchema.parse(JSON.parse(block.slice(6))));
+}
+
+function codeOf(response: request.Response): unknown {
+  return (response.body as { code?: unknown }).code;
+}
+
+/** OpenRouter simulada que responde sempre o mesmo stream e guarda os corpos. */
+function fakeOpenRouter(items: readonly SseItem[]) {
+  const bodies: Record<string, unknown>[] = [];
+  const fetch = vi.fn<typeof globalThis.fetch>((_url, init) => {
+    bodies.push(JSON.parse(init?.body as string) as Record<string, unknown>);
+    return Promise.resolve(sseResponse(items));
+  });
+  return { fetch, bodies };
+}
+
+async function setup(options: { plan?: object; model?: object } = {}) {
+  const modelId = await seedChat(db, options);
+  const user = await chatUser(db);
+  const conversation = db.collection('conversations').doc();
+  await conversation.set({ uid: user.uid, title: 'Teste', messageCount: 0 });
+  return { modelId, ...user, conversationId: conversation.id };
+}
+
+function send(
+  app: Parameters<typeof request>[0],
+  { auth, conversationId, modelId }: { auth: string; conversationId: string; modelId: string },
+  content = 'Olá',
+  requestId: string = randomUUID(),
+) {
+  return request(app)
+    .post(`/conversations/${conversationId}/messages`)
+    .set('Authorization', auth)
+    .set('User-Agent', BROWSER_UA)
+    .send({ requestId, modelId, content });
+}
+
+async function messages(conversationId: string) {
+  const snapshot = await db
+    .collection(`conversations/${conversationId}/messages`)
+    .orderBy('position')
+    .get();
+  return snapshot.docs.map((doc) => doc.data());
+}
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+describe('POST /conversations/:id/messages', () => {
+  it('reserva, transmite a resposta em SSE, grava as mensagens e acerta pelo usage', async () => {
+    const ctx = await setup();
+    // 150 nUSD = 150 micropontos com o fator 1000.
+    const openRouter = fakeOpenRouter([
+      contentChunk('Oi, '),
+      contentChunk('tudo bem?'),
+      ...usageChunk(0.00000015),
+    ]);
+    const requestId = randomUUID();
+
+    const response = await send(
+      chatApp(db, { fetch: openRouter.fetch, now: () => NOW }),
+      ctx,
+      'Olá',
+      requestId,
+    );
+
+    expect(response.status).toBe(200);
+    expect(response.headers['content-type']).toContain('text/event-stream');
+    expect(response.headers['cache-control']).toBe('no-cache');
+    const events = parseEvents(response.text);
+    expect(events[0]?.type).toBe('start');
+    expect(
+      events
+        .filter((e) => e.type === 'delta')
+        .map((e) => e.text)
+        .join(''),
+    ).toBe('Oi, tudo bem?');
+    expect(events.at(-1)).toEqual({ type: 'done', emptyResponse: false });
+
+    expect(await messages(ctx.conversationId)).toEqual([
+      expect.objectContaining({ role: 'user', content: 'Olá', status: 'complete', position: 0 }),
+      expect.objectContaining({
+        role: 'assistant',
+        content: 'Oi, tudo bem?',
+        status: 'complete',
+        position: 1,
+        requestId,
+        modelId: ctx.modelId,
+        servedModel: 'served/model',
+      }),
+    ]);
+    const reservation = await db.doc(`reservations/${ctx.uid}_${requestId}`).get();
+    expect(reservation.get('status')).toBe('settled');
+    expect(await readWallet(db, ctx.uid)).toEqual({
+      franchiseMicropoints: 1_000_000 - 150,
+      topupMicropoints: 0,
+      heldMicropoints: 0,
+    });
+    const usage = await db.doc(`users/${ctx.uid}/ledger/${requestId}_usage`).get();
+    expect(usage.get('model')).toBe('served/model');
+  });
+
+  it('chama a OpenRouter com o histórico, o slug, o max_tokens do plano e ZDR', async () => {
+    const ctx = await setup();
+    const first = fakeOpenRouter([contentChunk('Resposta 1'), ...usageChunk(0.0000001)]);
+    await send(chatApp(db, { fetch: first.fetch }), ctx, 'Pergunta 1');
+    const second = fakeOpenRouter([contentChunk('Resposta 2'), ...usageChunk(0.0000001)]);
+
+    await send(chatApp(db, { fetch: second.fetch }), ctx, 'Pergunta 2');
+
+    expect(second.bodies[0]).toEqual({
+      model: 'vendor/basic-model',
+      messages: [
+        { role: 'user', content: 'Pergunta 1' },
+        { role: 'assistant', content: 'Resposta 1' },
+        { role: 'user', content: 'Pergunta 2' },
+      ],
+      stream: true,
+      max_tokens: TEST_PLAN.maxTokens,
+      provider: { zdr: true, data_collection: 'deny' },
+    });
+  });
+
+  it('resposta vazia por raciocínio: estorna o consumo e avisa no done', async () => {
+    const ctx = await setup();
+    const openRouter = fakeOpenRouter([
+      { id: 'gen-test', model: 'm', choices: [{ delta: { content: null, reasoning: '...' } }] },
+      ...usageChunk(0.0000002, { finishReason: 'length' }),
+    ]);
+
+    const response = await send(chatApp(db, { fetch: openRouter.fetch }), ctx);
+
+    expect(parseEvents(response.text).at(-1)).toEqual({ type: 'done', emptyResponse: true });
+    expect((await readWallet(db, ctx.uid)).franchiseMicropoints).toBe(1_000_000);
+  });
+
+  it('sem usage no fim, deixa a reserva pending_cost para a reconciliação', async () => {
+    vi.spyOn(logger, 'warn').mockImplementation(() => undefined);
+    const ctx = await setup();
+    const openRouter = fakeOpenRouter([contentChunk('Oi', 'gen-x'), '[DONE]']);
+    const requestId = randomUUID();
+
+    const response = await send(chatApp(db, { fetch: openRouter.fetch }), ctx, 'Olá', requestId);
+
+    expect(parseEvents(response.text).at(-1)).toEqual({ type: 'done', emptyResponse: false });
+    const reservation = await db.doc(`reservations/${ctx.uid}_${requestId}`).get();
+    expect(reservation.data()).toMatchObject({
+      status: 'pending_cost',
+      generationId: 'gen-x',
+      deliveredText: true,
+    });
+  });
+
+  it('erro no meio do stream: evento de erro, resposta parcial e custo para a reconciliação', async () => {
+    vi.spyOn(logger, 'warn').mockImplementation(() => undefined);
+    const ctx = await setup();
+    const openRouter = fakeOpenRouter([
+      contentChunk('Parcial', 'gen-e'),
+      {
+        id: 'gen-e',
+        model: 'm',
+        error: { code: 502, message: 'provider' },
+        choices: [{ delta: { content: '' }, finish_reason: 'error' }],
+      },
+    ]);
+    const requestId = randomUUID();
+
+    const response = await send(chatApp(db, { fetch: openRouter.fetch }), ctx, 'Olá', requestId);
+
+    expect(parseEvents(response.text).at(-1)).toEqual({
+      type: 'error',
+      code: 'MODEL_UNAVAILABLE',
+      message: 'Este modelo está indisponível no momento. Escolha outro modelo.',
+    });
+    expect((await messages(ctx.conversationId))[1]).toMatchObject({
+      content: 'Parcial',
+      status: 'error',
+    });
+    expect((await db.doc(`reservations/${ctx.uid}_${requestId}`).get()).get('status')).toBe(
+      'pending_cost',
+    );
+  });
+
+  it('erro da OpenRouter antes do stream: libera a reserva, não grava mensagem e responde JSON', async () => {
+    vi.spyOn(logger, 'warn').mockImplementation(() => undefined);
+    const ctx = await setup();
+    const fetch = vi
+      .fn<typeof globalThis.fetch>()
+      .mockResolvedValue(new Response('{}', { status: 503 }));
+    const requestId = randomUUID();
+
+    const response = await send(chatApp(db, { fetch }), ctx, 'Olá', requestId);
+
+    expect(response.status).toBe(503);
+    expect(codeOf(response)).toBe('MODEL_UNAVAILABLE');
+    expect(await messages(ctx.conversationId)).toEqual([]);
+    expect((await db.doc(`reservations/${ctx.uid}_${requestId}`).get()).get('status')).toBe(
+      'released',
+    );
+    expect((await readWallet(db, ctx.uid)).heldMicropoints).toBe(0);
+  });
+
+  it('sem saldo para o pior caso: 402 INSUFFICIENT_BALANCE sem chamar a OpenRouter', async () => {
+    // Franquia de 100 nUSD não cobre 100 tokens de saída a 2 nUSD.
+    const ctx = await setup({ plan: { ...TEST_PLAN, allowanceNanoUsd: 100 } });
+    const fetch = vi.fn<typeof globalThis.fetch>();
+
+    const response = await send(chatApp(db, { fetch }), ctx);
+
+    expect(response.status).toBe(402);
+    expect(response.body).toMatchObject({ code: 'INSUFFICIENT_BALANCE', topupAvailable: false });
+    expect(fetch).not.toHaveBeenCalled();
+    expect(await messages(ctx.conversationId)).toEqual([]);
+  });
+
+  it('conversa acima do contexto efetivo: 400 CONTEXT_TOO_LONG sem reservar', async () => {
+    const ctx = await setup();
+    const fetch = vi.fn<typeof globalThis.fetch>();
+
+    // Contexto do plano de teste: 1.000 tokens (~3.000 caracteres).
+    const response = await send(chatApp(db, { fetch }), ctx, 'a'.repeat(3100));
+
+    expect(response.status).toBe(400);
+    expect(codeOf(response)).toBe('CONTEXT_TOO_LONG');
+    expect(fetch).not.toHaveBeenCalled();
+    expect((await readWallet(db, ctx.uid)).heldMicropoints).toBe(0);
+  });
+
+  it('modelo de faixa fora do plano: 403 MODEL_NOT_IN_PLAN', async () => {
+    const ctx = await setup({ model: testModel({ tier: 'premium' }) });
+
+    const response = await send(chatApp(db, { fetch: vi.fn() }), ctx);
+
+    expect(response.status).toBe(403);
+    expect(codeOf(response)).toBe('MODEL_NOT_IN_PLAN');
+  });
+
+  it('conversa de outro usuário: 404 CONVERSATION_NOT_FOUND', async () => {
+    const ctx = await setup();
+    const other = await chatUser(db);
+
+    const response = await send(chatApp(db, { fetch: vi.fn() }), { ...ctx, auth: other.auth });
+
+    expect(response.status).toBe(404);
+    expect(codeOf(response)).toBe('CONVERSATION_NOT_FOUND');
+  });
+
+  it('corpo inválido: 400 INVALID_REQUEST', async () => {
+    const ctx = await setup();
+    const response = await send(chatApp(db, { fetch: vi.fn() }), ctx, '   ');
+    expect(response.status).toBe(400);
+    expect(codeOf(response)).toBe('INVALID_REQUEST');
+  });
+
+  it('aplica o rate limit de mensagens do plano (429 RATE_LIMITED)', async () => {
+    const ctx = await setup();
+    await db.doc('config/rateLimits').set({
+      messages: {
+        free: { perMinute: 1, perHour: null },
+        plus: { perMinute: 1, perHour: null },
+        pro: { perMinute: 1, perHour: null },
+      },
+      messagesPerIpPerMinute: 100,
+      profileCreationPerIp: { perHour: 5, perDay: 20 },
+    });
+    try {
+      const openRouter = fakeOpenRouter([contentChunk('a'), ...usageChunk(0.0000001)]);
+      const app = chatApp(db, { fetch: openRouter.fetch, now: () => NOW });
+      await send(app, ctx);
+
+      const response = await send(app, ctx);
+
+      expect(response.status).toBe(429);
+      expect(codeOf(response)).toBe('RATE_LIMITED');
+      expect(openRouter.fetch).toHaveBeenCalledTimes(1);
+    } finally {
+      await db.doc('config/rateLimits').delete();
+    }
+  });
+});
+
+describe('cancelamento pelo cliente', () => {
+  async function waitFor<T>(read: () => Promise<T>, done: (value: T) => boolean): Promise<T> {
+    for (let i = 0; i < 100; i++) {
+      const value = await read();
+      if (done(value)) return value;
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    throw new Error('Tempo esgotado esperando o servidor.');
+  }
+
+  it('aborta a OpenRouter, grava a parcial como interrompida e deixa o custo pendente', async () => {
+    const ctx = await setup();
+    let upstream: ReturnType<typeof controlledSse> | undefined;
+    const fetch = vi.fn<typeof globalThis.fetch>((_url, init) => {
+      upstream = controlledSse(init?.signal);
+      upstream.push(contentChunk('Começo', 'gen-abort'));
+      return Promise.resolve(upstream.response);
+    });
+    const server = chatApp(db, { fetch }).listen(0);
+    const { port } = server.address() as AddressInfo;
+    const requestId = randomUUID();
+    const client = new AbortController();
+
+    try {
+      const response = await globalThis.fetch(
+        `http://127.0.0.1:${String(port)}/conversations/${ctx.conversationId}/messages`,
+        {
+          method: 'POST',
+          headers: {
+            Authorization: ctx.auth,
+            'Content-Type': 'application/json',
+            'User-Agent': BROWSER_UA,
+          },
+          body: JSON.stringify({ requestId, modelId: ctx.modelId, content: 'Olá' }),
+          signal: client.signal,
+        },
+      );
+      const reader = (response.body as ReadableStream<Uint8Array>).getReader();
+      let received = '';
+      while (!received.includes('Começo')) {
+        const { value, done } = await reader.read();
+        if (done) throw new Error(`Stream terminou sem o primeiro delta: ${received}`);
+        received += new TextDecoder().decode(value);
+      }
+      client.abort();
+
+      const reservation = await waitFor(
+        () => db.doc(`reservations/${ctx.uid}_${requestId}`).get(),
+        (doc) => doc.get('status') === 'pending_cost',
+      );
+      expect(reservation.data()).toMatchObject({ generationId: 'gen-abort', deliveredText: true });
+      expect(upstream?.aborted).toBe(true);
+      const [, assistant] = await waitFor(
+        () => messages(ctx.conversationId),
+        (list) => list.length === 2,
+      );
+      expect(assistant).toMatchObject({ content: 'Começo', status: 'interrupted' });
+      expect((assistant?.['createdAt'] as Timestamp | undefined)?.toMillis()).toBeGreaterThan(0);
+    } finally {
+      server.close();
+    }
+  });
+});

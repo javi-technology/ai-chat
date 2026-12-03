@@ -32,6 +32,8 @@ export function createApp({
   verifyIdToken,
   ipHashSecret,
   sendOobEmail,
+  openrouterApiKey,
+  openrouterFetch,
   now = () => new Date(),
   allowedOrigins = [],
 }: AppDeps): Express {
@@ -47,7 +49,16 @@ export function createApp({
 
   app.use(accountRoutes({ db, verifyIdToken, ipHashSecret, now }));
   app.use(authEmailRoutes({ db, verifyIdToken, ipHashSecret, now, sendOobEmail }));
-  app.use(chatRoutes({ db, verifyIdToken, now }));
+  app.use(
+    chatRoutes({
+      db,
+      verifyIdToken,
+      now,
+      ipHashSecret,
+      openrouterApiKey,
+      ...(openrouterFetch ? { openrouterFetch } : {}),
+    }),
+  );
 
   app.use((_req, res) => {
     res.status(404).json({ code: 'ROUTE_NOT_FOUND', message: 'Rota não encontrada.' });
