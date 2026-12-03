@@ -113,6 +113,16 @@ export function recentLoginRequiredError(): HttpError {
   );
 }
 
+/** Rate limit do bloco 6; o middleware também envia o `Retry-After`. */
+export function rateLimitedError(retryAfterSeconds: number): HttpError {
+  return new HttpError(
+    429,
+    'RATE_LIMITED',
+    'Muitas tentativas em pouco tempo. Aguarde um pouco e tente de novo.',
+    { retryAfterSeconds },
+  );
+}
+
 const SERVER_ERROR_MESSAGE = 'Serviço temporariamente indisponível. Tente novamente.';
 
 /**

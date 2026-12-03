@@ -5,6 +5,12 @@ describe('chatApi', () => {
     expect(chatApi.__endpoint.httpsTrigger).toBeDefined();
     expect(chatApi.__endpoint.region).toEqual(['southamerica-east1']);
   });
+
+  it('recebe o segredo do HMAC do IP para o rate limit', () => {
+    expect(chatApi.__endpoint.secretEnvironmentVariables).toEqual([
+      expect.objectContaining({ key: 'IP_HASH_SECRET' }),
+    ]);
+  });
 });
 
 describe('reconcileReservations', () => {

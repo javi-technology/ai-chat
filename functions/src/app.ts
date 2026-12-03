@@ -12,6 +12,8 @@ export interface AppDeps {
   verifyIdToken: VerifyIdToken;
   /** Revoga as sessões (refresh tokens) do usuário no Firebase Auth. */
   revokeSessions: (uid: string) => Promise<void>;
+  /** Segredo do HMAC do IP nos contadores de rate limit (`IP_HASH_SECRET`). */
+  ipHashSecret: () => string;
   now?: () => Date;
   /** Origens liberadas no CORS (site `ai-chat` do Hosting). */
   allowedOrigins?: readonly string[];
@@ -22,6 +24,7 @@ export function createApp({
   db,
   verifyIdToken,
   revokeSessions,
+  ipHashSecret,
   now = () => new Date(),
   allowedOrigins = [],
 }: AppDeps): Express {
@@ -35,7 +38,7 @@ export function createApp({
     res.json(body);
   });
 
-  app.use(accountRoutes({ db, verifyIdToken, revokeSessions, now }));
+  app.use(accountRoutes({ db, verifyIdToken, revokeSessions, ipHashSecret, now }));
 
   app.use((_req, res) => {
     res.status(404).json({ code: 'ROUTE_NOT_FOUND', message: 'Rota não encontrada.' });

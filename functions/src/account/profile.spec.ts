@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import request from 'supertest';
 import { Timestamp } from 'firebase-admin/firestore';
 import { apiErrorSchema, userProfileSchema } from '@ai-chat/shared';
@@ -9,10 +10,13 @@ const db = testDb();
 const NOW = new Date('2026-12-03T12:00:00.000Z');
 
 function deps(overrides: Partial<AppDeps> = {}): AppDeps {
+  // Segredo novo por app: cada teste tem a própria chave de IP no rate limit.
+  const secret = randomUUID();
   return {
     db,
     verifyIdToken: fakeVerifyIdToken,
     revokeSessions: async () => {},
+    ipHashSecret: () => secret,
     now: () => NOW,
     ...overrides,
   };
@@ -126,6 +130,24 @@ describe('POST /me', () => {
       privacyVersion: 'privacidade-v1',
       termsAcceptedAt: NOW.toISOString(),
     });
+  });
+});
+
+describe('POST /me com rate limit por IP', () => {
+  it('recusa com 429 RATE_LIMITED o 6º cadastro na hora vindo do mesmo IP', async () => {
+    const app = createApp(deps());
+    const create = () =>
+      request(app)
+        .post('/me')
+        .set('X-Forwarded-For', '198.51.100.10')
+        .set('Authorization', bearer(testUid()))
+        .send({ termsAccepted: true });
+    for (let i = 0; i < 5; i++) expect((await create()).status).toBe(201);
+
+    const response = await create();
+
+    expect(response.status).toBe(429);
+    expect(apiErrorSchema.parse(response.body).code).toBe('RATE_LIMITED');
   });
 });
 

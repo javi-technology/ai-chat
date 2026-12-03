@@ -12,6 +12,8 @@ import { fetchGenerationCost } from './openrouter/generation';
 setGlobalOptions({ region: 'southamerica-east1' });
 
 const openrouterApiKey = defineSecret('OPENROUTER_API_KEY');
+/** Segredo do HMAC do IP nos contadores de rate limit (bloco 6). */
+const ipHashSecret = defineSecret('IP_HASH_SECRET');
 
 /** Tentativas (uma por minuto) sem custo no `/generation` antes do alerta. */
 const MAX_RECONCILIATION_ATTEMPTS = 10;
@@ -24,9 +26,11 @@ const ALLOWED_ORIGINS = [
 ];
 
 export const chatApi = onRequest(
+  { secrets: [ipHashSecret] },
   createApp({
     db: getDb(),
     ...adminAuthDeps(getAuth()),
+    ipHashSecret: () => ipHashSecret.value(),
     allowedOrigins: ALLOWED_ORIGINS,
   }),
 );

@@ -55,7 +55,7 @@ function app() {
   server.post('/chat-probe', ...requireAiChatUser({ db, ...adminAuthDeps(auth) }), (_req, res) => {
     res.json({ ok: true });
   });
-  server.use(createApp({ db, ...adminAuthDeps(auth) }));
+  server.use(createApp({ db, ...adminAuthDeps(auth), ipHashSecret: () => randomUUID() }));
   server.use(errorHandler);
   return server;
 }

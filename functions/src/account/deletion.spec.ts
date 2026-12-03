@@ -15,6 +15,7 @@ function deps(overrides: Partial<AppDeps> = {}): AppDeps {
     db,
     verifyIdToken: fakeVerifyIdToken,
     revokeSessions: vi.fn(() => Promise.resolve()),
+    ipHashSecret: () => 'segredo-de-teste',
     now: () => NOW,
     ...overrides,
   };
