@@ -1,33 +1,33 @@
-import { erroApiSchema, erroSaldoInsuficienteSchema } from './erros';
+import { apiErrorSchema, insufficientBalanceErrorSchema } from './errors';
 
-describe('erroApiSchema', () => {
+describe('apiErrorSchema', () => {
   it('aceita code e message', () => {
-    expect(erroApiSchema.parse({ code: 'X', message: 'Mensagem.' })).toEqual({
+    expect(apiErrorSchema.parse({ code: 'X', message: 'Mensagem.' })).toEqual({
       code: 'X',
       message: 'Mensagem.',
     });
   });
 
   it('rejeita erro sem message', () => {
-    expect(erroApiSchema.safeParse({ code: 'X' }).success).toBe(false);
+    expect(apiErrorSchema.safeParse({ code: 'X' }).success).toBe(false);
   });
 });
 
-describe('erroSaldoInsuficienteSchema', () => {
+describe('insufficientBalanceErrorSchema', () => {
   it('aceita o erro com os modelos alternativos e a disponibilidade de recarga', () => {
-    const corpo = {
-      code: 'SALDO_INSUFICIENTE',
+    const body = {
+      code: 'INSUFFICIENT_BALANCE',
       message: 'Saldo insuficiente.',
       alternativeModels: ['meta-llama/llama-3.1-8b-instruct'],
       topupAvailable: false,
     };
-    expect(erroSaldoInsuficienteSchema.parse(corpo)).toEqual(corpo);
+    expect(insufficientBalanceErrorSchema.parse(body)).toEqual(body);
   });
 
   it('rejeita outro code', () => {
     expect(
-      erroSaldoInsuficienteSchema.safeParse({
-        code: 'OUTRO',
+      insufficientBalanceErrorSchema.safeParse({
+        code: 'OTHER',
         message: 'x',
         alternativeModels: [],
         topupAvailable: false,

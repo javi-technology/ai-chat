@@ -11,16 +11,16 @@ describe('App', () => {
   it('mostra o nome do produto no título principal', async () => {
     const fixture = TestBed.createComponent(App);
     await fixture.whenStable();
-    const pagina = fixture.nativeElement as HTMLElement;
+    const page = fixture.nativeElement as HTMLElement;
 
-    expect(pagina.querySelector('h1')?.textContent.trim()).toBe('ai-chat');
+    expect(page.querySelector('h1')?.textContent.trim()).toBe('ai-chat');
   });
 
   it('avisa em pt-BR que o app está em construção', async () => {
     const fixture = TestBed.createComponent(App);
     await fixture.whenStable();
-    const pagina = fixture.nativeElement as HTMLElement;
+    const page = fixture.nativeElement as HTMLElement;
 
-    expect(pagina.querySelector('main p')?.textContent).toContain('Em construção');
+    expect(page.querySelector('main p')?.textContent).toContain('Em construção');
   });
 });

@@ -4,21 +4,21 @@ rules_version = '2';
 // (ADR 0001). O cliente só lê o que é dele.
 service cloud.firestore {
   match /databases/{database}/documents {
-    function ehDono(uid) {
+    function isOwner(uid) {
       return request.auth != null && request.auth.uid == uid;
     }
 
     match /wallets/{uid} {
-      allow read: if ehDono(uid);
+      allow read: if isOwner(uid);
       allow write: if false;
     }
 
-    match /users/{uid}/ledger/{lancamento} {
-      allow read: if ehDono(uid);
+    match /users/{uid}/ledger/{entryId} {
+      allow read: if isOwner(uid);
       allow write: if false;
     }
 
-    match /reservations/{reserva} {
+    match /reservations/{reservationId} {
       allow read: if request.auth != null && resource.data.uid == request.auth.uid;
       allow write: if false;
     }

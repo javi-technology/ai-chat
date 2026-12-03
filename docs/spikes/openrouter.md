@@ -164,7 +164,7 @@ Abort depois de ~60 caracteres, com `max_tokens` 400, e consulta ao `GET /genera
 | Gemini 2.5 Flash Lite (Google AI Studio, não cancela) | 158 caracteres | `false` | 18 entrada, 70 saída | 29,5 µUSD |
 
 - **O stream abortado não traz `usage`**: o custo só existe no `/generation`. Isso confirma o
-  desenho do ADR (reserva `pendente_custo` + `reconciliarReservas`).
+  desenho do ADR (reserva `pending_cost` + `reconcileReservations`).
 - **O `/generation` demora a consolidar**: na rodada 2, `404 "Generation … not found"` nas 4
   primeiras consultas e `200` após ~8 s. Na rodada 1, 20 consultas em 30 s não chegaram a `200`
   (o status não foi registrado nessa rodada). A reconciliação precisa tolerar dezenas de segundos de
@@ -236,7 +236,7 @@ Proposta de tratamento:
   cobrindo também o raciocínio, e aplicando `overrides` quando a entrada passa do limiar do modelo.
   O `max_tokens` por plano também limita o `402` de orçamento em voo da própria OpenRouter.
 - **Abort**: confirmado que o custo do abort não está disponível na hora. A reserva fica
-  `pendente_custo` e a reconciliação acerta com o `total_cost`, que pode ser **maior que o texto
+  `pending_cost` e a reconciliação acerta com o `total_cost`, que pode ser **maior que o texto
   entregue** em provedores sem cancelamento. Pela regra "cobra o custo real", o usuário paga isso;
   alternativa a decidir: preferir provedores que cancelam (`provider.order`/`provider.ignore`) nos
   modelos caros.

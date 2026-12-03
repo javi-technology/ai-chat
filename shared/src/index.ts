@@ -1,2 +1,2 @@
-export * from './saude';
-export * from './erros';
+export * from './health';
+export * from './errors';

@@ -1,4 +1,4 @@
-import { chatApi, reconciliarReservas } from './index';
+import { chatApi, reconcileReservations } from './index';
 
 describe('chatApi', () => {
   it('é uma função HTTPS publicada em southamerica-east1', () => {
@@ -7,11 +7,11 @@ describe('chatApi', () => {
   });
 });
 
-describe('reconciliarReservas', () => {
+describe('reconcileReservations', () => {
   it('roda a cada minuto em southamerica-east1 com a chave da OpenRouter', () => {
-    expect(reconciliarReservas.__endpoint.scheduleTrigger?.schedule).toBe('every 1 minutes');
-    expect(reconciliarReservas.__endpoint.region).toEqual(['southamerica-east1']);
-    expect(reconciliarReservas.__endpoint.secretEnvironmentVariables).toEqual([
+    expect(reconcileReservations.__endpoint.scheduleTrigger?.schedule).toBe('every 1 minutes');
+    expect(reconcileReservations.__endpoint.region).toEqual(['southamerica-east1']);
+    expect(reconcileReservations.__endpoint.secretEnvironmentVariables).toEqual([
       expect.objectContaining({ key: 'OPENROUTER_API_KEY' }),
     ]);
   });

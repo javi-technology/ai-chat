@@ -1,15 +1,15 @@
 import { FieldValue, type Firestore, type Transaction } from 'firebase-admin/firestore';
 
-export type TipoLancamento = 'franquia' | 'recarga' | 'consumo' | 'estorno';
+export type LedgerEntryType = 'allowance' | 'top_up' | 'usage' | 'refund';
 
 /**
  * Lançamento do livro-razão. Só inserção (`create()`): correção é um novo
- * lançamento de `estorno`, nunca edição. Este é o único módulo que escreve no
+ * lançamento de `refund`, nunca edição. Este é o único módulo que escreve no
  * ledger.
  */
-export interface Lancamento {
+export interface LedgerEntry {
   uid: string;
-  type: TipoLancamento;
+  type: LedgerEntryType;
   requestId: string;
   /** Valor com sinal, em micropontos; soma de `franchise` e `topup`. */
   amountMicropoints: number;
@@ -27,18 +27,23 @@ export interface Lancamento {
   tokensOut: number | null;
 }
 
-function caminhoLancamento(uid: string, requestId: string, tipo: TipoLancamento): string {
-  return `users/${uid}/ledger/${requestId}_${tipo}`;
+function ledgerEntryPath(uid: string, requestId: string, kind: LedgerEntryType): string {
+  return `users/${uid}/ledger/${requestId}_${kind}`;
 }
 
-export function refLancamento(db: Firestore, uid: string, requestId: string, tipo: TipoLancamento) {
-  return db.doc(caminhoLancamento(uid, requestId, tipo));
+export function ledgerEntryRef(
+  db: Firestore,
+  uid: string,
+  requestId: string,
+  kind: LedgerEntryType,
+) {
+  return db.doc(ledgerEntryPath(uid, requestId, kind));
 }
 
 /** Cria o lançamento no id determinístico; falha se ele já existir. */
-export function criarLancamento(tx: Transaction, db: Firestore, lancamento: Lancamento): void {
-  tx.create(refLancamento(db, lancamento.uid, lancamento.requestId, lancamento.type), {
-    ...lancamento,
+export function createLedgerEntry(tx: Transaction, db: Firestore, entry: LedgerEntry): void {
+  tx.create(ledgerEntryRef(db, entry.uid, entry.requestId, entry.type), {
+    ...entry,
     createdAt: FieldValue.serverTimestamp(),
   });
 }

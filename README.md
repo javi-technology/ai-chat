@@ -40,11 +40,11 @@ http://localhost:4000):
 
 ```sh
 npm run build -w web     # o emulador de Hosting serve web/dist/web/browser
-npm run emuladores       # builda as Functions e sobe os emuladores
+npm run emulators        # builda as Functions e sobe os emuladores
 ```
 
 A API responde em
-`http://localhost:5001/javitech-8797d/southamerica-east1/chatApi/saude`.
+`http://localhost:5001/javitech-8797d/southamerica-east1/chatApi/health`.
 
 Segredos nunca vão para arquivo versionado. Para o emulador, crie
 `functions/.secret.local` a partir do [`.env.example`](.env.example) (o arquivo

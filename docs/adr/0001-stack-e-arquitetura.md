@@ -112,7 +112,7 @@ Consequências da escolha do Firebase Auth:
   repositório tente apagar a função `api` que já existe no projeto. Funções:
   - `chatApi` (`onRequest`, app Express): envio de mensagem com SSE, renomear e
     apagar conversa, catálogo de modelos com custo indicativo;
-  - `reconciliarReservas` (`onSchedule`, a cada minuto);
+  - `reconcileReservations` (`onSchedule`, a cada minuto);
   - `sincronizarModelos` (`onSchedule`, diário);
   - `conferirLedger` (`onSchedule`, diário).
 - **Contrato:** schemas `zod` em `shared/`, usados pelo `web` e embutidos no
@@ -136,7 +136,7 @@ flowchart LR
 
   subgraph GCP["southamerica-east1"]
     API["chatApi<br/>Functions 2ª geração (Cloud Run)"]
-    SCH["onSchedule<br/>reconciliarReservas, sincronizarModelos, conferirLedger"]
+    SCH["onSchedule<br/>reconcileReservations, sincronizarModelos, conferirLedger"]
     FS[("Firestore nomeado 'ai-chat'<br/>users, wallets, reservations,<br/>users/{uid}/ledger, conversations, models")]
   end
 
@@ -156,8 +156,8 @@ Todos no banco `ai-chat`; escritos **só pelo Admin SDK** nas Functions.
 - **`wallets/{uid}`**: `balancePoints` e `heldPoints` (inteiros, menor unidade
   de ponto), `updatedAt`. É a materialização do saldo e o **documento de
   serialização** do usuário.
-- **`users/{uid}/ledger/{requestId}_{tipo}`** (só inserção): `type`
-  (`franquia` | `recarga` | `consumo` | `estorno`), `amountPoints` (inteiro
+- **`users/{uid}/ledger/{requestId}_{type}`** (só inserção): `type`
+  (`allowance` | `top_up` | `usage` | `refund`), `amountPoints` (inteiro
   com sinal), `costNanoUsd` (inteiro, nano-USD; _atualização pós-spike #3_,
   antes `costMicroUsd`), `conversionRateId`, `requestId`, `model` (o modelo
   **efetivamente servido**, do campo `model` do stream, não o pedido),
@@ -165,8 +165,8 @@ Todos no banco `ai-chat`; escritos **só pelo Admin SDK** nas Functions.
   idempotência: o mesmo acerto não entra duas vezes. Ficar sob `users/{uid}`
   evita colisão de `requestId` entre usuários; auditoria geral usa
   `collectionGroup('ledger')`.
-- **`reservations/{uid}_{requestId}`**: `heldPoints`, `status` (`aberta` |
-  `acertada` | `pendente_custo` | `liberada`), `generationId` da OpenRouter,
+- **`reservations/{uid}_{requestId}`**: `heldPoints`, `status` (`open` |
+  `settled` | `pending_cost` | `released`), `generationId` da OpenRouter,
   `expiresAt`, `attempts`. Reserva não é lançamento: é bloqueio temporário de
   saldo; o ledger só recebe o consumo real.
 - **`conversionRates/{id}`**: fator pontos/USD versionado (revisão mensal do
@@ -181,7 +181,7 @@ Todos no banco `ai-chat`; escritos **só pelo Admin SDK** nas Functions.
   módulo `billing` é o único que escreve nessas coleções e só usa `create()`
   no ledger (falha com `ALREADY_EXISTS` se o id já existir). Teste automatizado
   cobre que nenhum caminho faz `update`/`set`/`delete` em lançamento.
-- Correção é lançamento de `estorno`, nunca edição.
+- Correção é lançamento de `refund`, nunca edição.
 - `conferirLedger` compara `wallets.balancePoints` com a agregação
   `sum(amountPoints)` do ledger de cada usuário e registra aviso de
   divergência. Backup com exportação agendada ou PITR do Firestore.
@@ -200,8 +200,8 @@ enxerga o resultado da primeira. Usuários diferentes não disputam entre si.
 
 - **Reserva** (na transação): lê carteira, franquia do dia e reserva com o
   mesmo `requestId`. Se a reserva já existe, devolve a existente (reenvio
-  idempotente). Se `balancePoints - heldPoints < piorCaso`, responde `402`
-  com `code: 'SALDO_INSUFICIENTE'` e as alternativas (modelo mais barato,
+  idempotente). Se `balancePoints - heldPoints < worstCase`, responde `402`
+  com `code: 'INSUFFICIENT_BALANCE'` e as alternativas (modelo mais barato,
   recarga), sem chamar a OpenRouter. Senão, incrementa `heldPoints` e cria a
   reserva com `expiresAt`.
 - **Pior caso:** tokens de entrada estimados + `max_tokens` do plano, vezes o
@@ -209,13 +209,13 @@ enxerga o resultado da primeira. Usuários diferentes não disputam entre si.
   valor (acima dele, oferece modelo mais barato). _Atualização pós-spike #3:_
   o `max_tokens` inclui os tokens de raciocínio, e com fallback (`models`) o
   preço é o do modelo mais caro da lista.
-- **Acerto** (na transação): cria o lançamento `consumo` com o custo real
-  (`create()` no id `${requestId}_consumo`), diminui `balancePoints` pelo real
-  e `heldPoints` pela reserva, marca a reserva `acertada`. Se o custo real
+- **Acerto** (na transação): cria o lançamento `usage` com o custo real
+  (`create()` no id `${requestId}_usage`), diminui `balancePoints` pelo real
+  e `heldPoints` pela reserva, marca a reserva `settled`. Se o custo real
   passar da reserva, cobra o real e registra aviso; o saldo pode ficar
   levemente negativo e a próxima reserva falha.
 - **Cota diária do Free:** franquia em pontos, não contador de mensagens. Na
-  transação de reserva, se não existe `users/{uid}/ledger/franquia-AAAA-MM-DD_franquia`
+  transação de reserva, se não existe `users/{uid}/ledger/allowance-AAAA-MM-DD_allowance`
   (data em `America/Sao_Paulo`), cria o lançamento e soma na carteira. Como a
   carteira está travada, duas requisições simultâneas não criam duas
   franquias, e o id determinístico impede duplicata mesmo se algo escapar.
@@ -256,13 +256,13 @@ função** (`https://chatapi-<hash>-rj.a.run.app/...`), não pelo Hosting:
 **Cancelamento e desconexão:** o botão "parar" aborta o `fetch` no navegador;
 fechar a aba ou perder a rede tem o mesmo efeito. O servidor percebe o
 `close`, aborta a chamada à OpenRouter, grava o texto parcial como
-`interrompida` e marca a reserva `pendente_custo` com o `generationId` (vem
+`interrompida` e marca a reserva `pending_cost` com o `generationId` (vem
 no primeiro chunk). Não acerta ali: depois que a requisição termina, o Cloud
 Run pode estrangular a CPU da instância, então trabalho em segundo plano não
 é confiável. O acerto fica para a reconciliação.
 
-**Reconciliação das reservas pendentes** (`reconciliarReservas`, a cada
-minuto): busca reservas `pendente_custo` e `aberta` com `expiresAt` vencido
+**Reconciliação das reservas pendentes** (`reconcileReservations`, a cada
+minuto): busca reservas `pending_cost` e `open` com `expiresAt` vencido
 (índice composto `status` + `expiresAt`), consulta
 `GET /api/v1/generation?id=...` e acerta pelo custo real. A OpenRouter leva
 alguns segundos para consolidar o custo; sem dado, incrementa `attempts` e
@@ -277,7 +277,7 @@ cancelamento; aceitável no MVP. Se incomodar, a evolução é uma fila de taref
 geração, ao voltar o cliente vê (pelo listener do Firestore) a resposta
 parcial marcada como interrompida, com opção de "regenerar".
 
-**Queda da instância no meio:** a reserva fica `aberta` até `expiresAt` e a
+**Queda da instância no meio:** a reserva fica `open` até `expiresAt` e a
 reconciliação resolve.
 
 **Validar na implementação** (teste de integração na issue do chat): que o
@@ -454,7 +454,7 @@ só se confirma ao criar o site (`firebase hosting:sites:create ai-chat`).
 - Projeto compartilhado: usuários do Auth, template de e-mail, cota do Cloud
   Scheduler e faturamento são comuns aos outros apps.
 - Pagamento (bloco 5) entra como webhook na `chatApi`, idempotente pelo id do
-  evento do gateway (id determinístico do lançamento `recarga`).
+  evento do gateway (id determinístico do lançamento `top_up`).
 
 ## Riscos
 
@@ -465,7 +465,7 @@ só se confirma ao criar o site (`firebase hosting:sites:create ai-chat`).
   usuário vê a resposta toda de uma vez. Mitigação: URL direta da função,
   `flush` por chunk e teste em produção antes de liberar.
 - **Indisponibilidade de modelo:** erro antes do primeiro token libera a
-  reserva e devolve `code: 'MODELO_INDISPONIVEL'` com sugestão de outro modelo
+  reserva e devolve `code: 'MODEL_UNAVAILABLE'` com sugestão de outro modelo
   da mesma faixa; fallback automático depende do bloco 8.
 - **Cancelamento na OpenRouter:** nem todo provedor para de gerar ao abortar;
   nesses a OpenRouter cobra a resposta inteira (item 1 de "Decididas mais
@@ -502,7 +502,7 @@ desenho acima; o resto do ADR continua valendo.
   vem sempre (o parâmetro `usage: {include: true}` está obsoleto). Abort,
   desconexão ou stream sem `usage`: `total_cost` do `GET /api/v1/generation`,
   que responde `404` por ~8 s e às vezes por mais de 30 s. A
-  `reconciliarReservas` trata `404` como "ainda sem dado", e `expiresAt` e o
+  `reconcileReservations` trata `404` como "ainda sem dado", e `expiresAt` e o
   limite de `attempts` cobrem alguns minutos.
 - **Reserva.** O pior caso cobre `max_tokens` **incluindo tokens de
   raciocínio** e, quando a chamada leva fallback em `models`, usa o preço do
@@ -515,7 +515,7 @@ desenho acima; o resto do ADR continua valendo.
   regra continua "cobra o custo real".
 - **Resposta vazia.** Se o raciocínio consumir todo o `max_tokens` e nenhum
   texto for entregue, o acerto estorna o consumo integralmente (lançamento
-  `estorno` ao lado do `consumo`, no mesmo fluxo idempotente por
+  `refund` ao lado do `usage`, no mesmo fluxo idempotente por
   `requestId`): o usuário não paga.
 - **Catálogo.** Modelos de raciocínio só em Avançado e Premium; a
   `sincronizarModelos` não os coloca em Básico, Padrão nem no Free.
@@ -526,10 +526,10 @@ O billing (`functions/src/billing/`) seguiu o desenho acima com estes nomes e
 unidades, que prevalecem sobre os da seção "Modelo de dados do dinheiro":
 
 - **Unidade de ponto:** micropontos inteiros (1 ponto = 1.000.000), conversão
-  `ceil(custoNanoUsd × fator / 1000)` (bloco 1 das regras de negócio).
+  `ceil(costNanoUsd × pointsPerUsd / 1000)` (bloco 1 das regras de negócio).
 - **`wallets/{uid}`:** `franchiseMicropoints`, `topupMicropoints` (bloco 2) e
   `heldMicropoints`; o saldo livre é a soma das origens menos o reservado.
-- **`users/{uid}/ledger/{requestId}_{tipo}`:** `amountMicropoints` (com sinal)
+- **`users/{uid}/ledger/{requestId}_{type}`:** `amountMicropoints` (com sinal)
   e a divisão por origem em `franchiseMicropoints` e `topupMicropoints`, além
   de `costNanoUsd`, `conversionRateId`, `pointsPerUsd`, `model`, `tokensIn` e
   `tokensOut`. O consumo gasta a franquia antes da recarga; o que passar das
@@ -540,9 +540,9 @@ unidades, que prevalecem sobre os da seção "Modelo de dados do dinheiro":
   `attempts`.
 - **Fator vigente:** `config/billing.conversionRateId` aponta para
   `conversionRates/{id}` (`pointsPerUsd`). Sem fator válido, o billing falha
-  fechado com `503 FATOR_INDISPONIVEL`.
-- **`reconciliarReservas`:** depois de 10 tentativas sem custo registra o
-  alerta `billing.reconciliacao_sem_custo` e mantém o saldo bloqueado.
+  fechado com `503 CONVERSION_RATE_UNAVAILABLE`.
+- **`reconcileReservations`:** depois de 10 tentativas sem custo registra o
+  alerta `billing.reconciliation_without_cost` e mantém o saldo bloqueado.
 
 ## Fontes
 
