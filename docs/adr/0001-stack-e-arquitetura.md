@@ -331,6 +331,17 @@ do projeto (recomendado no MVP) ou enviar e-mail próprio do ai-chat (link
 gerado por `generateEmailVerificationLink` no Admin SDK e enviado por um
 serviço como o Resend) fica para depois (ver "Decididas mais tarde").
 
+### Sessões (#8)
+
+- A API valida todo ID token com checagem de revogação
+  (`verifyIdToken(token, true)`): sessão revogada no Auth responde
+  `401 UNAUTHENTICATED` em qualquer rota, não só em `/me`. O custo é uma
+  leitura do usuário no Auth por requisição; se medir que pesa, o mínimo é
+  manter a checagem em `/me` e registrar a escolha aqui.
+- A exclusão de conta **não** revoga as sessões (`revokeRefreshTokens`),
+  porque isso desconectaria a pessoa de todos os apps do Auth compartilhado.
+  O web do ai-chat faz só o `signOut` local.
+
 ### Ambiente local
 
 Firebase Emulator Suite (`firebase emulators:start`) com Auth, Firestore,

@@ -104,7 +104,7 @@ Antes de cada commit: `npm run format`, `npm run lint`, `npm run typecheck` e
 - **Autenticação (desde a #8)**: rota do chat usa `requireAiChatUser`
   (`functions/src/account/require-user.ts`): ID token válido, e-mail verificado
   (`403 EMAIL_NOT_VERIFIED`) e perfil `users/{uid}` (`403 PROFILE_REQUIRED`). O
-  `createApp` recebe as dependências (`db`, `verifyIdToken`, `revokeSessions`)
+  `createApp` recebe as dependências (`db`, `verifyIdToken` com checagem de revogação, `ipHashSecret`)
   e os testes usam `fakeIdToken` de `functions/src/testing/auth.ts`; o fluxo
   real roda contra o emulador do Auth (`auth-flow.spec.ts`).
 - **Perfil e termos**: `users/{uid}` nasce em `POST /me` com `termsVersion`,

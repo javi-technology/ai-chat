@@ -8,7 +8,6 @@ import { fakeVerifyIdToken } from './testing/auth';
 const deps: AppDeps = {
   db: {} as unknown as Firestore,
   verifyIdToken: fakeVerifyIdToken,
-  revokeSessions: async () => {},
   ipHashSecret: () => 'segredo-de-teste',
 };
 

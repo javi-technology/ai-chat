@@ -15,7 +15,6 @@ import { createProfile, readProfile } from './profile';
 export interface AccountRoutesDeps {
   db: Firestore;
   verifyIdToken: VerifyIdToken;
-  revokeSessions: (uid: string) => Promise<void>;
   ipHashSecret: () => string;
   now: () => Date;
 }
@@ -24,13 +23,7 @@ export interface AccountRoutesDeps {
 const RECENT_LOGIN_SECONDS = 5 * 60;
 
 /** Rotas da conta do próprio usuário (`/me`). */
-export function accountRoutes({
-  db,
-  verifyIdToken,
-  revokeSessions,
-  ipHashSecret,
-  now,
-}: AccountRoutesDeps): Router {
+export function accountRoutes({ db, verifyIdToken, ipHashSecret, now }: AccountRoutesDeps): Router {
   const router = Router();
   const automation = detectAutomation({ db, now });
   const signedIn = [authenticate(verifyIdToken), requireVerifiedEmail, automation];
@@ -59,7 +52,7 @@ export function accountRoutes({
     const { uid, authTime } = currentUser(res);
     const loginAge = Math.floor(now().getTime() / 1000) - authTime;
     if (loginAge > RECENT_LOGIN_SECONDS) throw recentLoginRequiredError();
-    await deleteAccount(db, uid, { revokeSessions });
+    await deleteAccount(db, uid);
     res.status(204).end();
   });
 

@@ -15,7 +15,6 @@ function deps(overrides: Partial<AppDeps> = {}): AppDeps {
   return {
     db,
     verifyIdToken: fakeVerifyIdToken,
-    revokeSessions: async () => {},
     ipHashSecret: () => secret,
     now: () => NOW,
     ...overrides,

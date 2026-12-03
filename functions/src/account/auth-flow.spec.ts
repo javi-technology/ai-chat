@@ -152,13 +152,15 @@ describe('fluxo de conta com o Firebase Auth', () => {
       .set('Authorization', `Bearer ${linked.idToken}`);
     expect(chat.status).toBe(200);
 
-    const beforeDeletion = Math.floor(Date.now() / 1000) * 1000;
+    // Espera para a revogação, se houvesse, valer para o token já emitido.
+    await new Promise((resolve) => setTimeout(resolve, 1100));
     const deleted = await request(server).delete('/me').set('Authorization', bearer);
     expect(deleted.status).toBe(204);
     expect((await db.doc(`users/${login.localId}`).get()).exists).toBe(false);
-    // Sessões revogadas, e o login continua no Auth compartilhado (decisão da #8).
-    const authUser = await getAuth(getApps()[0]).getUser(login.localId);
-    expect(Date.parse(authUser.tokensValidAfterTime ?? '')).toBeGreaterThanOrEqual(beforeDeletion);
+    // O login continua no Auth compartilhado e as sessões dos outros apps
+    // seguem válidas: o mesmo token ainda autentica (decisão da #8).
+    const afterDeletion = await request(server).get('/me').set('Authorization', bearer);
+    expect(afterDeletion.status).toBe(404);
   });
 
   it('não deixa o mesmo telefone em duas contas (regra contra múltiplas contas)', async () => {

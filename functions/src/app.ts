@@ -10,8 +10,6 @@ import { errorHandler } from './errors';
 export interface AppDeps {
   db: Firestore;
   verifyIdToken: VerifyIdToken;
-  /** Revoga as sessões (refresh tokens) do usuário no Firebase Auth. */
-  revokeSessions: (uid: string) => Promise<void>;
   /** Segredo do HMAC do IP nos contadores de rate limit (`IP_HASH_SECRET`). */
   ipHashSecret: () => string;
   now?: () => Date;
@@ -23,7 +21,6 @@ export interface AppDeps {
 export function createApp({
   db,
   verifyIdToken,
-  revokeSessions,
   ipHashSecret,
   now = () => new Date(),
   allowedOrigins = [],
@@ -38,7 +35,7 @@ export function createApp({
     res.json(body);
   });
 
-  app.use(accountRoutes({ db, verifyIdToken, revokeSessions, ipHashSecret, now }));
+  app.use(accountRoutes({ db, verifyIdToken, ipHashSecret, now }));
 
   app.use((_req, res) => {
     res.status(404).json({ code: 'ROUTE_NOT_FOUND', message: 'Rota não encontrada.' });

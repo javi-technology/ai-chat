@@ -14,7 +14,6 @@ function deps(overrides: Partial<AppDeps> = {}): AppDeps {
   return {
     db,
     verifyIdToken: fakeVerifyIdToken,
-    revokeSessions: vi.fn(() => Promise.resolve()),
     ipHashSecret: () => 'segredo-de-teste',
     now: () => NOW,
     ...overrides,
@@ -81,7 +80,7 @@ describe('DELETE /me', () => {
     expect(response.status).toBe(204);
   });
 
-  it('apaga perfil, carteira, conversas e mensagens, mantém o ledger e revoga as sessões', async () => {
+  it('apaga perfil, carteira, conversas e mensagens, mantém o ledger', async () => {
     const uid = await seedUser();
     const [conversation] = await conversationsOf(uid);
     if (!conversation) throw new Error('conversa não semeada');
@@ -97,7 +96,6 @@ describe('DELETE /me', () => {
     expect(await conversationsOf(uid)).toHaveLength(0);
     expect(await exists(`conversations/${conversation.id}/messages/m1`)).toBe(false);
     expect((await db.collection(`users/${uid}/ledger`).get()).size).toBe(1);
-    expect(appDeps.revokeSessions).toHaveBeenCalledWith(uid);
   });
 
   it('não mexe nos dados de outro usuário', async () => {
@@ -154,6 +152,5 @@ describe('DELETE /me', () => {
     });
     expect(await exists(`users/${uid}`)).toBe(true);
     expect(await conversationsOf(uid)).toHaveLength(1);
-    expect(appDeps.revokeSessions).not.toHaveBeenCalled();
   });
 });
