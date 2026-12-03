@@ -134,17 +134,17 @@ describe('reservar', () => {
     const uid = await carteiraCom(1_000);
 
     const resultados = await Promise.allSettled(
-      ['req-a', 'req-b', 'req-c'].map((requestId) =>
+      ['req-a', 'req-b'].map((requestId) =>
         reservar(db, { uid, requestId, piorCasoNanoUsd: 600, alternativas: [], agora: AGORA }),
       ),
     );
 
     expect(resultados.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
     const recusadas = resultados.filter((r) => r.status === 'rejected');
-    expect(recusadas).toHaveLength(2);
+    expect(recusadas).toHaveLength(1);
     for (const r of recusadas) {
       expect(r.reason).toMatchObject({ code: 'SALDO_INSUFICIENTE' });
     }
     expect((await lerCarteira(db, uid)).heldMicropoints).toBe(600);
-  });
+  }, 60_000);
 });

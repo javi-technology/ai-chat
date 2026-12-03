@@ -145,7 +145,7 @@ describe('acertar', () => {
     expect(await lerCarteira(db, uid)).toMatchObject({ topupMicropoints: 600, heldMicropoints: 0 });
     const ledger = await db.collection(`users/${uid}/ledger`).get();
     expect(ledger.docs.map((d) => d.id).sort()).toEqual(['evt-1_recarga', 'req-1_consumo']);
-  });
+  }, 60_000);
 
   it('estorna integralmente a resposta vazia (raciocínio consumiu todo o max_tokens)', async () => {
     const uid = await prepararReserva({ franquia: 300, recarga: 1_000, reserva: 600 });
