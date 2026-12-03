@@ -1,0 +1,35 @@
+# Dependências
+node_modules/
+
+# Saídas de build
+dist/
+lib/
+out-tsc/
+coverage/
+.angular/
+
+# Firebase
+.firebase/
+*-debug.log
+firebase-debug.*.log
+firestore-debug.log
+ui-debug.log
+database-debug.log
+pubsub-debug.log
+
+# Segredos e variáveis locais (nunca versionar)
+.env
+.env.*
+!.env.example
+functions/.secret.local
+functions/.runtimeconfig.json
+*.pem
+*service-account*.json
+
+# Editores e sistema
+.idea/
+.vscode/*
+!.vscode/extensions.json
+.DS_Store
+Thumbs.db
+npm-debug.log*
