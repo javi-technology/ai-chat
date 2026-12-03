@@ -5,6 +5,8 @@
 - **Issue:** #1
 - **Atualização pós-spike #3:** 2026-12-02 (issue #7); ver
   [seção própria](#atualização-pós-spike-3-2026-12-02)
+- **Atualização da região do banco:** 2026-12-03 (issue #29); ver
+  [seção própria](#atualização-região-do-banco-29)
 
 ## Contexto
 
@@ -94,8 +96,9 @@ Consequências da escolha do Firebase Auth:
 
 | Opção | Prós | Contras |
 |---|---|---|
-| **A. Banco Firestore nomeado `aichatdb` em `southamerica-east1` (São Paulo)** | Isolado dos outros apps (rules, índices, backup e custo separados); mesma região das Functions, então cada transação de saldo não cruza para os EUA | Banco nomeado **não tem cota gratuita** (cobra desde a primeira operação). No volume do MVP isso dá centavos (ver custo) |
-| B. Banco `(default)` em `nam5` | Cota gratuita diária (50 mil leituras, 20 mil escritas) | Compartilhado com outros apps (rules num arquivo só); local `nam5` não muda; cada transação de saldo vinda de São Paulo soma ida e volta aos EUA, várias vezes por mensagem |
+| **A. Banco Firestore nomeado `aichatdb` em `nam5` (multirregião EUA)** | Isolado dos outros apps (rules, índices, backup e custo separados); é o banco que já existe no projeto | Banco nomeado **não tem cota gratuita** (cobra desde a primeira operação). No volume do MVP isso dá centavos (ver custo). Fica longe das Functions em São Paulo: cada transação de saldo cruza para os EUA (ver [atualização da região do banco](#atualização-região-do-banco-29)) |
+| B. Banco nomeado `aichatdb` em `southamerica-east1` (São Paulo) | Mesma região das Functions, então cada transação de saldo não cruza para os EUA | Era a escolha original deste ADR; o banco já foi criado em `nam5` e a região não muda depois de criado. Exigiria apagar e recriar o banco; descartado pelo dono (#29) |
+| C. Banco `(default)` em `nam5` | Cota gratuita diária (50 mil leituras, 20 mil escritas) | Compartilhado com outros apps (rules num arquivo só); local `nam5` não muda; cada transação de saldo vinda de São Paulo soma ida e volta aos EUA, várias vezes por mensagem |
 
 ## Decisão técnica
 
@@ -118,7 +121,7 @@ Consequências da escolha do Firebase Auth:
 - **Contrato:** schemas `zod` em `shared/`, usados pelo `web` e embutidos no
   bundle das Functions (`tsup`/`esbuild`), porque o deploy das Functions só
   envia a pasta `functions/` e não resolve pacotes locais do workspace.
-- **Firestore:** banco nomeado `aichatdb`, `southamerica-east1`.
+- **Firestore:** banco nomeado `aichatdb`, `nam5` (multirregião EUA).
 - **OpenRouter:** chamada HTTP direta à API compatível com OpenAI
   (`/api/v1/chat/completions` com `stream: true` e `usage: {include: true}`),
   parser `eventsource-parser`. Sem SDK.
@@ -137,6 +140,9 @@ flowchart LR
   subgraph GCP["southamerica-east1"]
     API["chatApi<br/>Functions 2ª geração (Cloud Run)"]
     SCH["onSchedule<br/>reconcileReservations, sincronizarModelos, conferirLedger"]
+  end
+
+  subgraph US["nam5 (multirregião EUA)"]
     FS[("Firestore nomeado 'aichatdb'<br/>users, wallets, reservations,<br/>users/{uid}/ledger, conversations, models")]
   end
 
@@ -354,9 +360,9 @@ Functions e Hosting:
   fora do Google, como a OpenRouter, só funcionam no Blaze). Orçamento com
   alerta no Cloud Billing.
 - Região `southamerica-east1` para Functions (suporta 1ª e 2ª geração, segundo
-  a página de locais do Firebase) e para o banco nomeado `aichatdb` (o Firestore
-  lista São Paulo como local regional). O local do banco não muda depois de
-  criado.
+  a página de locais do Firebase). O banco nomeado `aichatdb` fica em `nam5`
+  (multirregião EUA), onde já foi criado; o local do banco não muda depois de
+  criado (ver [atualização da região do banco](#atualização-região-do-banco-29)).
 - `firebase deploy --only hosting:ai-chat,functions:ai-chat,firestore:aichatdb`
   pelo GitHub Actions em merge na `main`, com conta de serviço de deploy (sem
   chave no repositório; Workload Identity Federation).
@@ -406,8 +412,8 @@ pipeline de deploy.
 - streaming SSE na URL direta da função (não pelo Hosting), com CORS;
 - dinheiro: ledger só de inserção, carteira e reservas em `runTransaction`,
   idempotência por id determinístico e reconciliação agendada;
-- região `southamerica-east1` e banco nomeado, em vez do `(default)` em
-  `nam5`;
+- Functions em `southamerica-east1` e banco nomeado próprio (em `nam5`), em
+  vez do `(default)`;
 - `codebase` próprio nas Functions para conviver com a função `api` que já
   está no projeto;
 - segredos com `defineSecret` (Secret Manager).
@@ -458,6 +464,9 @@ só se confirma ao criar o site (`firebase hosting:sites:create ai-chat`).
   Scheduler e faturamento são comuns aos outros apps.
 - Pagamento (bloco 5) entra como webhook na `chatApi`, idempotente pelo id do
   evento do gateway (id determinístico do lançamento `top_up`).
+- Banco em `nam5` e Functions em `southamerica-east1`: cada transação de saldo
+  (reserva, acerto, estorno, reconciliação) cruza para os EUA e volta (ver
+  [atualização da região do banco](#atualização-região-do-banco-29)).
 
 ## Riscos
 
@@ -547,11 +556,33 @@ unidades, que prevalecem sobre os da seção "Modelo de dados do dinheiro":
 - **`reconcileReservations`:** depois de 10 tentativas sem custo registra o
   alerta `billing.reconciliation_without_cost` e mantém o saldo bloqueado.
 
+## Atualização: região do banco (#29)
+
+O banco `aichatdb` já existe no projeto `javitech-8797d` em **`nam5`**
+(multirregião EUA), não em `southamerica-east1` como a decisão original deste
+ADR previa. A região de um banco Firestore não muda depois de criado.
+
+- **Decisão do dono:** manter o `aichatdb` em `nam5`. Apagar e recriar o banco
+  em São Paulo foi descartado.
+- **Functions:** continuam em `southamerica-east1` (`setGlobalOptions` em
+  `functions/src/index.ts`); nada muda nelas.
+- **Consequência:** cada transação de saldo (`reserve`, `settle`,
+  `releaseReservation`, `markPendingCost`, reconciliação) sai de São Paulo,
+  cruza para os EUA e volta. A latência por operação fica maior que no desenho
+  original, e uma `runTransaction` com retentativa paga essa ida e volta a
+  cada tentativa. No envio de mensagem isso soma ao tempo até o primeiro token
+  (reserva antes da chamada à OpenRouter) e ao fim do stream (acerto), não ao
+  stream em si.
+- **Leitura pelo navegador:** o cliente lê o Firestore direto; para usuários no
+  Brasil a leitura também vai aos EUA.
+- **`firebase.json`:** `location` do banco passa a `nam5`, igual ao banco que
+  existe. Nenhuma mudança no GCP nem deploy acompanha esta atualização.
+
 ## Fontes
 
 - Firebase, locais das Functions (São Paulo com 1ª e 2ª geração):
   https://firebase.google.com/docs/functions/locations
-- Firestore, locais (southamerica-east1):
+- Firestore, locais (`nam5` e `southamerica-east1`):
   https://firebase.google.com/docs/firestore/locations
 - Firestore, preços e cota gratuita só no `(default)`:
   https://cloud.google.com/firestore/pricing
