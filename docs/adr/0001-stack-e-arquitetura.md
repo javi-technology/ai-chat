@@ -606,6 +606,40 @@ ADR previa. A região de um banco Firestore não muda depois de criado.
 - **`firebase.json`:** `location` do banco passa a `nam5`, igual ao banco que
   existe. Nenhuma mudança no GCP nem deploy acompanha esta atualização.
 
+## Atualização: implementação do chat (#9)
+
+O chat seguiu o desenho acima, com estes nomes e ajustes:
+
+- **Rotas da `chatApi`:** `GET /catalog` (faixas e custo indicativo; credita a
+  franquia do período antes de a tela ler o saldo), `POST /conversations`,
+  `PATCH` e `DELETE /conversations/:id` e
+  `POST /conversations/:id/messages` (SSE com eventos `start`, `delta`,
+  `done` e `error`). O CORS libera também `PATCH`.
+- **Erro antes do stream** responde JSON com o status do erro (a reserva é
+  liberada antes): moderação vira `422 CONTENT_BLOCKED`, crédito da
+  OpenRouter esgotado vira `503 SERVICE_UNAVAILABLE`, e o resto, `503
+  MODEL_UNAVAILABLE`. A mensagem do usuário só é gravada depois que a
+  OpenRouter aceita a chamada, para a tentativa seguinte não duplicar o
+  histórico.
+- **Fim do stream:** com `usage`, acerto na hora; sem `usage`, erro no meio ou
+  abort, a reserva fica `pending_cost` com o `generationId` (primeiro chunk)
+  para a reconciliação. A resposta parcial fica gravada como `interrupted`
+  (abort) ou `error`.
+- **2 streams simultâneos:** contados pelas reservas `open` dentro do prazo,
+  lidas na transação da reserva (sem contador novo na carteira); a terceira
+  recebe `429 TOO_MANY_STREAMS`.
+- **Requisição à OpenRouter:** `provider.zdr: true` e
+  `data_collection: "deny"` em toda chamada (bloco 4); nas faixas caras,
+  `provider.order` com os provedores que cancelam no abort. Os slugs (`openai`,
+  `anthropic`, `deepinfra`, `deepseek`, `xai`, `together`) foram conferidos em
+  `GET /api/v1/providers` em 2026-12-03.
+- **Catálogo:** `plans/{planId}` e `models/{id}` (slug em `openrouterId`, pois
+  o id do documento não aceita `/`) são criados na operação, sem seed no
+  código; faltando, falha fechado com `503`.
+- **Web:** lê conversas, mensagens e saldo do Firestore em tempo real (rules
+  só de leitura do dono, índice `uid` + `updatedAt`); catálogo, envio,
+  renomear e apagar passam pela API.
+
 ## Fontes
 
 - Firebase, locais das Functions (São Paulo com 1ª e 2ª geração):

@@ -49,10 +49,18 @@ A API responde em
 O `ng serve` usa `src/environments/environment.development.ts`, apontado para
 os emuladores (Auth em `127.0.0.1:9099` e a API acima). O link de verificação de
 e-mail e o de nova senha aparecem no log do emulador do Auth, sem envio real.
-Para o cadastro funcionar, crie no Firestore do emulador o documento
-`config/legal` com `termsVersion` e `privacyVersion` (strings); sem ele a API
-recusa o aceite (`503 TERMS_VERSION_UNAVAILABLE`). Em produção o mesmo
-documento é criado na operação.
+Com os emuladores no ar, popule o Firestore do emulador com os documentos que a
+operação cria em produção (termos, fator pontos/USD, planos e modelos):
+
+```sh
+npm run seed:emulator -w functions
+```
+
+O seed usa valores **só de desenvolvimento** e recusa rodar sem
+`FIRESTORE_EMULATOR_HOST` (o script aponta para `127.0.0.1:8080` quando a
+variável não vem definida). Para o chat responder no emulador, o
+`functions/.secret.local` precisa de uma `OPENROUTER_API_KEY` de verdade; os
+testes automatizados nunca chamam a OpenRouter.
 
 O SMS da verificação do celular (plano Free) não sai do emulador: o código
 aparece no log do emulador do Auth. O `functions/.secret.local` também precisa
@@ -61,6 +69,26 @@ de `IP_HASH_SECRET` (qualquer valor aleatório longo), usado no rate limit.
 Segredos nunca vão para arquivo versionado. Para o emulador, crie
 `functions/.secret.local` a partir do [`.env.example`](.env.example) (o arquivo
 está no `.gitignore`).
+
+## Documentos criados na operação (produção)
+
+O código não grava valores de negócio por seed: sem estes documentos no banco
+`aichatdb`, a rota correspondente falha fechado com `503`.
+
+| Documento               | Campos                                                                                                                                                                                            | Sem ele                                                                   |
+| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
+| `config/legal`          | `termsVersion`, `privacyVersion` (strings)                                                                                                                                                        | `503 TERMS_VERSION_UNAVAILABLE` no cadastro                               |
+| `config/billing`        | `conversionRateId` (string)                                                                                                                                                                       | `503 CONVERSION_RATE_UNAVAILABLE`                                         |
+| `conversionRates/{id}`  | `pointsPerUsd` (inteiro > 0; valor decidido: 2857)                                                                                                                                                | `503 CONVERSION_RATE_UNAVAILABLE`                                         |
+| `plans/{free,plus,pro}` | `maxTokens`, `contextTokens` (inteiros > 0), `allowanceNanoUsd` (inteiro ≥ 0, franquia diária no Free e mensal nos pagos), `tiers` (faixas liberadas: `basic`, `standard`, `advanced`, `premium`) | `503 PLAN_UNAVAILABLE` no catálogo e no envio                             |
+| `models/{id}`           | `openrouterId` (slug da OpenRouter), `name`, `tier`, `contextTokens`, `promptNanoUsdPerMTokens` e `completionNanoUsdPerMTokens` (nano-USD por milhão de tokens), opcionais `overrides` e `hidden` | o modelo some do catálogo; pedido direto responde `503 MODEL_UNAVAILABLE` |
+| `config/rateLimits`     | opcional (bloco 6)                                                                                                                                                                                | vale o padrão do código                                                   |
+
+Os valores de `plans/*` (`max_tokens`, contexto e franquia) ainda estão
+pendentes no bloco 3; o id do documento em `models/` não aceita `/`, por isso o
+slug fica em `openrouterId`. Até existir a `sincronizarModelos`, o catálogo é
+mantido à mão. Os segredos `OPENROUTER_API_KEY` e `IP_HASH_SECRET` ficam no
+Secret Manager.
 
 ## Testar
 
