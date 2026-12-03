@@ -1,7 +1,7 @@
 import { HttpError } from '../errors';
-import { testDb, seedConversionRate, testUid } from '../testing/firestore';
+import { ledgerSum, testDb, seedConversionRate, testUid } from '../testing/firestore';
 import { closeWalletInTransaction } from './account-closure';
-import { creditTopUp } from './credits';
+import { creditAllowance, creditTopUp } from './credits';
 import { markPendingCost, releaseReservation } from './reconciliation';
 import { reserve } from './reservation';
 
@@ -22,8 +22,8 @@ async function openReservation(uid: string, requestId = 'req-1'): Promise<void> 
   await reserve(db, { uid, requestId, worstCaseNanoUsd: 600, alternatives: [], now: NOW });
 }
 
-function closeWallet(uid: string): Promise<void> {
-  return db.runTransaction((tx) => closeWalletInTransaction(tx, db, uid));
+function closeWallet(uid: string, closureId = 'fechamento-1'): Promise<void> {
+  return db.runTransaction((tx) => closeWalletInTransaction(tx, db, uid, closureId));
 }
 
 async function walletExists(uid: string): Promise<boolean> {
@@ -37,7 +37,7 @@ describe('closeWalletInTransaction', () => {
     await closeWallet(uid);
 
     expect(await walletExists(uid)).toBe(false);
-    expect((await db.collection(`users/${uid}/ledger`).get()).size).toBe(1);
+    expect((await db.collection(`users/${uid}/ledger`).get()).size).toBe(2);
   });
 
   it('não bloqueia por reserva já liberada', async () => {
@@ -88,5 +88,47 @@ describe('closeWalletInTransaction', () => {
 
   it('funciona para quem nunca teve carteira', async () => {
     await expect(closeWallet(testUid())).resolves.toBeUndefined();
+  });
+
+  it('lança account_closure zerando franquia e recarga, e o ledger volta a bater com a carteira', async () => {
+    const uid = await userWithWallet();
+    await creditAllowance(db, { uid, periodId: '2026-12-03', allowanceNanoUsd: 500 });
+
+    await closeWallet(uid, 'fechamento-1');
+
+    const closure = await db.doc(`users/${uid}/ledger/fechamento-1_account_closure`).get();
+    expect(closure.data()).toMatchObject({
+      uid,
+      type: 'account_closure',
+      requestId: 'fechamento-1',
+      amountMicropoints: -1_500,
+      franchiseMicropoints: -500,
+      topupMicropoints: -1_000,
+      costNanoUsd: null,
+      conversionRateId: null,
+      pointsPerUsd: null,
+    });
+    expect(await ledgerSum(db, uid)).toBe(0);
+  });
+
+  it('não lança account_closure quando não há saldo a zerar', async () => {
+    const uid = testUid();
+
+    await closeWallet(uid);
+
+    expect((await db.collection(`users/${uid}/ledger`).get()).size).toBe(0);
+  });
+
+  it('não devolve a franquia a quem se recadastra no mesmo período, só no seguinte', async () => {
+    const uid = testUid();
+    await creditAllowance(db, { uid, periodId: '2026-12-03', allowanceNanoUsd: 500 });
+    await closeWallet(uid);
+
+    await creditAllowance(db, { uid, periodId: '2026-12-03', allowanceNanoUsd: 500 });
+    expect((await db.doc(`wallets/${uid}`).get()).get('franchiseMicropoints') ?? 0).toBe(0);
+
+    await creditAllowance(db, { uid, periodId: '2026-12-04', allowanceNanoUsd: 500 });
+    expect((await db.doc(`wallets/${uid}`).get()).get('franchiseMicropoints')).toBe(500);
+    expect(await ledgerSum(db, uid)).toBe(500);
   });
 });

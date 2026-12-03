@@ -5,7 +5,7 @@ import { completePendingDeletions } from './deletion';
 import { creditTopUp } from '../billing/credits';
 import { reserve } from '../billing/reservation';
 import { fakeIdToken, fakeVerifyIdToken } from '../testing/auth';
-import { seedConversionRate, testDb, testUid } from '../testing/firestore';
+import { ledgerSum, seedConversionRate, testDb, testUid } from '../testing/firestore';
 
 const db = testDb();
 const NOW = new Date('2026-12-03T12:00:00.000Z');
@@ -96,7 +96,12 @@ describe('DELETE /me', () => {
     expect(await exists(`wallets/${uid}`)).toBe(false);
     expect(await conversationsOf(uid)).toHaveLength(0);
     expect(await exists(`conversations/${conversation.id}/messages/m1`)).toBe(false);
-    expect((await db.collection(`users/${uid}/ledger`).get()).size).toBe(1);
+    const ledger = await db.collection(`users/${uid}/ledger`).get();
+    expect(ledger.docs.map((entry) => entry.get('type') as string).sort()).toEqual([
+      'account_closure',
+      'top_up',
+    ]);
+    expect(await ledgerSum(db, uid)).toBe(0);
   });
 
   it('não mexe nos dados de outro usuário', async () => {

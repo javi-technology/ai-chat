@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { FieldValue, type Firestore } from 'firebase-admin/firestore';
 import { logger } from 'firebase-functions';
 import { closeWalletInTransaction } from '../billing/account-closure';
@@ -24,7 +25,7 @@ export async function deleteAccount(db: Firestore, uid: string): Promise<void> {
   // Primeiro a carteira e o perfil, juntos com o marcador: sem perfil o chat
   // já nega acesso, e se houver reserva em aberto nada é apagado.
   await db.runTransaction(async (tx) => {
-    await closeWalletInTransaction(tx, db, uid);
+    await closeWalletInTransaction(tx, db, uid, `closure-${randomUUID()}`);
     tx.delete(profileRef(db, uid));
     tx.set(accountDeletionRef(db, uid), { uid, requestedAt: FieldValue.serverTimestamp() });
   });
