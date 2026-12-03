@@ -58,6 +58,11 @@
         },
         "serve": {
           "builder": "@angular/build:dev-server",
+          "options": {
+            "prebundle": {
+              "exclude": ["@ai-chat/shared"]
+            }
+          },
           "configurations": {
             "production": {
               "buildTarget": "web:build:production"
