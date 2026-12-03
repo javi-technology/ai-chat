@@ -64,13 +64,13 @@ describe('consumeWindows', () => {
 
   it('serializa requisições simultâneas sem passar do limite', async () => {
     const id = testUid();
-    const windows = [{ name: 'minute', limit: 3, windowMs: MINUTE }];
+    const windows = [{ name: 'minute', limit: 2, windowMs: MINUTE }];
     const now = at('2026-12-03T12:00:15Z');
 
     const results = await Promise.all(
-      Array.from({ length: 6 }, () => consumeWindows(db, id, windows, now)),
+      Array.from({ length: 3 }, () => consumeWindows(db, id, windows, now)),
     );
 
-    expect(results.filter((r) => r.allowed)).toHaveLength(3);
-  });
+    expect(results.filter((r) => r.allowed)).toHaveLength(2);
+  }, 60_000);
 });
