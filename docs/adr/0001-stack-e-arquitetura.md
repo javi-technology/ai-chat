@@ -94,7 +94,7 @@ Consequências da escolha do Firebase Auth:
 
 | Opção | Prós | Contras |
 |---|---|---|
-| **A. Banco Firestore nomeado `ai-chat` em `southamerica-east1` (São Paulo)** | Isolado dos outros apps (rules, índices, backup e custo separados); mesma região das Functions, então cada transação de saldo não cruza para os EUA | Banco nomeado **não tem cota gratuita** (cobra desde a primeira operação). No volume do MVP isso dá centavos (ver custo) |
+| **A. Banco Firestore nomeado `aichatdb` em `southamerica-east1` (São Paulo)** | Isolado dos outros apps (rules, índices, backup e custo separados); mesma região das Functions, então cada transação de saldo não cruza para os EUA | Banco nomeado **não tem cota gratuita** (cobra desde a primeira operação). No volume do MVP isso dá centavos (ver custo) |
 | B. Banco `(default)` em `nam5` | Cota gratuita diária (50 mil leituras, 20 mil escritas) | Compartilhado com outros apps (rules num arquivo só); local `nam5` não muda; cada transação de saldo vinda de São Paulo soma ida e volta aos EUA, várias vezes por mensagem |
 
 ## Decisão técnica
@@ -118,7 +118,7 @@ Consequências da escolha do Firebase Auth:
 - **Contrato:** schemas `zod` em `shared/`, usados pelo `web` e embutidos no
   bundle das Functions (`tsup`/`esbuild`), porque o deploy das Functions só
   envia a pasta `functions/` e não resolve pacotes locais do workspace.
-- **Firestore:** banco nomeado `ai-chat`, `southamerica-east1`.
+- **Firestore:** banco nomeado `aichatdb`, `southamerica-east1`.
 - **OpenRouter:** chamada HTTP direta à API compatível com OpenAI
   (`/api/v1/chat/completions` com `stream: true` e `usage: {include: true}`),
   parser `eventsource-parser`. Sem SDK.
@@ -137,7 +137,7 @@ flowchart LR
   subgraph GCP["southamerica-east1"]
     API["chatApi<br/>Functions 2ª geração (Cloud Run)"]
     SCH["onSchedule<br/>reconcileReservations, sincronizarModelos, conferirLedger"]
-    FS[("Firestore nomeado 'ai-chat'<br/>users, wallets, reservations,<br/>users/{uid}/ledger, conversations, models")]
+    FS[("Firestore nomeado 'aichatdb'<br/>users, wallets, reservations,<br/>users/{uid}/ledger, conversations, models")]
   end
 
   SM[Secret Manager<br/>OPENROUTER_API_KEY] -. defineSecret .-> API
@@ -151,7 +151,7 @@ flowchart LR
 
 ### Modelo de dados do dinheiro
 
-Todos no banco `ai-chat`; escritos **só pelo Admin SDK** nas Functions.
+Todos no banco `aichatdb`; escritos **só pelo Admin SDK** nas Functions.
 
 - **`wallets/{uid}`**: `balancePoints` e `heldPoints` (inteiros, menor unidade
   de ponto), `updatedAt`. É a materialização do saldo e o **documento de
@@ -354,10 +354,10 @@ Functions e Hosting:
   fora do Google, como a OpenRouter, só funcionam no Blaze). Orçamento com
   alerta no Cloud Billing.
 - Região `southamerica-east1` para Functions (suporta 1ª e 2ª geração, segundo
-  a página de locais do Firebase) e para o banco nomeado `ai-chat` (o Firestore
+  a página de locais do Firebase) e para o banco nomeado `aichatdb` (o Firestore
   lista São Paulo como local regional). O local do banco não muda depois de
   criado.
-- `firebase deploy --only hosting:ai-chat,functions:ai-chat,firestore:ai-chat`
+- `firebase deploy --only hosting:ai-chat,functions:ai-chat,firestore:aichatdb`
   pelo GitHub Actions em merge na `main`, com conta de serviço de deploy (sem
   chave no repositório; Workload Identity Federation).
 - CI: lint, testes com emuladores e build.
