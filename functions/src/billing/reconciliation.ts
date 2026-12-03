@@ -36,6 +36,24 @@ export async function markPendingCost(
   });
 }
 
+/**
+ * Guarda o `generationId` na reserva aberta assim que o stream o informa:
+ * se o processo cair no meio, a reconciliação acha a geração e cobra o
+ * custo real em vez de liberar a reserva.
+ */
+export async function recordGenerationId(
+  db: Firestore,
+  input: ReservationKey & { generationId: string },
+): Promise<void> {
+  const { uid, requestId } = input;
+  await db.runTransaction(async (tx) => {
+    const reservation = await readReservationInTransaction(tx, db, uid, requestId);
+    if (!reservation) throw reservationNotFound();
+    if (reservation.status !== 'open') return;
+    tx.update(reservationRef(db, uid, requestId), { generationId: input.generationId });
+  });
+}
+
 /** Devolve o bloqueio de uma reserva sem custo (a chamada nem gerou nada). */
 export async function releaseReservation(
   db: Firestore,

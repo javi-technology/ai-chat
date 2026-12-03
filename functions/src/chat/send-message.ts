@@ -9,7 +9,7 @@ import {
 } from '@ai-chat/shared';
 import { readPlanId } from '../abuse/rate-limit-config';
 import { currentUser } from '../auth/authenticate';
-import { markPendingCost, releaseReservation } from '../billing/reconciliation';
+import { markPendingCost, recordGenerationId, releaseReservation } from '../billing/reconciliation';
 import { reserve } from '../billing/reservation';
 import { settle } from '../billing/settlement';
 import { worstCaseNanoUsd } from '../billing/worst-case';
@@ -254,7 +254,10 @@ export function sendMessage({
     };
     try {
       for await (const chunk of readChatStream(stream)) {
-        outcome.generationId ??= chunk.generationId;
+        if (outcome.generationId === null && chunk.generationId !== null) {
+          outcome.generationId = chunk.generationId;
+          await recordGenerationId(db, { ...key, generationId: chunk.generationId });
+        }
         outcome.servedModel = chunk.model ?? outcome.servedModel;
         outcome.finishReason = chunk.finishReason ?? outcome.finishReason;
         outcome.usage = chunk.usage ?? outcome.usage;

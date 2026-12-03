@@ -410,4 +410,47 @@ describe('cancelamento pelo cliente', () => {
       server.close();
     }
   });
+
+  it('grava o generationId na reserva no primeiro chunk, com o stream ainda aberto', async () => {
+    const ctx = await setup();
+    let upstream: ReturnType<typeof controlledSse> | undefined;
+    const fetch = vi.fn<typeof globalThis.fetch>((_url, init) => {
+      upstream = controlledSse(init?.signal);
+      upstream.push(contentChunk('Oi', 'gen-live'));
+      return Promise.resolve(upstream.response);
+    });
+    const server = chatApp(db, { fetch }).listen(0);
+    const { port } = server.address() as AddressInfo;
+    const requestId = randomUUID();
+
+    try {
+      const pending = globalThis.fetch(
+        `http://127.0.0.1:${String(port)}/conversations/${ctx.conversationId}/messages`,
+        {
+          method: 'POST',
+          headers: {
+            Authorization: ctx.auth,
+            'Content-Type': 'application/json',
+            'User-Agent': BROWSER_UA,
+          },
+          body: JSON.stringify({ requestId, modelId: ctx.modelId, content: 'Olá' }),
+        },
+      );
+
+      const reservation = await waitFor(
+        () => db.doc(`reservations/${ctx.uid}_${requestId}`).get(),
+        (doc) => doc.get('generationId') === 'gen-live',
+      );
+      expect(reservation.get('status')).toBe('open');
+
+      upstream?.push(...usageChunk(0.0000001, { id: 'gen-live' }));
+      upstream?.end();
+      await (await pending).text();
+      expect((await db.doc(`reservations/${ctx.uid}_${requestId}`).get()).get('status')).toBe(
+        'settled',
+      );
+    } finally {
+      server.close();
+    }
+  });
 });
