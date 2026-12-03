@@ -3,6 +3,7 @@ import type { Firestore } from 'firebase-admin/firestore';
 import type { HealthResponse } from '@ai-chat/shared';
 import { accountRoutes } from './account/routes';
 import type { VerifyIdToken } from './auth/authenticate';
+import { corsFor } from './cors';
 import { errorHandler } from './errors';
 
 /** Dependências externas do app, injetadas para os testes. */
@@ -12,6 +13,8 @@ export interface AppDeps {
   /** Revoga as sessões (refresh tokens) do usuário no Firebase Auth. */
   revokeSessions: (uid: string) => Promise<void>;
   now?: () => Date;
+  /** Origens liberadas no CORS (site `ai-chat` do Hosting). */
+  allowedOrigins?: readonly string[];
 }
 
 /** App Express servido pela função `chatApi`. As rotas do chat entram nas próximas issues. */
@@ -20,9 +23,11 @@ export function createApp({
   verifyIdToken,
   revokeSessions,
   now = () => new Date(),
+  allowedOrigins = [],
 }: AppDeps): Express {
   const app = express();
   app.disable('x-powered-by');
+  app.use(corsFor(allowedOrigins));
   app.use(express.json());
 
   app.get('/health', (_req, res) => {

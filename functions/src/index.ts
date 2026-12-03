@@ -15,11 +15,19 @@ const openrouterApiKey = defineSecret('OPENROUTER_API_KEY');
 /** Tentativas (uma por minuto) sem custo no `/generation` antes do alerta. */
 const MAX_RECONCILIATION_ATTEMPTS = 10;
 
+/** Site `ai-chat` do Hosting; no emulador, também o `ng serve` local. */
+const ALLOWED_ORIGINS = [
+  'https://ai-chat.web.app',
+  'https://ai-chat.firebaseapp.com',
+  ...(process.env['FUNCTIONS_EMULATOR'] === 'true' ? ['http://localhost:4200'] : []),
+];
+
 export const chatApi = onRequest(
   createApp({
     db: getDb(),
     verifyIdToken: (idToken) => getAuth().verifyIdToken(idToken),
     revokeSessions: (uid) => getAuth().revokeRefreshTokens(uid),
+    allowedOrigins: ALLOWED_ORIGINS,
   }),
 );
 
