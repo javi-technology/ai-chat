@@ -4,6 +4,7 @@ import {
   requestAlreadyProcessedError,
   requestInProgressError,
   tooManyStreamsError,
+  planUnavailableError,
 } from '../errors';
 import { writeWallet, readWalletInTransaction, availableBalance, freeQuotaBalance } from './wallet';
 import { nanoUsdToMicropoints } from './conversion';
@@ -79,6 +80,11 @@ export interface ReservationInput {
   freeQuota?: {
     modelAllowed: boolean;
     alternatives: ReservationInput['alternatives'];
+    /**
+     * `plans/free` ilegível: sem como conceder ou usar a cota. Se o saldo pago
+     * não cobrir, `503 PLAN_UNAVAILABLE` (falha fechado), não `402`.
+     */
+    eligibilityUnknown?: boolean;
   };
   now: Date;
 }
@@ -131,6 +137,7 @@ export async function reserve(db: Firestore, input: ReservationInput): Promise<R
     return await reserveInTransaction(db, input);
   } catch (error) {
     if (!(error instanceof Shortfall)) throw error;
+    if (input.freeQuota?.eligibilityUnknown === true) throw planUnavailableError();
     const alternativeModels = await alternativesThatFit(input, error);
     // Recarga só existe depois do gateway (#10).
     throw insufficientBalanceError({ alternativeModels, topupAvailable: false });

@@ -3,6 +3,7 @@ import request from 'supertest';
 import { readWallet } from '../billing/credits';
 import { BROWSER_UA, chatApp, chatUser, seedChat, TEST_PLAN, testModel } from '../testing/chat';
 import { testDb } from '../testing/firestore';
+import { contentChunk, sseResponse, usageChunk } from '../testing/openrouter';
 
 // Leitura de plans/free controlada pelo teste; o resto do catálogo é o real.
 const freePlanRead = vi.hoisted(() => ({ reject: false }));
@@ -22,15 +23,15 @@ const db = testDb();
 const DAY_1 = new Date('2026-12-03T18:00:00Z');
 const DAY_2 = new Date('2026-12-04T18:00:00Z');
 
-async function plusSubscriberWithZeroBalance() {
-  await seedChat(db);
+async function plusSubscriberWithZeroBalance(plusAllowanceNanoUsd = 0) {
+  const freeModelId = await seedChat(db);
   const plusModelId = `model-${randomUUID()}`;
   await db.doc(`models/${plusModelId}`).set(testModel({ tier: 'standard', name: 'Modelo Plus' }));
   await db
     .doc('plans/plus')
-    .set({ ...TEST_PLAN, allowanceNanoUsd: 0, tiers: ['basic', 'standard'] });
+    .set({ ...TEST_PLAN, allowanceNanoUsd: plusAllowanceNanoUsd, tiers: ['basic', 'standard'] });
   const user = await chatUser(db, 'plus');
-  return { ...user, plusModelId };
+  return { ...user, plusModelId, freeModelId };
 }
 
 function send(auth: string, modelId: string, now: Date, fetch: typeof globalThis.fetch) {
@@ -95,6 +96,48 @@ describe('a cota do Free nunca paga modelo de fora do Free', () => {
       const ctx = await withActiveQuota();
       freePlanRead.reject = true;
       await expectRefused(ctx);
+    });
+  });
+
+  describe('saldo pago que cobre a mensagem não depende de plans/free', () => {
+    const breakFreePlan = {
+      ausente: () => db.doc('plans/free').delete(),
+      inválido: () => db.doc('plans/free').set({ tiers: [] }),
+      'com leitura rejeitada': () => {
+        freePlanRead.reject = true;
+        return Promise.resolve();
+      },
+    };
+
+    for (const [label, breakIt] of Object.entries(breakFreePlan)) {
+      it(`plans/free ${label}: assinante com saldo pago envia normalmente`, async () => {
+        const ctx = await plusSubscriberWithZeroBalance(50_000_000);
+        await breakIt();
+        const fetch = vi
+          .fn<typeof globalThis.fetch>()
+          .mockResolvedValue(sseResponse([contentChunk('Oi'), ...usageChunk(0.00000015)]));
+
+        const response = await send(ctx.auth, ctx.plusModelId, DAY_1, fetch);
+
+        expect(response.status).toBe(200);
+        expect(fetch).toHaveBeenCalledTimes(1);
+        const wallet = await readWallet(db, ctx.uid);
+        expect(wallet.franchiseMicropoints).toBe(50_000_000 - 150);
+        expect(wallet.freeQuotaMicropoints).toBeUndefined();
+      });
+    }
+
+    it('plans/free ilegível e modelo do Free sem saldo pago: 503 sem reservar nem chamar a OpenRouter', async () => {
+      const ctx = await plusSubscriberWithZeroBalance();
+      freePlanRead.reject = true;
+      const fetch = vi.fn<typeof globalThis.fetch>();
+
+      const response = await send(ctx.auth, ctx.freeModelId, DAY_1, fetch);
+
+      expect(response.status).toBe(503);
+      expect((response.body as { code: string }).code).toBe('PLAN_UNAVAILABLE');
+      expect(fetch).not.toHaveBeenCalled();
+      expect((await readWallet(db, ctx.uid)).heldMicropoints).toBe(0);
     });
   });
 });
