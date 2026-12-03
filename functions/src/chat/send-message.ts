@@ -259,12 +259,13 @@ export function sendMessage({
       failed: false,
       aborted: false,
     };
+    // A gravação do generationId corre em paralelo ao stream, para não atrasar
+    // o primeiro token; o custo só fecha depois dela. Falhar aqui não derruba a
+    // resposta: sem o id na reserva, o fechamento ainda tem o `outcome`.
+    let generationRecorded: Promise<void> = Promise.resolve();
     try {
       for await (const chunk of readChatStream(stream)) {
-        if (outcome.generationId === null && chunk.generationId !== null) {
-          outcome.generationId = chunk.generationId;
-          await recordGenerationId(db, { ...key, generationId: chunk.generationId });
-        }
+        const firstGenerationId = outcome.generationId === null ? chunk.generationId : null;
         outcome.servedModel = chunk.model ?? outcome.servedModel;
         outcome.finishReason = chunk.finishReason ?? outcome.finishReason;
         outcome.usage = chunk.usage ?? outcome.usage;
@@ -272,6 +273,15 @@ export function sendMessage({
         if (chunk.text !== '') {
           outcome.text += chunk.text;
           writeEvent(res, { type: 'delta', text: chunk.text });
+        }
+        if (firstGenerationId !== null) {
+          outcome.generationId = firstGenerationId;
+          generationRecorded = recordGenerationId(db, {
+            ...key,
+            generationId: firstGenerationId,
+          }).catch(() => {
+            logger.error('chat.generation_id_not_recorded', { requestId: key.requestId });
+          });
         }
       }
     } catch {
@@ -288,6 +298,7 @@ export function sendMessage({
         : 'complete';
     // Dinheiro primeiro: se a gravação da resposta falhar, o custo já está
     // acertado (ou pendente com o generationId), nunca liberado de graça.
+    await generationRecorded;
     await closeCost(db, key, outcome);
     let saved = true;
     try {
