@@ -1,11 +1,14 @@
 # Opções para o bloco 6: abuso e limites (issue #8)
 
 Material de apoio para as quatro decisões do bloco 6 de
-[`regras-de-negocio-chat-ia.md`](regras-de-negocio-chat-ia.md). **Nada aqui
-está decidido**: o campo **Decisão** do bloco 6 continua vazio até o Vinicius
-escolher, e este documento não traz recomendação. Cada pergunta tem 2 ou 3
-opções com prós, contras, custo/impacto, o que a opção bloqueia (o abuso que
-ela impede) e do que ela depende (o que trava a implementação).
+[`regras-de-negocio-chat-ia.md`](regras-de-negocio-chat-ia.md). Cada pergunta
+tem 2 ou 3 opções com prós, contras, custo/impacto, o que a opção bloqueia (o
+abuso que ela impede) e do que ela depende (o que trava a implementação).
+
+**Decidido pelo Vinicius em 03/12/2026:** 6.1 opção B, 6.2 opção B, 6.3 opção
+A e 6.4 opção A, marcadas com **(escolhida)** nos títulos. As outras opções
+ficam registradas como alternativas avaliadas. A decisão e a justificativa
+estão no bloco 6 do documento de regras.
 
 > **Isto não é parecer jurídico.** O que depende de interpretação da LGPD ou do
 > Marco Civil da Internet está marcado como **revisão jurídica** e passa pela
@@ -61,10 +64,12 @@ o [ADR 0001](adr/0001-stack-e-arquitetura.md), o
   catálogo; no Astra é 5×). No teto do Básico (1.000 µUSD por mensagem típica),
   isso dá ≈ 0,33 µUSD por token de entrada e ≈ 1,33 por token de saída. No Pro,
   a conta usa o preço do Astra medido no spike.
-- **Preços de serviços do Google (Firestore, reCAPTCHA, SMS do Identity
-  Platform).** Estão na tabela pública de cada produto e mudam. Os valores
-  abaixo são ordem de grandeza para comparar com o custo da inferência e
-  precisam ser conferidos antes de qualquer decisão que dependa deles.
+- **Preços de serviços do Google (Firestore, reCAPTCHA).** Estão na tabela
+  pública de cada produto e mudam. Os valores abaixo são ordem de grandeza para
+  comparar com o custo da inferência e precisam ser conferidos antes de
+  qualquer decisão que dependa deles. O preço do **SMS** foi consultado nas
+  páginas oficiais em 03/12/2026 (ver
+  [Custo do SMS de verificação no Brasil](#custo-do-sms-de-verificação-no-brasil-consulta-de-03122026)).
 
 ### Pior caso por conta: a franquia limita o gasto, o rate limit não
 
@@ -182,7 +187,7 @@ bloco 4 sobre log (Cloud Logging com 30 dias por padrão) e precisa entrar na
   um login feito pela nossa API, que reescreve o fluxo do ADR. Sem isso, o
   limite de login da tabela não é testável como pede o DOD da #8.
 
-### Opção B: limites por plano, folgados para uso humano, IP só como rede de segurança
+### Opção B: limites por plano, folgados para uso humano, IP só como rede de segurança (escolhida)
 
 | Evento | Por usuário/conta | Por IP (IPv6 agregado por `/64`) |
 | --- | --- | --- |
@@ -258,12 +263,13 @@ cadastro só se paga se tirar muitas contas falsas.
 - **LGPD:** nenhum dado novo; o e-mail já é necessário para o contrato.
 - **Depende de:** nada; já está no ADR e na #8.
 
-### Opção B: e-mail verificado + telefone por SMS
+### Opção B: e-mail verificado + telefone por SMS (escolhida)
 
-- **Custo:** SMS cobrado por envio pelo Firebase/Identity Platform, com preço
-  por país; da ordem de US$ 0,01 a 0,10 por SMS ao Brasil (estimativa; conferir
-  a tabela do Identity Platform). No meio dessa faixa, uma verificação custa
-  vários meses de Free no teto. Há o risco de **SMS pumping** (fraude que
+- **Custo:** de US$ 0,02 a US$ 0,06 por SMS ao Brasil, conforme o provedor
+  (consulta de 03/12/2026); com reenvios, de ≈ US$ 0,02 a ≈ US$ 0,12 por
+  cadastro, ou seja, de ≈ 7% a ≈ 38% de um mês de Free no teto (ver
+  [Custo do SMS de verificação no Brasil](#custo-do-sms-de-verificação-no-brasil-consulta-de-03122026)).
+  Há o risco de **SMS pumping** (fraude que
   dispara SMS para números premium e cobra de quem envia); a mitigação é
   liberar só `+55` na política de região de SMS e limitar envio por IP.
 - **Atrito no cadastro:** alto; mais uma etapa, falha de entrega de SMS, quem
@@ -279,8 +285,10 @@ cadastro só se paga se tirar muitas contas falsas.
   do bloco 4 e na política (#12). Guardar só o hash do número para checar
   duplicata reduz o risco, mas o Firebase guarda o número em claro no Auth.
   **Revisão jurídica.**
-- **Depende de:** ligar o provedor de telefone no projeto `javitech-8797d`
-  (compartilhado); cobrança de SMS na conta do projeto.
+- **Depende de:** escolher onde o telefone é verificado (Auth compartilhado do
+  `javitech-8797d` ou só no ai-chat, ver
+  [Onde verificar o telefone](#onde-verificar-o-telefone-auth-compartilhado-ou-só-no-ai-chat));
+  cobrança de SMS na conta do projeto ou do provedor externo.
 
 ### Opção C: e-mail verificado + sinais sem dado novo (descartável, reCAPTCHA, IP)
 
@@ -326,6 +334,82 @@ Variações de C que acrescentam dado ou dependência:
   cartão (o bloco 3 conta com Pix); faz o Free parecer pago. Dado de cartão
   fica no gateway, não conosco.
 
+### Custo do SMS de verificação no Brasil (consulta de 03/12/2026)
+
+Preços lidos nas páginas oficiais em **03/12/2026**. Câmbio: **PTAX de venda
+do Banco Central de 02/12/2026, US$ 1 = R$ 5,5912** (serviço PTAX do BCB,
+[olinda.bcb.gov.br](https://olinda.bcb.gov.br/olinda/servico/PTAX/versao/v1/odata/CotacaoDolarPeriodo(dataInicial=@dataInicial,dataFinalCotacao=@dataFinalCotacao)?@dataInicial='11-25-2026'&@dataFinalCotacao='12-03-2026'&$format=json)).
+Os blocos 2 e 3 usaram R$ 5,40; nesta seção a comparação é feita em dólar,
+então o câmbio só muda a coluna em reais.
+
+| Provedor | Preço por SMS ao Brasil | Taxa por verificação | Cota grátis | Fonte |
+| --- | --- | --- | --- | --- |
+| Firebase Auth / Identity Platform (Phone Auth) | US$ 0,02 ("Brazil (BR) $0.02 / 1 count") | nenhuma | "The first ten SMS that you send per day are not billed" (por projeto, dividido entre todos os apps do `javitech-8797d`) | [Identity Platform pricing](https://cloud.google.com/identity-platform/pricing), tabela "For phone authentication and multi-factor authentication" |
+| Twilio Verify | US$ 0,0599 por SMS (todas as operadoras do Brasil) | US$ 0,05 por verificação **bem-sucedida** | não | [Verify pricing](https://www.twilio.com/en-us/verify/pricing) ("current as of October 2026"); [SMS Brasil](https://www.twilio.com/en-us/sms/pricing/br) e [CSV de preços](https://assets.cdn.prod.twilio.com/pricing-csv/SMSPricing.csv) ("current as of November 2026") |
+| AWS End User Messaging SMS | US$ 0,03 ("BR,Brazil,All Networks,All number types,0.03") | US$ 0,045 por OTP verificado, se usar o recurso de OTP da AWS; zero se o código for gerado por nós | não consultada | [End User Messaging pricing](https://aws.amazon.com/end-user-messaging/pricing/) e o CSV de preços por país linkado na página (sem data no arquivo) |
+| Zenvia | R$ 0,10 por SMS no pacote de R$ 100 (até 1.000 disparos); cai até R$ 0,07 em pacotes maiores | nenhuma (o código é gerado e conferido por nós) | não | [Preços Zenvia](https://www.zenvia.com/precos/); a página avisa que IBS e CBS incidem a partir de 01/01/2027 |
+
+**Firebase Phone Auth exige o plano Blaze.** A página de limites do Firebase
+Auth diz "Verification code SMS messages: Pay as you go (Blaze) plan only",
+com limite de 3.000 SMS por dia sem Identity Platform e sem limite com ele
+([limits](https://firebase.google.com/docs/auth/limits)). Logo, o upgrade
+para Identity Platform **não** é exigido para o volume do MVP; o Blaze já é
+premissa do ADR (a confirmar no item 3 das pendências do ADR). A página de
+preços do Firebase manda para a tabela do Identity Platform ("Billed per SMS
+sent"), e o Spark não tem Phone Auth.
+
+**Custo por cadastro Free**, supondo **1,2 SMS por verificação** (premissa:
+1 em 5 usuários pede reenvio) e que toda verificação termina com sucesso:
+
+| Provedor | Conta | US$ por cadastro | R$ por cadastro | Fração de 1 mês de Free no teto (US$ 0,32) |
+| --- | --- | --- | --- | --- |
+| Firebase Phone Auth | 1,2 × 0,02 | **0,024** | **0,13** | ≈ 7,5% (≈ 2,3 dias de Free) |
+| Zenvia (pacote de R$ 100) | 1,2 × R$ 0,10 | **≈ 0,021** | **0,12** | ≈ 6,7% |
+| AWS, código gerado por nós | 1,2 × 0,03 | **0,036** | **0,20** | ≈ 11% |
+| AWS com o OTP da AWS | 0,045 + 1,2 × 0,03 | **0,081** | **0,45** | ≈ 25% |
+| Twilio Verify | 0,05 + 1,2 × 0,0599 | **≈ 0,122** | **0,68** | ≈ 38% (≈ 11 dias de Free) |
+
+Leitura:
+
+- Em qualquer provedor, **verificar uma conta custa menos que um mês de Free no
+  teto** (US$ 0,32, ou R$ 1,79 na PTAX acima). Se o SMS tira uma única conta
+  falsa que usaria a cota cheia por um mês, já se paga em 3 a 15 cadastros
+  legítimos, conforme o provedor.
+- O custo cresce com **SMS pumping** e reenvio em massa: cada SMS enviado é
+  cobrado mesmo sem verificação (na Twilio, "Message attempts are always
+  charged"; a taxa de US$ 0,05 só vale para verificação bem-sucedida). Por
+  isso entram o limite de reenvio da 6.1 e só `+55` liberado.
+- A Twilio inclui proteção contra SMS pumping (Verify Fraud Guard) na taxa de
+  verificação; no Firebase, a mitigação é a política de regiões de SMS; na
+  AWS e na Zenvia, fica por nossa conta.
+- A Zenvia exige pacote mensal mínimo de R$ 100 e cobra mais impostos a partir
+  de 2027; a AWS e a Zenvia sem OTP gerenciado exigem gerar, guardar (com
+  TTL) e conferir o código no backend.
+
+### Onde verificar o telefone: Auth compartilhado ou só no ai-chat
+
+Pergunta da Forja. O Firebase Auth do `javitech-8797d` é compartilhado com
+outros apps do Vinicius; vincular o telefone ao usuário no Auth afeta essa
+conta em todos eles. **Análise, não decisão.**
+
+| Critério | (1) Telefone vinculado no Auth compartilhado (Firebase Phone Auth, `linkWithPhoneNumber` / `linkWithCredential`) | (2) Telefone só no ai-chat: provedor externo (ex.: Twilio Verify) e HMAC do número no Firestore do ai-chat |
+| --- | --- | --- |
+| Custo | ≈ US$ 0,024 por cadastro (R$ 0,13); 10 SMS por dia grátis, divididos com os outros apps | de ≈ US$ 0,021 (Zenvia) a ≈ US$ 0,122 (Twilio Verify) por cadastro; na Twilio, ≈ 5× o Firebase |
+| Esforço | baixo no fluxo: o SDK do cliente envia e confere o código, com o reCAPTCHA do Firebase; ligar o provedor Phone no console e a política de regiões de SMS. Ainda precisa de um endpoint que confira o telefone no token antes de criar `users/{uid}` | médio: dois endpoints na API (enviar e conferir), credencial no Secret Manager, rate limit por `uid` e IP, normalização para E.164, documento `phoneClaims/{hmac}` criado com `create()` numa transação. Sem SDK de cliente nem reCAPTCHA do Firebase |
+| Efeito nos outros apps | **afeta todos:** o provedor Phone fica ligado no projeto (qualquer app do projeto passa a aceitar login por telefone se o cliente pedir), a política de regiões de SMS e a cota de 3.000 SMS/dia são do projeto, e o número aparece no registro do usuário para todos os apps. Se o usuário desvincular o telefone em outro app, o ai-chat perde a verificação | nenhum: o Auth do projeto não muda; o telefone não existe fora do ai-chat |
+| LGPD (**revisão jurídica**, #12) | o número fica em claro no Auth, com finalidade de prevenção a fraude declarada pelo ai-chat mas visível e utilizável pelos outros apps (desvio de finalidade a justificar); na exclusão da conta do ai-chat, não dá para apagar o telefone sem mexer na conta dos outros apps | o número passa pelo provedor (subprocessador; na Twilio e na AWS, transferência internacional a declarar) e o ai-chat guarda só o HMAC com segredo. HMAC de telefone ainda é dado pessoal pseudonimizado (o espaço de números é pequeno, por isso hash sem segredo não basta). Para bloquear reuso depois da exclusão da conta, o HMAC precisa ficar guardado por um prazo a justificar (legítimo interesse) |
+| Bloqueia o mesmo número em várias contas | em parte: o Auth não deixa vincular a um usuário um telefone que já é de outro usuário do projeto, mas o número fica livre se for desvinculado (pelo próprio abusador) ou se a conta for apagada, e a unicidade vale para o projeto inteiro (um número usado em outro app, por outra conta, bloqueia o cadastro no ai-chat). Para ser firme, precisaria do mesmo registro do HMAC no Firestore | sim, sob nosso controle: `create()` em `phoneClaims/{hmac}` falha se o número já foi usado, inclusive depois de exclusão de conta, enquanto o HMAC for retido |
+
+**Recomendação técnica (não é decisão):** a opção (2), telefone só no
+ai-chat com o HMAC do número no Firestore. Ela não mexe no Auth compartilhado
+nem em outros apps, deixa a finalidade do telefone restrita ao ai-chat e é a
+única que bloqueia reuso do número de forma confiável. O custo maior por
+cadastro (até ≈ US$ 0,12 na Twilio) segue abaixo de um mês de Free no teto, e
+a escolha do provedor (Twilio Verify, com proteção de pumping embutida, ou AWS
+ou Zenvia, mais baratas e com mais código nosso) fica para a issue de
+implementação. Se o custo pesar mais que o esforço, a opção (1) também
+precisaria do registro do HMAC no Firestore para segurar a unicidade.
+
 ---
 
 ## 6.3 Uso por automação ou revenda de acesso
@@ -348,7 +432,7 @@ passam pela API):
 - `User-Agent` que não é navegador;
 - o limite de 2 streams atingido o tempo todo.
 
-### Opção A: proibir automação e revenda nos termos, com detecção passiva e aplicação gradual
+### Opção A: proibir automação e revenda nos termos, com detecção passiva e aplicação gradual (escolhida)
 
 Termos: conta pessoal e intransferível, uso só pela interface, sem revenda,
 sem compartilhamento de senha, sem script nem extração automatizada.
@@ -429,7 +513,7 @@ Categorias e ação, comuns às opções (o que muda entre elas é **quem** dete
 | Ódio, assédio, autolesão, conteúdo sexual adulto | só registra (ou bloqueia, a decidir por categoria) | contador |
 | Demais | nada | nada |
 
-### Opção A: só a moderação da OpenRouter e dos provedores
+### Opção A: só a moderação da OpenRouter e dos provedores (escolhida)
 
 - **Prós:** custo zero e nenhuma latência a mais; não envia conteúdo a mais
   ninguém; a CSAM já está coberta pela OpenRouter.
@@ -489,20 +573,19 @@ caminho do stream e só incrementa o contador da conta por categoria.
 
 ---
 
-## O que falta o Vinicius decidir
+## Decisões (03/12/2026) e o que ainda está aberto
 
-1. **Rate limit:** limites iguais e baixos (A), por plano e folgados com IP
-   como rede de segurança (B), ou só cadastro + franquia + 2 streams (C, que
-   exige mudar o DOD da #8); e se o projeto `javitech-8797d` sobe para
-   Identity Platform (necessário para limitar login por conta e IP).
-2. **Múltiplas contas no Free:** só e-mail verificado (A), e-mail + SMS (B) ou
-   e-mail + descartável/reCAPTCHA/IP (C), e se entram as variações de
-   fingerprint ou cartão.
-3. **Automação e revenda:** proibir as duas nos termos com detecção passiva (A),
-   proibir só revenda e compartilhamento (B) ou não tratar nos termos (C).
-4. **Moderação:** só a da OpenRouter e dos provedores (A), classificador
-   próprio bloqueando na entrada (B) ou híbrido que só registra (C); qual ação
-   por categoria; e quem paga o classificador (margem ou saldo).
+1. **Rate limit:** opção B (limites por plano, folgados, IP só como rede de
+   segurança). Aberto: se o projeto `javitech-8797d` sobe para Identity
+   Platform (necessário para limitar login por conta e IP).
+2. **Múltiplas contas no Free:** opção B (e-mail verificado + SMS). Aberto:
+   onde verificar o telefone (Auth compartilhado ou só no ai-chat; há
+   recomendação técnica acima), qual provedor e se entram fingerprint ou
+   cartão.
+3. **Automação e revenda:** opção A (proibir as duas nos termos, com detecção
+   passiva). Aberto: texto da cláusula (#12).
+4. **Moderação:** opção A (só a da OpenRouter e dos provedores). Aberto: ação
+   por categoria quando o provedor sinaliza.
 
 Pendências que este documento encontrou e que não são deste bloco: guarda de
 registros de acesso por 6 meses (Marco Civil, art. 15) contra o log de 30 dias
