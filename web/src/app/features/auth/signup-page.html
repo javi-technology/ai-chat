@@ -1,0 +1,44 @@
+<main class="mx-auto flex min-h-dvh max-w-sm flex-col justify-center gap-6 p-6">
+  <h1 class="text-2xl font-semibold">Criar conta no ai-chat</h1>
+  <form class="flex flex-col gap-4" [formGroup]="form" (ngSubmit)="submit()">
+    <label class="flex flex-col gap-1 text-sm">
+      E-mail
+      <input
+        name="email"
+        type="email"
+        autocomplete="email"
+        required
+        formControlName="email"
+        class="rounded-md border border-border bg-surface px-3 py-2"
+      />
+    </label>
+    <label class="flex flex-col gap-1 text-sm">
+      Senha
+      <input
+        name="password"
+        type="password"
+        autocomplete="new-password"
+        required
+        minlength="6"
+        formControlName="password"
+        class="rounded-md border border-border bg-surface px-3 py-2"
+      />
+    </label>
+    <div class="flex items-start gap-2 text-sm">
+      <input id="terms" name="terms" type="checkbox" formControlName="terms" class="mt-1" />
+      <!-- Sem link nem texto jurídico até a revisão da #12. -->
+      <label for="terms">Li e aceito os Termos de uso e a Política de privacidade.</label>
+    </div>
+    @if (error(); as message) {
+      <p role="alert" class="text-sm text-danger">{{ message }}</p>
+    }
+    <button
+      type="submit"
+      class="rounded-md bg-primary px-4 py-2 font-medium text-on-primary disabled:opacity-50"
+      [disabled]="pending()"
+    >
+      {{ pending() ? 'Criando conta…' : 'Criar conta' }}
+    </button>
+  </form>
+  <a routerLink="/login" class="text-sm text-primary underline">Já tenho conta</a>
+</main>

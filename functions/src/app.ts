@@ -1,19 +1,52 @@
 import express, { type Express } from 'express';
+import type { Firestore } from 'firebase-admin/firestore';
 import type { HealthResponse } from '@ai-chat/shared';
+import { accountRoutes } from './account/routes';
+import type { VerifyIdToken } from './auth/authenticate';
+import { authEmailRoutes } from './auth/email-routes';
+import type { SendOobEmail } from './auth/oob-email';
+import { corsFor } from './cors';
+import { errorHandler } from './errors';
+
+/** Dependências externas do app, injetadas para os testes. */
+export interface AppDeps {
+  db: Firestore;
+  verifyIdToken: VerifyIdToken;
+  /** Segredo do HMAC do IP nos contadores de rate limit (`IP_HASH_SECRET`). */
+  ipHashSecret: () => string;
+  /** Pede ao Firebase os e-mails de nova senha e de verificação. */
+  sendOobEmail: SendOobEmail;
+  now?: () => Date;
+  /** Origens liberadas no CORS (site `ai-chat` do Hosting). */
+  allowedOrigins?: readonly string[];
+}
 
 /** App Express servido pela função `chatApi`. As rotas do chat entram nas próximas issues. */
-export function createApp(): Express {
+export function createApp({
+  db,
+  verifyIdToken,
+  ipHashSecret,
+  sendOobEmail,
+  now = () => new Date(),
+  allowedOrigins = [],
+}: AppDeps): Express {
   const app = express();
   app.disable('x-powered-by');
+  app.use(corsFor(allowedOrigins));
+  app.use(express.json());
 
   app.get('/health', (_req, res) => {
     const body: HealthResponse = { status: 'ok' };
     res.json(body);
   });
 
+  app.use(accountRoutes({ db, verifyIdToken, ipHashSecret, now }));
+  app.use(authEmailRoutes({ db, verifyIdToken, ipHashSecret, now, sendOobEmail }));
+
   app.use((_req, res) => {
     res.status(404).json({ code: 'ROUTE_NOT_FOUND', message: 'Rota não encontrada.' });
   });
+  app.use(errorHandler);
 
   return app;
 }

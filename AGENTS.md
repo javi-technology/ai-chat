@@ -100,5 +100,44 @@ Antes de cada commit: `npm run format`, `npm run lint`, `npm run typecheck` e
   `pending_cost` para a reconciliação.
 - **Cota do plano Free**: o mecanismo é `creditAllowance` (completa até a
   franquia do período); o valor por plano ainda é pendente do bloco 3.
-- Configuração da `chatApi` (timeout 900 s, `concurrency`, memória, CORS só
-  das origens do Hosting) entra com a issue do chat, conforme o ADR.
+- Configuração da `chatApi` (timeout 900 s, `concurrency`, memória) entra com a
+  issue do chat, conforme o ADR. O CORS das origens do Hosting já existe
+  (`functions/src/cors.ts`, desde a #8).
+- **Autenticação (desde a #8)**: rota do chat usa `requireAiChatUser`
+  (`functions/src/account/require-user.ts`): ID token válido, e-mail verificado
+  (`403 EMAIL_NOT_VERIFIED`) e perfil `users/{uid}` (`403 PROFILE_REQUIRED`). O
+  `createApp` recebe as dependências (`db`, `verifyIdToken` com checagem de revogação, `ipHashSecret`)
+  e os testes usam `fakeIdToken` de `functions/src/testing/auth.ts`; o fluxo
+  real roda contra o emulador do Auth (`auth-flow.spec.ts`).
+- **Perfil e termos**: `users/{uid}` nasce em `POST /me` com `termsVersion`,
+  `privacyVersion` e `termsAcceptedAt`, lidos de `config/legal` (criado na
+  operação, sem seed; sem ele `503 TERMS_VERSION_UNAVAILABLE`).
+- **Exclusão de conta**: `DELETE /me` apaga `users/{uid}`, carteira e as
+  conversas em `conversations/{id}` (campo `uid`, subcoleção `messages`); o
+  chat (#9) deve gravar nesse formato ou atualizar `CONVERSATIONS` em
+  `functions/src/account/deletion.ts`. **Nunca** apagar o usuário do Firebase
+  Auth (compartilhado com outros apps); um teste confere.
+  A exclusão grava `accountDeletions/{uid}` na transação e o apaga no fim;
+  rota nova do chat recusa com `409 ACCOUNT_DELETION_PENDING` enquanto ele
+  existir (`requireAiChatUser` já faz).
+  O ledger do cliente só é legível a partir de `users/{uid}.accountEpoch`
+  (rules): a tela que listar o ledger precisa expor esse campo no `/me` e
+  filtrar `createdAt >= accountEpoch`.
+- **Rate limit e abuso (bloco 6, desde a #8)**: a rota de mensagem do chat
+  (#9) usa `requireAiChatUser` seguido de `rateLimitMessages`
+  (`functions/src/abuse/rate-limit.ts`), com um `MemoryRateLimiter` criado no
+  `createApp`; `POST /me` já tem `rateLimitProfileCreation`, e as rotas
+  autenticadas passam por `detectAutomation`. Limites em `config/rateLimits`
+  (padrão no código); o IP só entra como HMAC com o segredo `IP_HASH_SECRET`.
+  `rateLimits` e `abuseSignals` têm TTL por `expiresAt`
+  (`firestore.indexes.json`).
+- **Telefone no Free**: `requireAiChatUser` exige o claim `phone_number` do
+  plano Free (`403 PHONE_NOT_VERIFIED`); o plano vem de `users/{uid}.planId`
+  (`free` quando ausente) e o perfil devolve `planId`. Nos testes, use
+  `fakeIdToken({ uid, phoneNumber })`; o fluxo real com SMS usa os códigos de
+  teste do emulador do Auth.
+- **E-mails do Auth (desde a #8)**: nova senha e reenvio da verificação vão
+  por `POST /auth/password-reset` e `POST /auth/verification-email`
+  (`functions/src/auth/email-routes.ts`), com limite por IP e HMAC do e-mail
+  e envio pelo `sendOobEmail` (conta de serviço, sem apiKey). O web não chama
+  o Firebase direto para esses fluxos; o login continua no Firebase.

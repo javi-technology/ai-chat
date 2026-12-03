@@ -13,8 +13,13 @@ service cloud.firestore {
       allow write: if false;
     }
 
+    // Só o ledger da conta atual: quem excluiu a conta e se recadastrou não lê
+    // os lançamentos de antes (`accountEpoch` do perfil). Consultas do cliente
+    // precisam filtrar `createdAt >= accountEpoch`.
     match /users/{uid}/ledger/{entryId} {
-      allow read: if isOwner(uid);
+      allow read: if isOwner(uid)
+        && exists(/databases/$(database)/documents/users/$(uid))
+        && resource.data.createdAt >= get(/databases/$(database)/documents/users/$(uid)).data.accountEpoch;
       allow write: if false;
     }
 

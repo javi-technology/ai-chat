@@ -1,0 +1,73 @@
+<main class="mx-auto flex min-h-dvh max-w-md flex-col gap-6 p-6">
+  <a routerLink="/" class="text-sm text-primary underline">Voltar</a>
+  <h1 class="text-2xl font-semibold">Minha conta</h1>
+  <p class="text-sm">
+    E-mail: <strong>{{ user()?.email }}</strong>
+  </p>
+  <button
+    type="button"
+    class="self-start rounded-md border border-border px-4 py-2 text-sm"
+    (click)="signOut()"
+  >
+    Sair
+  </button>
+
+  <section class="mt-6 flex flex-col gap-3 border-t border-border pt-6">
+    <h2 class="text-lg font-semibold text-danger">Excluir conta</h2>
+    <p class="text-sm text-text-muted">
+      Apaga suas conversas, seu saldo e seus dados do ai-chat na hora. Não pode ser desfeito. Seu
+      login, compartilhado com outros apps, continua existindo.
+    </p>
+    <button
+      type="button"
+      class="self-start rounded-md bg-danger px-4 py-2 text-sm font-medium text-on-danger"
+      (click)="openDialog()"
+    >
+      Excluir conta
+    </button>
+  </section>
+
+  @if (dialogOpen()) {
+    <app-confirm-dialog
+      title="Excluir sua conta?"
+      confirmLabel="Excluir definitivamente"
+      [busy]="deleting()"
+      (confirmed)="deleteAccount()"
+      (cancelled)="closeDialog()"
+    >
+      <p>
+        Suas conversas, mensagens, saldo de pontos e dados do ai-chat serão apagados agora. A
+        exclusão não pode ser desfeita.
+      </p>
+      <p class="mt-2">
+        Seu login é compartilhado com outros apps e continua existindo, assim como o celular
+        confirmado ligado a ele. Se voltar, você entra como usuário novo do ai-chat, com novo aceite
+        dos termos. A recarga não usada não volta, e a franquia do plano só é liberada de novo no
+        período seguinte.
+      </p>
+      <p class="mt-2">
+        Você sai do ai-chat neste aparelho, e os outros apps continuam conectados com o mesmo login.
+      </p>
+      <p class="mt-2">
+        Os lançamentos financeiros ficam guardados sem conteúdo das conversas, por obrigação legal.
+      </p>
+      @if (needsPassword()) {
+        <label class="mt-4 flex flex-col gap-1 text-sm text-text">
+          Confirme com sua senha
+          <input
+            name="password"
+            type="password"
+            autocomplete="current-password"
+            [formControl]="password"
+            class="rounded-md border border-border bg-surface px-3 py-2"
+          />
+        </label>
+      } @else {
+        <p class="mt-4 text-sm">Vamos pedir que você entre de novo com sua conta para confirmar.</p>
+      }
+      @if (error(); as message) {
+        <p role="alert" class="mt-3 text-sm text-danger">{{ message }}</p>
+      }
+    </app-confirm-dialog>
+  }
+</main>

@@ -1,3 +1,38 @@
-/* You can add global styles to this file, and also import other style files */
+/* Estilos globais. Cores só por token semântico, com tema claro e escuro. */
 
 @import 'tailwindcss';
+
+@theme {
+  --color-surface: #ffffff;
+  --color-surface-raised: #f4f4f5;
+  --color-text: #18181b;
+  --color-text-muted: #52525b;
+  --color-border: #d4d4d8;
+  --color-primary: #1d4ed8;
+  --color-on-primary: #ffffff;
+  --color-danger: #b91c1c;
+  --color-on-danger: #ffffff;
+  --color-success: #15803d;
+  --color-backdrop: rgb(0 0 0 / 0.5);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --color-surface: #18181b;
+    --color-surface-raised: #27272a;
+    --color-text: #f4f4f5;
+    --color-text-muted: #a1a1aa;
+    --color-border: #3f3f46;
+    --color-primary: #93c5fd;
+    --color-on-primary: #172554;
+    --color-danger: #fca5a5;
+    --color-on-danger: #450a0a;
+    --color-success: #86efac;
+    --color-backdrop: rgb(0 0 0 / 0.7);
+  }
+}
+
+body {
+  background-color: var(--color-surface);
+  color: var(--color-text);
+}

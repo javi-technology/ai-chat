@@ -250,7 +250,7 @@ função** (`https://chatapi-<hash>-rj.a.run.app/...`), não pelo Hosting:
 
 1. CORS só para as origens do site `ai-chat` do Hosting. Valida
    `Authorization: Bearer <ID token>` com `admin.auth().verifyIdToken()` e
-   exige `email_verified == true` (senão `403`, `code: 'EMAIL_NAO_VERIFICADO'`).
+   exige `email_verified == true` (senão `403`, `code: 'EMAIL_NOT_VERIFIED'`; _atualização da #8_, antes `EMAIL_NAO_VERIFICADO`).
 2. Valida plano, modelo e `max_tokens`; faz a reserva (transação acima) e
    grava a mensagem do usuário.
 3. Abre o stream na OpenRouter com um `AbortController` ligado a
@@ -336,6 +336,34 @@ acesso e só considera usuário quem tem esse perfil. Aceitar o template único
 do projeto (recomendado no MVP) ou enviar e-mail próprio do ai-chat (link
 gerado por `generateEmailVerificationLink` no Admin SDK e enviado por um
 serviço como o Resend) fica para depois (ver "Decididas mais tarde").
+
+### Sessões (#8)
+
+- A API valida todo ID token com checagem de revogação
+  (`verifyIdToken(token, true)`): sessão revogada no Auth responde
+  `401 UNAUTHENTICATED` em qualquer rota, não só em `/me`. O custo é uma
+  leitura do usuário no Auth por requisição; se medir que pesa, o mínimo é
+  manter a checagem em `/me` e registrar a escolha aqui.
+- A exclusão de conta **não** revoga as sessões (`revokeRefreshTokens`),
+  porque isso desconectaria a pessoa de todos os apps do Auth compartilhado.
+  O web do ai-chat faz só o `signOut` local.
+
+### Limites dos fluxos do Auth (#8)
+
+- Recuperação de senha e reenvio da verificação passam pela `chatApi`, com
+  limite por IP e por HMAC do e-mail. A `chatApi` chama
+  `accounts:sendOobCode` do Identity Toolkit com o OAuth da conta de serviço
+  de runtime (sem apiKey), e o Firebase envia o e-mail com o template do
+  projeto. A conta de serviço precisa da permissão do Identity Toolkit (o
+  papel Editor padrão cobre); sem ela a rota responde
+  `503 EMAIL_SERVICE_UNAVAILABLE`, e isso se confere no primeiro deploy.
+- O login fica direto no Firebase, só com a proteção dele. O custom token
+  exigiria liberar a assinatura via IAM no projeto compartilhado, e o IP único
+  das Functions faria a proteção por IP do Firebase tratar todos os usuários
+  como um só.
+- Limitação: a apiKey do web é pública, e quem chamar o Firebase direto pula o
+  nosso limite (vale a proteção do Firebase). Fechar isso exigiria blocking
+  functions do Identity Platform no Auth compartilhado, fora do escopo.
 
 ### Ambiente local
 

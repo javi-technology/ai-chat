@@ -1,0 +1,57 @@
+<main class="mx-auto flex min-h-dvh max-w-sm flex-col justify-center gap-6 p-6">
+  <h1 class="text-2xl font-semibold">Confirme seu celular</h1>
+  <p class="text-sm text-text-muted">
+    O plano Free exige um celular confirmado por SMS: é um celular por conta. O número fica ligado
+    ao seu login, que é compartilhado com os outros apps do mesmo grupo.
+  </p>
+
+  @if (!codeSent()) {
+    <form class="flex flex-col gap-4" [formGroup]="phoneForm" (ngSubmit)="sendCode()">
+      <label class="flex flex-col gap-1 text-sm">
+        Celular com DDD
+        <input
+          name="phone"
+          type="tel"
+          autocomplete="tel-national"
+          inputmode="tel"
+          placeholder="(11) 99999-0000"
+          formControlName="phone"
+          class="rounded-md border border-border bg-surface px-3 py-2"
+        />
+      </label>
+      <button
+        type="submit"
+        class="rounded-md bg-primary px-4 py-2 font-medium text-on-primary disabled:opacity-50"
+        [disabled]="pending()"
+      >
+        {{ pending() ? 'Enviando…' : 'Enviar código' }}
+      </button>
+    </form>
+  } @else {
+    <form class="flex flex-col gap-4" [formGroup]="codeForm" (ngSubmit)="confirm()">
+      <label class="flex flex-col gap-1 text-sm">
+        Código recebido por SMS
+        <input
+          name="code"
+          type="text"
+          autocomplete="one-time-code"
+          inputmode="numeric"
+          formControlName="code"
+          class="rounded-md border border-border bg-surface px-3 py-2"
+        />
+      </label>
+      <button
+        type="submit"
+        class="rounded-md bg-primary px-4 py-2 font-medium text-on-primary disabled:opacity-50"
+        [disabled]="pending()"
+      >
+        Confirmar
+      </button>
+    </form>
+  }
+
+  @if (error(); as message) {
+    <p role="alert" class="text-sm text-danger">{{ message }}</p>
+  }
+  <div id="recaptcha-container" #recaptcha></div>
+</main>

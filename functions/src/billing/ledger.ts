@@ -1,6 +1,6 @@
 import { FieldValue, type Firestore, type Transaction } from 'firebase-admin/firestore';
 
-export type LedgerEntryType = 'allowance' | 'top_up' | 'usage' | 'refund';
+export type LedgerEntryType = 'allowance' | 'top_up' | 'usage' | 'refund' | 'account_closure';
 
 /**
  * Lançamento do livro-razão. Só inserção (`create()`): correção é um novo
@@ -19,8 +19,9 @@ export interface LedgerEntry {
   topupMicropoints: number;
   /** Custo real em nano-USD; `null` quando o lançamento não vem de custo. */
   costNanoUsd: number | null;
-  conversionRateId: string;
-  pointsPerUsd: number;
+  /** `null` quando não há conversão de custo (`account_closure`). */
+  conversionRateId: string | null;
+  pointsPerUsd: number | null;
   /** Modelo efetivamente servido (campo `model` do stream), não o pedido. */
   model: string | null;
   tokensIn: number | null;

@@ -1,4 +1,4 @@
-import { apiErrorSchema, insufficientBalanceErrorSchema } from './errors';
+import { apiErrorSchema, insufficientBalanceErrorSchema, rateLimitedErrorSchema } from './errors';
 
 describe('apiErrorSchema', () => {
   it('aceita code e message', () => {
@@ -31,6 +31,23 @@ describe('insufficientBalanceErrorSchema', () => {
         message: 'x',
         alternativeModels: [],
         topupAvailable: false,
+      }).success,
+    ).toBe(false);
+  });
+});
+
+describe('rateLimitedErrorSchema', () => {
+  it('aceita o 429 com o tempo de espera em segundos', () => {
+    const body = { code: 'RATE_LIMITED', message: 'Muitas requisições.', retryAfterSeconds: 30 };
+    expect(rateLimitedErrorSchema.parse(body)).toEqual(body);
+  });
+
+  it('rejeita espera não inteira', () => {
+    expect(
+      rateLimitedErrorSchema.safeParse({
+        code: 'RATE_LIMITED',
+        message: 'x',
+        retryAfterSeconds: 1.5,
       }).success,
     ).toBe(false);
   });

@@ -20,3 +20,11 @@ export const insufficientBalanceErrorSchema = apiErrorSchema.extend({
 });
 
 export type InsufficientBalanceError = z.infer<typeof insufficientBalanceErrorSchema>;
+
+/** `429` do rate limit (bloco 6): `retryAfterSeconds` repete o `Retry-After`. */
+export const rateLimitedErrorSchema = apiErrorSchema.extend({
+  code: z.literal('RATE_LIMITED'),
+  retryAfterSeconds: z.number().int().positive(),
+});
+
+export type RateLimitedError = z.infer<typeof rateLimitedErrorSchema>;

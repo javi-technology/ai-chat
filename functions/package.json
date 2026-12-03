@@ -9,7 +9,7 @@
   },
   "scripts": {
     "typecheck": "tsc -p tsconfig.json",
-    "test": "firebase emulators:exec --only firestore --project demo-ai-chat 'vitest run'",
+    "test": "firebase emulators:exec --only firestore,auth --project demo-ai-chat 'vitest run'",
     "build": "tsup"
   },
   "dependencies": {

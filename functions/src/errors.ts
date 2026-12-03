@@ -49,6 +49,117 @@ export function requestAlreadyProcessedError(): HttpError {
   );
 }
 
+/** Sem token, token inválido, expirado ou revogado. */
+export function unauthenticatedError(): HttpError {
+  return new HttpError(401, 'UNAUTHENTICATED', 'Sessão inválida ou expirada. Entre novamente.');
+}
+
+/** Conta autenticada com e-mail ainda não verificado. */
+export function emailNotVerifiedError(): HttpError {
+  return new HttpError(
+    403,
+    'EMAIL_NOT_VERIFIED',
+    'Confirme seu e-mail pelo link que enviamos antes de continuar.',
+  );
+}
+
+/** Cadastro sem o aceite dos termos de uso e da política de privacidade. */
+export function termsNotAcceptedError(): HttpError {
+  return new HttpError(
+    400,
+    'TERMS_NOT_ACCEPTED',
+    'Aceite os termos de uso e a política de privacidade para continuar.',
+  );
+}
+
+/** Sem `config/legal` válido o cadastro falha fechado: não grava aceite sem versão. */
+export function termsVersionUnavailableError(): HttpError {
+  return new HttpError(
+    503,
+    'TERMS_VERSION_UNAVAILABLE',
+    'Versão dos termos indisponível no momento.',
+  );
+}
+
+/** Conta do Auth sem `users/{uid}`: ainda não é usuário do ai-chat (ADR 0001). */
+export function profileNotFoundError(): HttpError {
+  return new HttpError(404, 'PROFILE_NOT_FOUND', 'Conta ainda não cadastrada no ai-chat.');
+}
+
+/** Rota do chat chamada por conta sem `users/{uid}` (cadastro e aceite pendentes). */
+export function profileRequiredError(): HttpError {
+  return new HttpError(
+    403,
+    'PROFILE_REQUIRED',
+    'Conclua o cadastro no ai-chat e aceite os termos para continuar.',
+  );
+}
+
+/** Exclusão de conta com mensagem em andamento ou custo ainda não acertado. */
+export function accountDeletionBlockedError(): HttpError {
+  return new HttpError(
+    409,
+    'ACCOUNT_DELETION_BLOCKED',
+    'Há uma mensagem sendo processada. Tente excluir a conta de novo em instantes.',
+  );
+}
+
+/** Corpo de `/auth/password-reset` sem e-mail válido. */
+export function invalidEmailError(): HttpError {
+  return new HttpError(400, 'INVALID_EMAIL', 'Informe um e-mail válido.');
+}
+
+/** Login sem e-mail (só telefone, por exemplo): não há o que verificar. */
+export function emailMissingError(): HttpError {
+  return new HttpError(400, 'EMAIL_MISSING', 'Sua conta não tem e-mail para confirmar.');
+}
+
+/** O Firebase não aceitou o envio do e-mail (permissão ou falha dele). */
+export function emailServiceUnavailableError(): HttpError {
+  return new HttpError(
+    503,
+    'EMAIL_SERVICE_UNAVAILABLE',
+    'Não foi possível enviar o e-mail agora. Tente de novo em alguns minutos.',
+  );
+}
+
+/** Exclusão anterior ainda não concluída (marcador `accountDeletions/{uid}`). */
+export function accountDeletionPendingError(): HttpError {
+  return new HttpError(
+    409,
+    'ACCOUNT_DELETION_PENDING',
+    'A exclusão da sua conta ainda está sendo concluída. Tente de novo em alguns minutos.',
+  );
+}
+
+/** Ação sensível (exclusão de conta) com login antigo: o cliente reautentica. */
+export function recentLoginRequiredError(): HttpError {
+  return new HttpError(
+    401,
+    'RECENT_LOGIN_REQUIRED',
+    'Por segurança, confirme seu login de novo para excluir a conta.',
+  );
+}
+
+/** Rate limit do bloco 6; o middleware também envia o `Retry-After`. */
+export function rateLimitedError(retryAfterSeconds: number): HttpError {
+  return new HttpError(
+    429,
+    'RATE_LIMITED',
+    'Muitas tentativas em pouco tempo. Aguarde um pouco e tente de novo.',
+    { retryAfterSeconds },
+  );
+}
+
+/** Plano Free sem telefone vinculado ao login (regra contra múltiplas contas). */
+export function phoneNotVerifiedError(): HttpError {
+  return new HttpError(
+    403,
+    'PHONE_NOT_VERIFIED',
+    'Confirme seu celular por SMS para usar o plano Free.',
+  );
+}
+
 const SERVER_ERROR_MESSAGE = 'Serviço temporariamente indisponível. Tente novamente.';
 
 /**
