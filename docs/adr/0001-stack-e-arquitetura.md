@@ -1,7 +1,6 @@
 # ADR 0001: Stack e arquitetura inicial
 
-- **Status:** proposto (stack decidida pelo dono; detalhes técnicos em revisão
-  na issue #1)
+- **Status:** aceito em 2026-12-02 (PR #13)
 - **Data:** 2026-12-02
 - **Issue:** #1
 
@@ -62,12 +61,19 @@ nas Functions e site de Hosting próprio.
   Firebase Hosting.
 - **Backend:** TypeScript em Cloud Functions for Firebase, 2ª geração.
 - **Banco:** Firestore.
-- **Autenticação:** Firebase Auth com e-mail verificado.
+- **Autenticação:** Firebase Auth (escolha do dono), com e-mail verificado.
 - **Plataforma:** recursos da GCP/Firebase, no projeto `javitech-8797d`.
 
-Saem desta versão do ADR: Postgres, Neon, Fly.io, Better Auth e `docker
-compose` com Postgres. As perguntas abertas sobre esses itens ficam
-respondidas por esta decisão.
+Consequências da escolha do Firebase Auth:
+
+- o usuário vive no Firebase Auth do projeto `javitech-8797d`; o ai-chat não
+  guarda senha nem gerencia sessão própria;
+- o servidor valida o ID token em toda chamada à API com o Admin SDK
+  (`admin.auth().verifyIdToken()`) e exige `email_verified == true`;
+- o usuário é espelhado em `users/{uid}` no Firestore do ai-chat, criado no
+  primeiro acesso; só é usuário do ai-chat quem tem esse documento;
+- o projeto GCP/Firebase `javitech-8797d` é dependência do ai-chat: Auth,
+  Firestore, Functions e Hosting estão nele.
 
 ## Opções consideradas (dentro da stack decidida)
 
@@ -285,8 +291,8 @@ o custo continua limitado pela reserva, e a geração termina sozinha em
 - **`minInstances`:** começa em **0**. Uma instância mínima sempre quente
   custa ~US$ 10–15/mês (estimativa: tarifa de instância ociosa do Cloud Run
   para 1 vCPU e 512 MiB, com o acréscimo de preço da região de São Paulo;
-  confirmar na calculadora). **Pendente de decisão do dono** quando houver
-  usuários.
+  confirmar na calculadora). Pagar por ela fica para depois (ver
+  "Decididas mais tarde").
 
 ### Segredos
 
@@ -309,10 +315,10 @@ e-mail são do projeto**, não do app. O e-mail de verificação do ai-chat ter�
 mesmo nome e remetente que os outros apps do `javitech-8797d`, e uma conta
 criada em outro app do projeto também consegue entrar no ai-chat. No MVP isso
 é aceitável: o ai-chat cria o próprio perfil (`users/{uid}`) no primeiro
-acesso e só considera usuário quem tem esse perfil. **Pendente de decisão:**
-aceitar o template único do projeto (recomendado no MVP) ou enviar e-mail
-próprio do ai-chat (link gerado por `generateEmailVerificationLink` no Admin
-SDK e enviado por um serviço como o Resend).
+acesso e só considera usuário quem tem esse perfil. Aceitar o template único
+do projeto (recomendado no MVP) ou enviar e-mail próprio do ai-chat (link
+gerado por `generateEmailVerificationLink` no Admin SDK e enviado por um
+serviço como o Resend) fica para depois (ver "Decididas mais tarde").
 
 ### Ambiente local
 
@@ -395,24 +401,24 @@ pipeline de deploy.
   está no projeto;
 - segredos com `defineSecret` (Secret Manager).
 
-## Perguntas abertas para o dono
+## Decididas mais tarde
+
+Seguem em aberto e **não bloqueiam a issue #2**:
 
 1. **Custo de cancelamento:** alguns provedores não interrompem a geração ao
-   abortar o stream e a OpenRouter cobra a resposta inteira. Repassamos o
-   custo real ao usuário (com aviso na interface) ou absorvemos a diferença?
-2. **`minInstances`:** pagar ~US$ 10–15/mês por uma instância sempre quente
-   (sem cold start no primeiro token) ou começar com 0 e medir? Recomendação:
-   começar com 0.
-3. **Domínio próprio:** usar domínio próprio no site do Hosting (registro
-   ~US$ 10–15/ano; conexão do domínio no Hosting é grátis) ou o
-   `*.web.app` no MVP? A API continua na URL `*.run.app` em qualquer caso
-   (domínio próprio na API exigiria load balancer, ~US$ 18/mês, sem
-   necessidade no MVP).
-4. **E-mail de verificação:** aceitar o template e o remetente únicos do
-   projeto `javitech-8797d` (recomendado no MVP) ou enviar e-mail próprio do
-   ai-chat?
-5. **Plano Blaze e orçamento:** confirmar que o `javitech-8797d` está (ou pode
-   ficar) no Blaze e qual valor de alerta de orçamento usar.
+   abortar o stream e a OpenRouter cobra a resposta inteira. Repassar o custo
+   real ao usuário (com aviso na interface) ou absorver a diferença.
+2. **`minInstances` pago:** ~US$ 10–15/mês por uma instância sempre quente
+   (sem cold start no primeiro token). Até decidir, fica em 0.
+3. **Plano Blaze e orçamento:** confirmar que o `javitech-8797d` está (ou
+   pode ficar) no Blaze e qual valor de alerta de orçamento usar.
+4. **Domínio próprio:** domínio próprio no site do Hosting (registro
+   ~US$ 10–15/ano; conexão no Hosting é grátis) ou o `*.web.app`. A API
+   continua na URL `*.run.app` em qualquer caso (domínio próprio na API
+   exigiria load balancer, ~US$ 18/mês).
+5. **Template do e-mail de verificação:** aceitar o template e o remetente
+   únicos do projeto compartilhado `javitech-8797d` (recomendado no MVP) ou
+   enviar e-mail próprio do ai-chat.
 
 Decidido depois da revisão: o site do Hosting se chama `ai-chat`. O id de
 site é único entre todos os projetos Firebase; em 2026-12-02
@@ -422,6 +428,9 @@ só se confirma ao criar o site (`firebase hosting:sites:create ai-chat`).
 ## Consequências
 
 - Tudo na família Firebase que o dono já opera; um projeto, um faturamento.
+- Autenticação depende do Firebase Auth do `javitech-8797d`: identidade no
+  Auth, validação do ID token (`verifyIdToken` + e-mail verificado) no
+  servidor e perfil espelhado em `users/{uid}`.
 - Corrida de saldo e cota resolvida por transação no documento da carteira
   de cada usuário, sem Redis nem fila. O custo é que toda mutação de dinheiro
   precisa passar pelo módulo `billing`; escrita em `wallets`, `reservations`
@@ -451,7 +460,8 @@ só se confirma ao criar o site (`firebase hosting:sites:create ai-chat`).
   reserva e devolve `code: 'MODELO_INDISPONIVEL'` com sugestão de outro modelo
   da mesma faixa; fallback automático depende do bloco 8.
 - **Cancelamento na OpenRouter:** nem todo provedor para de gerar ao abortar;
-  nesses a OpenRouter cobra a resposta inteira (pergunta 1).
+  nesses a OpenRouter cobra a resposta inteira (item 1 de "Decididas mais
+  tarde").
 - **Custo após abort:** o uso não vem no stream abortado e `/generation` leva
   alguns segundos; o comportamento precisa de teste de integração antes de
   liberar o chat.
