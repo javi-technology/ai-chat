@@ -66,7 +66,14 @@ export function availableMicropoints(data: Data | undefined): number | null {
   ) {
     return null;
   }
-  return franchiseMicropoints + topupMicropoints - heldMicropoints;
+  // Cota diária do Free (assinante que zerou): saldo à parte, só para o Free.
+  const quota = data['freeQuotaMicropoints'];
+  return (
+    franchiseMicropoints +
+    topupMicropoints +
+    (typeof quota === 'number' ? quota : 0) -
+    heldMicropoints
+  );
 }
 
 /** Dia (`AAAA-MM-DD`) da cota do Free marcada na carteira; `null` sem marca. */

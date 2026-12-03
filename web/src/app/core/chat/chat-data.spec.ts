@@ -39,6 +39,17 @@ describe('availableMicropoints', () => {
     ).toBe(1_300_000);
   });
 
+  it('soma o saldo da cota diária do Free do assinante que zerou', () => {
+    expect(
+      availableMicropoints({
+        franchiseMicropoints: 0,
+        topupMicropoints: 0,
+        heldMicropoints: 150,
+        freeQuotaMicropoints: 30_000_000,
+      }),
+    ).toBe(30_000_000 - 150);
+  });
+
   it('carteira ausente ou com campo inválido é sem dado (null), nunca zero', () => {
     expect(availableMicropoints(undefined)).toBeNull();
     expect(availableMicropoints({ franchiseMicropoints: 'x' })).toBeNull();
