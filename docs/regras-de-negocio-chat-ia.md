@@ -95,7 +95,7 @@ Opções avaliadas em [`opcoes-bloco-4-dados-privacidade.md`](opcoes-bloco-4-dad
 Opções avaliadas em [`opcoes-bloco-6-abuso-e-limites.md`](opcoes-bloco-6-abuso-e-limites.md).
 
 - [x] Rate limit por usuário e por IP.
-  - **Decisão:** limites por plano, folgados para uso humano, com o IP só como rede de segurança (opção B): mensagem Free 10/min e 100/h, Plus 20/min, Pro 30/min, 2 streams; por IP (IPv6 agregado por `/64`) 120 mensagens/min e 5 cadastros/hora e 20/dia; valores de mensagem em `plans/{id}`.
+  - **Decisão:** limites por plano, folgados para uso humano, com o IP só como rede de segurança (opção B): mensagem Free 10/min e 100/h, Plus 20/min, Pro 30/min, 2 streams; por IP (IPv6 agregado por `/64`) 120 mensagens/min e 5 cadastros/hora e 20/dia. Os valores ficam no documento `config/rateLimits` (limites de mensagem por plano dentro dele, mais os de IP e cadastro), com padrão no código quando o documento falta ou é inválido, e mudam sem deploy. Quando o catálogo de planos existir no código (#10), mover os limites de mensagem para `plans/{id}` fica como opção, sem decisão.
   - **Por quê:** o pior gasto por conta é a franquia, não o rate limit; limites folgados não derrubam quem está atrás de CGNAT, o plano pago anda mais rápido e o DOD da #8 é atendido.
   - **Pendente:** limitar login por conta e por IP exige subir o `javitech-8797d` (compartilhado) para Identity Platform ou mudar o fluxo de login.
 - [x] Múltiplas contas para burlar o Free: verificação por e-mail, telefone ou outra?

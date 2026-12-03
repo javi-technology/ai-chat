@@ -203,12 +203,15 @@ bloco 4 sobre log (Cloud Logging com 30 dias por padrão) e precisa entrar na
 - **Contras:** deixa a fazenda de contas mais rápida que no A (20 por dia por
   IP); o limite por hora do Free é redundante com a franquia (3 mensagens no
   pior caso, 30 na mediana, já esgotam o dia), mas existe para o DOD e para a
-  carga; três valores de mensagem para manter em `plans/{id}`.
+  carga; três valores de mensagem por plano para manter em `config/rateLimits`.
 - **Custo/impacto:** não muda o pior caso por conta. Multicontas por IP: até
   600 contas/mês → ≈ US$ 190/mês por IP no teto, se a pergunta 2 não segurar
   antes. 120/min por IP passa de 1 escrita por segundo num documento:
-  contador em memória por instância ou fragmentado. Os limites de mensagem
-  podem ir em `plans/{id}` (mudança sem deploy, como o resto do plano).
+  contador em memória por instância ou fragmentado. Os limites ficam no
+  documento `config/rateLimits` (os de mensagem por plano dentro dele), com
+  padrão no código quando o documento falta, e mudam sem deploy. Quando o
+  catálogo de planos existir no código (#10), movê-los para `plans/{id}` fica
+  como opção, sem decisão.
 - **O que bloqueia:** enxurrada por IP, automação acima do ritmo humano,
   tentativa de senha em massa (na parte que o Firebase já cobre).
 - **Depende de:** o mesmo do A para login; para cadastro, só do endpoint de
@@ -584,7 +587,8 @@ caminho do stream e só incrementa o contador da conta por categoria.
 ## Decisões (03/12/2026) e o que ainda está aberto
 
 1. **Rate limit:** opção B (limites por plano, folgados, IP só como rede de
-   segurança). Aberto: se o projeto `javitech-8797d` sobe para Identity
+   segurança), com os valores em `config/rateLimits` e padrão no código.
+   Aberto: se o projeto `javitech-8797d` sobe para Identity
    Platform (necessário para limitar login por conta e IP).
 2. **Múltiplas contas no Free:** opção B (e-mail verificado + SMS), com o
    SMS pelo Firebase Phone Auth e o telefone vinculado no Auth compartilhado
