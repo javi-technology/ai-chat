@@ -54,6 +54,10 @@ Para o cadastro funcionar, crie no Firestore do emulador o documento
 recusa o aceite (`503 TERMS_VERSION_UNAVAILABLE`). Em produção o mesmo
 documento é criado na operação.
 
+O SMS da verificação do celular (plano Free) não sai do emulador: o código
+aparece no log do emulador do Auth. O `functions/.secret.local` também precisa
+de `IP_HASH_SECRET` (qualquer valor aleatório longo), usado no rate limit.
+
 Segredos nunca vão para arquivo versionado. Para o emulador, crie
 `functions/.secret.local` a partir do [`.env.example`](.env.example) (o arquivo
 está no `.gitignore`).

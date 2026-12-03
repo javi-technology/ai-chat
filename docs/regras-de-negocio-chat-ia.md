@@ -65,7 +65,7 @@ Opções avaliadas em [`opcoes-bloco-4-dados-privacidade.md`](opcoes-bloco-4-dad
 - [x] Por quanto tempo guarda o histórico? O usuário pode apagar tudo?
   - **Decisão:** enquanto a conta estiver ativa; após 12 meses sem uso, aviso com 30 dias de antecedência e expurgo do histórico. O usuário pode apagar uma conversa na hora e a conta inteira de forma imediata e definitiva: exclusão em cascata do perfil (`users/{uid}`), das conversas e mensagens e da carteira, com revogação das sessões. O ledger financeiro é mantido **sem conteúdo** (valor, modelo, tokens e data), por obrigação legal. Cópias de backup expiram na janela do PITR (até 7 dias), e a política declara esse prazo.
   - **Por quê:** preserva o produto para quem usa, limita o passivo de contas abandonadas com um critério objetivo e atende o direito de eliminação sem lixeira.
-  - **Decisão (login compartilhado, #8):** a exclusão apaga só os dados do ai-chat e **não apaga o usuário do Firebase Auth**. O login vive no Auth do projeto `javitech-8797d`, compartilhado com outros apps do dono (ADR 0001); apagá-lo tiraria o acesso da pessoa a esses apps. As sessões são revogadas (`revokeRefreshTokens`), e quem voltar com o mesmo login entra como usuário novo do ai-chat: novo aceite dos termos e da política, sem saldo nem histórico. A exclusão é recusada (`409 ACCOUNT_DELETION_BLOCKED`) enquanto houver mensagem em andamento ou custo a acertar, e exige login recente (até 5 minutos, `401 RECENT_LOGIN_REQUIRED`), com reautenticação pelo provedor do login.
+  - **Decisão (login compartilhado, #8):** a exclusão apaga só os dados do ai-chat e **não apaga o usuário do Firebase Auth**. O login vive no Auth do projeto `javitech-8797d`, compartilhado com outros apps do dono (ADR 0001); apagá-lo tiraria o acesso da pessoa a esses apps. O telefone vinculado ao login para o plano Free (bloco 6) também fica no Auth. As sessões são revogadas (`revokeRefreshTokens`), e quem voltar com o mesmo login entra como usuário novo do ai-chat: novo aceite dos termos e da política, sem saldo nem histórico. A exclusão é recusada (`409 ACCOUNT_DELETION_BLOCKED`) enquanto houver mensagem em andamento ou custo a acertar, e exige login recente (até 5 minutos, `401 RECENT_LOGIN_REQUIRED`), com reautenticação pelo provedor do login.
   - **Pendente:** base legal da retenção e prazo de guarda do ledger financeiro (revisão jurídica, #12).
 - [x] Usa as conversas para treino? (Provavelmente não; pode virar argumento de venda.)
   - **Decisão:** não. As conversas não são usadas para treinar nem ajustar modelos, e ninguém lê o conteúdo por padrão; o acesso fica restrito a obrigação legal e segurança, registrado e auditado. A promessa aparece na tela de privacidade, no onboarding, nos termos e no material comercial ("Suas conversas não são usadas para treinar modelos"), com ressalva para a triagem de CSAM e para a retenção de segurança dos provedores.
@@ -93,16 +93,15 @@ Opções avaliadas em [`opcoes-bloco-4-dados-privacidade.md`](opcoes-bloco-4-dad
 
 ## 6. Abuso e limites
 
-- [ ] Rate limit por usuário e por IP.
-  - **Decisão:**
+- [x] Rate limit por usuário e por IP.
+  - **Decisão:** limites por plano, folgados para uso humano, com o IP só como rede de segurança (opção B): mensagem Free 10/min e 100/h, Plus 20/min, Pro 30/min, 2 streams; por IP (IPv6 agregado por `/64`) 120 mensagens/min e 5 cadastros/hora e 20/dia. Implementado na #8 com os valores em `config/rateLimits` (padrão no código quando o documento falta) e `429 RATE_LIMITED`.
+  - **Desvio do DOD da #8:** login, recuperação de senha e reenvio do e-mail de verificação ficam com a proteção do próprio Firebase Auth, sem limite nem teste de bloqueio nossos, porque limitá-los exigiria o Identity Platform no `javitech-8797d`, compartilhado com outros apps.
 - [ ] Múltiplas contas para burlar o Free: verificação por e-mail, telefone ou outra?
   - **Decisão:**
 - [ ] Uso por automação ou revenda de acesso: proibido nos termos?
   - **Decisão:**
-- [x] Moderação de conteúdo: o que bloqueia e o que só registra.
-  - **Decisão (#8):** só a moderação da OpenRouter e dos provedores; o ai-chat não tem filtro nem classificador próprio. A OpenRouter faz a triagem de CSAM em todo o tráfego (bloco 4), e o que cada provedor recusa fica recusado. Quando a OpenRouter recusar por moderação antes do stream, a reserva é liberada e a API responde com `code: 'CONTENT_BLOCKED'` e mensagem em pt-BR (tratamento na `chatApi`, #9). O evento de log leva só metadados (`uid`, `requestId`, modelo, provedor, categorias e ação), nunca o conteúdo nem o IP em claro.
-  - **Por quê:** custo e latência zero e nenhum envio de conteúdo a terceiros fora do roteamento do bloco 4.
-  - **Consequência aceita:** a moderação varia entre modelos; os modelos abertos do Free quase não têm moderação.
+- [ ] Moderação de conteúdo: o que bloqueia e o que só registra.
+  - **Decisão:**
 
 ## 7. Funcionalidades e custo
 

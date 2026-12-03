@@ -115,3 +115,16 @@ Antes de cada commit: `npm run format`, `npm run lint`, `npm run typecheck` e
   chat (#9) deve gravar nesse formato ou atualizar `CONVERSATIONS` em
   `functions/src/account/deletion.ts`. **Nunca** apagar o usuário do Firebase
   Auth (compartilhado com outros apps); um teste confere.
+- **Rate limit e abuso (bloco 6, desde a #8)**: a rota de mensagem do chat
+  (#9) usa `requireAiChatUser` seguido de `rateLimitMessages`
+  (`functions/src/abuse/rate-limit.ts`), com um `MemoryRateLimiter` criado no
+  `createApp`; `POST /me` já tem `rateLimitProfileCreation`, e as rotas
+  autenticadas passam por `detectAutomation`. Limites em `config/rateLimits`
+  (padrão no código); o IP só entra como HMAC com o segredo `IP_HASH_SECRET`.
+  `rateLimits` e `abuseSignals` têm TTL por `expiresAt`
+  (`firestore.indexes.json`).
+- **Telefone no Free**: `requireAiChatUser` exige o claim `phone_number` do
+  plano Free (`403 PHONE_NOT_VERIFIED`); o plano vem de `users/{uid}.planId`
+  (`free` quando ausente) e o perfil devolve `planId`. Nos testes, use
+  `fakeIdToken({ uid, phoneNumber })`; o fluxo real com SMS usa os códigos de
+  teste do emulador do Auth.
