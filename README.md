@@ -78,10 +78,9 @@ npm run build            # web/dist/web/browser e functions/lib
 ## CI
 
 O workflow [`.github/workflows/ci.yml`](.github/workflows/ci.yml) roda em todo
-PR e em push na `main`: formatação, lint, tipos, testes e build. Por
-convenção, só se mergeia PR com o check verde. O bloqueio automático (proteção
-de branch ou ruleset) não está ativo porque o plano atual do GitHub não oferece
-o recurso em repositório privado.
+PR e em push na `main`: formatação, lint, tipos, testes e build. A `main` tem
+branch protection: toda mudança entra por PR e o merge exige o check
+`Lint, testes e build` verde.
 
 Deploy ainda não está automatizado (ver ADR 0001, seção Deploy).
 

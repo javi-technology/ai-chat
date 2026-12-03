@@ -26,9 +26,8 @@ bibliotecas e códigos de contrato consumidos por máquina (ex.:
 | Emuladores             | `npm run emuladores` (ver README)              |
 
 Antes de cada commit: `npm run format`, `npm run lint`, `npm run typecheck` e
-`npm test`. Não há hook de pre-commit; o CI repete tudo e PR com CI vermelho não é
-mergeado (a regra é de convenção: o plano do GitHub não permite proteção de
-branch no repositório privado).
+`npm test`. Não há hook de pre-commit; o CI repete tudo e a branch protection da
+`main` exige PR e o check `Lint, testes e build` verde antes do merge.
 
 ## Estrutura
 
