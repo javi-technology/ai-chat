@@ -7,7 +7,7 @@
   },
   "firestore": [
     {
-      "database": "ai-chat",
+      "database": "aichatdb",
       "location": "southamerica-east1",
       "rules": "firestore.rules",
       "indexes": "firestore.indexes.json"
