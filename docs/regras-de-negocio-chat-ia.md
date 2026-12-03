@@ -28,14 +28,18 @@ Os blocos 1 a 4 afetam a arquitetura e devem ser decididos antes de codar.
 
 ## 2. Franquia e estouro
 
-- [ ] Franquia mensal, diária ou as duas?
-  - **Decisão:**
-- [ ] Créditos não usados: acumulam, expiram ou acumulam com limite?
-  - **Decisão:**
-- [ ] Ao acabar a franquia: bloqueia, cai para modelo barato ou oferece recarga?
-  - **Decisão:**
-- [ ] Recarga avulsa expira? Em quanto tempo?
-  - **Decisão:**
+Opções avaliadas em [`opcoes-bloco-2-franquia.md`](opcoes-bloco-2-franquia.md).
+
+- [x] Franquia mensal, diária ou as duas?
+  - **Decisão:** diária no Free e mensal nos pagos, sem teto diário nos pagos. O teto mensal já limita o custo por assinante, e o pico agregado fica com o freio global (#11) e o rate limit (bloco 6). Ids: `franquia-AAAA-MM-DD_franquia` (diária, data em `America/Sao_Paulo`) e `franquia-<cicloId>_franquia` (mensal; ciclo = mês civil até existir gateway).
+- [x] Créditos não usados: acumulam, expiram ou acumulam com limite?
+  - **Decisão:** a franquia não acumula: expira no fim do período, no Free e nos pagos. O lançamento `franquia` soma só o que falta para completar a franquia do período, então não há lançamento de expiração nem cron. Mantém o custo máximo por usuário conhecido e o subsídio de quem usa pouco. Como a recarga não expira, `wallets/{uid}` separa `franchisePoints` e `topupPoints`, e o consumo gasta primeiro a franquia.
+  - **Decisão (saldo de franquia negativo):** perdoado na renovação. Quando o custo real passa da reserva e o saldo de franquia fica negativo, o lançamento `franquia` do período seguinte completa a franquia cheia, sem descontar a dívida. O valor é limitado pela reserva do pior caso, então a perda é pequena e conhecida, e a regra mantém a fórmula de "completar até a franquia" sem caso especial.
+- [x] Ao acabar a franquia: bloqueia, cai para modelo barato ou oferece recarga?
+  - **Decisão:** bloqueia com alternativas (`402`, `code: 'SALDO_INSUFICIENTE'`): oferece a faixa mais barata que o saldo livre cobre e, quando houver gateway (#10), recarga ou upgrade. O assinante que zerou recebe a cota diária do Free, que só paga modelos do Free; custa no máximo ~US$ 0,32/mês por assinante e evita deixá-lo sem nada no MVP, que não tem gateway. Nunca troca de modelo sem avisar.
+- [x] Recarga avulsa expira? Em quanto tempo?
+  - **Decisão:** não expira e é consumida depois da franquia. É a regra mais simples no ledger (sem lotes nem job de expiração); a variação cambial já é absorvida pelo fator pontos/USD, e expirar crédito pago exigiria revisão jurídica (#12).
+  - **Decisão (recarga no Free):** o Free pode comprar recarga, que só existe depois do gateway (#10). A cota diária do Free continua igual e a recarga é consumida depois dela, com o mesmo saldo separado por origem (`franchisePoints` e `topupPoints`) dos planos pagos.
 
 ## 3. Planos
 
