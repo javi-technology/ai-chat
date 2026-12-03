@@ -1,10 +1,11 @@
 # Opções para o bloco 4: dados e privacidade (issue #6)
 
 Material de apoio para as quatro decisões do bloco 4 de
-[`regras-de-negocio-chat-ia.md`](regras-de-negocio-chat-ia.md). **Nada aqui está
-decidido**: o campo **Decisão** do bloco 4 continua vazio até o dono do projeto
-escolher. Cada item traz 2 ou 3 opções com prós, contras e impacto nas issues
-#8 (autenticação) e #12 (termos).
+[`regras-de-negocio-chat-ia.md`](regras-de-negocio-chat-ia.md). As quatro foram
+**decididas** em 02/12/2026 e estão registradas no bloco 4 do documento de
+regras; este arquivo fica como registro das opções avaliadas e das fontes. Cada
+item traz 2 ou 3 opções com prós, contras e impacto nas issues #8 (autenticação)
+e #12 (termos).
 
 > **Isto não é parecer jurídico.** O que depende de interpretação da LGPD está
 > marcado como **revisão jurídica** e precisa passar por advogado antes de
