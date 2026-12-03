@@ -2,7 +2,9 @@ import { signal } from '@angular/core';
 import {
   EmailAuthProvider,
   GoogleAuthProvider,
+  RecaptchaVerifier,
   createUserWithEmailAndPassword,
+  linkWithPhoneNumber,
   onAuthStateChanged,
   reauthenticateWithCredential,
   reauthenticateWithPopup,
@@ -12,7 +14,9 @@ import {
   signOut,
   type Auth,
   type AuthCredential,
+  type ApplicationVerifier,
   type AuthProvider,
+  type ConfirmationResult,
   type User,
 } from 'firebase/auth';
 import { AuthGateway, type SessionUser, type SignInProvider } from './auth-gateway';
@@ -29,7 +33,15 @@ export interface FirebaseAuthSdk {
   reauthenticateWithPopup: (user: User, provider: AuthProvider) => Promise<unknown>;
   emailCredential: (email: string, password: string) => AuthCredential;
   googleProvider: () => AuthProvider;
+  recaptchaVerifier: (auth: Auth, container: HTMLElement) => ClearableVerifier;
+  linkWithPhoneNumber: (
+    user: User,
+    phoneNumber: string,
+    verifier: ApplicationVerifier,
+  ) => Promise<Pick<ConfirmationResult, 'confirm'>>;
 }
+
+export type ClearableVerifier = ApplicationVerifier & { clear: () => void };
 
 export const FIREBASE_AUTH_SDK: FirebaseAuthSdk = {
   onAuthStateChanged: (auth, next) => onAuthStateChanged(auth, next),
@@ -42,6 +54,10 @@ export const FIREBASE_AUTH_SDK: FirebaseAuthSdk = {
   reauthenticateWithPopup,
   emailCredential: (email, password) => EmailAuthProvider.credential(email, password),
   googleProvider: () => new GoogleAuthProvider(),
+  recaptchaVerifier: (auth, container) =>
+    new RecaptchaVerifier(auth, container, { size: 'invisible' }),
+  linkWithPhoneNumber: (user, phoneNumber, verifier) =>
+    linkWithPhoneNumber(user, phoneNumber, verifier),
 };
 
 function providerOf(user: User): SignInProvider {
@@ -58,6 +74,7 @@ function toSessionUser(user: User | null): SessionUser | null {
     email: user.email,
     emailVerified: user.emailVerified,
     signInProvider: providerOf(user),
+    phoneNumber: user.phoneNumber,
   };
 }
 
@@ -65,6 +82,7 @@ export class FirebaseAuthGateway extends AuthGateway {
   private readonly state = signal<SessionUser | null | undefined>(undefined);
   readonly user = this.state.asReadonly();
   private readonly ready: Promise<SessionUser | null>;
+  private phoneConfirmation: Pick<ConfirmationResult, 'confirm'> | undefined;
 
   constructor(
     private readonly auth: Auth,
@@ -124,6 +142,25 @@ export class FirebaseAuthGateway extends AuthGateway {
       return;
     }
     await this.sdk.reauthenticateWithPopup(user, this.sdk.googleProvider());
+  }
+
+  async sendPhoneCode(phoneNumber: string, recaptchaContainer: HTMLElement): Promise<void> {
+    const user = this.requireUser();
+    const verifier = this.sdk.recaptchaVerifier(this.auth, recaptchaContainer);
+    try {
+      this.phoneConfirmation = await this.sdk.linkWithPhoneNumber(user, phoneNumber, verifier);
+    } finally {
+      verifier.clear();
+    }
+  }
+
+  async confirmPhoneCode(code: string): Promise<void> {
+    if (!this.phoneConfirmation) throw new Error('Nenhum SMS enviado.');
+    await this.phoneConfirmation.confirm(code);
+    this.phoneConfirmation = undefined;
+    const user = this.requireUser();
+    await user.getIdToken(true);
+    this.state.set(toSessionUser(user));
   }
 
   async idToken(): Promise<string> {

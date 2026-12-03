@@ -22,12 +22,15 @@ export class HomePage implements OnInit {
   }
 
   protected async load(): Promise<void> {
-    const uid = this.auth.user()?.uid;
-    if (!uid) return;
+    const user = this.auth.user();
+    if (!user) return;
     this.state.set('loading');
     try {
-      if ((await this.profile.ensure(uid)) === 'needs-terms') {
-        await this.router.navigateByUrl('/complete-signup');
+      const state = await this.profile.ensure(user);
+      if (state !== 'ready') {
+        await this.router.navigateByUrl(
+          state === 'needs-terms' ? '/complete-signup' : '/verify-phone',
+        );
         return;
       }
       this.state.set('ready');

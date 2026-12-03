@@ -6,6 +6,7 @@ function fakeUser(overrides: Partial<User> = {}): User {
     uid: 'ana',
     email: 'ana@example.com',
     emailVerified: false,
+    phoneNumber: null,
     providerData: [{ providerId: 'password' }],
     reload: vi.fn(() => Promise.resolve()),
     getIdToken: vi.fn(() => Promise.resolve('id-token')),
@@ -14,6 +15,12 @@ function fakeUser(overrides: Partial<User> = {}): User {
 }
 
 function setup(user: User | null = null) {
+  const recaptcha = { clear: vi.fn() };
+  const confirmation = {
+    confirm: vi.fn<(code: string) => Promise<{ user: User | null }>>(() =>
+      Promise.resolve({ user }),
+    ),
+  };
   let listener: ((user: User | null) => void) | undefined;
   const auth = { currentUser: user } as unknown as Auth & { currentUser: User | null };
   const sdk = {
@@ -29,6 +36,8 @@ function setup(user: User | null = null) {
     reauthenticateWithCredential: vi.fn(() => Promise.resolve()),
     reauthenticateWithPopup: vi.fn(() => Promise.resolve()),
     emailCredential: vi.fn((email: string, password: string) => ({ email, password })),
+    recaptchaVerifier: vi.fn(() => recaptcha),
+    linkWithPhoneNumber: vi.fn(() => Promise.resolve(confirmation)),
     googleProvider: vi.fn(() => ({ providerId: 'google.com' })),
   } as unknown as FirebaseAuthSdk;
   const gateway = new FirebaseAuthGateway(auth, sdk);
@@ -36,6 +45,8 @@ function setup(user: User | null = null) {
     gateway,
     sdk,
     auth,
+    recaptcha,
+    confirmation,
     emit: (next: User | null) => {
       auth.currentUser = next;
       listener?.(next);
@@ -55,6 +66,7 @@ describe('FirebaseAuthGateway', () => {
       email: 'ana@example.com',
       emailVerified: true,
       signInProvider: 'password',
+      phoneNumber: null,
     });
     expect(gateway.user()?.uid).toBe('ana');
   });
@@ -126,5 +138,50 @@ describe('FirebaseAuthGateway', () => {
     const { gateway } = setup();
 
     await expect(gateway.idToken()).rejects.toThrow();
+  });
+
+  it('expõe o telefone vinculado ao login', async () => {
+    const { gateway, emit } = setup();
+    emit(fakeUser({ phoneNumber: '+5511999990000' }));
+
+    expect((await gateway.whenReady())?.phoneNumber).toBe('+5511999990000');
+  });
+
+  it('vincula o celular: envia o SMS com reCAPTCHA e confirma o código', async () => {
+    const getIdToken = vi.fn<(forceRefresh?: boolean) => Promise<string>>(() =>
+      Promise.resolve('id-token'),
+    );
+    const user = fakeUser({ getIdToken });
+    const { gateway, sdk, emit, confirmation, recaptcha } = setup();
+    emit(user);
+    const container = document.createElement('div');
+
+    await gateway.sendPhoneCode('+5511999990000', container);
+    Object.assign(user, { phoneNumber: '+5511999990000' });
+    await gateway.confirmPhoneCode('123456');
+
+    expect(sdk.recaptchaVerifier).toHaveBeenCalledWith(expect.anything(), container);
+    expect(sdk.linkWithPhoneNumber).toHaveBeenCalledWith(user, '+5511999990000', recaptcha);
+    expect(confirmation.confirm).toHaveBeenCalledWith('123456');
+    expect(getIdToken).toHaveBeenCalledWith(true);
+    expect(gateway.user()?.phoneNumber).toBe('+5511999990000');
+  });
+
+  it('limpa o reCAPTCHA quando o envio do SMS falha', async () => {
+    const { gateway, sdk, emit, recaptcha } = setup();
+    emit(fakeUser());
+    vi.mocked(sdk.linkWithPhoneNumber).mockRejectedValueOnce(new Error('falhou'));
+
+    await expect(
+      gateway.sendPhoneCode('+5511999990000', document.createElement('div')),
+    ).rejects.toThrow();
+    expect(recaptcha.clear).toHaveBeenCalled();
+  });
+
+  it('recusa confirmar código sem SMS enviado', async () => {
+    const { gateway, emit } = setup();
+    emit(fakeUser());
+
+    await expect(gateway.confirmPhoneCode('123456')).rejects.toThrow();
   });
 });

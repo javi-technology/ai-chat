@@ -11,6 +11,12 @@ const MESSAGES: Readonly<Record<string, string>> = {
   'auth/too-many-requests': 'Muitas tentativas. Aguarde um pouco e tente de novo.',
   'auth/network-request-failed': 'Sem conexão. Verifique a internet e tente de novo.',
   'auth/popup-closed-by-user': 'A confirmação foi cancelada.',
+  'auth/invalid-phone-number': 'Celular inválido. Informe DDD e número.',
+  'auth/invalid-verification-code': 'Código incorreto. Confira o SMS e tente de novo.',
+  'auth/code-expired': 'O código expirou. Peça um novo.',
+  'auth/credential-already-in-use': 'Este celular já está ligado a outra conta.',
+  'auth/provider-already-linked': 'Sua conta já tem um celular confirmado.',
+  'auth/quota-exceeded': 'Não conseguimos enviar o SMS agora. Tente mais tarde.',
 };
 
 /** Mensagem em pt-BR para um erro do Firebase Auth. */

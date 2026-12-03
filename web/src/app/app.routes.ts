@@ -22,6 +22,12 @@ export const routes: Routes = [
     title: 'Concluir cadastro · ai-chat',
   },
   {
+    path: 'verify-phone',
+    loadComponent: () => import('./features/auth/verify-phone-page').then((m) => m.VerifyPhonePage),
+    canActivate: [verifiedGuard],
+    title: 'Confirme seu celular · ai-chat',
+  },
+  {
     path: 'verify-email',
     loadComponent: () => import('./features/auth/verify-email-page').then((m) => m.VerifyEmailPage),
     canActivate: [signedInGuard],

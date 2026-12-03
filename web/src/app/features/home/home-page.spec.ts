@@ -25,7 +25,7 @@ describe('HomePage', () => {
   it('mostra o produto quando a conta está pronta', async () => {
     const { profile, root } = await render(() => Promise.resolve('ready'));
 
-    expect(profile.ensure).toHaveBeenCalledWith('ana');
+    expect(profile.ensure).toHaveBeenCalledWith(expect.objectContaining({ uid: 'ana' }));
     expect(query(root, 'h1').textContent.trim()).toBe('ai-chat');
     expect(root.textContent).toContain('Em construção');
     expect(query(root, 'a[href="/account"]').textContent).toContain('Minha conta');
@@ -35,6 +35,12 @@ describe('HomePage', () => {
     const { navigate } = await render(() => Promise.resolve('needs-terms'));
 
     expect(navigate).toHaveBeenCalledWith('/complete-signup');
+  });
+
+  it('leva para a verificação do celular quando o plano exige', async () => {
+    const { navigate } = await render(() => Promise.resolve('needs-phone'));
+
+    expect(navigate).toHaveBeenCalledWith('/verify-phone');
   });
 
   it('mostra falha de carregamento com opção de tentar de novo', async () => {

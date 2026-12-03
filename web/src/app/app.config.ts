@@ -12,7 +12,11 @@ import { APP_ENVIRONMENT } from './core/environment';
 function createAuthGateway(): AuthGateway {
   const env = inject(APP_ENVIRONMENT);
   const auth = getAuth(initializeApp(env.firebase));
-  if (env.useEmulators) connectAuthEmulator(auth, 'http://127.0.0.1:9099');
+  if (env.useEmulators) {
+    connectAuthEmulator(auth, 'http://127.0.0.1:9099');
+    // No emulador o SMS usa códigos de teste e o reCAPTCHA não é exigido.
+    auth.settings.appVerificationDisabledForTesting = true;
+  }
   return new FirebaseAuthGateway(auth);
 }
 

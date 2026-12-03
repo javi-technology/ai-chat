@@ -8,6 +8,8 @@ export interface SessionUser {
   email: string | null;
   emailVerified: boolean;
   signInProvider: SignInProvider;
+  /** Celular vinculado ao login (E.164), ou `null`. */
+  phoneNumber: string | null;
 }
 
 /**
@@ -29,4 +31,8 @@ export abstract class AuthGateway {
   /** Senha para conta de e-mail e senha; popup para Google e outros provedores. */
   abstract reauthenticate(password?: string): Promise<void>;
   abstract idToken(): Promise<string>;
+  /** Envia o SMS para vincular o celular ao login, com reCAPTCHA no contêiner. */
+  abstract sendPhoneCode(phoneNumber: string, recaptchaContainer: HTMLElement): Promise<void>;
+  /** Confirma o código do SMS e renova o token (claim `phone_number`). */
+  abstract confirmPhoneCode(code: string): Promise<void>;
 }

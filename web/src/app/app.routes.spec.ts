@@ -9,9 +9,12 @@ function route(path: string): Route {
 }
 
 describe('routes', () => {
-  it.each(['', 'account', 'complete-signup'])('protege %s com e-mail verificado', (path) => {
-    expect(route(path).canActivate).toEqual([verifiedGuard]);
-  });
+  it.each(['', 'account', 'complete-signup', 'verify-phone'])(
+    'protege %s com e-mail verificado',
+    (path) => {
+      expect(route(path).canActivate).toEqual([verifiedGuard]);
+    },
+  );
 
   it('deixa a verificação de e-mail para quem tem sessão', () => {
     expect(route('verify-email').canActivate).toEqual([signedInGuard]);
