@@ -66,8 +66,9 @@ export interface ReservationInput {
 /**
  * Reserva o pior caso antes de chamar a OpenRouter, em transação sobre a
  * carteira. Reenvio com o mesmo `requestId` lança `409`, sem bloquear nada:
- * `REQUEST_IN_PROGRESS` com a reserva `open`, `REQUEST_ALREADY_PROCESSED` nos
- * demais status.
+ * `REQUEST_IN_PROGRESS` com a reserva `open` dentro do prazo,
+ * `REQUEST_ALREADY_PROCESSED` com ela vencida (`expiresAt`) ou nos demais
+ * status.
  * Sem saldo livre, lança `402 INSUFFICIENT_BALANCE` sem bloquear nada.
  */
 export async function reserve(db: Firestore, input: ReservationInput): Promise<Reservation> {
@@ -77,9 +78,12 @@ export async function reserve(db: Firestore, input: ReservationInput): Promise<R
     const existing = await readReservationInTransaction(tx, db, uid, requestId);
     const rate = await readCurrentConversionRate(tx, db);
     // Nenhum reenvio do mesmo requestId chama o modelo de novo: aberta pode
-    // estar em uso por outra requisição dentro do mesmo bloqueio do pior caso.
+    // estar em uso por outra requisição dentro do mesmo bloqueio do pior caso;
+    // vencida, a requisição original já não está em andamento.
     if (existing) {
-      throw existing.status === 'open' ? requestInProgressError() : requestAlreadyProcessedError();
+      const inProgress =
+        existing.status === 'open' && now.getTime() < existing.expiresAt.toMillis();
+      throw inProgress ? requestInProgressError() : requestAlreadyProcessedError();
     }
 
     const worstCase = nanoUsdToMicropoints(input.worstCaseNanoUsd, rate.pointsPerUsd);

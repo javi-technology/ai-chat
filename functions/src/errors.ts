@@ -31,7 +31,7 @@ export function insufficientBalanceError(
   );
 }
 
-/** Reenvio de um `requestId` cuja reserva ainda está aberta. */
+/** Reenvio de um `requestId` cuja reserva ainda está aberta e no prazo. */
 export function requestInProgressError(): HttpError {
   return new HttpError(
     409,
@@ -40,7 +40,7 @@ export function requestInProgressError(): HttpError {
   );
 }
 
-/** Reenvio de um `requestId` cuja reserva já saiu de `open`. */
+/** Reenvio de um `requestId` cuja reserva já saiu de `open` ou venceu. */
 export function requestAlreadyProcessedError(): HttpError {
   return new HttpError(
     409,

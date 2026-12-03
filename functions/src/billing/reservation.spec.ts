@@ -129,6 +129,28 @@ describe('reserve', () => {
     },
   );
 
+  it.each([
+    ['dentro do prazo', -1, 'REQUEST_IN_PROGRESS'],
+    ['com expiresAt vencido', 0, 'REQUEST_ALREADY_PROCESSED'],
+  ] as const)(
+    'recusa o reenvio com a reserva open %s (409 %s), sem bloquear saldo',
+    async (_label, offsetFromExpirationMs, code) => {
+      const uid = await walletWith(1_000);
+      const input = { uid, requestId: 'req-1', worstCaseNanoUsd: 600, alternatives: [], now: NOW };
+      const reservation = await reserve(db, input);
+      const before = await readWallet(db, uid);
+      const now = new Date(reservation.expiresAt.toMillis() + offsetFromExpirationMs);
+
+      const error: unknown = await reserve(db, { ...input, now }).catch((e: unknown) => e);
+
+      expect(error).toBeInstanceOf(HttpError);
+      expect(error).toMatchObject({ status: 409, code });
+      expect(await readWallet(db, uid)).toEqual(before);
+      const doc = await db.doc(`reservations/${uid}_req-1`).get();
+      expect(doc.get('status')).toBe('open');
+    },
+  );
+
   it('recusa com 402 INSUFFICIENT_BALANCE e alternativas que cabem, sem bloquear nada', async () => {
     const uid = await walletWith(1_000);
 
