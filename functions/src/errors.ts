@@ -49,6 +49,20 @@ export function requestAlreadyProcessedError(): HttpError {
   );
 }
 
+/** Sem token, token inválido, expirado ou revogado. */
+export function unauthenticatedError(): HttpError {
+  return new HttpError(401, 'UNAUTHENTICATED', 'Sessão inválida ou expirada. Entre novamente.');
+}
+
+/** Conta autenticada com e-mail ainda não verificado. */
+export function emailNotVerifiedError(): HttpError {
+  return new HttpError(
+    403,
+    'EMAIL_NOT_VERIFIED',
+    'Confirme seu e-mail pelo link que enviamos antes de continuar.',
+  );
+}
+
 const SERVER_ERROR_MESSAGE = 'Serviço temporariamente indisponível. Tente novamente.';
 
 /**
