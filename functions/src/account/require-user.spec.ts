@@ -43,7 +43,7 @@ describe('requireAiChatUser', () => {
     });
   });
 
-  it('deixa passar quem tem e-mail verificado e perfil', async () => {
+  it('nega o Free sem telefone verificado com 403 PHONE_NOT_VERIFIED', async () => {
     const uid = testUid();
     await db.doc(`users/${uid}`).set({ termsVersion: 'v1' });
 
@@ -51,7 +51,33 @@ describe('requireAiChatUser', () => {
       .post('/chat')
       .set('Authorization', `Bearer ${fakeIdToken({ uid })}`);
 
+    expect(response.status).toBe(403);
+    expect(response.body).toEqual({
+      code: 'PHONE_NOT_VERIFIED',
+      message: 'Confirme seu celular por SMS para usar o plano Free.',
+    });
+  });
+
+  it('deixa passar o Free com e-mail e telefone verificados e perfil', async () => {
+    const uid = testUid();
+    await db.doc(`users/${uid}`).set({ termsVersion: 'v1' });
+
+    const response = await request(chatLikeApp())
+      .post('/chat')
+      .set('Authorization', `Bearer ${fakeIdToken({ uid, phoneNumber: '+5511999990000' })}`);
+
     expect(response.status).toBe(200);
     expect(response.body).toEqual({ uid });
+  });
+
+  it('não exige telefone de plano pago', async () => {
+    const uid = testUid();
+    await db.doc(`users/${uid}`).set({ termsVersion: 'v1', planId: 'plus' });
+
+    const response = await request(chatLikeApp())
+      .post('/chat')
+      .set('Authorization', `Bearer ${fakeIdToken({ uid })}`);
+
+    expect(response.status).toBe(200);
   });
 });

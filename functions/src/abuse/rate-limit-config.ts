@@ -1,4 +1,4 @@
-import type { Firestore } from 'firebase-admin/firestore';
+import type { DocumentSnapshot, Firestore } from 'firebase-admin/firestore';
 import { logger } from 'firebase-functions';
 import { z } from 'zod';
 
@@ -58,10 +58,15 @@ function isPlanId(value: unknown): value is PlanId {
   return PLAN_IDS.includes(value as PlanId);
 }
 
-/** Plano em `users/{uid}.planId`; `free` quando ausente, até existir gateway (#10). */
-export async function readPlanId(db: Firestore, uid: string): Promise<PlanId> {
-  const planId: unknown = (await db.doc(`users/${uid}`).get()).get('planId');
+/** Plano do perfil (`planId`); `free` quando ausente, até existir gateway (#10). */
+export function planIdOf(profile: DocumentSnapshot, uid: string): PlanId {
+  const planId: unknown = profile.get('planId');
   if (planId === undefined || isPlanId(planId)) return planId ?? 'free';
   logger.warn('rate_limit.unknown_plan', { uid });
   return 'free';
+}
+
+/** Plano em `users/{uid}.planId`. */
+export async function readPlanId(db: Firestore, uid: string): Promise<PlanId> {
+  return planIdOf(await db.doc(`users/${uid}`).get(), uid);
 }

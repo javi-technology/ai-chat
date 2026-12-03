@@ -34,6 +34,7 @@ async function identityToolkit<T>(method: string, body: object): Promise<T> {
 }
 
 interface SignInResult {
+  /** Ausente quando o Auth recusa vincular (telefone de outra conta). */
   idToken: string;
   localId: string;
 }
@@ -46,6 +47,43 @@ async function verifyEmail(email: string): Promise<void> {
   const code = oobCodes.find((c) => c.email === email && c.requestType === 'VERIFY_EMAIL');
   if (!code) throw new Error('código de verificação não encontrado');
   await identityToolkit('update', { oobCode: code.oobCode });
+}
+
+function randomPhone(): string {
+  return `+55119${String(Math.floor(Math.random() * 1e8)).padStart(8, '0')}`;
+}
+
+/** Vincula o telefone ao usuário com o código de teste do emulador (sem SMS real). */
+async function linkPhone(idToken: string, phoneNumber: string): Promise<SignInResult> {
+  const { sessionInfo } = await identityToolkit<{ sessionInfo: string }>('sendVerificationCode', {
+    phoneNumber,
+    recaptchaToken: 'emulador',
+  });
+  const response = await fetch(emulatorUrl(`emulator/v1/projects/${PROJECT_ID}/verificationCodes`));
+  const { verificationCodes } = (await response.json()) as {
+    verificationCodes: { sessionInfo: string; code: string }[];
+  };
+  const code = verificationCodes.find((c) => c.sessionInfo === sessionInfo)?.code;
+  if (!code) throw new Error('código de SMS não encontrado no emulador');
+  return identityToolkit<SignInResult>('signInWithPhoneNumber', { sessionInfo, code, idToken });
+}
+
+async function verifiedAccount(): Promise<SignInResult> {
+  const email = `conta-${randomUUID()}@example.com`;
+  const password = 'segredo-forte-1';
+  await identityToolkit('signUp', { email, password, returnSecureToken: true });
+  const signUp = await identityToolkit<SignInResult>('signInWithPassword', {
+    email,
+    password,
+    returnSecureToken: true,
+  });
+  await identityToolkit('sendOobCode', { requestType: 'VERIFY_EMAIL', idToken: signUp.idToken });
+  await verifyEmail(email);
+  return identityToolkit<SignInResult>('signInWithPassword', {
+    email,
+    password,
+    returnSecureToken: true,
+  });
 }
 
 function app() {
@@ -105,7 +143,13 @@ describe('fluxo de conta com o Firebase Auth', () => {
       .send({ termsAccepted: true });
     expect(created.status).toBe(201);
 
-    const chat = await request(server).post('/chat-probe').set('Authorization', bearer);
+    const withoutPhone = await request(server).post('/chat-probe').set('Authorization', bearer);
+    expect(apiErrorSchema.parse(withoutPhone.body).code).toBe('PHONE_NOT_VERIFIED');
+
+    const linked = await linkPhone(login.idToken, randomPhone());
+    const chat = await request(server)
+      .post('/chat-probe')
+      .set('Authorization', `Bearer ${linked.idToken}`);
     expect(chat.status).toBe(200);
 
     const beforeDeletion = Math.floor(Date.now() / 1000) * 1000;
@@ -115,6 +159,21 @@ describe('fluxo de conta com o Firebase Auth', () => {
     // Sessões revogadas, e o login continua no Auth compartilhado (decisão da #8).
     const authUser = await getAuth(getApps()[0]).getUser(login.localId);
     expect(Date.parse(authUser.tokensValidAfterTime ?? '')).toBeGreaterThanOrEqual(beforeDeletion);
+  });
+
+  it('não deixa o mesmo telefone em duas contas (regra contra múltiplas contas)', async () => {
+    const phone = randomPhone();
+    const first = await verifiedAccount();
+    await linkPhone(first.idToken, phone);
+    const second = await verifiedAccount();
+
+    const attempt = await linkPhone(second.idToken, phone);
+
+    // O Auth não vincula: devolve só uma prova temporária, sem token novo
+    // (o SDK web transforma isso em auth/credential-already-in-use).
+    expect(attempt.idToken).toBeUndefined();
+    const secondUser = await getAuth(getApps()[0]).getUser(second.localId);
+    expect(secondUser.phoneNumber).toBeUndefined();
   });
 
   it('rejeita token inválido com o Admin SDK real', async () => {

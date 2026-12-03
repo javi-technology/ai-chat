@@ -7,6 +7,8 @@ export interface VerifiedToken {
   email_verified?: boolean;
   /** Momento do login, em segundos desde a época. */
   auth_time: number;
+  /** Telefone vinculado ao usuário do Auth (verificado por SMS). */
+  phone_number?: string;
 }
 
 /** `auth.verifyIdToken` do Admin SDK, injetado para os testes não dependerem do Auth. */
@@ -18,6 +20,8 @@ export interface AuthenticatedUser {
   emailVerified: boolean;
   /** Momento do login, em segundos desde a época. */
   authTime: number;
+  /** Há telefone vinculado ao login (claim `phone_number`). */
+  phoneVerified: boolean;
 }
 
 const BEARER = /^Bearer (\S+)$/;
@@ -44,6 +48,7 @@ export function authenticate(verifyIdToken: VerifyIdToken): RequestHandler {
       uid: token.uid,
       emailVerified: token.email_verified === true,
       authTime: token.auth_time,
+      phoneVerified: typeof token.phone_number === 'string' && token.phone_number !== '',
     };
     res.locals['user'] = user;
     next();

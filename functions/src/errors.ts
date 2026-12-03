@@ -123,6 +123,15 @@ export function rateLimitedError(retryAfterSeconds: number): HttpError {
   );
 }
 
+/** Plano Free sem telefone vinculado ao login (regra contra múltiplas contas). */
+export function phoneNotVerifiedError(): HttpError {
+  return new HttpError(
+    403,
+    'PHONE_NOT_VERIFIED',
+    'Confirme seu celular por SMS para usar o plano Free.',
+  );
+}
+
 const SERVER_ERROR_MESSAGE = 'Serviço temporariamente indisponível. Tente novamente.';
 
 /**
