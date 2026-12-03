@@ -36,7 +36,7 @@ jobs:
       - name: Chamadas de chat (com chave)
         env:
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
-        run: node spikes/openrouter/chat.ts --json resultados.json > /dev/null
+        run: node spikes/openrouter/chat.ts --etapa 2 --json resultados.json > /dev/null
 
       - name: Resumo do run
         if: always()

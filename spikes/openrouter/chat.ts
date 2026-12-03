@@ -206,39 +206,67 @@ async function stream(op: OpcoesStream): Promise<ResultadoStream> {
   return r;
 }
 
-interface Geracao {
-  total_cost?: number;
-  usage?: number;
-  cancelled?: boolean;
-  finish_reason?: string | null;
-  tokens_prompt?: number;
-  tokens_completion?: number;
-  native_tokens_prompt?: number;
-  native_tokens_completion?: number;
-  provider_name?: string;
+/** Campos de `/generation` que interessam ao ledger; o resto não vai para a saída pública. */
+const CAMPOS_GERACAO = [
+  'total_cost',
+  'usage',
+  'upstream_inference_cost',
+  'cancelled',
+  'finish_reason',
+  'native_finish_reason',
+  'tokens_prompt',
+  'tokens_completion',
+  'native_tokens_prompt',
+  'native_tokens_completion',
+  'native_tokens_reasoning',
+  'provider_name',
+  'latency',
+  'generation_time',
+] as const;
+
+interface ConsultaGeracao {
+  tentativas: number;
+  msAteConsolidar: number;
+  statusVistos: Record<string, number>;
+  ultimoErro: ErroResumido | null;
+  dados: Record<string, unknown> | null;
 }
 
 /** Consulta `/generation` até o custo consolidar (404 enquanto não está pronto). */
-async function geracao(
-  id: string,
-): Promise<{ tentativas: number; msAteConsolidar: number; dados: Geracao | null }> {
+async function geracao(id: string, maxTentativas = 40): Promise<ConsultaGeracao> {
   const inicio = performance.now();
-  for (let tentativa = 1; tentativa <= 20; tentativa++) {
+  const statusVistos: Record<string, number> = {};
+  let ultimoErro: ErroResumido | null = null;
+  for (let tentativa = 1; tentativa <= maxTentativas; tentativa++) {
     await new Promise((ok) => setTimeout(ok, 1500));
     const resposta = await fetch(`${BASE}/generation?id=${encodeURIComponent(id)}`, {
       headers: cabecalhos(),
     });
-    if (resposta.ok) {
-      const corpo = (await resposta.json()) as { data: Geracao };
+    const chaveStatus = String(resposta.status);
+    statusVistos[chaveStatus] = (statusVistos[chaveStatus] ?? 0) + 1;
+    const corpo = (await resposta.json().catch(() => null)) as {
+      data?: Record<string, unknown>;
+      error?: ErroApi;
+    } | null;
+    if (resposta.ok && corpo?.data) {
+      const dados = Object.fromEntries(CAMPOS_GERACAO.map((c) => [c, corpo.data?.[c] ?? null]));
       return {
         tentativas: tentativa,
         msAteConsolidar: Math.round(performance.now() - inicio),
-        dados: corpo.data,
+        statusVistos,
+        ultimoErro,
+        dados,
       };
     }
-    await resposta.body?.cancel();
+    ultimoErro = resumirErro(corpo?.error);
   }
-  return { tentativas: 20, msAteConsolidar: Math.round(performance.now() - inicio), dados: null };
+  return {
+    tentativas: maxTentativas,
+    msAteConsolidar: Math.round(performance.now() - inicio),
+    statusVistos,
+    ultimoErro,
+    dados: null,
+  };
 }
 
 const PERGUNTA_CURTA = [{ role: 'user' as const, content: 'Diga "olá" e nada mais.' }];
@@ -246,8 +274,60 @@ const PERGUNTA_LONGA = [
   { role: 'user' as const, content: 'Conte de 1 a 200 por extenso, um número por linha.' },
 ];
 
+/**
+ * Segunda rodada (`--etapa 2`): a primeira não obteve `/generation` em 30 s e o fallback com id
+ * inexistente parou em 400. Aqui: diagnóstico do `/generation`, custo após abort e fallback real.
+ */
+async function etapa2(): Promise<Record<string, unknown>> {
+  const resultados: Record<string, unknown> = {};
+
+  const normal = await stream({
+    rotulo: 'normal',
+    modelo: MODELO_BARATO,
+    mensagens: PERGUNTA_CURTA,
+    maxTokens: 16,
+  });
+  resultados['normal'] = {
+    stream: normal,
+    generation: normal.generationId ? await geracao(normal.generationId) : null,
+  };
+
+  const abortos = [];
+  for (const modelo of [MODELO_ABORT_SUPORTADO, MODELO_ABORT_SEM_SUPORTE]) {
+    const r = await stream({
+      rotulo: 'abort',
+      modelo,
+      mensagens: PERGUNTA_LONGA,
+      maxTokens: 400,
+      abortarAposCaracteres: 60,
+    });
+    abortos.push({ stream: r, generation: r.generationId ? await geracao(r.generationId) : null });
+  }
+  resultados['abort'] = abortos;
+
+  // Fallback de verdade: o gratuito respondeu 429 do provedor em toda a rajada da etapa 1.
+  resultados['fallback'] = await stream({
+    rotulo: 'fallback-429',
+    modelo: '(lista)',
+    modelos: [MODELO_GRATUITO, MODELO_BARATO],
+    mensagens: PERGUNTA_CURTA,
+    maxTokens: 8,
+  });
+  return resultados;
+}
+
 async function main(): Promise<void> {
   CHAVE = lerChave();
+  if (
+    process.argv.includes('--etapa') &&
+    process.argv[process.argv.indexOf('--etapa') + 1] === '2'
+  ) {
+    const saida = JSON.stringify(await etapa2(), null, 2);
+    const i = process.argv.indexOf('--json');
+    const destino = i >= 0 ? process.argv[i + 1] : undefined;
+    if (destino) writeFileSync(destino, saida);
+    return;
+  }
   const resultados: Record<string, unknown> = {};
 
   // 1. Confere a chave (sem custo). Só o gasto acumulado é lido, para calcular a diferença no
