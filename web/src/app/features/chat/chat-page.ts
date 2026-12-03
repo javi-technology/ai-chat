@@ -29,7 +29,7 @@ import {
   type ConversationSummary,
 } from '../../core/chat/chat-data';
 import { ConfirmDialog } from '../../shared/confirm-dialog/confirm-dialog';
-import { chatErrorMessage, formatPoints } from './chat-format';
+import { chatErrorMessage, formatPoints, saoPauloDay } from './chat-format';
 
 const TIER_LABELS: Record<Tier, string> = {
   basic: 'Básico',
@@ -77,6 +77,8 @@ export class ChatPage {
   protected readonly activeId = signal<string | null>(null);
   protected readonly messages = signal<ChatMessageView[]>([]);
   protected readonly balance = signal<BalanceView>({ kind: 'loading' });
+  /** O assinante zerou e está na cota diária do Free (bloco 2). */
+  protected readonly onFreeQuota = signal(false);
 
   protected readonly draft = new FormControl('', { nonNullable: true });
   protected readonly sending = signal(false);
@@ -158,6 +160,18 @@ export class ChatPage {
         },
         error: () => {
           this.balance.set({ kind: 'failed' });
+        },
+      });
+    this.data
+      .freeQuotaDay(this.uid)
+      .pipe(takeUntilDestroyed())
+      .subscribe({
+        next: (day) => {
+          // Marca de outro dia é cota vencida.
+          this.onFreeQuota.set(day !== null && day === saoPauloDay(new Date()));
+        },
+        error: () => {
+          this.onFreeQuota.set(false);
         },
       });
     toObservable(this.activeId)

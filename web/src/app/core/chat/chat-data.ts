@@ -69,6 +69,12 @@ export function availableMicropoints(data: Data | undefined): number | null {
   return franchiseMicropoints + topupMicropoints - heldMicropoints;
 }
 
+/** Dia (`AAAA-MM-DD`) da cota do Free marcada na carteira; `null` sem marca. */
+export function freeQuotaDayOf(data: Data | undefined): string | null {
+  const day = data?.['freeQuotaPeriodId'];
+  return typeof day === 'string' ? day : null;
+}
+
 /**
  * Leitura em tempo real do Firestore (ADR 0001: o cliente só lê). Falha de
  * leitura chega como erro do Observable, separada da lista vazia.
@@ -78,4 +84,6 @@ export abstract class ChatData {
   abstract messages(conversationId: string): Observable<ChatMessageView[]>;
   /** Saldo livre em micropontos; `null` sem dado. */
   abstract balance(uid: string): Observable<number | null>;
+  /** Dia da cota do Free do assinante que zerou (bloco 2); `null` sem cota. */
+  abstract freeQuotaDay(uid: string): Observable<string | null>;
 }

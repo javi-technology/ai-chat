@@ -16,6 +16,7 @@ import {
   toMessage,
   type ChatMessageView,
   type ConversationSummary,
+  freeQuotaDayOf,
 } from './chat-data';
 
 type Data = Record<string, unknown>;
@@ -95,6 +96,20 @@ export class FirestoreChatData extends ChatData {
         `wallets/${uid}`,
         (data) => {
           subscriber.next(availableMicropoints(data));
+        },
+        (error) => {
+          subscriber.error(error);
+        },
+      ),
+    );
+  }
+
+  freeQuotaDay(uid: string): Observable<string | null> {
+    return new Observable((subscriber) =>
+      this.reads.watchDoc(
+        `wallets/${uid}`,
+        (data) => {
+          subscriber.next(freeQuotaDayOf(data));
         },
         (error) => {
           subscriber.error(error);

@@ -64,6 +64,23 @@ describe('FirestoreChatData', () => {
     expect(values).toEqual([null, 2_000_000]);
   });
 
+  it('cota do Free: lê o dia da marca na carteira, null sem marca ou sem carteira', async () => {
+    const reads = fakeReads();
+    reads.watchDoc.mockImplementation((path, next) => {
+      expect(path).toBe('wallets/ana');
+      next(undefined);
+      next({ franchiseMicropoints: 0, topupMicropoints: 0, heldMicropoints: 0 });
+      next({ franchiseMicropoints: 1, freeQuotaPeriodId: '2026-12-03' });
+      return () => undefined;
+    });
+
+    const values = await firstValueFrom(
+      new FirestoreChatData(reads).freeQuotaDay('ana').pipe(take(3), toArray()),
+    );
+
+    expect(values).toEqual([null, null, '2026-12-03']);
+  });
+
   it('repassa a falha de leitura como erro e cancela o listener ao sair', async () => {
     const reads = fakeReads();
     const unsubscribe = vi.fn();

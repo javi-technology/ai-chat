@@ -10,6 +10,18 @@ export function formatPoints(micropoints: number): string {
   return POINTS.format(hundredths / 100);
 }
 
+const SAO_PAULO_DAY = new Intl.DateTimeFormat('en-CA', {
+  timeZone: 'America/Sao_Paulo',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+});
+
+/** Dia `AAAA-MM-DD` em America/Sao_Paulo, o mesmo da marca da cota do Free. */
+export function saoPauloDay(date: Date): string {
+  return SAO_PAULO_DAY.format(date);
+}
+
 const UNAVAILABLE = 'O chat está indisponível no momento. Tente de novo em alguns minutos.';
 const MODEL_UNAVAILABLE = 'Este modelo está indisponível no momento. Escolha outro modelo.';
 

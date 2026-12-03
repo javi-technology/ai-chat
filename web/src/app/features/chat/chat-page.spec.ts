@@ -46,6 +46,18 @@ class FakeChatData extends ChatData {
     return required(this.messages$.get(id)).asObservable();
   });
   balance = vi.fn(() => this.balance$.asObservable());
+  readonly freeQuotaDay$ = new Subject<string | null>();
+  freeQuotaDay = vi.fn(() => this.freeQuotaDay$.asObservable());
+}
+
+/** Dia de hoje em São Paulo (`AAAA-MM-DD`), como as Functions marcam a cota. */
+function todayInSaoPaulo(): string {
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'America/Sao_Paulo',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(new Date());
 }
 
 type SendFn = (
@@ -93,6 +105,27 @@ function sendButton(root: HTMLElement): HTMLButtonElement {
 
 describe('ChatPage', () => {
   describe('saldo e modelos', () => {
+    it('avisa quando o assinante está usando a cota diária do Free', async () => {
+      const { data, root, update } = await render();
+      const notice = () => root.querySelector('[data-testid="free-quota"]');
+
+      data.freeQuotaDay$.next(todayInSaoPaulo());
+      await update();
+      expect(notice()?.textContent).toContain(
+        'Seu saldo do plano acabou. Você está usando a cota diária do Free',
+      );
+      expect(notice()?.getAttribute('role')).toBe('status');
+
+      // Marca de outro dia é cota vencida: sem aviso.
+      data.freeQuotaDay$.next('2000-01-01');
+      await update();
+      expect(notice()).toBeNull();
+
+      data.freeQuotaDay$.next(null);
+      await update();
+      expect(notice()).toBeNull();
+    });
+
     it('mostra o saldo em pontos e "sem dado" quando a carteira não existe', async () => {
       const { data, root, update } = await render();
 

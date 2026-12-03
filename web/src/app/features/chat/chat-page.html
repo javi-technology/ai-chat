@@ -141,6 +141,17 @@
       </span>
     </header>
 
+    @if (onFreeQuota()) {
+      <p
+        data-testid="free-quota"
+        role="status"
+        class="border-b border-border bg-surface px-4 py-2 text-sm text-text-muted"
+      >
+        Seu saldo do plano acabou. Você está usando a cota diária do Free, que só paga modelos do
+        Free e renova todo dia.
+      </p>
+    }
+
     <section
       aria-label="Mensagens"
       aria-live="polite"
