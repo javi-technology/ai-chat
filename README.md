@@ -46,6 +46,14 @@ npm run emulators        # builda as Functions e sobe os emuladores
 A API responde em
 `http://localhost:5001/javitech-8797d/southamerica-east1/chatApi/health`.
 
+O `ng serve` usa `src/environments/environment.development.ts`, apontado para
+os emuladores (Auth em `127.0.0.1:9099` e a API acima). O link de verificação de
+e-mail e o de nova senha aparecem no log do emulador do Auth, sem envio real.
+Para o cadastro funcionar, crie no Firestore do emulador o documento
+`config/legal` com `termsVersion` e `privacyVersion` (strings); sem ele a API
+recusa o aceite (`503 TERMS_VERSION_UNAVAILABLE`). Em produção o mesmo
+documento é criado na operação.
+
 Segredos nunca vão para arquivo versionado. Para o emulador, crie
 `functions/.secret.local` a partir do [`.env.example`](.env.example) (o arquivo
 está no `.gitignore`).
@@ -55,7 +63,7 @@ está no `.gitignore`).
 ```sh
 npm test                 # todos os workspaces
 npm test -w web          # Angular com Vitest + jsdom (sem navegador)
-npm test -w functions    # Vitest + supertest sob o emulador do Firestore
+npm test -w functions    # Vitest + supertest sob os emuladores do Firestore e do Auth
 npm test -w shared       # Vitest
 ```
 

@@ -244,7 +244,7 @@ função** (`https://chatapi-<hash>-rj.a.run.app/...`), não pelo Hosting:
 
 1. CORS só para as origens do site `ai-chat` do Hosting. Valida
    `Authorization: Bearer <ID token>` com `admin.auth().verifyIdToken()` e
-   exige `email_verified == true` (senão `403`, `code: 'EMAIL_NAO_VERIFICADO'`).
+   exige `email_verified == true` (senão `403`, `code: 'EMAIL_NOT_VERIFIED'`; _atualização da #8_, antes `EMAIL_NAO_VERIFICADO`).
 2. Valida plano, modelo e `max_tokens`; faz a reserva (transação acima) e
    grava a mensagem do usuário.
 3. Abre o stream na OpenRouter com um `AbortController` ligado a

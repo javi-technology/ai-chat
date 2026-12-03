@@ -98,5 +98,20 @@ Antes de cada commit: `npm run format`, `npm run lint`, `npm run typecheck` e
   `pending_cost` para a reconciliação.
 - **Cota do plano Free**: o mecanismo é `creditAllowance` (completa até a
   franquia do período); o valor por plano ainda é pendente do bloco 3.
-- Configuração da `chatApi` (timeout 900 s, `concurrency`, memória, CORS só
-  das origens do Hosting) entra com a issue do chat, conforme o ADR.
+- Configuração da `chatApi` (timeout 900 s, `concurrency`, memória) entra com a
+  issue do chat, conforme o ADR. O CORS das origens do Hosting já existe
+  (`functions/src/cors.ts`, desde a #8).
+- **Autenticação (desde a #8)**: rota do chat usa `requireAiChatUser`
+  (`functions/src/account/require-user.ts`): ID token válido, e-mail verificado
+  (`403 EMAIL_NOT_VERIFIED`) e perfil `users/{uid}` (`403 PROFILE_REQUIRED`). O
+  `createApp` recebe as dependências (`db`, `verifyIdToken`, `revokeSessions`)
+  e os testes usam `fakeIdToken` de `functions/src/testing/auth.ts`; o fluxo
+  real roda contra o emulador do Auth (`auth-flow.spec.ts`).
+- **Perfil e termos**: `users/{uid}` nasce em `POST /me` com `termsVersion`,
+  `privacyVersion` e `termsAcceptedAt`, lidos de `config/legal` (criado na
+  operação, sem seed; sem ele `503 TERMS_VERSION_UNAVAILABLE`).
+- **Exclusão de conta**: `DELETE /me` apaga `users/{uid}`, carteira e as
+  conversas em `conversations/{id}` (campo `uid`, subcoleção `messages`); o
+  chat (#9) deve gravar nesse formato ou atualizar `CONVERSATIONS` em
+  `functions/src/account/deletion.ts`. **Nunca** apagar o usuário do Firebase
+  Auth (compartilhado com outros apps); um teste confere.
