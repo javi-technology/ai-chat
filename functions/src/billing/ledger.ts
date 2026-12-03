@@ -1,0 +1,49 @@
+import { FieldValue, type Firestore, type Transaction } from 'firebase-admin/firestore';
+
+export type LedgerEntryType = 'allowance' | 'top_up' | 'usage' | 'refund';
+
+/**
+ * Lançamento do livro-razão. Só inserção (`create()`): correção é um novo
+ * lançamento de `refund`, nunca edição. Este é o único módulo que escreve no
+ * ledger.
+ */
+export interface LedgerEntry {
+  uid: string;
+  type: LedgerEntryType;
+  requestId: string;
+  /** Valor com sinal, em micropontos; soma de `franchise` e `topup`. */
+  amountMicropoints: number;
+  /** Parte do valor que mexeu no saldo de franquia. */
+  franchiseMicropoints: number;
+  /** Parte do valor que mexeu no saldo de recarga. */
+  topupMicropoints: number;
+  /** Custo real em nano-USD; `null` quando o lançamento não vem de custo. */
+  costNanoUsd: number | null;
+  conversionRateId: string;
+  pointsPerUsd: number;
+  /** Modelo efetivamente servido (campo `model` do stream), não o pedido. */
+  model: string | null;
+  tokensIn: number | null;
+  tokensOut: number | null;
+}
+
+function ledgerEntryPath(uid: string, requestId: string, kind: LedgerEntryType): string {
+  return `users/${uid}/ledger/${requestId}_${kind}`;
+}
+
+export function ledgerEntryRef(
+  db: Firestore,
+  uid: string,
+  requestId: string,
+  kind: LedgerEntryType,
+) {
+  return db.doc(ledgerEntryPath(uid, requestId, kind));
+}
+
+/** Cria o lançamento no id determinístico; falha se ele já existir. */
+export function createLedgerEntry(tx: Transaction, db: Firestore, entry: LedgerEntry): void {
+  tx.create(ledgerEntryRef(db, entry.uid, entry.requestId, entry.type), {
+    ...entry,
+    createdAt: FieldValue.serverTimestamp(),
+  });
+}

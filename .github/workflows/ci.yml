@@ -24,6 +24,12 @@ jobs:
           node-version-file: .nvmrc
           cache: npm
 
+      # O emulador do Firestore, usado nos testes das Functions, exige Java.
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+
       - name: Instalar dependências
         run: npm ci
 

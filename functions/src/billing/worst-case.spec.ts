@@ -1,0 +1,72 @@
+import { worstCaseNanoUsd, type ModelPrice } from './worst-case';
+
+const basic: ModelPrice = {
+  modelId: 'meta-llama/llama-3.1-8b-instruct',
+  promptNanoUsdPerMTokens: 20_000_000, // US$ 0,02/M
+  completionNanoUsdPerMTokens: 50_000_000, // US$ 0,05/M
+};
+
+const expensive: ModelPrice = {
+  modelId: 'anthropic/claude-fable-5.2',
+  promptNanoUsdPerMTokens: 8_000_000_000, // US$ 8/M
+  completionNanoUsdPerMTokens: 40_000_000_000, // US$ 40/M
+};
+
+describe('worstCaseNanoUsd', () => {
+  it('soma entrada estimada e max_tokens de saída pelo preço do modelo', () => {
+    // 2.000 × 0,02 + 512 × 0,05 (US$/M) = 40.000 + 25.600 nUSD
+    expect(worstCaseNanoUsd({ inputTokens: 2000, maxTokens: 512, models: [basic] })).toBe(65_600);
+  });
+
+  it('usa o modelo mais caro da lista de fallback', () => {
+    expect(worstCaseNanoUsd({ inputTokens: 21, maxTokens: 64, models: [basic, expensive] })).toBe(
+      21 * 8_000 + 64 * 40_000,
+    );
+  });
+
+  it('arredonda para cima a fração de nano-USD', () => {
+    // 1 token × US$ 0,0015/M = 1,5 nUSD → 2
+    const fractional = { ...basic, promptNanoUsdPerMTokens: 1_500_000 };
+    expect(worstCaseNanoUsd({ inputTokens: 1, maxTokens: 0, models: [fractional] })).toBe(2);
+  });
+
+  it('aplica o preço do override quando a entrada passa do limiar do modelo', () => {
+    const withOverride: ModelPrice = {
+      ...basic,
+      overrides: [
+        {
+          minPromptTokens: 200_000,
+          promptNanoUsdPerMTokens: 40_000_000,
+          completionNanoUsdPerMTokens: 100_000_000,
+        },
+      ],
+    };
+    expect(worstCaseNanoUsd({ inputTokens: 199_999, maxTokens: 0, models: [withOverride] })).toBe(
+      Math.ceil((199_999 * 20_000_000) / 1e6),
+    );
+    expect(
+      worstCaseNanoUsd({ inputTokens: 200_001, maxTokens: 1000, models: [withOverride] }),
+    ).toBe(Math.ceil((200_001 * 40_000_000) / 1e6) + 100_000);
+  });
+
+  it('recusa lista de modelos vazia', () => {
+    expect(() => worstCaseNanoUsd({ inputTokens: 1, maxTokens: 1, models: [] })).toThrow(
+      RangeError,
+    );
+  });
+
+  it('recusa preço ausente ou inválido em vez de tratá-lo como zero', () => {
+    const withoutPrice = { ...basic, completionNanoUsdPerMTokens: Number.NaN };
+    expect(() =>
+      worstCaseNanoUsd({ inputTokens: 1, maxTokens: 1, models: [withoutPrice] }),
+    ).toThrow(RangeError);
+  });
+
+  it.each([
+    [-1, 1],
+    [1, -1],
+    [1.5, 1],
+  ])('recusa tokens de entrada %s ou max_tokens %s inválidos', (inputTokens, maxTokens) => {
+    expect(() => worstCaseNanoUsd({ inputTokens, maxTokens, models: [basic] })).toThrow(RangeError);
+  });
+});

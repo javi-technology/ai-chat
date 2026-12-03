@@ -1,21 +1,21 @@
 import request from 'supertest';
-import { respostaSaudeSchema } from '@ai-chat/shared';
-import { criarApp } from './app';
+import { healthResponseSchema } from '@ai-chat/shared';
+import { createApp } from './app';
 
-describe('criarApp', () => {
-  it('responde GET /saude com 200 e o contrato de saúde', async () => {
-    const resposta = await request(criarApp()).get('/saude');
+describe('createApp', () => {
+  it('responde GET /health com 200 e o contrato de saúde', async () => {
+    const response = await request(createApp()).get('/health');
 
-    expect(resposta.status).toBe(200);
-    expect(respostaSaudeSchema.parse(resposta.body)).toEqual({ status: 'ok' });
+    expect(response.status).toBe(200);
+    expect(healthResponseSchema.parse(response.body)).toEqual({ status: 'ok' });
   });
 
   it('responde 404 com código e mensagem em pt-BR para rota desconhecida', async () => {
-    const resposta = await request(criarApp()).get('/nao-existe');
+    const response = await request(createApp()).get('/does-not-exist');
 
-    expect(resposta.status).toBe(404);
-    expect(resposta.body).toEqual({
-      code: 'ROTA_NAO_ENCONTRADA',
+    expect(response.status).toBe(404);
+    expect(response.body).toEqual({
+      code: 'ROUTE_NOT_FOUND',
       message: 'Rota não encontrada.',
     });
   });

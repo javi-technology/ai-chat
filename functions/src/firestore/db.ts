@@ -1,0 +1,10 @@
+import { getApps, initializeApp } from 'firebase-admin/app';
+import { getFirestore, type Firestore } from 'firebase-admin/firestore';
+
+/** Banco nomeado do ai-chat (ADR 0001), em southamerica-east1. */
+export const DATABASE_NAME = 'ai-chat';
+
+export function getDb(): Firestore {
+  const app = getApps()[0] ?? initializeApp();
+  return getFirestore(app, DATABASE_NAME);
+}

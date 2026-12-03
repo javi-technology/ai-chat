@@ -1,0 +1,122 @@
+import { FieldValue, Timestamp, type Firestore, type Transaction } from 'firebase-admin/firestore';
+import {
+  insufficientBalanceError,
+  requestAlreadyProcessedError,
+  requestInProgressError,
+} from '../errors';
+import { writeWallet, readWalletInTransaction, availableBalance } from './wallet';
+import { nanoUsdToMicropoints } from './conversion';
+import { readCurrentConversionRate } from './conversion-rate';
+
+export type ReservationStatus = 'open' | 'settled' | 'pending_cost' | 'released';
+
+/**
+ * `reservations/{uid}_{requestId}`: bloqueio temporário do pior caso. Não é
+ * lançamento; o ledger só recebe o consumo real no acerto.
+ */
+export interface Reservation {
+  uid: string;
+  requestId: string;
+  heldMicropoints: number;
+  worstCaseNanoUsd: number;
+  conversionRateId: string;
+  pointsPerUsd: number;
+  status: ReservationStatus;
+  generationId: string | null;
+  /** O stream entregou texto ao usuário antes do abort (para o estorno). */
+  deliveredText: boolean | null;
+  attempts: number;
+  expiresAt: Timestamp;
+}
+
+/** Timeout da `chatApi` (ADR 0001). */
+const CHAT_TIMEOUT_MS = 900_000;
+/** Margem depois do timeout antes de a reconciliação assumir a reserva. */
+const EXPIRATION_MARGIN_MS = 120_000;
+
+export function reservationRef(db: Firestore, uid: string, requestId: string) {
+  return db.doc(`reservations/${uid}_${requestId}`);
+}
+
+export async function readReservationInTransaction(
+  tx: Transaction,
+  db: Firestore,
+  uid: string,
+  requestId: string,
+): Promise<Reservation | null> {
+  const doc = await tx.get(reservationRef(db, uid, requestId));
+  return doc.exists ? (doc.data() as Reservation) : null;
+}
+
+export interface Alternative {
+  modelId: string;
+  worstCaseNanoUsd: number;
+}
+
+export interface ReservationInput {
+  uid: string;
+  requestId: string;
+  /** Pior caso do pedido (ver `worstCaseNanoUsd`). */
+  worstCaseNanoUsd: number;
+  /** Modelos liberados no plano, para sugerir os que o saldo cobre. */
+  alternatives: readonly Alternative[];
+  now: Date;
+}
+
+/**
+ * Reserva o pior caso antes de chamar a OpenRouter, em transação sobre a
+ * carteira. Reenvio com o mesmo `requestId` lança `409`, sem bloquear nada:
+ * `REQUEST_IN_PROGRESS` com a reserva `open`, `REQUEST_ALREADY_PROCESSED` nos
+ * demais status.
+ * Sem saldo livre, lança `402 INSUFFICIENT_BALANCE` sem bloquear nada.
+ */
+export async function reserve(db: Firestore, input: ReservationInput): Promise<Reservation> {
+  const { uid, requestId, now } = input;
+  return db.runTransaction(async (tx) => {
+    const wallet = await readWalletInTransaction(tx, db, uid);
+    const existing = await readReservationInTransaction(tx, db, uid, requestId);
+    const rate = await readCurrentConversionRate(tx, db);
+    // Nenhum reenvio do mesmo requestId chama o modelo de novo: aberta pode
+    // estar em uso por outra requisição dentro do mesmo bloqueio do pior caso.
+    if (existing) {
+      throw existing.status === 'open' ? requestInProgressError() : requestAlreadyProcessedError();
+    }
+
+    const worstCase = nanoUsdToMicropoints(input.worstCaseNanoUsd, rate.pointsPerUsd);
+    const available = availableBalance(wallet);
+    if (worstCase > available) {
+      const alternativeModels = [...input.alternatives]
+        .map((a) => ({
+          ...a,
+          micropoints: nanoUsdToMicropoints(a.worstCaseNanoUsd, rate.pointsPerUsd),
+        }))
+        .filter((a) => a.micropoints <= available)
+        .sort((a, b) => a.micropoints - b.micropoints)
+        .map((a) => a.modelId);
+      // Recarga só existe depois do gateway (#10).
+      throw insufficientBalanceError({ alternativeModels, topupAvailable: false });
+    }
+
+    const reservation: Reservation = {
+      uid,
+      requestId,
+      heldMicropoints: worstCase,
+      worstCaseNanoUsd: input.worstCaseNanoUsd,
+      ...rate,
+      status: 'open',
+      generationId: null,
+      deliveredText: null,
+      attempts: 0,
+      expiresAt: Timestamp.fromMillis(now.getTime() + CHAT_TIMEOUT_MS + EXPIRATION_MARGIN_MS),
+    };
+    tx.create(reservationRef(db, uid, requestId), {
+      ...reservation,
+      createdAt: FieldValue.serverTimestamp(),
+    });
+    writeWallet(tx, db, uid, {
+      ...wallet,
+      heldMicropoints: wallet.heldMicropoints + worstCase,
+    });
+    return reservation;
+  });
+}

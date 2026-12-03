@@ -17,13 +17,14 @@
     "typecheck": "npm run typecheck --workspaces --if-present",
     "test": "npm test --workspaces --if-present",
     "build": "npm run build --workspaces --if-present",
-    "emuladores": "npm run build -w functions && firebase emulators:start"
+    "emulators": "npm run build -w functions && firebase emulators:start"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.0",
     "angular-eslint": "^22.8.0",
     "eslint": "^10.16.0",
     "eslint-config-prettier": "^10.1.0",
+    "firebase-tools": "^15.38.0",
     "prettier": "^3.10.1",
     "typescript": "~6.0.2",
     "typescript-eslint": "^8.74.0",

@@ -9,7 +9,7 @@ preferências gerais; a stack é a do
 Tudo em **pt-BR**: documentação, comentários, issues, PRs, commits e mensagens
 que chegam ao usuário. Ficam em inglês só identificadores de código, nomes de
 bibliotecas e códigos de contrato consumidos por máquina (ex.:
-`code: 'SALDO_INSUFICIENTE'`).
+`code: 'INSUFFICIENT_BALANCE'`).
 
 ## Comandos
 
@@ -23,7 +23,7 @@ bibliotecas e códigos de contrato consumidos por máquina (ex.:
 | Testes de um workspace | `npm test -w web`, `-w functions`, `-w shared` |
 | Build                  | `npm run build`                                |
 | Frontend local         | `npm start -w web`                             |
-| Emuladores             | `npm run emuladores` (ver README)              |
+| Emuladores             | `npm run emulators` (ver README)               |
 
 Antes de cada commit: `npm run format`, `npm run lint`, `npm run typecheck` e
 `npm test`. Não há hook de pre-commit; o CI repete tudo e a branch protection da
@@ -64,8 +64,13 @@ Antes de cada commit: `npm run format`, `npm run lint`, `npm run typecheck` e
   `functions/.secret.local` no emulador. Nada de chave em arquivo versionado.
 - **Ausência de dado não é zero**: custo, saldo ou cotação desconhecidos são
   "sem dado", nunca `0`.
-- **Dinheiro** em inteiros (pontos e micro-USD); toda mutação passa pelo módulo
-  `billing`, em `runTransaction`, e o ledger só recebe `create()` (ADR 0001).
+- **Dinheiro** em inteiros: micropontos (1 ponto = 1.000.000) e nano-USD. A
+  conversão de custo em pontos é só `nanoUsdToMicropoints`
+  (`functions/src/billing/conversion.ts`), com arredondamento para cima. Toda
+  mutação passa pelo módulo `billing`, em `runTransaction`, e o ledger só
+  recebe `create()` (ADR 0001); o teste `immutability.spec.ts` confere.
+- **Erros de negócio** pela classe `HttpError` e suas fábricas
+  (`functions/src/errors.ts`), com o `errorHandler` no fim do app.
 - **Erros da API**: `{ code, message }`, `code` em inglês maiúsculo e `message`
   em pt-BR; 5xx não expõe detalhe interno.
 - **Log estruturado** com o `logger` do `firebase-functions` (evento + campos).
@@ -74,15 +79,24 @@ Antes de cada commit: `npm run format`, `npm run lint`, `npm run typecheck` e
 
 ## Notas para as próximas issues
 
-- **Firestore**: o banco nomeado `ai-chat` (`southamerica-east1`), o
-  `firestore.rules` e os testes de rules com `@firebase/rules-unit-testing`
-  sob `firebase emulators:exec` entram com a primeira issue que usar o
-  Firestore. Essa issue também adiciona a seção `firestore` ao `firebase.json`
-  e o Java ao CI.
+- **Firestore** (desde a #7): banco nomeado `ai-chat` na seção `firestore` do
+  `firebase.json`, `firestore.rules` e `firestore.indexes.json` na raiz. Os
+  testes das Functions rodam sob `firebase emulators:exec` (Java 21+ local e no
+  CI) e dividem o emulador, por isso sem paralelismo entre arquivos; use
+  `testUid()` de `functions/src/testing/firestore.ts` para isolar carteiras.
+- **Fator pontos/USD**: lido de `config/billing.conversionRateId` →
+  `conversionRates/{id}.pointsPerUsd`. Sem fator configurado o billing falha
+  fechado (`503 CONVERSION_RATE_UNAVAILABLE`); o documento é criado na operação, não
+  por seed no código.
+- **Chat (#9)**: usar `worstCaseNanoUsd` → `reserve` antes da OpenRouter,
+  `settle` com o `usage` do último chunk, `markPendingCost` no abort,
+  `releaseReservation` em erro antes do stream, `providerPreference(tier)` no
+  corpo da chamada e ligar o `errorHandler` no `createApp`.
 - **SSE e desconexão do cliente**: detectar com `res.on('close')` checando
   `res.writableEnded` (fechou antes de terminarmos = cliente desconectou);
   nesse caso abortar a chamada à OpenRouter e deixar a reserva
-  `pendente_custo` para a reconciliação.
-- **Cota do plano Free**: depende da issue #4; não implementar antes dela.
+  `pending_cost` para a reconciliação.
+- **Cota do plano Free**: o mecanismo é `creditAllowance` (completa até a
+  franquia do período); o valor por plano ainda é pendente do bloco 3.
 - Configuração da `chatApi` (timeout 900 s, `concurrency`, memória, CORS só
   das origens do Hosting) entra com a issue do chat, conforme o ADR.
