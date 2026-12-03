@@ -424,6 +424,23 @@ describe('ChatPage', () => {
       expect(confirmSpy).not.toHaveBeenCalled();
       expect(root.querySelector('[role="dialog"]')).toBeNull();
     });
+
+    it('depois de apagar, o foco vai para o Novo chat (o gatilho sumiu)', async () => {
+      const { data, root, update } = await render();
+      data.conversations$.next(LIST);
+      await update();
+
+      const trigger = query(root, 'button[aria-label="Apagar Viagem"]');
+      trigger.focus();
+      trigger.click();
+      await update();
+      buttonByText(root, 'Apagar').click();
+      await update();
+      data.conversations$.next(LIST.filter((c) => c.id !== 'c2'));
+      await update();
+
+      expect(document.activeElement).toBe(buttonByText(root, 'Novo chat'));
+    });
   });
 
   it('conversa longa avisa sobre o custo e oferece novo chat', async () => {

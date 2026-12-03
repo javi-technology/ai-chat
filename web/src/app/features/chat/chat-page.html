@@ -5,6 +5,7 @@
       <a routerLink="/account" class="text-sm text-primary underline">Minha conta</a>
     </div>
     <button
+      #newChatButton
       type="button"
       class="rounded-md border border-border px-3 py-2 text-sm disabled:opacity-50"
       [disabled]="sending()"

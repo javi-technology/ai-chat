@@ -88,6 +88,8 @@ export class ChatPage {
   protected readonly renamingId = signal<string | null>(null);
   protected readonly renameTitle = new FormControl('', { nonNullable: true });
   private readonly renameInput = viewChild<ElementRef<HTMLInputElement>>('renameInput');
+  private readonly newChatButton =
+    viewChild.required<ElementRef<HTMLButtonElement>>('newChatButton');
   private readonly injector = inject(Injector);
   protected readonly deleteTarget = signal<ConversationSummary | null>(null);
   protected readonly deleting = signal(false);
@@ -325,6 +327,14 @@ export class ChatPage {
       await this.api.deleteConversation(target.id);
       if (this.activeId() === target.id) this.newChat();
       this.deleteTarget.set(null);
+      // O botão que abriu o diálogo some com a conversa: o foco vai para um
+      // alvo estável em vez de cair no body.
+      afterNextRender(
+        () => {
+          this.newChatButton().nativeElement.focus();
+        },
+        { injector: this.injector },
+      );
     } catch (error) {
       this.error.set(chatErrorMessage(error, this.modelNames()));
       this.deleteTarget.set(null);
