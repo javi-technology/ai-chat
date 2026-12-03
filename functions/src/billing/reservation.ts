@@ -5,6 +5,7 @@ import {
   requestInProgressError,
   tooManyStreamsError,
 } from '../errors';
+import { isFreeQuotaActive } from './free-quota';
 import { writeWallet, readWalletInTransaction, availableBalance } from './wallet';
 import { nanoUsdToMicropoints } from './conversion';
 import { readCurrentConversionRate } from './conversion-rate';
@@ -66,6 +67,16 @@ export interface ReservationInput {
    * função, só é chamada no caminho do `402` (fora da transação).
    */
   alternatives: readonly Alternative[] | (() => Promise<readonly Alternative[]>);
+  /**
+   * Cota do Free do dia (bloco 2): com a carteira marcada em `periodId`, só
+   * modelos do Free (`modelAllowed`) reservam, e o `402` sugere as
+   * `alternatives` do Free.
+   */
+  freeQuota?: {
+    periodId: string;
+    modelAllowed: boolean;
+    alternatives: ReservationInput['alternatives'];
+  };
   now: Date;
 }
 
@@ -83,6 +94,7 @@ class Shortfall extends Error {
   constructor(
     readonly available: number,
     readonly pointsPerUsd: number,
+    readonly onFreeQuota: boolean,
   ) {
     super('Saldo livre não cobre o pior caso.');
     this.name = 'Shortfall';
@@ -106,7 +118,9 @@ export async function reserve(db: Firestore, input: ReservationInput): Promise<R
     return await reserveInTransaction(db, input);
   } catch (error) {
     if (!(error instanceof Shortfall)) throw error;
-    const alternativeModels = await alternativesThatFit(input.alternatives, error);
+    const alternatives =
+      error.onFreeQuota && input.freeQuota ? input.freeQuota.alternatives : input.alternatives;
+    const alternativeModels = await alternativesThatFit(alternatives, error);
     // Recarga só existe depois do gateway (#10).
     throw insufficientBalanceError({ alternativeModels, topupAvailable: false });
   }
@@ -137,7 +151,13 @@ async function reserveInTransaction(db: Firestore, input: ReservationInput): Pro
 
     const worstCase = nanoUsdToMicropoints(input.worstCaseNanoUsd, rate.pointsPerUsd);
     const available = availableBalance(wallet);
-    if (worstCase > available) throw new Shortfall(available, rate.pointsPerUsd);
+    const onFreeQuota =
+      input.freeQuota !== undefined && isFreeQuotaActive(wallet, input.freeQuota.periodId);
+    // Na cota do Free, modelo de fora do Free não paga: nunca troca sem avisar.
+    if (onFreeQuota && input.freeQuota?.modelAllowed === false) {
+      throw new Shortfall(available, rate.pointsPerUsd, true);
+    }
+    if (worstCase > available) throw new Shortfall(available, rate.pointsPerUsd, onFreeQuota);
 
     const reservation: Reservation = {
       uid,

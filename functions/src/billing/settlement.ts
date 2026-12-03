@@ -97,6 +97,7 @@ export async function settle(db: Firestore, input: SettlementInput): Promise<voi
     }
 
     writeWallet(tx, db, uid, {
+      ...wallet,
       franchiseMicropoints: wallet.franchiseMicropoints - (shouldRefund ? 0 : debit.allowance),
       topupMicropoints: wallet.topupMicropoints - (shouldRefund ? 0 : debit.topUp),
       heldMicropoints: wallet.heldMicropoints - reservation.heldMicropoints,

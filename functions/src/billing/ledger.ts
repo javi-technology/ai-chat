@@ -11,6 +11,11 @@ export interface LedgerEntry {
   uid: string;
   type: LedgerEntryType;
   requestId: string;
+  /**
+   * Origem do `allowance`: franquia do plano (`plan`) ou cota diária do Free
+   * dada ao assinante que zerou (`free_quota`). Só nos lançamentos `allowance`.
+   */
+  source?: 'plan' | 'free_quota';
   /** Valor com sinal, em micropontos; soma de `franchise` e `topup`. */
   amountMicropoints: number;
   /** Parte do valor que mexeu no saldo de franquia. */

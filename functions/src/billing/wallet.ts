@@ -8,6 +8,12 @@ export interface Wallet {
   franchiseMicropoints: number;
   topupMicropoints: number;
   heldMicropoints: number;
+  /**
+   * Dia (`AAAA-MM-DD`) da cota do Free concedida ao assinante que zerou
+   * (bloco 2). Enquanto for o dia corrente, o saldo de franquia é a cota e só
+   * paga modelos do Free; a renovação do plano tira a marca.
+   */
+  freeQuotaPeriodId?: string;
 }
 
 export function walletRef(db: Firestore, uid: string) {
@@ -25,10 +31,12 @@ export async function readWalletInTransaction(
   uid: string,
 ): Promise<Wallet> {
   const doc = await tx.get(walletRef(db, uid));
+  const freeQuotaPeriodId: unknown = doc.get('freeQuotaPeriodId');
   return {
     franchiseMicropoints: numberOrZero(doc.get('franchiseMicropoints')),
     topupMicropoints: numberOrZero(doc.get('topupMicropoints')),
     heldMicropoints: numberOrZero(doc.get('heldMicropoints')),
+    ...(typeof freeQuotaPeriodId === 'string' ? { freeQuotaPeriodId } : {}),
   };
 }
 

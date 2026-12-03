@@ -46,7 +46,7 @@ import {
   type MessageSlots,
   type StoredMessage,
 } from './conversations';
-import { ensureAllowance } from './allowance';
+import { ensureAllowance, ensureFreeQuota } from './allowance';
 
 export interface SendMessageDeps {
   db: Firestore;
@@ -189,8 +189,17 @@ export function sendMessage({
     checkContextLimit(inputTokens, effectiveContextTokens(plan, model));
 
     await ensureAllowance(db, uid, planId, plan, now());
+    const freeQuota = await ensureFreeQuota(db, {
+      uid,
+      planId,
+      plan,
+      model,
+      inputTokens,
+      now: now(),
+    });
     const key = { uid, requestId: body.requestId };
     await reserve(db, {
+      ...(freeQuota ? { freeQuota } : {}),
       ...key,
       worstCaseNanoUsd: worstCaseNanoUsd({
         inputTokens,

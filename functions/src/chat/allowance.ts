@@ -1,8 +1,11 @@
 import type { Firestore } from 'firebase-admin/firestore';
 import type { PlanId } from '@ai-chat/shared';
 import { creditAllowance } from '../billing/credits';
+import { grantFreeQuota } from '../billing/free-quota';
 import { allowancePeriodId } from '../billing/period';
-import type { Plan } from '../catalog/catalog';
+import type { ReservationInput } from '../billing/reservation';
+import { worstCaseNanoUsd } from '../billing/worst-case';
+import { listModels, modelPrice, readPlan, type CatalogEntry, type Plan } from '../catalog/catalog';
 
 /**
  * Credita a franquia do período (diária no Free, mensal nos pagos), só o que
@@ -20,4 +23,56 @@ export async function ensureAllowance(
     periodId: allowancePeriodId(planId, now),
     allowanceNanoUsd: plan.allowanceNanoUsd,
   });
+}
+
+/**
+ * Assinante que zerou recebe a cota diária do Free (bloco 2), que só paga
+ * modelos das faixas do Free. Concede quando o gatilho vale e devolve a regra
+ * da cota para a reserva; no Free (ou sem `plans/free`), nada muda.
+ */
+export async function ensureFreeQuota(
+  db: Firestore,
+  {
+    uid,
+    planId,
+    plan,
+    model,
+    inputTokens,
+    now,
+  }: {
+    uid: string;
+    planId: PlanId;
+    plan: Plan;
+    model: CatalogEntry;
+    inputTokens: number;
+    now: Date;
+  },
+): Promise<ReservationInput['freeQuota']> {
+  if (planId === 'free') return undefined;
+  let free: Plan;
+  try {
+    free = await readPlan(db, 'free');
+  } catch {
+    return undefined;
+  }
+  const alternatives = (await listModels(db))
+    .filter((entry) => free.tiers.includes(entry.tier))
+    .map((entry) => ({
+      modelId: entry.id,
+      worstCaseNanoUsd: worstCaseNanoUsd({
+        inputTokens,
+        maxTokens: plan.maxTokens,
+        models: [modelPrice(entry)],
+      }),
+    }));
+  const cheapest =
+    alternatives.length === 0 ? null : Math.min(...alternatives.map((a) => a.worstCaseNanoUsd));
+  const periodId = allowancePeriodId('free', now);
+  await grantFreeQuota(db, {
+    uid,
+    periodId,
+    allowanceNanoUsd: free.allowanceNanoUsd,
+    cheapestFreeWorstCaseNanoUsd: cheapest,
+  });
+  return { periodId, modelAllowed: free.tiers.includes(model.tier), alternatives };
 }
