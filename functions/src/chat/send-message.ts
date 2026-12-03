@@ -276,23 +276,37 @@ export function sendMessage({
       : outcome.failed
         ? 'error'
         : 'complete';
-    await saveAssistantMessage(
-      db,
-      conversationId,
-      slots,
-      {
-        content: outcome.text,
-        status,
-        requestId: body.requestId,
-        modelId: model.id,
-        servedModel: outcome.servedModel,
-      },
-      now(),
-    );
+    // Dinheiro primeiro: se a gravação da resposta falhar, o custo já está
+    // acertado (ou pendente com o generationId), nunca liberado de graça.
     await closeCost(db, key, outcome);
+    let saved = true;
+    try {
+      await saveAssistantMessage(
+        db,
+        conversationId,
+        slots,
+        {
+          content: outcome.text,
+          status,
+          requestId: body.requestId,
+          modelId: model.id,
+          servedModel: outcome.servedModel,
+        },
+        now(),
+      );
+    } catch {
+      saved = false;
+      logger.error('chat.assistant_message_not_saved', { requestId: body.requestId });
+    }
     if (outcome.aborted) return;
 
-    if (outcome.failed) {
+    if (!saved) {
+      writeEvent(res, {
+        type: 'error',
+        code: 'MESSAGE_NOT_SAVED',
+        message: 'A resposta não pôde ser salva no histórico. Tente de novo.',
+      });
+    } else if (outcome.failed) {
       const { code, message } = modelUnavailableError();
       writeEvent(res, { type: 'error', code, message });
     } else {
