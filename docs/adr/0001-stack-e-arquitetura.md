@@ -92,7 +92,8 @@ respondidas por esta decisão.
 ### Componentes
 
 - **`web/`**: Angular + Tailwind CSS (v4, via `@tailwindcss/postcss`), SPA
-  estática no Firebase Hosting num **site próprio** do projeto. Usa o SDK web
+  estática no Firebase Hosting no **site próprio `ai-chat`** do projeto
+  (decidido pelo dono; URL padrão `https://ai-chat.web.app`). Usa o SDK web
   do Firebase para Auth e para **leitura** do Firestore (lista de conversas e
   mensagens em tempo real, saldo). O cliente **nunca escreve** no Firestore.
 - **`functions/`**: TypeScript, Cloud Functions for Firebase 2ª geração,
@@ -118,7 +119,7 @@ respondidas por esta decisão.
 
 ```mermaid
 flowchart LR
-  U[Navegador<br/>Angular + Tailwind] -- "estático" --> H[Firebase Hosting<br/>site próprio]
+  U[Navegador<br/>Angular + Tailwind] -- "estático" --> H[Firebase Hosting<br/>site ai-chat]
   U -- "login, verificação de e-mail" --> AUTH[Firebase Auth<br/>projeto javitech-8797d]
   U -- "leitura em tempo real<br/>(rules: só o dono, sem escrita)" --> FS
   U -- "POST + SSE direto na URL da função<br/>Authorization: Bearer ID token<br/>CORS só das origens do Hosting" --> API
@@ -224,7 +225,7 @@ sim será preciso fragmentar o saldo.
 Rota `POST /conversas/:id/mensagens` da `chatApi`, chamada **direto na URL da
 função** (`https://chatapi-<hash>-rj.a.run.app/...`), não pelo Hosting:
 
-1. CORS só para as origens do site do Hosting. Valida
+1. CORS só para as origens do site `ai-chat` do Hosting. Valida
    `Authorization: Bearer <ID token>` com `admin.auth().verifyIdToken()` e
    exige `email_verified == true` (senão `403`, `code: 'EMAIL_NAO_VERIFICADO'`).
 2. Valida plano, modelo e `max_tokens`; faz a reserva (transação acima) e
@@ -339,7 +340,7 @@ Functions e Hosting:
   a página de locais do Firebase) e para o banco nomeado `ai-chat` (o Firestore
   lista São Paulo como local regional). O local do banco não muda depois de
   criado.
-- `firebase deploy --only hosting:<site>,functions:ai-chat,firestore:ai-chat`
+- `firebase deploy --only hosting:ai-chat,functions:ai-chat,firestore:ai-chat`
   pelo GitHub Actions em merge na `main`, com conta de serviço de deploy (sem
   chave no repositório; Workload Identity Federation).
 - CI: lint, testes com emuladores e build.
@@ -412,7 +413,11 @@ pipeline de deploy.
    ai-chat?
 5. **Plano Blaze e orçamento:** confirmar que o `javitech-8797d` está (ou pode
    ficar) no Blaze e qual valor de alerta de orçamento usar.
-6. **Nome do site do Hosting** (ex.: `ai-chat-javi`).
+
+Decidido depois da revisão: o site do Hosting se chama `ai-chat`. O id de
+site é único entre todos os projetos Firebase; em 2026-12-02
+`https://ai-chat.web.app` respondia "Site Not Found", mas a disponibilidade
+só se confirma ao criar o site (`firebase hosting:sites:create ai-chat`).
 
 ## Consequências
 
