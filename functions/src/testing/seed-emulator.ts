@@ -2,8 +2,7 @@ import type { Firestore } from 'firebase-admin/firestore';
 
 /**
  * Documentos que a operação cria em produção, com valores **só para
- * desenvolvimento** no emulador. `max_tokens`, contexto e franquia seguem a
- * proposta do bloco 3 (`docs/opcoes-bloco-3-planos.md`), ainda não decidida;
+ * desenvolvimento** no emulador. `max_tokens` e contexto seguem o bloco 3;
  * os preços dos modelos são aproximados. Nunca rode em produção.
  */
 const DOCUMENTS: Readonly<Record<string, Record<string, unknown>>> = {
@@ -11,22 +10,22 @@ const DOCUMENTS: Readonly<Record<string, Record<string, unknown>>> = {
   // Fator decidido no bloco 1 (#7).
   'conversionRates/dev': { pointsPerUsd: 2857 },
   'config/legal': { termsVersion: 'dev', privacyVersion: 'dev' },
-  // Free: ~30 mensagens típicas do Básico por dia (350 µUSD cada).
+  // Free: 30 pontos por dia (ceil(10.500.525 × 2857 / 1000) = 30.000.000 micropontos).
   'plans/free': {
-    maxTokens: 512,
-    contextTokens: 8000,
-    allowanceNanoUsd: 10_500_000,
+    maxTokens: 1024,
+    contextTokens: 4000,
+    allowanceNanoUsd: 10_500_525,
     tiers: ['basic'],
   },
   'plans/plus': {
-    maxTokens: 1024,
-    contextTokens: 32_000,
+    maxTokens: 2048,
+    contextTokens: 16_000,
     allowanceNanoUsd: 1_880_000_000,
     tiers: ['basic', 'standard'],
   },
   'plans/pro': {
-    maxTokens: 4096,
-    contextTokens: 128_000,
+    maxTokens: 8192,
+    contextTokens: 64_000,
     allowanceNanoUsd: 5_660_000_000,
     tiers: ['basic', 'standard', 'advanced', 'premium'],
   },

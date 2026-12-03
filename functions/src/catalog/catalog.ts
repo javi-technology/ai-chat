@@ -10,7 +10,7 @@ const nonNegativeInt = z.number().int().nonnegative();
 
 /**
  * `plans/{planId}` (bloco 3), criado na operação: os valores (`max_tokens`,
- * contexto, franquia) ainda estão pendentes e não ficam no código.
+ * contexto, franquia) ficam no documento, não no código.
  */
 const planSchema = z.object({
   maxTokens: positiveInt,

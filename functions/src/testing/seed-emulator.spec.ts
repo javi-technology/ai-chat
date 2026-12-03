@@ -1,3 +1,4 @@
+import { nanoUsdToMicropoints } from '../billing/conversion';
 import { listModels, readPlan } from '../catalog/catalog';
 import { testDb } from './firestore';
 import { seedEmulator } from './seed-emulator';
@@ -27,5 +28,29 @@ describe('seedEmulator', () => {
       termsVersion: 'dev',
       privacyVersion: 'dev',
     });
+  });
+
+  it('usa os limites do bloco 3: max_tokens e contexto por plano', async () => {
+    await seedEmulator(db, { FIRESTORE_EMULATOR_HOST: '127.0.0.1:8080' });
+
+    const limits = await Promise.all(
+      (['free', 'plus', 'pro'] as const).map(async (planId) => {
+        const { maxTokens, contextTokens } = await readPlan(db, planId);
+        return { maxTokens, contextTokens };
+      }),
+    );
+    expect(limits).toEqual([
+      { maxTokens: 1024, contextTokens: 4000 },
+      { maxTokens: 2048, contextTokens: 16_000 },
+      { maxTokens: 8192, contextTokens: 64_000 },
+    ]);
+  });
+
+  it('a franquia diária do Free dá 30 pontos exatos com o fator 2857', async () => {
+    await seedEmulator(db, { FIRESTORE_EMULATOR_HOST: '127.0.0.1:8080' });
+
+    const { allowanceNanoUsd } = await readPlan(db, 'free');
+    expect(allowanceNanoUsd).toBe(10_500_525);
+    expect(nanoUsdToMicropoints(allowanceNanoUsd, 2857)).toBe(30_000_000);
   });
 });
