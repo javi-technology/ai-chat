@@ -3,6 +3,8 @@
 - **Status:** aceito em 2026-12-02 (PR #13)
 - **Data:** 2026-12-02
 - **Issue:** #1
+- **Atualização pós-spike #3:** 2026-12-02 (issue #7); ver
+  [seção própria](#atualização-pós-spike-3-2026-12-02)
 
 ## Contexto
 
@@ -11,7 +13,9 @@ issues seguintes. O bloco 1 de `docs/regras-de-negocio-chat-ia.md` já está
 decidido e define requisitos técnicos:
 
 - pontos internos ancorados no custo real devolvido pela OpenRouter
-  (`usage: {include: true}`), guardado como inteiro em micro-USD;
+  (`usage: {include: true}`), guardado como inteiro em micro-USD
+  (_atualização pós-spike #3: nano-USD, e `usage` vem no último chunk sem
+  depender desse parâmetro_);
 - livro-razão (ledger) imutável, só inserção, com tipo (franquia, recarga,
   consumo, estorno), valor, id da requisição, modelo, tokens, custo em USD e
   câmbio; o saldo é a soma dos lançamentos;
@@ -154,8 +158,10 @@ Todos no banco `ai-chat`; escritos **só pelo Admin SDK** nas Functions.
   serialização** do usuário.
 - **`users/{uid}/ledger/{requestId}_{tipo}`** (só inserção): `type`
   (`franquia` | `recarga` | `consumo` | `estorno`), `amountPoints` (inteiro
-  com sinal), `costMicroUsd` (inteiro), `conversionRateId`, `requestId`,
-  `model`, `tokensIn`, `tokensOut`, `createdAt`. O id determinístico garante
+  com sinal), `costNanoUsd` (inteiro, nano-USD; _atualização pós-spike #3_,
+  antes `costMicroUsd`), `conversionRateId`, `requestId`, `model` (o modelo
+  **efetivamente servido**, do campo `model` do stream, não o pedido),
+  `tokensIn`, `tokensOut`, `createdAt`. O id determinístico garante
   idempotência: o mesmo acerto não entra duas vezes. Ficar sob `users/{uid}`
   evita colisão de `requestId` entre usuários; auditoria geral usa
   `collectionGroup('ledger')`.
@@ -200,7 +206,9 @@ enxerga o resultado da primeira. Usuários diferentes não disputam entre si.
   reserva com `expiresAt`.
 - **Pior caso:** tokens de entrada estimados + `max_tokens` do plano, vezes o
   preço do modelo em `models/{id}`; o teto por mensagem do plano limita esse
-  valor (acima dele, oferece modelo mais barato).
+  valor (acima dele, oferece modelo mais barato). _Atualização pós-spike #3:_
+  o `max_tokens` inclui os tokens de raciocínio, e com fallback (`models`) o
+  preço é o do modelo mais caro da lista.
 - **Acerto** (na transação): cria o lançamento `consumo` com o custo real
   (`create()` no id `${requestId}_consumo`), diminui `balancePoints` pelo real
   e `heldPoints` pela reserva, marca a reserva `acertada`. Se o custo real
@@ -474,6 +482,43 @@ só se confirma ao criar o site (`firebase hosting:sites:create ai-chat`).
   usuários cadastrados.
 - **Saldo da OpenRouter zerado:** derruba todos os usuários; alerta e recarga
   automática ficam para o bloco 8.
+
+## Atualização pós-spike #3 (2026-12-02)
+
+Decisões do dono a partir das medições do
+[spike da OpenRouter](../spikes/openrouter.md) (issue #3), registradas na
+issue #7 e no bloco 1 de `docs/regras-de-negocio-chat-ia.md`. Complementam o
+desenho acima; o resto do ADR continua valendo.
+
+- **Unidade do custo: nano-USD (1e-9 USD).** Uma mensagem curta no Básico
+  custa ~0,55 µUSD, e inteiros em micro-USD distorceriam o custo do Free pelo
+  arredondamento. Os campos em micro-USD passam a nano-USD (`costMicroUsd` →
+  `costNanoUsd` no ledger; o mesmo vale para preço e custo em `models/{id}` e
+  na reserva). Inteiros em nano-USD cabem com folga no
+  `Number.MAX_SAFE_INTEGER` do JS (~9 × 10¹⁵, ≈ US$ 9 milhões por valor) e no
+  inteiro de 64 bits do Firestore (~9,2 × 10¹⁸, ≈ US$ 9,2 bilhões). O fator
+  pontos/USD continua versionado em `conversionRates`.
+- **Fonte do custo.** Fim normal: `usage.cost` do último chunk do stream, que
+  vem sempre (o parâmetro `usage: {include: true}` está obsoleto). Abort,
+  desconexão ou stream sem `usage`: `total_cost` do `GET /api/v1/generation`,
+  que responde `404` por ~8 s e às vezes por mais de 30 s. A
+  `reconciliarReservas` trata `404` como "ainda sem dado", e `expiresAt` e o
+  limite de `attempts` cobrem alguns minutos.
+- **Reserva.** O pior caso cobre `max_tokens` **incluindo tokens de
+  raciocínio** e, quando a chamada leva fallback em `models`, usa o preço do
+  modelo **mais caro** da lista (aplicando `overrides` de preço quando a
+  entrada passa do limiar do modelo). O lançamento grava o modelo
+  efetivamente servido (campo `model` do stream).
+- **Abort e provedores.** Cobra-se o que o provedor gerou, não o que o
+  usuário viu. Nos modelos caros, a chamada prefere provedores que cancelam a
+  geração no abort, via `provider.order`/`provider.ignore`. Quando não der, a
+  regra continua "cobra o custo real".
+- **Resposta vazia.** Se o raciocínio consumir todo o `max_tokens` e nenhum
+  texto for entregue, o acerto estorna o consumo integralmente (lançamento
+  `estorno` ao lado do `consumo`, no mesmo fluxo idempotente por
+  `requestId`): o usuário não paga.
+- **Catálogo.** Modelos de raciocínio só em Avançado e Premium; a
+  `sincronizarModelos` não os coloca em Básico, Padrão nem no Free.
 
 ## Fontes
 

@@ -8,15 +8,23 @@ Os blocos 1 a 4 afetam a arquitetura e devem ser decididos antes de codar.
 ## 1. Unidade de consumo (decidido)
 
 - [x] O que é um crédito: tokens, dólar ou pontos abstratos?
-  - **Decisão:** pontos internos, ancorados no custo real. O usuário vê "pontos"; por baixo, registra-se o custo real em USD devolvido pela OpenRouter (`usage: {include: true}`), guardado como inteiro em micro-USD. A margem é ajustada pelo fator de conversão pontos/USD, não pelo preço dos planos. Isso também absorve variação cambial (câmbio + IOF + taxa de pagamento embutidos no fator, revisão mensal).
+  - **Decisão:** pontos internos, ancorados no custo real. O usuário vê "pontos"; por baixo, registra-se o custo real em USD devolvido pela OpenRouter, guardado como inteiro em **nano-USD** (1 nUSD = US$ 0,000000001). A margem é ajustada pelo fator de conversão pontos/USD, versionado, não pelo preço dos planos. Isso também absorve variação cambial (câmbio + IOF + taxa de pagamento embutidos no fator, revisão mensal).
+  - **Por que nano-USD e não micro-USD (spike #3):** uma mensagem curta no Básico custa ~0,55 µUSD; com inteiros em micro-USD, o arredondamento por lançamento distorceria o custo do plano Free. Em nano-USD o custo real cabe sem arredondamento relevante. Inteiros em nano-USD cabem com folga no `Number.MAX_SAFE_INTEGER` do JS (~9 × 10¹⁵ nUSD ≈ US$ 9 milhões por valor) e no inteiro de 64 bits do Firestore (~9,2 × 10¹⁸ nUSD ≈ US$ 9,2 bilhões).
+  - **De onde vem o custo (spike #3):** no fim normal do stream, `usage` (tokens e `cost`) vem sempre no último chunk antes de `[DONE]`; o parâmetro `usage: {include: true}` está obsoleto e não deve ser usado como garantia. No abort ou na desconexão não há `usage`: o custo sai de `GET /api/v1/generation` (`total_cost`) com atraso, respondendo `404` por ~8 s e às vezes por mais de 30 s, então a consulta precisa de novas tentativas, e ausência de custo nunca vira cobrança zero.
 - [x] Como pesar cada modelo (ex.: 1 ponto no modelo barato, N no topo de linha)?
   - **Decisão:** debitar o custo real após a resposta (tokens de entrada e saída vezes o preço do modelo). Na interface, agrupar os modelos em 3 ou 4 faixas (Básico, Padrão, Avançado, Premium) com custo indicativo por mensagem (ex.: ~1 / ~5 / ~20 pontos). Sem tabela manual de pesos.
 - [x] Contexto longo e anexos custam mais? Como mostrar isso ao usuário?
   - **Decisão:** sim, cobrados pelo custo real. Contexto: limite por plano, com truncamento ou resumo automático acima dele; aviso na interface quando a conversa estiver longa ("continuar em novo chat economiza pontos"); prompt caching nos modelos que suportam. Anexos: limite de tamanho e quantidade por plano.
 - [x] Teto de custo por mensagem, para uma requisição não estourar a franquia.
-  - **Decisão:** reserva antes, acerto depois. Antes do envio, estimar o pior caso (entrada estimada + `max_tokens` de saída × preço) e reservar do saldo; após a resposta, debitar o real e devolver a diferença. `max_tokens` definido por plano. Streaming interrompido cobra só o que foi gerado. Se o saldo não cobre o pior caso, oferecer modelo mais barato ou recarga em vez de falhar.
+  - **Decisão:** reserva antes, acerto depois. Antes do envio, estimar o pior caso (entrada estimada + `max_tokens` de saída × preço) e reservar do saldo; após a resposta, debitar o real e devolver a diferença. `max_tokens` definido por plano. A reserva cobre `max_tokens` incluindo os tokens de raciocínio, que contam como saída e consomem o mesmo teto. Streaming interrompido cobra o custo real do que o provedor gerou (ver abort abaixo). Se o saldo não cobre o pior caso, oferecer modelo mais barato ou recarga em vez de falhar.
 - [x] Registro de consumo (adicionado).
-  - **Decisão:** livro-razão imutável (só inserção), com tipo (franquia, recarga, consumo, estorno), valor, id da requisição, modelo, tokens, custo em USD e câmbio usado. O saldo é a soma dos lançamentos. Serve para auditoria e disputas.
+  - **Decisão:** livro-razão imutável (só inserção), com tipo (franquia, recarga, consumo, estorno), valor, id da requisição, modelo efetivamente servido, tokens, custo em nano-USD e fator pontos/USD usado. O saldo é a soma dos lançamentos. Serve para auditoria e disputas.
+- [x] Abort e provedores que não cancelam a geração (adicionado após o spike #3).
+  - **Decisão:** no abort, cobra-se o que o provedor gerou, não o que o usuário viu: provedores como Google, Google AI Studio, AWS Bedrock, Groq e Mistral seguem gerando depois do cancelamento. Nos modelos caros, preferir provedores que cancelam a geração, via `provider.order`/`provider.ignore`. Quando não houver provedor que cancele, a regra continua "cobra o custo real". Aviso na interface sobre isso fica para quando houver caso real.
+- [x] Resposta vazia por raciocínio (adicionado após o spike #3).
+  - **Decisão:** quando o raciocínio consome todo o `max_tokens` e nenhum texto é entregue ao usuário (`finish_reason: "length"` sem conteúdo), o consumo é estornado integralmente: o usuário não paga. O custo fica com a margem.
+- [x] Modelos de raciocínio por faixa (adicionado após o spike #3).
+  - **Decisão:** modelos de raciocínio só entram no catálogo de Avançado e Premium; não entram em Básico, Padrão nem no plano Free.
 
 ## 2. Franquia e estouro
 
