@@ -92,14 +92,25 @@ Opções avaliadas em [`opcoes-bloco-4-dados-privacidade.md`](opcoes-bloco-4-dad
 
 ## 6. Abuso e limites
 
-- [ ] Rate limit por usuário e por IP.
-  - **Decisão:**
-- [ ] Múltiplas contas para burlar o Free: verificação por e-mail, telefone ou outra?
-  - **Decisão:**
-- [ ] Uso por automação ou revenda de acesso: proibido nos termos?
-  - **Decisão:**
-- [ ] Moderação de conteúdo: o que bloqueia e o que só registra.
-  - **Decisão:**
+Opções avaliadas em [`opcoes-bloco-6-abuso-e-limites.md`](opcoes-bloco-6-abuso-e-limites.md).
+
+- [x] Rate limit por usuário e por IP.
+  - **Decisão:** limites por plano, folgados para uso humano, com o IP só como rede de segurança (opção B): mensagem Free 10/min e 100/h, Plus 20/min, Pro 30/min, 2 streams; por IP (IPv6 agregado por `/64`) 120 mensagens/min e 5 cadastros/hora e 20/dia. Os valores ficam no documento `config/rateLimits` (limites de mensagem por plano dentro dele, mais os de IP e cadastro), com padrão no código quando o documento falta ou é inválido, e mudam sem deploy. Quando o catálogo de planos existir no código (#10), mover os limites de mensagem para `plans/{id}` fica como opção, sem decisão.
+  - **Por quê:** o pior gasto por conta é a franquia, não o rate limit; limites folgados não derrubam quem está atrás de CGNAT, o plano pago anda mais rápido e o DOD da #8 é atendido.
+  - **Pendente:** limitar login por conta e por IP exige subir o `javitech-8797d` (compartilhado) para Identity Platform ou mudar o fluxo de login.
+- [x] Múltiplas contas para burlar o Free: verificação por e-mail, telefone ou outra?
+  - **Decisão:** e-mail verificado (normalizado) + telefone verificado por SMS (opção B), só `+55`, com limite de reenvio, pelo Firebase Phone Auth, com o telefone vinculado ao usuário no Firebase Auth compartilhado (`javitech-8797d`); o Firebase já impede o mesmo número em duas contas do projeto.
+  - **Ressalvas:** exige o plano Blaze no projeto; o telefone fica vinculado à conta da pessoa em todos os apps do projeto; custo de US$ 0,02 por SMS, cerca de R$ 0,13 por cadastro, com 10 SMS grátis por dia; sem Identity Platform, o limite é de 3.000 SMS/dia, suficiente para o MVP.
+  - **Por quê:** cada conta Free falsa passa a custar um chip; o SMS custa de ≈ US$ 0,02 a ≈ US$ 0,12 por cadastro com reenvios (R$ 0,12 a R$ 0,68, PTAX de 02/12/2026), menos que um mês de Free no teto (≈ US$ 0,32), conforme a [seção de custo do SMS](opcoes-bloco-6-abuso-e-limites.md#custo-do-sms-de-verificação-no-brasil-consulta-de-03122026).
+  - **Pendente:** base legal do telefone, inclusive o uso do número vinculado no Auth compartilhado pelos outros apps (revisão jurídica, #12). A recomendação técnica de manter o telefone só no ai-chat com HMAC no Firestore não foi seguida (ver a [análise](opcoes-bloco-6-abuso-e-limites.md#onde-verificar-o-telefone-auth-compartilhado-ou-só-no-ai-chat)).
+- [x] Uso por automação ou revenda de acesso: proibido nos termos?
+  - **Decisão:** sim (opção A): conta pessoal e intransferível, uso só pela interface, sem revenda, sem compartilhamento de senha e sem script; detecção passiva por metadados (sem ler conteúdo) e aplicação gradual (aviso → limite menor → suspensão).
+  - **Por quê:** dá base contratual para suspender revenda e compartilhamento, que trazem risco de carga na chave única e de responsabilidade por terceiros, sem ler conversa.
+  - **Pendente:** texto da cláusula (#12) e App Check na `chatApi`.
+- [x] Moderação de conteúdo: o que bloqueia e o que só registra.
+  - **Decisão:** só a moderação da OpenRouter (inclusive a triagem de CSAM) e dos provedores (opção A); o `403` de moderação libera a reserva e responde `code: 'CONTENT_BLOCKED'` com mensagem em pt-BR; o log de moderação nunca leva conteúdo.
+  - **Por quê:** custo e latência zero e nenhum envio de conteúdo a mais ninguém; a CSAM já está coberta. O custo é a moderação inconsistente entre modelos, quase nula no Free.
+  - **Pendente:** ação na conta por categoria quando o provedor sinaliza (contador sem conteúdo).
 
 ## 7. Funcionalidades e custo
 
