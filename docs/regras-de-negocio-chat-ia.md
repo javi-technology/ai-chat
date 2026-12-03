@@ -99,8 +99,10 @@ Opções avaliadas em [`opcoes-bloco-4-dados-privacidade.md`](opcoes-bloco-4-dad
   - **Decisão:**
 - [ ] Uso por automação ou revenda de acesso: proibido nos termos?
   - **Decisão:**
-- [ ] Moderação de conteúdo: o que bloqueia e o que só registra.
-  - **Decisão:**
+- [x] Moderação de conteúdo: o que bloqueia e o que só registra.
+  - **Decisão (#8):** só a moderação da OpenRouter e dos provedores; o ai-chat não tem filtro nem classificador próprio. A OpenRouter faz a triagem de CSAM em todo o tráfego (bloco 4), e o que cada provedor recusa fica recusado. Quando a OpenRouter recusar por moderação antes do stream, a reserva é liberada e a API responde com `code: 'CONTENT_BLOCKED'` e mensagem em pt-BR (tratamento na `chatApi`, #9). O evento de log leva só metadados (`uid`, `requestId`, modelo, provedor, categorias e ação), nunca o conteúdo nem o IP em claro.
+  - **Por quê:** custo e latência zero e nenhum envio de conteúdo a terceiros fora do roteamento do bloco 4.
+  - **Consequência aceita:** a moderação varia entre modelos; os modelos abertos do Free quase não têm moderação.
 
 ## 7. Funcionalidades e custo
 
