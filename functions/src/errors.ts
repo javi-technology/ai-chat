@@ -63,6 +63,29 @@ export function emailNotVerifiedError(): HttpError {
   );
 }
 
+/** Cadastro sem o aceite dos termos de uso e da política de privacidade. */
+export function termsNotAcceptedError(): HttpError {
+  return new HttpError(
+    400,
+    'TERMS_NOT_ACCEPTED',
+    'Aceite os termos de uso e a política de privacidade para continuar.',
+  );
+}
+
+/** Sem `config/legal` válido o cadastro falha fechado: não grava aceite sem versão. */
+export function termsVersionUnavailableError(): HttpError {
+  return new HttpError(
+    503,
+    'TERMS_VERSION_UNAVAILABLE',
+    'Versão dos termos indisponível no momento.',
+  );
+}
+
+/** Conta do Auth sem `users/{uid}`: ainda não é usuário do ai-chat (ADR 0001). */
+export function profileNotFoundError(): HttpError {
+  return new HttpError(404, 'PROFILE_NOT_FOUND', 'Conta ainda não cadastrada no ai-chat.');
+}
+
 const SERVER_ERROR_MESSAGE = 'Serviço temporariamente indisponível. Tente novamente.';
 
 /**

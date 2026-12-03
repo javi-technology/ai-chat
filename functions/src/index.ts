@@ -2,6 +2,7 @@ import { setGlobalOptions } from 'firebase-functions/v2';
 import { onRequest } from 'firebase-functions/v2/https';
 import { onSchedule } from 'firebase-functions/v2/scheduler';
 import { defineSecret } from 'firebase-functions/params';
+import { getAuth } from 'firebase-admin/auth';
 import { createApp } from './app';
 import { reconcileReservations as reconcile } from './billing/reconciliation';
 import { getDb } from './firestore/db';
@@ -14,7 +15,13 @@ const openrouterApiKey = defineSecret('OPENROUTER_API_KEY');
 /** Tentativas (uma por minuto) sem custo no `/generation` antes do alerta. */
 const MAX_RECONCILIATION_ATTEMPTS = 10;
 
-export const chatApi = onRequest(createApp());
+export const chatApi = onRequest(
+  createApp({
+    db: getDb(),
+    verifyIdToken: (idToken) => getAuth().verifyIdToken(idToken),
+    revokeSessions: (uid) => getAuth().revokeRefreshTokens(uid),
+  }),
+);
 
 export const reconcileReservations = onSchedule(
   { schedule: 'every 1 minutes', secrets: [openrouterApiKey] },

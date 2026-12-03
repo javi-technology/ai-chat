@@ -1,19 +1,36 @@
 import express, { type Express } from 'express';
+import type { Firestore } from 'firebase-admin/firestore';
 import type { HealthResponse } from '@ai-chat/shared';
+import { accountRoutes } from './account/routes';
+import type { VerifyIdToken } from './auth/authenticate';
+import { errorHandler } from './errors';
+
+/** Dependências externas do app, injetadas para os testes. */
+export interface AppDeps {
+  db: Firestore;
+  verifyIdToken: VerifyIdToken;
+  /** Revoga as sessões (refresh tokens) do usuário no Firebase Auth. */
+  revokeSessions: (uid: string) => Promise<void>;
+  now?: () => Date;
+}
 
 /** App Express servido pela função `chatApi`. As rotas do chat entram nas próximas issues. */
-export function createApp(): Express {
+export function createApp({ db, verifyIdToken, now = () => new Date() }: AppDeps): Express {
   const app = express();
   app.disable('x-powered-by');
+  app.use(express.json());
 
   app.get('/health', (_req, res) => {
     const body: HealthResponse = { status: 'ok' };
     res.json(body);
   });
 
+  app.use(accountRoutes({ db, verifyIdToken, now }));
+
   app.use((_req, res) => {
     res.status(404).json({ code: 'ROUTE_NOT_FOUND', message: 'Rota não encontrada.' });
   });
+  app.use(errorHandler);
 
   return app;
 }

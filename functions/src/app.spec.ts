@@ -1,17 +1,26 @@
 import request from 'supertest';
 import { healthResponseSchema } from '@ai-chat/shared';
-import { createApp } from './app';
+import type { Firestore } from 'firebase-admin/firestore';
+import { createApp, type AppDeps } from './app';
+import { fakeVerifyIdToken } from './testing/auth';
+
+/** As rotas testadas aqui não tocam no banco. */
+const deps: AppDeps = {
+  db: {} as unknown as Firestore,
+  verifyIdToken: fakeVerifyIdToken,
+  revokeSessions: async () => {},
+};
 
 describe('createApp', () => {
   it('responde GET /health com 200 e o contrato de saúde', async () => {
-    const response = await request(createApp()).get('/health');
+    const response = await request(createApp(deps)).get('/health');
 
     expect(response.status).toBe(200);
     expect(healthResponseSchema.parse(response.body)).toEqual({ status: 'ok' });
   });
 
   it('responde 404 com código e mensagem em pt-BR para rota desconhecida', async () => {
-    const response = await request(createApp()).get('/does-not-exist');
+    const response = await request(createApp(deps)).get('/does-not-exist');
 
     expect(response.status).toBe(404);
     expect(response.body).toEqual({
