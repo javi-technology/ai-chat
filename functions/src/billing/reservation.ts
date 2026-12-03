@@ -3,6 +3,7 @@ import {
   insufficientBalanceError,
   requestAlreadyProcessedError,
   requestInProgressError,
+  tooManyStreamsError,
 } from '../errors';
 import { writeWallet, readWalletInTransaction, availableBalance } from './wallet';
 import { nanoUsdToMicropoints } from './conversion';
@@ -33,6 +34,8 @@ export interface Reservation {
 const CHAT_TIMEOUT_MS = 900_000;
 /** Margem depois do timeout antes de a reconciliação assumir a reserva. */
 const EXPIRATION_MARGIN_MS = 120_000;
+/** Respostas simultâneas por usuário (ADR 0001): reservas `open` no prazo. */
+export const MAX_OPEN_STREAMS = 2;
 
 export function reservationRef(db: Firestore, uid: string, requestId: string) {
   return db.doc(`reservations/${uid}_${requestId}`);
@@ -69,6 +72,7 @@ export interface ReservationInput {
  * `REQUEST_IN_PROGRESS` com a reserva `open` dentro do prazo,
  * `REQUEST_ALREADY_PROCESSED` com ela vencida (`expiresAt`) ou nos demais
  * status.
+ * Com `MAX_OPEN_STREAMS` respostas em andamento, lança `429 TOO_MANY_STREAMS`.
  * Sem saldo livre, lança `402 INSUFFICIENT_BALANCE` sem bloquear nada.
  */
 export async function reserve(db: Firestore, input: ReservationInput): Promise<Reservation> {
@@ -77,6 +81,9 @@ export async function reserve(db: Firestore, input: ReservationInput): Promise<R
     const wallet = await readWalletInTransaction(tx, db, uid);
     const existing = await readReservationInTransaction(tx, db, uid, requestId);
     const rate = await readCurrentConversionRate(tx, db);
+    const open = await tx.get(
+      db.collection('reservations').where('uid', '==', uid).where('status', '==', 'open'),
+    );
     // Nenhum reenvio do mesmo requestId chama o modelo de novo: aberta pode
     // estar em uso por outra requisição dentro do mesmo bloqueio do pior caso;
     // vencida, a requisição original já não está em andamento.
@@ -85,6 +92,11 @@ export async function reserve(db: Firestore, input: ReservationInput): Promise<R
         existing.status === 'open' && now.getTime() < existing.expiresAt.toMillis();
       throw inProgress ? requestInProgressError() : requestAlreadyProcessedError();
     }
+
+    const streaming = open.docs.filter(
+      (doc) => now.getTime() < (doc.get('expiresAt') as Timestamp).toMillis(),
+    ).length;
+    if (streaming >= MAX_OPEN_STREAMS) throw tooManyStreamsError();
 
     const worstCase = nanoUsdToMicropoints(input.worstCaseNanoUsd, rate.pointsPerUsd);
     const available = availableBalance(wallet);

@@ -213,4 +213,38 @@ describe('reserve', () => {
     }
     expect((await readWallet(db, uid)).heldMicropoints).toBe(600);
   }, 60_000);
+
+  it('recusa a 3ª resposta simultânea com 429 TOO_MANY_STREAMS, sem bloquear nada', async () => {
+    const uid = await walletWith(10_000);
+    const input = { uid, worstCaseNanoUsd: 100, alternatives: [], now: NOW };
+    await reserve(db, { ...input, requestId: 'req-a' });
+    await reserve(db, { ...input, requestId: 'req-b' });
+
+    const failure: unknown = await reserve(db, { ...input, requestId: 'req-c' }).catch(
+      (e: unknown) => e,
+    );
+
+    expect(failure).toBeInstanceOf(HttpError);
+    expect(failure).toMatchObject({ status: 429, code: 'TOO_MANY_STREAMS' });
+    expect((await readWallet(db, uid)).heldMicropoints).toBe(200);
+    expect((await db.doc(`reservations/${uid}_req-c`).get()).exists).toBe(false);
+  });
+
+  it('não conta reservas vencidas nem as que já saíram de open', async () => {
+    const uid = await walletWith(10_000);
+    const input = { uid, worstCaseNanoUsd: 100, alternatives: [] };
+    await reserve(db, { ...input, requestId: 'old', now: new Date('2026-12-01T00:00:00Z') });
+    await reserve(db, { ...input, requestId: 'pending', now: NOW });
+    await markPendingCost(db, {
+      uid,
+      requestId: 'pending',
+      generationId: 'g',
+      deliveredText: true,
+    });
+    await reserve(db, { ...input, requestId: 'req-a', now: NOW });
+
+    await expect(reserve(db, { ...input, requestId: 'req-b', now: NOW })).resolves.toMatchObject({
+      status: 'open',
+    });
+  });
 });
