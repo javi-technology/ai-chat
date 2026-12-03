@@ -1,0 +1,160 @@
+import { Timestamp, type Firestore } from 'firebase-admin/firestore';
+import { CONVERSATIONS } from '../account/deletion';
+import { HttpError } from '../errors';
+
+/**
+ * `conversations/{id}` (campo `uid`) e a subcoleção `messages`, no formato
+ * que a exclusão de conta já apaga (`account/deletion.ts`). Só as Functions
+ * escrevem; o cliente lê pelas rules.
+ */
+export interface StoredMessage {
+  role: 'user' | 'assistant';
+  content: string;
+  /**
+   * `complete`: resposta inteira; `interrupted`: o usuário cancelou ou a
+   * conexão caiu; `error`: o provedor falhou no meio. A mensagem do usuário é
+   * sempre `complete`.
+   */
+  status: 'complete' | 'interrupted' | 'error';
+  /** Ordem na conversa (0, 1, 2…). */
+  position: number;
+  requestId: string;
+  /** Modelo do catálogo pedido. */
+  modelId: string;
+  createdAt: Timestamp;
+}
+
+export function conversationNotFoundError(): HttpError {
+  return new HttpError(404, 'CONVERSATION_NOT_FOUND', 'Conversa não encontrada.');
+}
+
+function conversationRef(db: Firestore, id: string) {
+  return db.collection(CONVERSATIONS).doc(id);
+}
+
+function messagesOf(db: Firestore, conversationId: string) {
+  return conversationRef(db, conversationId).collection('messages');
+}
+
+export async function createConversation(
+  db: Firestore,
+  uid: string,
+  title: string,
+  now: Date,
+): Promise<string> {
+  const ref = db.collection(CONVERSATIONS).doc();
+  const at = Timestamp.fromDate(now);
+  await ref.create({ uid, title, messageCount: 0, createdAt: at, updatedAt: at });
+  return ref.id;
+}
+
+/** Conversa de outro usuário responde igual a inexistente: 404. */
+export async function requireOwnConversation(
+  db: Firestore,
+  uid: string,
+  id: string,
+): Promise<void> {
+  const doc = await conversationRef(db, id).get();
+  if (!doc.exists || doc.get('uid') !== uid) throw conversationNotFoundError();
+}
+
+export async function renameConversation(
+  db: Firestore,
+  uid: string,
+  id: string,
+  title: string,
+): Promise<void> {
+  await requireOwnConversation(db, uid, id);
+  await conversationRef(db, id).update({ title });
+}
+
+export async function deleteConversation(db: Firestore, uid: string, id: string): Promise<void> {
+  await requireOwnConversation(db, uid, id);
+  await db.recursiveDelete(conversationRef(db, id));
+}
+
+/** Mensagens da conversa em ordem, para montar o contexto. */
+export async function listMessages(
+  db: Firestore,
+  conversationId: string,
+): Promise<StoredMessage[]> {
+  const snapshot = await messagesOf(db, conversationId).orderBy('position').get();
+  return snapshot.docs.map((doc) => doc.data() as StoredMessage);
+}
+
+export interface MessageSlots {
+  userMessageId: string;
+  assistantMessageId: string;
+  /** Posição reservada para a resposta (logo depois da mensagem do usuário). */
+  assistantPosition: number;
+}
+
+/**
+ * Grava a mensagem do usuário e reserva a posição seguinte para a resposta,
+ * em transação sobre a conversa (dois envios não pegam a mesma posição).
+ */
+export async function appendUserMessage(
+  db: Firestore,
+  conversationId: string,
+  message: { content: string; requestId: string; modelId: string },
+  now: Date,
+): Promise<MessageSlots> {
+  const conversation = conversationRef(db, conversationId);
+  const messages = messagesOf(db, conversationId);
+  const user = messages.doc();
+  const assistant = messages.doc();
+  const at = Timestamp.fromDate(now);
+  return db.runTransaction(async (tx) => {
+    const doc = await tx.get(conversation);
+    if (!doc.exists) throw conversationNotFoundError();
+    const position = (doc.get('messageCount') as number | undefined) ?? 0;
+    const stored: StoredMessage = {
+      role: 'user',
+      status: 'complete',
+      position,
+      createdAt: at,
+      ...message,
+    };
+    tx.create(user, stored);
+    tx.update(conversation, { messageCount: position + 2, updatedAt: at });
+    return {
+      userMessageId: user.id,
+      assistantMessageId: assistant.id,
+      assistantPosition: position + 1,
+    };
+  });
+}
+
+export interface AssistantMessage {
+  content: string;
+  status: StoredMessage['status'];
+  requestId: string;
+  modelId: string;
+  /** Modelo efetivamente servido, quando o stream informou. */
+  servedModel: string | null;
+}
+
+/**
+ * Grava a resposta na posição reservada. Se a conversa foi apagada durante o
+ * stream, não recria nada.
+ */
+export async function saveAssistantMessage(
+  db: Firestore,
+  conversationId: string,
+  slots: MessageSlots,
+  message: AssistantMessage,
+  now: Date,
+): Promise<void> {
+  const conversation = conversationRef(db, conversationId);
+  const at = Timestamp.fromDate(now);
+  await db.runTransaction(async (tx) => {
+    if (!(await tx.get(conversation)).exists) return;
+    tx.set(messagesOf(db, conversationId).doc(slots.assistantMessageId), {
+      role: 'assistant',
+      position: slots.assistantPosition,
+      createdAt: at,
+      ...message,
+    });
+    tx.update(conversation, { updatedAt: at });
+  });
+}

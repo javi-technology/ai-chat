@@ -26,12 +26,23 @@ const ALLOWED_ORIGINS = [
   ...(process.env['FUNCTIONS_EMULATOR'] === 'true' ? ['http://localhost:4200'] : []),
 ];
 
+/**
+ * Configuração do ADR 0001: 15 min de timeout (raciocínio longo), stream é
+ * espera de rede (dezenas de conversas por instância).
+ */
 export const chatApi = onRequest(
-  { secrets: [ipHashSecret] },
+  {
+    secrets: [ipHashSecret, openrouterApiKey],
+    timeoutSeconds: 900,
+    concurrency: 80,
+    cpu: 1,
+    memory: '512MiB',
+  },
   createApp({
     db: getDb(),
     ...adminAuthDeps(getAuth()),
     ipHashSecret: () => ipHashSecret.value(),
+    openrouterApiKey: () => openrouterApiKey.value(),
     sendOobEmail: adminOobSender(() => projectID.value()),
     allowedOrigins: ALLOWED_ORIGINS,
   }),

@@ -10,6 +10,7 @@ const deps: AppDeps = {
   verifyIdToken: fakeVerifyIdToken,
   ipHashSecret: () => 'segredo-de-teste',
   sendOobEmail: () => Promise.resolve(),
+  openrouterApiKey: () => 'sk-test',
 };
 
 describe('createApp', () => {

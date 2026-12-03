@@ -17,6 +17,7 @@ function deps(overrides: Partial<AppDeps> = {}): AppDeps {
     verifyIdToken: fakeVerifyIdToken,
     ipHashSecret: () => 'segredo-de-teste',
     sendOobEmail: () => Promise.resolve(),
+    openrouterApiKey: () => 'sk-test',
     now: () => NOW,
     ...overrides,
   };
