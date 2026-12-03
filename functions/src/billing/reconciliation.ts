@@ -88,13 +88,19 @@ async function reconcileOne(
     });
     return;
   }
-  const attempts = reservation.attempts + 1;
-  await reservationRef(db, uid, requestId).update({ attempts: FieldValue.increment(1) });
-  if (attempts >= maxAttempts) {
+  // Relê a reserva na transação: rodadas sobrepostas não perdem nem repetem a
+  // contagem, e reserva que outra rodada já acertou não ganha tentativa.
+  const attempts = await db.runTransaction(async (tx) => {
+    const current = await readReservationInTransaction(tx, db, uid, requestId);
+    if (current?.status !== 'pending_cost' && current?.status !== 'open') return null;
+    tx.update(reservationRef(db, uid, requestId), { attempts: current.attempts + 1 });
+    return current.attempts + 1;
+  });
+  if (attempts !== null && attempts >= maxAttempts) {
     logger.error('billing.reconciliation_without_cost', {
       requestId,
       generationId,
-      attempts: attempts,
+      attempts,
     });
   }
 }

@@ -1,8 +1,10 @@
+import { logger } from 'firebase-functions';
 import type { GenerationResult } from '../openrouter/generation';
 import { testDb, seedConversionRate, testUid } from '../testing/firestore';
 import { creditTopUp, readWallet } from './credits';
 import { releaseReservation, markPendingCost, reconcileReservations } from './reconciliation';
 import { reserve } from './reservation';
+import { settle } from './settlement';
 
 const db = testDb();
 const NOW = new Date('2026-12-02T12:00:00Z');
@@ -124,6 +126,51 @@ describe('reconcileReservations', () => {
       attempts: 3,
     });
     expect(await readWallet(db, uid)).toMatchObject({ heldMicropoints: 600 });
+  });
+
+  it('rodadas simultâneas sem custo contam cada tentativa e alertam no limite', async () => {
+    const { uid, requestId } = await openReservation();
+    const generationId = `gen-concorrente-${uid}`;
+    await markPendingCost(db, { uid, requestId, generationId, deliveredText: true });
+    const lookup = lookupReturning({});
+    const errorLog = vi.spyOn(logger, 'error');
+
+    await Promise.all([
+      reconcileReservations(db, { now: NOW, lookup, maxAttempts: 2 }),
+      reconcileReservations(db, { now: NOW, lookup, maxAttempts: 2 }),
+    ]);
+
+    expect(await reservation(uid, requestId)).toMatchObject({ attempts: 2 });
+    expect(errorLog).toHaveBeenCalledWith(
+      'billing.reconciliation_without_cost',
+      expect.objectContaining({ generationId, attempts: 2 }),
+    );
+    errorLog.mockRestore();
+  });
+
+  it('não conta tentativa em reserva que outra rodada acertou no meio', async () => {
+    const { uid, requestId } = await openReservation();
+    const generationId = `gen-acertada-${uid}`;
+    await markPendingCost(db, { uid, requestId, generationId, deliveredText: true });
+    const lookup = vi.fn(async (id: string): Promise<GenerationResult> => {
+      if (id === generationId) {
+        await settle(db, {
+          uid,
+          requestId,
+          costNanoUsd: 450,
+          model: 'google/gemini-2.5-flash-lite',
+          tokensIn: 18,
+          tokensOut: 70,
+          finishReason: 'stop',
+          deliveredText: true,
+        });
+      }
+      return { kind: 'no_data' };
+    });
+
+    await reconcileReservations(db, { now: NOW, lookup, maxAttempts: MAX_ATTEMPTS });
+
+    expect(await reservation(uid, requestId)).toMatchObject({ status: 'settled', attempts: 0 });
   });
 
   it('estorna a resposta vazia descoberta na reconciliação', async () => {
