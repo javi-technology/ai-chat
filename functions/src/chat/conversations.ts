@@ -1,6 +1,8 @@
-import { Timestamp, type Firestore } from 'firebase-admin/firestore';
+import { Timestamp, type Firestore, type Transaction } from 'firebase-admin/firestore';
 import { CONVERSATIONS } from '../account/deletion';
-import { HttpError } from '../errors';
+import { accountDeletionRef } from '../account/deletion-marker';
+import { profileRef } from '../account/profile';
+import { accountDeletionPendingError, HttpError, profileRequiredError } from '../errors';
 
 /**
  * `conversations/{id}` (campo `uid`) e a subcoleção `messages`, no formato
@@ -36,6 +38,20 @@ function messagesOf(db: Firestore, conversationId: string) {
   return conversationRef(db, conversationId).collection('messages');
 }
 
+/**
+ * Confere, na transação que grava conteúdo, que a conta segue ativa: o
+ * `requireAiChatUser` não é transacional, e uma requisição que passou dele um
+ * instante antes da exclusão (#8) deixaria conversa órfã com conteúdo pessoal.
+ */
+async function requireActiveAccount(tx: Transaction, db: Firestore, uid: string): Promise<void> {
+  const [profile, deletion] = await Promise.all([
+    tx.get(profileRef(db, uid)),
+    tx.get(accountDeletionRef(db, uid)),
+  ]);
+  if (deletion.exists) throw accountDeletionPendingError();
+  if (!profile.exists) throw profileRequiredError();
+}
+
 export async function createConversation(
   db: Firestore,
   uid: string,
@@ -44,7 +60,10 @@ export async function createConversation(
 ): Promise<string> {
   const ref = db.collection(CONVERSATIONS).doc();
   const at = Timestamp.fromDate(now);
-  await ref.create({ uid, title, messageCount: 0, createdAt: at, updatedAt: at });
+  await db.runTransaction(async (tx) => {
+    await requireActiveAccount(tx, db, uid);
+    tx.create(ref, { uid, title, messageCount: 0, createdAt: at, updatedAt: at });
+  });
   return ref.id;
 }
 
@@ -91,10 +110,12 @@ export interface MessageSlots {
 
 /**
  * Grava a mensagem do usuário e reserva a posição seguinte para a resposta,
- * em transação sobre a conversa (dois envios não pegam a mesma posição).
+ * em transação sobre a conversa (dois envios não pegam a mesma posição), com
+ * a conta ainda ativa (perfil e sem exclusão pendente).
  */
 export async function appendUserMessage(
   db: Firestore,
+  uid: string,
   conversationId: string,
   message: { content: string; requestId: string; modelId: string },
   now: Date,
@@ -105,8 +126,9 @@ export async function appendUserMessage(
   const assistant = messages.doc();
   const at = Timestamp.fromDate(now);
   return db.runTransaction(async (tx) => {
+    await requireActiveAccount(tx, db, uid);
     const doc = await tx.get(conversation);
-    if (!doc.exists) throw conversationNotFoundError();
+    if (!doc.exists || doc.get('uid') !== uid) throw conversationNotFoundError();
     const position = (doc.get('messageCount') as number | undefined) ?? 0;
     const stored: StoredMessage = {
       role: 'user',

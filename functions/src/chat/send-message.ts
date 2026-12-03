@@ -222,6 +222,7 @@ export function sendMessage({
       );
       slots = await appendUserMessage(
         db,
+        uid,
         conversationId,
         { content: body.content, requestId: body.requestId, modelId: model.id },
         now(),
