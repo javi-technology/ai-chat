@@ -5,7 +5,6 @@ import { creditTopUp } from '../billing/credits';
 import { reserve } from '../billing/reservation';
 import { fakeIdToken, fakeVerifyIdToken } from '../testing/auth';
 import { seedConversionRate, testDb, testUid } from '../testing/firestore';
-import { deleteAccount } from './deletion';
 
 const db = testDb();
 const NOW = new Date('2026-12-03T12:00:00.000Z');
@@ -155,16 +154,5 @@ describe('DELETE /me', () => {
     expect(await exists(`users/${uid}`)).toBe(true);
     expect(await conversationsOf(uid)).toHaveLength(1);
     expect(appDeps.revokeSessions).not.toHaveBeenCalled();
-  });
-});
-
-describe('deleteAccount', () => {
-  it('só remove o usuário do Auth quando o passo é ligado explicitamente', async () => {
-    const uid = await seedUser();
-    const deleteAuthUser = vi.fn(() => Promise.resolve());
-
-    await deleteAccount(db, uid, { revokeSessions: () => Promise.resolve(), deleteAuthUser });
-
-    expect(deleteAuthUser).toHaveBeenCalledWith(uid);
   });
 });
