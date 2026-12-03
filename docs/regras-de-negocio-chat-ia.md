@@ -45,7 +45,7 @@ Opções avaliadas em [`opcoes-bloco-2-franquia.md`](opcoes-bloco-2-franquia.md)
 
 ## 3. Planos
 
-Opções avaliadas em [`opcoes-bloco-3-planos.md`](opcoes-bloco-3-planos.md).
+Opções avaliadas em [`opcoes-bloco-3-planos.md`](opcoes-bloco-3-planos.md); opções das pendências em [`opcoes-bloco-3-pendentes.md`](opcoes-bloco-3-pendentes.md).
 
 - [x] Quais modelos cada plano acessa e quem decide o catálogo?
   - **Decisão:** escada por faixa: Free só no Básico, Plus no Básico e no Padrão, Pro nas quatro faixas (raciocínio só em Avançado e Premium, decidido no bloco 1). Planos: Free R$ 0, Plus R$ 29,90 e Pro R$ 89,90. O catálogo fica no Firestore: `models/{id}` com preço em nano-USD, faixa, contexto e `supportsReasoning`, atualizado pela `sincronizarModelos` diária a partir de `GET /api/v1/models`; `plans/{id}` com preço, faixas liberadas, `max_tokens`, limite de contexto, anexos e franquia. Preço de modelo e de plano mudam por documento, sem deploy; a faixa é derivada dos tetos do spike (1.000 / 5.000 / 20.000 µUSD por mensagem típica) e modelo de raciocínio é forçado para Avançado/Premium. Como o fator pontos/USD ainda não tem valor, a franquia fica em US$ de inferência: a meta de 40% do valor depois de impostos e gateway dá ≈ US$ 1,88/mês no Plus e ≈ US$ 5,66/mês no Pro (premissas: câmbio R$ 5,40/US$, imposto 6%, gateway 4% e os 5,5% da OpenRouter embutidos).
