@@ -32,7 +32,6 @@ function setup(user: User | null = null) {
     signInWithEmailAndPassword: vi.fn(() => Promise.resolve({ user: fakeUser() })),
     signOut: vi.fn(() => Promise.resolve()),
     sendEmailVerification: vi.fn(() => Promise.resolve()),
-    sendPasswordResetEmail: vi.fn(() => Promise.resolve()),
     reauthenticateWithCredential: vi.fn(() => Promise.resolve()),
     reauthenticateWithPopup: vi.fn(() => Promise.resolve()),
     emailCredential: vi.fn((email: string, password: string) => ({ email, password })),

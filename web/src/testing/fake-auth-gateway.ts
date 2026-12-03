@@ -20,9 +20,7 @@ export class FakeAuthGateway extends AuthGateway {
   );
   signIn = vi.fn<(email: string, password: string) => Promise<void>>(() => Promise.resolve());
   signOut = vi.fn(() => Promise.resolve());
-  sendVerificationEmail = vi.fn(() => Promise.resolve());
   reloadUser = vi.fn(() => Promise.resolve());
-  sendPasswordReset = vi.fn<(email: string) => Promise<void>>(() => Promise.resolve());
   reauthenticate = vi.fn<(password?: string) => Promise<void>>(() => Promise.resolve());
   idToken = vi.fn(() => Promise.resolve('id-token'));
   sendPhoneCode = vi.fn<(phoneNumber: string, container: HTMLElement) => Promise<void>>(() =>

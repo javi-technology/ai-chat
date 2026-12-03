@@ -24,10 +24,8 @@ export abstract class AuthGateway {
   abstract signUp(email: string, password: string): Promise<string>;
   abstract signIn(email: string, password: string): Promise<void>;
   abstract signOut(): Promise<void>;
-  abstract sendVerificationEmail(): Promise<void>;
   /** Recarrega o usuário e renova o token, para refletir o e-mail verificado. */
   abstract reloadUser(): Promise<void>;
-  abstract sendPasswordReset(email: string): Promise<void>;
   /** Senha para conta de e-mail e senha; popup para Google e outros provedores. */
   abstract reauthenticate(password?: string): Promise<void>;
   abstract idToken(): Promise<string>;

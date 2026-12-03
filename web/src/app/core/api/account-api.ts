@@ -19,7 +19,8 @@ export class ApiRequestError extends Error {
 
 const NETWORK_MESSAGE = 'Não foi possível falar com o servidor. Tente de novo.';
 
-function toApiError(error: unknown): ApiRequestError {
+/** Converte a falha do `HttpClient` no erro do contrato da API. */
+export function toApiError(error: unknown): ApiRequestError {
   if (error instanceof HttpErrorResponse) {
     const body = apiErrorSchema.safeParse(error.error);
     if (body.success && error.status < 500) {

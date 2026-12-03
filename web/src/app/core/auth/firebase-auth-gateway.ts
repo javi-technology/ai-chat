@@ -9,7 +9,6 @@ import {
   reauthenticateWithCredential,
   reauthenticateWithPopup,
   sendEmailVerification,
-  sendPasswordResetEmail,
   signInWithEmailAndPassword,
   signOut,
   type Auth,
@@ -28,7 +27,6 @@ export interface FirebaseAuthSdk {
   signInWithEmailAndPassword: typeof signInWithEmailAndPassword;
   signOut: typeof signOut;
   sendEmailVerification: (user: User) => Promise<void>;
-  sendPasswordResetEmail: (auth: Auth, email: string) => Promise<void>;
   reauthenticateWithCredential: (user: User, credential: AuthCredential) => Promise<unknown>;
   reauthenticateWithPopup: (user: User, provider: AuthProvider) => Promise<unknown>;
   emailCredential: (email: string, password: string) => AuthCredential;
@@ -49,7 +47,6 @@ export const FIREBASE_AUTH_SDK: FirebaseAuthSdk = {
   signInWithEmailAndPassword,
   signOut,
   sendEmailVerification: (user) => sendEmailVerification(user),
-  sendPasswordResetEmail: (auth, email) => sendPasswordResetEmail(auth, email),
   reauthenticateWithCredential,
   reauthenticateWithPopup,
   emailCredential: (email, password) => EmailAuthProvider.credential(email, password),
@@ -116,20 +113,12 @@ export class FirebaseAuthGateway extends AuthGateway {
     await this.sdk.signOut(this.auth);
   }
 
-  async sendVerificationEmail(): Promise<void> {
-    await this.sdk.sendEmailVerification(this.requireUser());
-  }
-
   async reloadUser(): Promise<void> {
     const user = this.requireUser();
     await user.reload();
     // O claim email_verified só muda no backend com um token novo.
     await user.getIdToken(true);
     this.state.set(toSessionUser(user));
-  }
-
-  async sendPasswordReset(email: string): Promise<void> {
-    await this.sdk.sendPasswordResetEmail(this.auth, email);
   }
 
   async reauthenticate(password?: string): Promise<void> {
