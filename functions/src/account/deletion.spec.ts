@@ -1,0 +1,170 @@
+import request from 'supertest';
+import { apiErrorSchema } from '@ai-chat/shared';
+import { createApp, type AppDeps } from '../app';
+import { creditTopUp } from '../billing/credits';
+import { reserve } from '../billing/reservation';
+import { fakeIdToken, fakeVerifyIdToken } from '../testing/auth';
+import { seedConversionRate, testDb, testUid } from '../testing/firestore';
+import { deleteAccount } from './deletion';
+
+const db = testDb();
+const NOW = new Date('2026-12-03T12:00:00.000Z');
+const NOW_SECONDS = Math.floor(NOW.getTime() / 1000);
+
+function deps(overrides: Partial<AppDeps> = {}): AppDeps {
+  return {
+    db,
+    verifyIdToken: fakeVerifyIdToken,
+    revokeSessions: vi.fn(() => Promise.resolve()),
+    now: () => NOW,
+    ...overrides,
+  };
+}
+
+/** Login feito `secondsAgo` segundos antes de NOW. */
+function bearer(uid: string, secondsAgo = 60, emailVerified = true): string {
+  return `Bearer ${fakeIdToken({ uid, emailVerified, authTime: NOW_SECONDS - secondsAgo })}`;
+}
+
+/** Usuário completo: perfil, carteira com ledger e uma conversa com mensagens. */
+async function seedUser(): Promise<string> {
+  const uid = testUid();
+  await db.doc(`users/${uid}`).set({ termsVersion: 'v1', privacyVersion: 'v1' });
+  await creditTopUp(db, { uid, eventId: 'evt-1', micropoints: 1_000 });
+  const conversation = db.collection('conversations').doc();
+  await conversation.set({ uid, title: 'Receita de bolo' });
+  await conversation.collection('messages').doc('m1').set({ role: 'user', text: 'Oi' });
+  return uid;
+}
+
+async function exists(path: string): Promise<boolean> {
+  return (await db.doc(path).get()).exists;
+}
+
+async function conversationsOf(uid: string) {
+  return (await db.collection('conversations').where('uid', '==', uid).get()).docs;
+}
+
+beforeEach(async () => {
+  await seedConversionRate(db, 'rate-1000', 1000);
+});
+
+describe('DELETE /me', () => {
+  it('responde 401 sem autenticação', async () => {
+    const response = await request(createApp(deps())).delete('/me');
+
+    expect(response.status).toBe(401);
+  });
+
+  it('exige login recente: 401 RECENT_LOGIN_REQUIRED com login há mais de 5 minutos', async () => {
+    const uid = await seedUser();
+
+    const response = await request(createApp(deps()))
+      .delete('/me')
+      .set('Authorization', bearer(uid, 5 * 60 + 1));
+
+    expect(response.status).toBe(401);
+    expect(response.body).toEqual({
+      code: 'RECENT_LOGIN_REQUIRED',
+      message: 'Por segurança, confirme seu login de novo para excluir a conta.',
+    });
+    expect(await exists(`users/${uid}`)).toBe(true);
+  });
+
+  it('aceita login de exatamente 5 minutos atrás', async () => {
+    const uid = await seedUser();
+
+    const response = await request(createApp(deps()))
+      .delete('/me')
+      .set('Authorization', bearer(uid, 5 * 60));
+
+    expect(response.status).toBe(204);
+  });
+
+  it('apaga perfil, carteira, conversas e mensagens, mantém o ledger e revoga as sessões', async () => {
+    const uid = await seedUser();
+    const [conversation] = await conversationsOf(uid);
+    if (!conversation) throw new Error('conversa não semeada');
+    const appDeps = deps();
+
+    const response = await request(createApp(appDeps))
+      .delete('/me')
+      .set('Authorization', bearer(uid));
+
+    expect(response.status).toBe(204);
+    expect(await exists(`users/${uid}`)).toBe(false);
+    expect(await exists(`wallets/${uid}`)).toBe(false);
+    expect(await conversationsOf(uid)).toHaveLength(0);
+    expect(await exists(`conversations/${conversation.id}/messages/m1`)).toBe(false);
+    expect((await db.collection(`users/${uid}/ledger`).get()).size).toBe(1);
+    expect(appDeps.revokeSessions).toHaveBeenCalledWith(uid);
+  });
+
+  it('não mexe nos dados de outro usuário', async () => {
+    const uid = await seedUser();
+    const other = await seedUser();
+
+    await request(createApp(deps())).delete('/me').set('Authorization', bearer(uid));
+
+    expect(await exists(`users/${other}`)).toBe(true);
+    expect(await exists(`wallets/${other}`)).toBe(true);
+    expect(await conversationsOf(other)).toHaveLength(1);
+  });
+
+  it('permite excluir mesmo com e-mail não verificado (direito de eliminação)', async () => {
+    const uid = await seedUser();
+
+    const response = await request(createApp(deps()))
+      .delete('/me')
+      .set('Authorization', bearer(uid, 60, false));
+
+    expect(response.status).toBe(204);
+    expect(await exists(`users/${uid}`)).toBe(false);
+  });
+
+  it('é idempotente: repetir a exclusão responde 204', async () => {
+    const uid = await seedUser();
+    const app = createApp(deps());
+    await request(app).delete('/me').set('Authorization', bearer(uid));
+
+    const response = await request(app).delete('/me').set('Authorization', bearer(uid));
+
+    expect(response.status).toBe(204);
+  });
+
+  it('recusa com 409 ACCOUNT_DELETION_BLOCKED e não apaga nada com mensagem em andamento', async () => {
+    const uid = await seedUser();
+    await reserve(db, {
+      uid,
+      requestId: 'req-1',
+      worstCaseNanoUsd: 600,
+      alternatives: [],
+      now: NOW,
+    });
+    const appDeps = deps();
+
+    const response = await request(createApp(appDeps))
+      .delete('/me')
+      .set('Authorization', bearer(uid));
+
+    expect(response.status).toBe(409);
+    expect(apiErrorSchema.parse(response.body)).toEqual({
+      code: 'ACCOUNT_DELETION_BLOCKED',
+      message: 'Há uma mensagem sendo processada. Tente excluir a conta de novo em instantes.',
+    });
+    expect(await exists(`users/${uid}`)).toBe(true);
+    expect(await conversationsOf(uid)).toHaveLength(1);
+    expect(appDeps.revokeSessions).not.toHaveBeenCalled();
+  });
+});
+
+describe('deleteAccount', () => {
+  it('só remove o usuário do Auth quando o passo é ligado explicitamente', async () => {
+    const uid = await seedUser();
+    const deleteAuthUser = vi.fn(() => Promise.resolve());
+
+    await deleteAccount(db, uid, { revokeSessions: () => Promise.resolve(), deleteAuthUser });
+
+    expect(deleteAuthUser).toHaveBeenCalledWith(uid);
+  });
+});

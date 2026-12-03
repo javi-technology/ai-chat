@@ -15,7 +15,12 @@ export interface AppDeps {
 }
 
 /** App Express servido pela função `chatApi`. As rotas do chat entram nas próximas issues. */
-export function createApp({ db, verifyIdToken, now = () => new Date() }: AppDeps): Express {
+export function createApp({
+  db,
+  verifyIdToken,
+  revokeSessions,
+  now = () => new Date(),
+}: AppDeps): Express {
   const app = express();
   app.disable('x-powered-by');
   app.use(express.json());
@@ -25,7 +30,7 @@ export function createApp({ db, verifyIdToken, now = () => new Date() }: AppDeps
     res.json(body);
   });
 
-  app.use(accountRoutes({ db, verifyIdToken, now }));
+  app.use(accountRoutes({ db, verifyIdToken, revokeSessions, now }));
 
   app.use((_req, res) => {
     res.status(404).json({ code: 'ROUTE_NOT_FOUND', message: 'Rota não encontrada.' });

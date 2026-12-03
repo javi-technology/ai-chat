@@ -104,6 +104,15 @@ export function accountDeletionBlockedError(): HttpError {
   );
 }
 
+/** Ação sensível (exclusão de conta) com login antigo: o cliente reautentica. */
+export function recentLoginRequiredError(): HttpError {
+  return new HttpError(
+    401,
+    'RECENT_LOGIN_REQUIRED',
+    'Por segurança, confirme seu login de novo para excluir a conta.',
+  );
+}
+
 const SERVER_ERROR_MESSAGE = 'Serviço temporariamente indisponível. Tente novamente.';
 
 /**
