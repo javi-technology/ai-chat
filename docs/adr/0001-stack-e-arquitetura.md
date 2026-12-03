@@ -342,6 +342,23 @@ serviço como o Resend) fica para depois (ver "Decididas mais tarde").
   porque isso desconectaria a pessoa de todos os apps do Auth compartilhado.
   O web do ai-chat faz só o `signOut` local.
 
+### Limites dos fluxos do Auth (#8)
+
+- Recuperação de senha e reenvio da verificação passam pela `chatApi`, com
+  limite por IP e por HMAC do e-mail. A `chatApi` chama
+  `accounts:sendOobCode` do Identity Toolkit com o OAuth da conta de serviço
+  de runtime (sem apiKey), e o Firebase envia o e-mail com o template do
+  projeto. A conta de serviço precisa da permissão do Identity Toolkit (o
+  papel Editor padrão cobre); sem ela a rota responde
+  `503 EMAIL_SERVICE_UNAVAILABLE`, e isso se confere no primeiro deploy.
+- O login fica direto no Firebase, só com a proteção dele. O custom token
+  exigiria liberar a assinatura via IAM no projeto compartilhado, e o IP único
+  das Functions faria a proteção por IP do Firebase tratar todos os usuários
+  como um só.
+- Limitação: a apiKey do web é pública, e quem chamar o Firebase direto pula o
+  nosso limite (vale a proteção do Firebase). Fechar isso exigiria blocking
+  functions do Identity Platform no Auth compartilhado, fora do escopo.
+
 ### Ambiente local
 
 Firebase Emulator Suite (`firebase emulators:start`) com Auth, Firestore,

@@ -134,3 +134,8 @@ Antes de cada commit: `npm run format`, `npm run lint`, `npm run typecheck` e
   (`free` quando ausente) e o perfil devolve `planId`. Nos testes, use
   `fakeIdToken({ uid, phoneNumber })`; o fluxo real com SMS usa os códigos de
   teste do emulador do Auth.
+- **E-mails do Auth (desde a #8)**: nova senha e reenvio da verificação vão
+  por `POST /auth/password-reset` e `POST /auth/verification-email`
+  (`functions/src/auth/email-routes.ts`), com limite por IP e HMAC do e-mail
+  e envio pelo `sendOobEmail` (conta de serviço, sem apiKey). O web não chama
+  o Firebase direto para esses fluxos; o login continua no Firebase.
