@@ -108,6 +108,8 @@ describe('POST /me', () => {
     expect(stored.get('termsVersion')).toBe('termos-v1');
     expect(stored.get('privacyVersion')).toBe('privacidade-v1');
     expect((stored.get('termsAcceptedAt') as Timestamp).toDate()).toEqual(NOW);
+    // Início desta conta: o ledger de uma conta excluída antes fica oculto.
+    expect((stored.get('accountEpoch') as Timestamp).toDate()).toEqual(NOW);
   });
 
   it('não duplica nem regrava o aceite quando o perfil já existe', async () => {

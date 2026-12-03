@@ -118,6 +118,9 @@ Antes de cada commit: `npm run format`, `npm run lint`, `npm run typecheck` e
   A exclusão grava `accountDeletions/{uid}` na transação e o apaga no fim;
   rota nova do chat recusa com `409 ACCOUNT_DELETION_PENDING` enquanto ele
   existir (`requireAiChatUser` já faz).
+  O ledger do cliente só é legível a partir de `users/{uid}.accountEpoch`
+  (rules): a tela que listar o ledger precisa expor esse campo no `/me` e
+  filtrar `createdAt >= accountEpoch`.
 - **Rate limit e abuso (bloco 6, desde a #8)**: a rota de mensagem do chat
   (#9) usa `requireAiChatUser` seguido de `rateLimitMessages`
   (`functions/src/abuse/rate-limit.ts`), com um `MemoryRateLimiter` criado no

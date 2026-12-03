@@ -48,7 +48,14 @@ export async function createProfile(
     if (deletion.exists) throw accountDeletionPendingError();
     if (existing.exists) return { profile: toProfile(existing), created: false };
     const acceptedAt = Timestamp.fromDate(now);
-    tx.create(ref, { ...versions, termsAcceptedAt: acceptedAt, createdAt: acceptedAt });
+    // `accountEpoch` marca o início desta conta: as rules escondem o ledger
+    // de uma conta excluída antes do recadastro.
+    tx.create(ref, {
+      ...versions,
+      termsAcceptedAt: acceptedAt,
+      createdAt: acceptedAt,
+      accountEpoch: acceptedAt,
+    });
     return {
       profile: { ...versions, termsAcceptedAt: now.toISOString(), planId: 'free' },
       created: true,

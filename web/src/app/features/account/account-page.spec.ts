@@ -60,7 +60,11 @@ describe('AccountPage', () => {
     expect(dialog.textContent).toContain('Você sai do ai-chat neste aparelho');
     expect(dialog.textContent).toContain('outros apps continuam conectados');
     expect(dialog.textContent).toContain('como usuário novo do ai-chat');
-    expect(dialog.textContent).toContain('sem saldo');
+    expect(dialog.textContent).not.toContain('sem saldo');
+    expect(dialog.textContent).toContain('A recarga não usada não volta');
+    expect(dialog.textContent).toContain(
+      'a franquia do plano só é liberada de novo no período seguinte',
+    );
     expect(confirm).not.toHaveBeenCalled();
     expect(api.deleteAccount).not.toHaveBeenCalled();
   });
