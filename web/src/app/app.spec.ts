@@ -1,26 +1,15 @@
 import { TestBed } from '@angular/core/testing';
+import { provideRouter } from '@angular/router';
 import { App } from './app';
 
 describe('App', () => {
-  beforeEach(async () => {
-    await TestBed.configureTestingModule({
-      imports: [App],
-    }).compileComponents();
-  });
-
-  it('mostra o nome do produto no título principal', async () => {
+  it('só hospeda o roteador; as telas vêm das rotas', async () => {
+    TestBed.configureTestingModule({ imports: [App], providers: [provideRouter([])] });
     const fixture = TestBed.createComponent(App);
     await fixture.whenStable();
     const page = fixture.nativeElement as HTMLElement;
 
-    expect(page.querySelector('h1')?.textContent.trim()).toBe('ai-chat');
-  });
-
-  it('avisa em pt-BR que o app está em construção', async () => {
-    const fixture = TestBed.createComponent(App);
-    await fixture.whenStable();
-    const page = fixture.nativeElement as HTMLElement;
-
-    expect(page.querySelector('main p')?.textContent).toContain('Em construção');
+    expect(page.querySelector('router-outlet')).not.toBeNull();
+    expect(page.textContent.trim()).toBe('');
   });
 });
