@@ -159,7 +159,7 @@ lançamento `franquia`).
 ## 2.3 Ao acabar a franquia: bloqueia, cai para modelo barato ou oferece recarga?
 
 O ADR já define o mecanismo: se o saldo livre não cobre o pior caso, a reserva
-responde `402` com `code: 'SALDO_INSUFICIENTE'` e alternativas, sem chamar a
+responde `402` com `code: 'INSUFFICIENT_BALANCE'` e alternativas, sem chamar a
 OpenRouter. A decisão é **quais alternativas** e se existe algum uso depois de
 zerar.
 
@@ -281,7 +281,7 @@ Especificação para as issues #7 (créditos) e #10 (cobrança):
 - **Ids de franquia:** `franquia-AAAA-MM-DD_franquia` (diária) e
   `franquia-<cicloId>_franquia` (mensal; ciclo = mês civil até o gateway).
 - **Cota diária:** só para Free e para assinante zerado; sem cron.
-- **Códigos de erro:** `SALDO_INSUFICIENTE` (já no ADR), com as alternativas:
+- **Códigos de erro:** `INSUFFICIENT_BALANCE` (já no ADR), com as alternativas:
   faixa mais barata coberta, franquia do Free disponível, recarga ou upgrade
   (as duas últimas só depois da issue #10).
 - **Textos da interface:** saldo com data de renovação; aviso de que a franquia
