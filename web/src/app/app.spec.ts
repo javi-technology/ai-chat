@@ -8,16 +8,19 @@ describe('App', () => {
     }).compileComponents();
   });
 
-  it('should create the app', () => {
-    const fixture = TestBed.createComponent(App);
-    const app = fixture.componentInstance;
-    expect(app).toBeTruthy();
-  });
-
-  it('should render title', async () => {
+  it('mostra o nome do produto no título principal', async () => {
     const fixture = TestBed.createComponent(App);
     await fixture.whenStable();
-    const compiled = fixture.nativeElement as HTMLElement;
-    expect(compiled.querySelector('h1')?.textContent).toContain('Hello, web');
+    const pagina = fixture.nativeElement as HTMLElement;
+
+    expect(pagina.querySelector('h1')?.textContent.trim()).toBe('ai-chat');
+  });
+
+  it('avisa em pt-BR que o app está em construção', async () => {
+    const fixture = TestBed.createComponent(App);
+    await fixture.whenStable();
+    const pagina = fixture.nativeElement as HTMLElement;
+
+    expect(pagina.querySelector('main p')?.textContent).toContain('Em construção');
   });
 });
