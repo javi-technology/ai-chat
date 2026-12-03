@@ -3,6 +3,7 @@ import type { Firestore } from 'firebase-admin/firestore';
 import { logger } from 'firebase-functions';
 import {
   estimateContextTokens,
+  MAX_MESSAGE_CHARS,
   sendMessageRequestSchema,
   type SendMessageRequest,
   type StreamEvent,
@@ -25,6 +26,7 @@ import {
   contextTooLongError,
   HttpError,
   invalidRequestError,
+  messageTooLongError,
   modelNotInPlanError,
   modelUnavailableError,
 } from '../errors';
@@ -64,6 +66,10 @@ export function checkContextLimit(contextTokens: number, limit: number): void {
 }
 
 function parseBody(body: unknown): SendMessageRequest {
+  const content = (body as { content?: unknown } | null)?.content;
+  if (typeof content === 'string' && content.trim().length > MAX_MESSAGE_CHARS) {
+    throw messageTooLongError();
+  }
   const parsed = sendMessageRequestSchema.safeParse(body);
   if (!parsed.success) throw invalidRequestError();
   return parsed.data;

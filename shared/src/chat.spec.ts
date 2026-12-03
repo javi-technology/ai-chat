@@ -5,6 +5,7 @@ import {
   estimateTokens,
   isLongConversation,
   LONG_CONVERSATION_RATIO,
+  MAX_MESSAGE_CHARS,
   sendMessageRequestSchema,
   streamEventSchema,
   titleFromFirstMessage,
@@ -24,6 +25,12 @@ describe('sendMessageRequestSchema', () => {
     expect(sendMessageRequestSchema.safeParse({ ...base, content: '   ' }).success).toBe(false);
     expect(sendMessageRequestSchema.safeParse({ ...base, requestId: 'abc' }).success).toBe(false);
     expect(sendMessageRequestSchema.safeParse({ ...base, modelId: '' }).success).toBe(false);
+  });
+});
+
+describe('MAX_MESSAGE_CHARS', () => {
+  it('é 100 mil caracteres', () => {
+    expect(MAX_MESSAGE_CHARS).toBe(100_000);
   });
 });
 

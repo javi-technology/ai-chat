@@ -31,6 +31,19 @@ describe('createApp', () => {
     });
   });
 
+  it('corpo grande demais vira 413 MESSAGE_TOO_LONG em pt-BR, não 500', async () => {
+    const response = await request(createApp(deps))
+      .post('/conversations/c1/messages')
+      .set('Content-Type', 'application/json')
+      .send(JSON.stringify({ content: 'a'.repeat(1_100_000) }));
+
+    expect(response.status).toBe(413);
+    expect(response.body).toEqual({
+      code: 'MESSAGE_TOO_LONG',
+      message: 'Sua mensagem passou de 100.000 caracteres. Encurte e tente de novo.',
+    });
+  });
+
   it('responde o preflight de CORS das origens configuradas', async () => {
     const response = await request(
       createApp({ ...deps, allowedOrigins: ['https://ai-chat.web.app'] }),

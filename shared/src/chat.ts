@@ -6,6 +6,14 @@ export const tierSchema = z.enum(['basic', 'standard', 'advanced', 'premium']);
 
 export type Tier = z.infer<typeof tierSchema>;
 
+/**
+ * Tamanho máximo de uma mensagem, em caracteres (~33 mil tokens pela
+ * estimativa). Constante técnica contra corpos abusivos, abaixo do limite do
+ * corpo JSON da API; o limite de negócio continua sendo o contexto do plano
+ * (`CONTEXT_TOO_LONG`).
+ */
+export const MAX_MESSAGE_CHARS = 100_000;
+
 /** `POST /conversations/:id/messages`: o cliente gera um `requestId` novo a cada envio. */
 export const sendMessageRequestSchema = z.object({
   requestId: z.uuid(),

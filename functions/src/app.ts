@@ -40,7 +40,8 @@ export function createApp({
   const app = express();
   app.disable('x-powered-by');
   app.use(corsFor(allowedOrigins));
-  app.use(express.json());
+  // Folga para `MAX_MESSAGE_CHARS` em UTF-8; acima disso, 413 MESSAGE_TOO_LONG.
+  app.use(express.json({ limit: '1mb' }));
 
   app.get('/health', (_req, res) => {
     const body: HealthResponse = { status: 'ok' };

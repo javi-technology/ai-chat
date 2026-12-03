@@ -3,7 +3,7 @@ import type { AddressInfo } from 'node:net';
 import type { Timestamp } from 'firebase-admin/firestore';
 import { logger } from 'firebase-functions';
 import request from 'supertest';
-import { streamEventSchema, type StreamEvent } from '@ai-chat/shared';
+import { MAX_MESSAGE_CHARS, streamEventSchema, type StreamEvent } from '@ai-chat/shared';
 import { readWallet } from '../billing/credits';
 import { BROWSER_UA, chatApp, chatUser, seedChat, TEST_PLAN, testModel } from '../testing/chat';
 import { testDb } from '../testing/firestore';
@@ -269,6 +269,21 @@ describe('POST /conversations/:id/messages', () => {
 
     expect(response.status).toBe(404);
     expect(codeOf(response)).toBe('CONVERSATION_NOT_FOUND');
+  });
+
+  it('mensagem acima de MAX_MESSAGE_CHARS: 413 MESSAGE_TOO_LONG sem reservar', async () => {
+    const ctx = await setup();
+    const fetch = vi.fn<typeof globalThis.fetch>();
+
+    const response = await send(chatApp(db, { fetch }), ctx, 'a'.repeat(MAX_MESSAGE_CHARS + 1));
+
+    expect(response.status).toBe(413);
+    expect(response.body).toEqual({
+      code: 'MESSAGE_TOO_LONG',
+      message: 'Sua mensagem passou de 100.000 caracteres. Encurte e tente de novo.',
+    });
+    expect(fetch).not.toHaveBeenCalled();
+    expect((await readWallet(db, ctx.uid)).heldMicropoints).toBe(0);
   });
 
   it('corpo inválido: 400 INVALID_REQUEST', async () => {

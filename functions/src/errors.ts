@@ -1,6 +1,6 @@
 import type { ErrorRequestHandler } from 'express';
 import { logger } from 'firebase-functions';
-import type { ApiError, InsufficientBalanceError } from '@ai-chat/shared';
+import { MAX_MESSAGE_CHARS, type ApiError, type InsufficientBalanceError } from '@ai-chat/shared';
 
 type Details = Readonly<Record<string, unknown>>;
 
@@ -174,6 +174,15 @@ export function invalidRequestError(): HttpError {
   return new HttpError(400, 'INVALID_REQUEST', 'Dados inválidos. Confira e tente de novo.');
 }
 
+/** Mensagem acima de `MAX_MESSAGE_CHARS` ou corpo acima do limite do JSON. */
+export function messageTooLongError(): HttpError {
+  return new HttpError(
+    413,
+    'MESSAGE_TOO_LONG',
+    `Sua mensagem passou de ${MAX_MESSAGE_CHARS.toLocaleString('pt-BR')} caracteres. Encurte e tente de novo.`,
+  );
+}
+
 /** Contexto da conversa acima do limite efetivo: sugere novo chat (bloco 1). */
 export function contextTooLongError(): HttpError {
   return new HttpError(
@@ -227,7 +236,12 @@ const SERVER_ERROR_MESSAGE = 'Serviço temporariamente indisponível. Tente nova
  * O Express só reconhece tratador de erro com quatro parâmetros.
  */
 // eslint-disable-next-line @typescript-eslint/no-unused-vars
-export const errorHandler: ErrorRequestHandler = (error: unknown, req, res, _next) => {
+export const errorHandler: ErrorRequestHandler = (caught: unknown, req, res, _next) => {
+  // Corpo acima do limite do `express.json()` (body-parser).
+  const error =
+    caught instanceof Error && (caught as { type?: unknown }).type === 'entity.too.large'
+      ? messageTooLongError()
+      : caught;
   if (error instanceof HttpError) {
     if (error.status >= 500) {
       logger.error('api.server_error', { code: error.code, method: req.method, path: req.path });
