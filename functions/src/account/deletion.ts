@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { FieldValue, type Firestore } from 'firebase-admin/firestore';
+import { FieldPath, FieldValue, type Firestore } from 'firebase-admin/firestore';
 import { logger } from 'firebase-functions';
 import { closeWalletInTransaction } from '../billing/account-closure';
 import { accountDeletionRef } from './deletion-marker';
@@ -42,17 +42,36 @@ async function finishDeletion(db: Firestore, uid: string): Promise<void> {
   logger.info('account.deleted', { uid, conversations: conversations.size });
 }
 
-/** Rodada agendada: conclui as exclusões que falharam depois da transação. */
-export async function completePendingDeletions(db: Firestore): Promise<void> {
-  const pending = await db.collection('accountDeletions').get();
-  for (const marker of pending.docs) {
-    try {
-      await finishDeletion(db, marker.id);
-    } catch (error) {
-      logger.error('account.deletion_retry_failed', {
-        uid: marker.id,
-        error: error instanceof Error ? error.name : 'unknown',
-      });
+/** Marcadores lidos por página na rodada agendada. */
+const BATCH_SIZE = 100;
+
+/**
+ * Rodada agendada: conclui as exclusões que falharam depois da transação.
+ * Percorre `accountDeletions` em páginas (ordem do id), sem ler a coleção
+ * inteira de uma vez; um marcador que falhar de novo fica para a próxima.
+ */
+export async function completePendingDeletions(
+  db: Firestore,
+  { batchSize = BATCH_SIZE }: { batchSize?: number } = {},
+): Promise<void> {
+  const markers = db.collection('accountDeletions').orderBy(FieldPath.documentId());
+  let lastId: string | null = null;
+  for (;;) {
+    const page = await (lastId === null ? markers : markers.startAfter(lastId))
+      .limit(batchSize)
+      .get();
+    for (const marker of page.docs) {
+      try {
+        await finishDeletion(db, marker.id);
+      } catch (error) {
+        logger.error('account.deletion_retry_failed', {
+          uid: marker.id,
+          error: error instanceof Error ? error.name : 'unknown',
+        });
+      }
     }
+    if (page.size < batchSize) return;
+    lastId = page.docs[page.docs.length - 1]?.id ?? null;
+    if (lastId === null) return;
   }
 }

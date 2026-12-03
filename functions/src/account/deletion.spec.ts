@@ -225,6 +225,17 @@ describe('exclusão que falha no meio', () => {
     expect(await exists(`accountDeletions/${uid}`)).toBe(false);
   });
 
+  it('a rodada agendada percorre os marcadores em páginas até o fim', async () => {
+    const uids = [await failedDeletion(), await failedDeletion(), await failedDeletion()];
+
+    await completePendingDeletions(db, { batchSize: 1 });
+
+    for (const uid of uids) {
+      expect(await conversationsOf(uid)).toHaveLength(0);
+      expect(await exists(`accountDeletions/${uid}`)).toBe(false);
+    }
+  });
+
   it('a exclusão bem-sucedida não deixa marcador', async () => {
     const uid = await seedUser();
 
