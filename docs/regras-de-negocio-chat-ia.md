@@ -43,6 +43,8 @@ Opções avaliadas em [`opcoes-bloco-2-franquia.md`](opcoes-bloco-2-franquia.md)
 
 ## 3. Planos
 
+Opções avaliadas em [`opcoes-bloco-3-planos.md`](opcoes-bloco-3-planos.md).
+
 - [ ] Quais modelos cada plano acessa e quem decide o catálogo?
   - **Decisão:**
 - [ ] Plano anual com desconto?
