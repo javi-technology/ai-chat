@@ -14,7 +14,8 @@ export type OobRequest =
 export type SendOobEmail = (request: OobRequest) => Promise<void>;
 
 export interface OobSenderOptions {
-  projectId: string;
+  /** Lido a cada envio: o parâmetro do projeto só existe em tempo de execução. */
+  projectId: () => string;
   /** `https://identitytoolkit.googleapis.com` ou o emulador do Auth. */
   baseUrl: string;
   /** Token OAuth da conta de serviço das Functions (sem apiKey). */
@@ -53,7 +54,7 @@ export function identityToolkitOobSender({
     const { requestType } = request;
     let response: Response;
     try {
-      response = await fetchImpl(`${baseUrl}/v1/projects/${projectId}/accounts:sendOobCode`, {
+      response = await fetchImpl(`${baseUrl}/v1/projects/${projectId()}/accounts:sendOobCode`, {
         method: 'POST',
         headers: {
           Authorization: `Bearer ${await accessToken()}`,

@@ -19,7 +19,7 @@ function emulatorHost(): string {
 /** Envio real contra o emulador do Auth, com o token de administrador dele. */
 function sender(fetchImpl: typeof fetch = fetch) {
   return identityToolkitOobSender({
-    projectId: PROJECT_ID,
+    projectId: () => PROJECT_ID,
     baseUrl: `http://${emulatorHost()}/identitytoolkit.googleapis.com`,
     accessToken: () => Promise.resolve('owner'),
     fetch: fetchImpl,

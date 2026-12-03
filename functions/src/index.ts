@@ -1,7 +1,7 @@
 import { setGlobalOptions } from 'firebase-functions/v2';
 import { onRequest } from 'firebase-functions/v2/https';
 import { onSchedule } from 'firebase-functions/v2/scheduler';
-import { defineSecret } from 'firebase-functions/params';
+import { defineSecret, projectID } from 'firebase-functions/params';
 import { getAuth } from 'firebase-admin/auth';
 import { createApp } from './app';
 import { completePendingDeletions } from './account/deletion';
@@ -32,7 +32,7 @@ export const chatApi = onRequest(
     db: getDb(),
     ...adminAuthDeps(getAuth()),
     ipHashSecret: () => ipHashSecret.value(),
-    sendOobEmail: adminOobSender(process.env['GCLOUD_PROJECT'] ?? ''),
+    sendOobEmail: adminOobSender(() => projectID.value()),
     allowedOrigins: ALLOWED_ORIGINS,
   }),
 );

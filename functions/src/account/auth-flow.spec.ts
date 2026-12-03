@@ -98,7 +98,7 @@ function app() {
       db,
       ...adminAuthDeps(auth),
       ipHashSecret: () => randomUUID(),
-      sendOobEmail: adminOobSender(PROJECT_ID),
+      sendOobEmail: adminOobSender(() => PROJECT_ID),
     }),
   );
   server.use(errorHandler);

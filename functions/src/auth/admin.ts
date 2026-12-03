@@ -14,7 +14,7 @@ export function adminAuthDeps(auth: Auth): Pick<AppDeps, 'verifyIdToken'> {
  * Envio dos e-mails do Auth como administrador, com o OAuth da conta de
  * serviço de runtime (sem apiKey). No emulador do Auth, o token `owner`.
  */
-export function adminOobSender(projectId: string): SendOobEmail {
+export function adminOobSender(projectId: () => string): SendOobEmail {
   const emulator = process.env['FIREBASE_AUTH_EMULATOR_HOST'];
   if (emulator) {
     return identityToolkitOobSender({
