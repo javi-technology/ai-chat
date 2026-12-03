@@ -1,4 +1,4 @@
-import { chatApi, reconcileReservations } from './index';
+import { chatApi, completeAccountDeletions, reconcileReservations } from './index';
 
 describe('chatApi', () => {
   it('é uma função HTTPS publicada em southamerica-east1', () => {
@@ -20,5 +20,12 @@ describe('reconcileReservations', () => {
     expect(reconcileReservations.__endpoint.secretEnvironmentVariables).toEqual([
       expect.objectContaining({ key: 'OPENROUTER_API_KEY' }),
     ]);
+  });
+});
+
+describe('completeAccountDeletions', () => {
+  it('conclui as exclusões pendentes a cada 10 minutos em southamerica-east1', () => {
+    expect(completeAccountDeletions.__endpoint.scheduleTrigger?.schedule).toBe('every 10 minutes');
+    expect(completeAccountDeletions.__endpoint.region).toEqual(['southamerica-east1']);
   });
 });

@@ -7,7 +7,12 @@ import {
   type VerifyIdToken,
 } from '../auth/authenticate';
 import { planIdOf } from '../abuse/rate-limit-config';
-import { phoneNotVerifiedError, profileRequiredError } from '../errors';
+import {
+  accountDeletionPendingError,
+  phoneNotVerifiedError,
+  profileRequiredError,
+} from '../errors';
+import { accountDeletionRef } from './deletion-marker';
 import { profileRef } from './profile';
 
 export interface RequireAiChatUserDeps {
@@ -24,7 +29,14 @@ export interface RequireAiChatUserDeps {
 export function requireAiChatUser({ db, verifyIdToken }: RequireAiChatUserDeps): RequestHandler[] {
   const requireProfile: RequestHandler = async (_req, res, next) => {
     const user = currentUser(res);
-    const profile = await profileRef(db, user.uid).get();
+    const [profile, deletion] = await Promise.all([
+      profileRef(db, user.uid).get(),
+      accountDeletionRef(db, user.uid).get(),
+    ]);
+    if (deletion.exists) {
+      next(accountDeletionPendingError());
+      return;
+    }
     if (!profile.exists) {
       next(profileRequiredError());
       return;

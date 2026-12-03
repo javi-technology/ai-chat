@@ -1,6 +1,7 @@
 import request from 'supertest';
 import { apiErrorSchema } from '@ai-chat/shared';
 import { createApp, type AppDeps } from '../app';
+import { completePendingDeletions } from './deletion';
 import { creditTopUp } from '../billing/credits';
 import { reserve } from '../billing/reservation';
 import { fakeIdToken, fakeVerifyIdToken } from '../testing/auth';
@@ -152,5 +153,77 @@ describe('DELETE /me', () => {
     });
     expect(await exists(`users/${uid}`)).toBe(true);
     expect(await conversationsOf(uid)).toHaveLength(1);
+  });
+});
+
+describe('exclusão que falha no meio', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  async function failedDeletion(): Promise<string> {
+    const uid = await seedUser();
+    vi.spyOn(db, 'recursiveDelete').mockRejectedValueOnce(new Error('falha simulada'));
+    const response = await request(createApp(deps()))
+      .delete('/me')
+      .set('Authorization', bearer(uid));
+    expect(response.status).toBe(500);
+    return uid;
+  }
+
+  it('deixa o marcador accountDeletions/{uid} junto com perfil e carteira já apagados', async () => {
+    const uid = await failedDeletion();
+
+    expect(await exists(`accountDeletions/${uid}`)).toBe(true);
+    expect(await exists(`users/${uid}`)).toBe(false);
+    expect(await exists(`wallets/${uid}`)).toBe(false);
+    expect(await conversationsOf(uid)).toHaveLength(1);
+  });
+
+  it('recusa o recadastro com 409 ACCOUNT_DELETION_PENDING enquanto houver marcador', async () => {
+    const uid = await failedDeletion();
+    await db.doc('config/legal').set({ termsVersion: 'v1', privacyVersion: 'v1' });
+
+    const response = await request(createApp(deps()))
+      .post('/me')
+      .set('Authorization', bearer(uid))
+      .send({ termsAccepted: true });
+
+    expect(response.status).toBe(409);
+    expect(response.body).toEqual({
+      code: 'ACCOUNT_DELETION_PENDING',
+      message:
+        'A exclusão da sua conta ainda está sendo concluída. Tente de novo em alguns minutos.',
+    });
+    expect(await exists(`users/${uid}`)).toBe(false);
+  });
+
+  it('repetir o DELETE /me conclui a exclusão e apaga o marcador', async () => {
+    const uid = await failedDeletion();
+
+    const response = await request(createApp(deps()))
+      .delete('/me')
+      .set('Authorization', bearer(uid));
+
+    expect(response.status).toBe(204);
+    expect(await conversationsOf(uid)).toHaveLength(0);
+    expect(await exists(`accountDeletions/${uid}`)).toBe(false);
+  });
+
+  it('a rodada agendada conclui as exclusões pendentes e apaga o marcador no fim', async () => {
+    const uid = await failedDeletion();
+
+    await completePendingDeletions(db);
+
+    expect(await conversationsOf(uid)).toHaveLength(0);
+    expect(await exists(`accountDeletions/${uid}`)).toBe(false);
+  });
+
+  it('a exclusão bem-sucedida não deixa marcador', async () => {
+    const uid = await seedUser();
+
+    await request(createApp(deps())).delete('/me').set('Authorization', bearer(uid));
+
+    expect(await exists(`accountDeletions/${uid}`)).toBe(false);
   });
 });

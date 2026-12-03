@@ -4,6 +4,7 @@ import { onSchedule } from 'firebase-functions/v2/scheduler';
 import { defineSecret } from 'firebase-functions/params';
 import { getAuth } from 'firebase-admin/auth';
 import { createApp } from './app';
+import { completePendingDeletions } from './account/deletion';
 import { adminAuthDeps } from './auth/admin';
 import { reconcileReservations as reconcile } from './billing/reconciliation';
 import { getDb } from './firestore/db';
@@ -46,3 +47,8 @@ export const reconcileReservations = onSchedule(
     });
   },
 );
+
+/** Conclui exclusões de conta que falharam depois da transação (marcador). */
+export const completeAccountDeletions = onSchedule({ schedule: 'every 10 minutes' }, async () => {
+  await completePendingDeletions(getDb());
+});

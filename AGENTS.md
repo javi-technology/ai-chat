@@ -115,6 +115,9 @@ Antes de cada commit: `npm run format`, `npm run lint`, `npm run typecheck` e
   chat (#9) deve gravar nesse formato ou atualizar `CONVERSATIONS` em
   `functions/src/account/deletion.ts`. **Nunca** apagar o usuário do Firebase
   Auth (compartilhado com outros apps); um teste confere.
+  A exclusão grava `accountDeletions/{uid}` na transação e o apaga no fim;
+  rota nova do chat recusa com `409 ACCOUNT_DELETION_PENDING` enquanto ele
+  existir (`requireAiChatUser` já faz).
 - **Rate limit e abuso (bloco 6, desde a #8)**: a rota de mensagem do chat
   (#9) usa `requireAiChatUser` seguido de `rateLimitMessages`
   (`functions/src/abuse/rate-limit.ts`), com um `MemoryRateLimiter` criado no

@@ -1,6 +1,8 @@
 import { Timestamp, type DocumentSnapshot, type Firestore } from 'firebase-admin/firestore';
 import type { UserProfile } from '@ai-chat/shared';
 import { planIdOf } from '../abuse/rate-limit-config';
+import { accountDeletionPendingError } from '../errors';
+import { accountDeletionRef } from './deletion-marker';
 import { readLegalVersions } from './legal';
 
 export function profileRef(db: Firestore, uid: string) {
@@ -28,7 +30,8 @@ export interface CreateProfileResult {
 
 /**
  * Cria `users/{uid}` com o aceite das versões vigentes. Se o perfil já existe,
- * devolve o que está gravado sem regravar o aceite (envio duplicado).
+ * devolve o que está gravado sem regravar o aceite (envio duplicado). Com
+ * exclusão anterior pendente, recusa com 409 ACCOUNT_DELETION_PENDING.
  */
 export async function createProfile(
   db: Firestore,
@@ -38,7 +41,11 @@ export async function createProfile(
   const versions = await readLegalVersions(db);
   return db.runTransaction(async (tx) => {
     const ref = profileRef(db, uid);
-    const existing = await tx.get(ref);
+    const [existing, deletion] = await Promise.all([
+      tx.get(ref),
+      tx.get(accountDeletionRef(db, uid)),
+    ]);
+    if (deletion.exists) throw accountDeletionPendingError();
     if (existing.exists) return { profile: toProfile(existing), created: false };
     const acceptedAt = Timestamp.fromDate(now);
     tx.create(ref, { ...versions, termsAcceptedAt: acceptedAt, createdAt: acceptedAt });

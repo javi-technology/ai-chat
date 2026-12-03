@@ -104,6 +104,15 @@ export function accountDeletionBlockedError(): HttpError {
   );
 }
 
+/** Exclusão anterior ainda não concluída (marcador `accountDeletions/{uid}`). */
+export function accountDeletionPendingError(): HttpError {
+  return new HttpError(
+    409,
+    'ACCOUNT_DELETION_PENDING',
+    'A exclusão da sua conta ainda está sendo concluída. Tente de novo em alguns minutos.',
+  );
+}
+
 /** Ação sensível (exclusão de conta) com login antigo: o cliente reautentica. */
 export function recentLoginRequiredError(): HttpError {
   return new HttpError(

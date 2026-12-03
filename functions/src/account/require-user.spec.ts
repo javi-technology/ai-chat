@@ -80,4 +80,16 @@ describe('requireAiChatUser', () => {
 
     expect(response.status).toBe(200);
   });
+
+  it('recusa com 409 ACCOUNT_DELETION_PENDING com exclusão pendente', async () => {
+    const uid = testUid();
+    await db.doc(`accountDeletions/${uid}`).set({ uid });
+
+    const response = await request(chatLikeApp())
+      .post('/chat')
+      .set('Authorization', `Bearer ${fakeIdToken({ uid, phoneNumber: '+5511999990000' })}`);
+
+    expect(response.status).toBe(409);
+    expect(apiErrorSchema.parse(response.body).code).toBe('ACCOUNT_DELETION_PENDING');
+  });
 });
