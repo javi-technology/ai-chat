@@ -86,6 +86,15 @@ export function profileNotFoundError(): HttpError {
   return new HttpError(404, 'PROFILE_NOT_FOUND', 'Conta ainda não cadastrada no ai-chat.');
 }
 
+/** Rota do chat chamada por conta sem `users/{uid}` (cadastro e aceite pendentes). */
+export function profileRequiredError(): HttpError {
+  return new HttpError(
+    403,
+    'PROFILE_REQUIRED',
+    'Conclua o cadastro no ai-chat e aceite os termos para continuar.',
+  );
+}
+
 const SERVER_ERROR_MESSAGE = 'Serviço temporariamente indisponível. Tente novamente.';
 
 /**
