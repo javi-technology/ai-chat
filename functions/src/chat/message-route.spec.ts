@@ -367,4 +367,47 @@ describe('cancelamento pelo cliente', () => {
       server.close();
     }
   });
+
+  it('desconexão durante a reserva libera a reserva sem chamar a OpenRouter', async () => {
+    const ctx = await setup();
+    const fetch = vi.fn<typeof globalThis.fetch>();
+    const client = new AbortController();
+    // `now()` é lido pelo rate limit, pela franquia e, por último, pela
+    // reserva: o cliente desconecta enquanto a reserva acontece.
+    let calls = 0;
+    const now = () => {
+      calls += 1;
+      if (calls === 3) client.abort();
+      return new Date();
+    };
+    const server = chatApp(db, { fetch, now }).listen(0);
+    const { port } = server.address() as AddressInfo;
+    const requestId = randomUUID();
+
+    try {
+      await globalThis
+        .fetch(`http://127.0.0.1:${String(port)}/conversations/${ctx.conversationId}/messages`, {
+          method: 'POST',
+          headers: {
+            Authorization: ctx.auth,
+            'Content-Type': 'application/json',
+            'User-Agent': BROWSER_UA,
+          },
+          body: JSON.stringify({ requestId, modelId: ctx.modelId, content: 'Olá' }),
+          signal: client.signal,
+        })
+        .catch(() => undefined);
+
+      const reservation = await waitFor(
+        () => db.doc(`reservations/${ctx.uid}_${requestId}`).get(),
+        (doc) => doc.get('status') === 'released',
+      );
+      expect(reservation.exists).toBe(true);
+      expect(fetch).not.toHaveBeenCalled();
+      expect(await messages(ctx.conversationId)).toEqual([]);
+      expect((await readWallet(db, ctx.uid)).heldMicropoints).toBe(0);
+    } finally {
+      server.close();
+    }
+  });
 });

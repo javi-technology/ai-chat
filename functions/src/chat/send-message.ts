@@ -155,6 +155,15 @@ export function sendMessage({
   heartbeatMs = 15_000,
 }: SendMessageDeps): RequestHandler {
   return async (req, res) => {
+    // Escuta o fechamento desde o início: o cliente pode desconectar ou
+    // cancelar ainda durante a reserva (fechou antes de terminarmos).
+    const upstream = new AbortController();
+    res.on('close', () => {
+      if (!res.writableEnded) upstream.abort();
+    });
+    // Função, não leitura direta: o abort chega a qualquer momento, e o
+    // TypeScript estreitaria `aborted` para sempre falso depois do 1º teste.
+    const clientGone = () => upstream.signal.aborted;
     const { uid } = currentUser(res);
     const conversationId = req.params['id'];
     if (typeof conversationId !== 'string') throw invalidRequestError();
@@ -183,12 +192,11 @@ export function sendMessage({
       alternatives: await alternativesFor(db, plan, inputTokens),
       now: now(),
     });
-
-    // O cliente fechou antes de terminarmos = desconectou ou cancelou.
-    const upstream = new AbortController();
-    res.on('close', () => {
-      if (!res.writableEnded) upstream.abort();
-    });
+    // Ninguém mais ouve: devolve o bloqueio sem gerar custo na OpenRouter.
+    if (clientGone()) {
+      await releaseReservation(db, key);
+      return;
+    }
 
     let stream: ReadableStream<Uint8Array>;
     let slots: MessageSlots;
@@ -213,10 +221,10 @@ export function sendMessage({
         now(),
       );
     } catch (error) {
-      const clientGone = upstream.signal.aborted;
+      const wasGone = clientGone();
       upstream.abort();
       await releaseReservation(db, key);
-      if (clientGone) return;
+      if (wasGone) return;
       if (error instanceof HttpError) throw error;
       throw modelUnavailableError();
     }
@@ -257,7 +265,7 @@ export function sendMessage({
         }
       }
     } catch {
-      if (upstream.signal.aborted) outcome.aborted = true;
+      if (clientGone()) outcome.aborted = true;
       else outcome.failed = true;
     } finally {
       clearInterval(heartbeat);
