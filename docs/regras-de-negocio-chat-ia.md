@@ -92,6 +92,8 @@ Opções avaliadas em [`opcoes-bloco-4-dados-privacidade.md`](opcoes-bloco-4-dad
 
 ## 6. Abuso e limites
 
+Opções avaliadas em [`opcoes-bloco-6-abuso-e-limites.md`](opcoes-bloco-6-abuso-e-limites.md).
+
 - [ ] Rate limit por usuário e por IP.
   - **Decisão:**
 - [ ] Múltiplas contas para burlar o Free: verificação por e-mail, telefone ou outra?
