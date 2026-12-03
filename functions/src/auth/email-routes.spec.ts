@@ -71,6 +71,23 @@ describe('POST /auth/password-reset', () => {
     expect(appDeps.sendOobEmail).toHaveBeenCalledTimes(3);
   });
 
+  it('conta e-mail e IP separados: o 4º pedido do mesmo e-mail cai antes do limite do IP', async () => {
+    const appDeps = deps();
+    const app = createApp(appDeps);
+    const email = randomEmail();
+    const reset = (to: string) =>
+      request(app)
+        .post('/auth/password-reset')
+        .set('X-Forwarded-For', '203.0.113.20')
+        .send({ email: to });
+    for (let i = 0; i < 3; i++) expect((await reset(email)).status).toBe(204);
+
+    expect((await reset(email)).status).toBe(429);
+    // O IP ainda tem folga (4 de 10): outro e-mail do mesmo IP passa.
+    expect((await reset(randomEmail())).status).toBe(204);
+    expect(appDeps.sendOobEmail).toHaveBeenCalledTimes(4);
+  });
+
   it('recusa com 429 o 11º pedido na hora vindo do mesmo IP', async () => {
     const app = createApp(deps());
     const reset = () =>
