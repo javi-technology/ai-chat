@@ -231,7 +231,7 @@ describe('ChatPage', () => {
       await update();
 
       expect(query(root, '[role="alert"]').textContent).toContain(
-        'Cabem no seu saldo: Modelo Barato.',
+        'Escolha um modelo mais barato: Modelo Barato.',
       );
     });
 

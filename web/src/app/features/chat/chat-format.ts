@@ -13,14 +13,26 @@ export function formatPoints(micropoints: number): string {
 const UNAVAILABLE = 'O chat está indisponível no momento. Tente de novo em alguns minutos.';
 const MODEL_UNAVAILABLE = 'Este modelo está indisponível no momento. Escolha outro modelo.';
 
-function alternativesText(error: ApiRequestError, modelNames: ReadonlyMap<string, string>): string {
+/**
+ * `402`: com alternativa, só sugere o modelo mais barato e lista os que cabem;
+ * sem alternativa, só avisa que nenhum cabe (com recarga quando existir). As
+ * duas mensagens juntas se contradiriam.
+ */
+function insufficientBalanceText(
+  error: ApiRequestError,
+  modelNames: ReadonlyMap<string, string>,
+): string {
   const ids = error.details['alternativeModels'];
   const names = (Array.isArray(ids) ? ids : [])
     .map((id) => (typeof id === 'string' ? modelNames.get(id) : undefined))
     .filter((name) => name !== undefined);
-  return names.length > 0
-    ? ` Cabem no seu saldo: ${names.join(', ')}.`
-    : ' Nenhum modelo cabe no seu saldo agora.';
+  if (names.length > 0) {
+    return `Saldo insuficiente para esta mensagem. Escolha um modelo mais barato: ${names.join(', ')}.`;
+  }
+  const topup = error.details['topupAvailable'] === true;
+  return topup
+    ? 'Nenhum modelo cabe no seu saldo agora. Faça uma recarga para continuar.'
+    : 'Nenhum modelo cabe no seu saldo agora.';
 }
 
 /**
@@ -30,7 +42,7 @@ function alternativesText(error: ApiRequestError, modelNames: ReadonlyMap<string
 export function chatErrorMessage(error: unknown, modelNames: ReadonlyMap<string, string>): string {
   if (!(error instanceof ApiRequestError)) return UNAVAILABLE;
   if (error.code === 'INSUFFICIENT_BALANCE') {
-    return `${error.message}${alternativesText(error, modelNames)}`;
+    return insufficientBalanceText(error, modelNames);
   }
   if (error.code === 'MODEL_UNAVAILABLE') return MODEL_UNAVAILABLE;
   if (error.code === 'NETWORK_ERROR' || (error.status >= 400 && error.status < 500)) {

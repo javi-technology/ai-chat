@@ -16,7 +16,7 @@ describe('formatPoints', () => {
 describe('chatErrorMessage', () => {
   const names = new Map([['m0', 'Modelo Barato']]);
 
-  it('saldo insuficiente lista os modelos que cabem no saldo', () => {
+  it('saldo insuficiente com alternativa: só sugere o modelo mais barato, com a lista', () => {
     const error = new ApiRequestError(
       'INSUFFICIENT_BALANCE',
       'Saldo insuficiente para esta mensagem. Escolha um modelo mais barato.',
@@ -24,16 +24,27 @@ describe('chatErrorMessage', () => {
       { alternativeModels: ['m0', 'desconhecido'] },
     );
     expect(chatErrorMessage(error, names)).toBe(
-      'Saldo insuficiente para esta mensagem. Escolha um modelo mais barato. Cabem no seu saldo: Modelo Barato.',
+      'Saldo insuficiente para esta mensagem. Escolha um modelo mais barato: Modelo Barato.',
     );
   });
 
-  it('sem alternativa, avisa que nenhum modelo cabe', () => {
+  it('sem alternativa, só avisa que nenhum modelo cabe (sem sugerir modelo mais barato)', () => {
+    const error = new ApiRequestError(
+      'INSUFFICIENT_BALANCE',
+      'Saldo insuficiente para esta mensagem. Escolha um modelo mais barato.',
+      402,
+      { alternativeModels: ['desconhecido'], topupAvailable: false },
+    );
+    expect(chatErrorMessage(error, names)).toBe('Nenhum modelo cabe no seu saldo agora.');
+  });
+
+  it('sem alternativa e com recarga disponível, orienta a recarregar', () => {
     const error = new ApiRequestError('INSUFFICIENT_BALANCE', 'Saldo insuficiente.', 402, {
       alternativeModels: [],
+      topupAvailable: true,
     });
     expect(chatErrorMessage(error, names)).toBe(
-      'Saldo insuficiente. Nenhum modelo cabe no seu saldo agora.',
+      'Nenhum modelo cabe no seu saldo agora. Faça uma recarga para continuar.',
     );
   });
 
