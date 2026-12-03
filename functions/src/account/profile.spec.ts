@@ -103,6 +103,7 @@ describe('POST /me', () => {
       termsVersion: 'termos-v1',
       privacyVersion: 'privacidade-v1',
       termsAcceptedAt: NOW.toISOString(),
+      planId: 'free',
     });
     const stored = await db.doc(`users/${uid}`).get();
     expect(stored.get('termsVersion')).toBe('termos-v1');
@@ -129,6 +130,7 @@ describe('POST /me', () => {
       termsVersion: 'termos-v1',
       privacyVersion: 'privacidade-v1',
       termsAcceptedAt: NOW.toISOString(),
+      planId: 'free',
     });
   });
 });
@@ -173,6 +175,20 @@ describe('GET /me', () => {
 
     expect(response.status).toBe(200);
     expect(userProfileSchema.parse(response.body).termsVersion).toBe('termos-v1');
+  });
+
+  it('informa o plano gravado no perfil', async () => {
+    const uid = testUid();
+    await db.doc(`users/${uid}`).set({
+      termsVersion: 'v1',
+      privacyVersion: 'v1',
+      termsAcceptedAt: Timestamp.fromDate(NOW),
+      planId: 'pro',
+    });
+
+    const response = await request(createApp(deps())).get('/me').set('Authorization', bearer(uid));
+
+    expect(userProfileSchema.parse(response.body).planId).toBe('pro');
   });
 
   it('responde 403 EMAIL_NOT_VERIFIED com e-mail não verificado', async () => {

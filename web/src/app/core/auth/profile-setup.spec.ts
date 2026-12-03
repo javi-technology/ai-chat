@@ -7,6 +7,7 @@ const PROFILE = {
   termsVersion: 'v1',
   privacyVersion: 'v1',
   termsAcceptedAt: '2026-12-03T12:00:00.000Z',
+  planId: 'free' as const,
 };
 
 function setup(profile: typeof PROFILE | null, pending: boolean) {

@@ -1,9 +1,7 @@
 import type { DocumentSnapshot, Firestore } from 'firebase-admin/firestore';
 import { logger } from 'firebase-functions';
 import { z } from 'zod';
-
-const PLAN_IDS = ['free', 'plus', 'pro'] as const;
-export type PlanId = (typeof PLAN_IDS)[number];
+import { planIdSchema, type PlanId } from '@ai-chat/shared';
 
 const limit = z.number().int().positive();
 const messageLimitsSchema = z.object({ perMinute: limit, perHour: limit.nullable() });
@@ -54,14 +52,12 @@ export async function readRateLimits(db: Firestore): Promise<RateLimits> {
   return parsed.data;
 }
 
-function isPlanId(value: unknown): value is PlanId {
-  return PLAN_IDS.includes(value as PlanId);
-}
-
 /** Plano do perfil (`planId`); `free` quando ausente, até existir gateway (#10). */
 export function planIdOf(profile: DocumentSnapshot, uid: string): PlanId {
   const planId: unknown = profile.get('planId');
-  if (planId === undefined || isPlanId(planId)) return planId ?? 'free';
+  if (planId === undefined) return 'free';
+  const parsed = planIdSchema.safeParse(planId);
+  if (parsed.success) return parsed.data;
   logger.warn('rate_limit.unknown_plan', { uid });
   return 'free';
 }

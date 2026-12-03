@@ -19,6 +19,7 @@ describe('userProfileSchema', () => {
       termsVersion: '2026-12-01',
       privacyVersion: '2026-12-01',
       termsAcceptedAt: '2026-12-03T12:00:00.000Z',
+      planId: 'free',
     };
     expect(userProfileSchema.parse(profile)).toEqual(profile);
   });
@@ -29,6 +30,20 @@ describe('userProfileSchema', () => {
         termsVersion: 'v1',
         privacyVersion: 'v1',
         termsAcceptedAt: 'ontem',
+        planId: 'free',
+      }).success,
+    ).toBe(false);
+  });
+});
+
+describe('userProfileSchema.planId', () => {
+  it('rejeita plano desconhecido', () => {
+    expect(
+      userProfileSchema.safeParse({
+        termsVersion: 'v1',
+        privacyVersion: 'v1',
+        termsAcceptedAt: '2026-12-03T12:00:00.000Z',
+        planId: 'diamante',
       }).success,
     ).toBe(false);
   });

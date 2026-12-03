@@ -1,5 +1,6 @@
 import { Timestamp, type DocumentSnapshot, type Firestore } from 'firebase-admin/firestore';
 import type { UserProfile } from '@ai-chat/shared';
+import { planIdOf } from '../abuse/rate-limit-config';
 import { readLegalVersions } from './legal';
 
 export function profileRef(db: Firestore, uid: string) {
@@ -11,6 +12,7 @@ function toProfile(doc: DocumentSnapshot): UserProfile {
     termsVersion: doc.get('termsVersion') as string,
     privacyVersion: doc.get('privacyVersion') as string,
     termsAcceptedAt: (doc.get('termsAcceptedAt') as Timestamp).toDate().toISOString(),
+    planId: planIdOf(doc, doc.id),
   };
 }
 
@@ -41,7 +43,7 @@ export async function createProfile(
     const acceptedAt = Timestamp.fromDate(now);
     tx.create(ref, { ...versions, termsAcceptedAt: acceptedAt, createdAt: acceptedAt });
     return {
-      profile: { ...versions, termsAcceptedAt: now.toISOString() },
+      profile: { ...versions, termsAcceptedAt: now.toISOString(), planId: 'free' },
       created: true,
     };
   });
