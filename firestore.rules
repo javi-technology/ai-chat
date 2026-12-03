@@ -1,0 +1,30 @@
+rules_version = '2';
+
+// O cliente nunca escreve: toda escrita passa pelo Admin SDK nas Functions
+// (ADR 0001). O cliente só lê o que é dele.
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function ehDono(uid) {
+      return request.auth != null && request.auth.uid == uid;
+    }
+
+    match /wallets/{uid} {
+      allow read: if ehDono(uid);
+      allow write: if false;
+    }
+
+    match /users/{uid}/ledger/{lancamento} {
+      allow read: if ehDono(uid);
+      allow write: if false;
+    }
+
+    match /reservations/{reserva} {
+      allow read: if request.auth != null && resource.data.uid == request.auth.uid;
+      allow write: if false;
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
