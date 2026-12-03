@@ -2,7 +2,7 @@ import type { Firestore, Transaction } from 'firebase-admin/firestore';
 import { accountDeletionBlockedError } from '../errors';
 import type { ReservationStatus } from './reservation';
 import { createLedgerEntry } from './ledger';
-import { readWalletInTransaction, walletRef } from './wallet';
+import { freeQuotaBalance, readWalletInTransaction, walletRef } from './wallet';
 
 /** Reservas que ainda vão mexer na carteira (acerto ou reconciliação). */
 const BLOCKING_STATUSES: ReservationStatus[] = ['open', 'pending_cost'];
@@ -32,8 +32,9 @@ export async function closeWalletInTransaction(
       .limit(1),
   );
   if (!blocking.empty) throw accountDeletionBlockedError();
-  const amount = wallet.franchiseMicropoints + wallet.topupMicropoints;
-  if (wallet.franchiseMicropoints !== 0 || wallet.topupMicropoints !== 0) {
+  const quota = freeQuotaBalance(wallet);
+  const amount = wallet.franchiseMicropoints + wallet.topupMicropoints + quota;
+  if (wallet.franchiseMicropoints !== 0 || wallet.topupMicropoints !== 0 || quota !== 0) {
     createLedgerEntry(tx, db, {
       uid,
       type: 'account_closure',
@@ -41,6 +42,7 @@ export async function closeWalletInTransaction(
       amountMicropoints: -amount,
       franchiseMicropoints: -wallet.franchiseMicropoints,
       topupMicropoints: -wallet.topupMicropoints,
+      ...(quota === 0 ? {} : { freeQuotaMicropoints: -quota }),
       costNanoUsd: null,
       conversionRateId: null,
       pointsPerUsd: null,

@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { ledgerSum, seedConversionRate, testUid } from '../testing/firestore';
 import { creditAllowance, readWallet } from './credits';
 import {
@@ -7,6 +8,7 @@ import {
   type FreeQuotaInput,
 } from './free-quota';
 import { reserve } from './reservation';
+import { settle } from './settlement';
 import { testDb } from '../testing/firestore';
 
 const db = testDb();
@@ -52,154 +54,182 @@ describe('gatilho e valor da cota do Free (bloco 2)', () => {
 });
 
 describe('grantFreeQuota', () => {
-  it('assinante com saldo zerado recebe a cota do dia, marcada como free_quota', async () => {
+  it('assinante sem saldo pago recebe a cota do dia no saldo separado, como free_quota', async () => {
     const uid = testUid();
     await setWallet(uid, { franchiseMicropoints: 100 });
 
-    await expect(grantFreeQuota(db, input(uid))).resolves.toBe(true);
+    await grantFreeQuota(db, input(uid));
 
     const entry = await db.doc(`users/${uid}/ledger/allowance-free-${DAY}_allowance`).get();
     expect(entry.data()).toMatchObject({
       type: 'allowance',
       source: 'free_quota',
       requestId: `allowance-free-${DAY}`,
-      amountMicropoints: QUOTA - 100,
-      franchiseMicropoints: QUOTA - 100,
+      amountMicropoints: QUOTA,
+      franchiseMicropoints: 0,
       topupMicropoints: 0,
+      freeQuotaMicropoints: QUOTA,
     });
     expect(await readWallet(db, uid)).toEqual({
-      franchiseMicropoints: QUOTA,
+      franchiseMicropoints: 100,
       topupMicropoints: 0,
       heldMicropoints: 0,
+      freeQuotaMicropoints: QUOTA,
       freeQuotaPeriodId: DAY,
     });
-    expect(await ledgerSum(db, uid)).toBe(QUOTA - 100);
   });
 
-  it('não concede a quem ainda tem saldo do plano que cobre a mensagem', async () => {
+  it('não concede a quem ainda tem saldo pago que cobre a mensagem', async () => {
     const uid = testUid();
     await setWallet(uid, { franchiseMicropoints: 5_000 });
 
-    await expect(grantFreeQuota(db, input(uid))).resolves.toBe(false);
+    await grantFreeQuota(db, input(uid));
 
-    const ledger = await db.collection(`users/${uid}/ledger`).get();
-    expect(ledger.empty).toBe(true);
-    expect((await readWallet(db, uid)).freeQuotaPeriodId).toBeUndefined();
+    expect((await db.collection(`users/${uid}/ledger`).get()).empty).toBe(true);
+    expect(await readWallet(db, uid)).toEqual({
+      franchiseMicropoints: 5_000,
+      topupMicropoints: 0,
+      heldMicropoints: 0,
+    });
   });
 
-  it('o saldo reservado não conta como livre', async () => {
+  it('o saldo reservado não conta como pago livre', async () => {
     const uid = testUid();
     await setWallet(uid, { franchiseMicropoints: 5_000, heldMicropoints: 4_900 });
 
-    await expect(grantFreeQuota(db, input(uid))).resolves.toBe(true);
-    const wallet = await readWallet(db, uid);
-    expect(wallet.franchiseMicropoints - wallet.heldMicropoints).toBe(QUOTA);
+    await grantFreeQuota(db, input(uid));
+
+    expect((await readWallet(db, uid)).freeQuotaMicropoints).toBe(QUOTA);
   });
 
   it('é idempotente: envios simultâneos creditam uma vez só', async () => {
     const uid = testUid();
     await setWallet(uid, {});
 
-    const results = await Promise.all([
+    await Promise.all([
       grantFreeQuota(db, input(uid)),
       grantFreeQuota(db, input(uid)),
       grantFreeQuota(db, input(uid)),
     ]);
 
-    expect(results).toEqual([true, true, true]);
     expect(await ledgerSum(db, uid)).toBe(QUOTA);
-    expect((await readWallet(db, uid)).franchiseMicropoints).toBe(QUOTA);
+    expect((await readWallet(db, uid)).freeQuotaMicropoints).toBe(QUOTA);
   });
 
-  it('respeita o dia: gasta a cota e não ganha outra no mesmo dia; no dia seguinte completa de novo', async () => {
+  it('respeita o dia: gasta a cota e não ganha outra no mesmo dia; no dia seguinte completa', async () => {
     const uid = testUid();
     await setWallet(uid, {});
     await grantFreeQuota(db, input(uid));
-    // A cota do dia foi gasta (sobra 10 micropontos).
-    await setWallet(uid, { franchiseMicropoints: 10, freeQuotaPeriodId: DAY });
+    // Gasta quase toda a cota (sobram 10 micropontos), com o ledger acompanhando.
+    await setWallet(uid, { freeQuotaMicropoints: 10, freeQuotaPeriodId: DAY });
 
-    await expect(grantFreeQuota(db, input(uid))).resolves.toBe(true);
-    expect((await readWallet(db, uid)).franchiseMicropoints).toBe(10);
+    await grantFreeQuota(db, input(uid));
+    expect((await readWallet(db, uid)).freeQuotaMicropoints).toBe(10);
 
     const next = '2026-12-04';
-    await expect(grantFreeQuota(db, input(uid, { periodId: next }))).resolves.toBe(true);
+    await grantFreeQuota(db, input(uid, { periodId: next }));
     const entry = await db.doc(`users/${uid}/ledger/allowance-free-${next}_allowance`).get();
-    expect(entry.get('amountMicropoints')).toBe(QUOTA - 10);
+    expect(entry.get('freeQuotaMicropoints')).toBe(QUOTA - 10);
     expect(await readWallet(db, uid)).toMatchObject({
-      franchiseMicropoints: QUOTA,
+      freeQuotaMicropoints: QUOTA,
       freeQuotaPeriodId: next,
     });
   });
 
-  it('sobra da cota de ontem não conta como saldo do plano no gatilho', async () => {
+  it('cota integral de ontem: hoje marca o dia sem crédito novo', async () => {
     const uid = testUid();
-    // 20 pontos de ontem: cobririam a mensagem, mas são cota vencida.
-    await setWallet(uid, { franchiseMicropoints: 20_000_000, freeQuotaPeriodId: '2026-12-02' });
+    await setWallet(uid, { freeQuotaMicropoints: QUOTA, freeQuotaPeriodId: '2026-12-02' });
 
-    await expect(grantFreeQuota(db, input(uid))).resolves.toBe(true);
+    await grantFreeQuota(db, input(uid));
+
     expect(await readWallet(db, uid)).toMatchObject({
-      franchiseMicropoints: QUOTA,
+      freeQuotaMicropoints: QUOTA,
       freeQuotaPeriodId: DAY,
     });
+    const entry = await db.doc(`users/${uid}/ledger/allowance-free-${DAY}_allowance`).get();
+    expect(entry.get('amountMicropoints')).toBe(0);
   });
 
   it('sem modelo do Free no catálogo, não concede', async () => {
     const uid = testUid();
     await setWallet(uid, {});
 
-    await expect(
-      grantFreeQuota(db, input(uid, { cheapestFreeWorstCaseNanoUsd: null })),
-    ).resolves.toBe(false);
+    await grantFreeQuota(db, input(uid, { cheapestFreeWorstCaseNanoUsd: null }));
+
     expect(await ledgerSum(db, uid)).toBe(0);
   });
 });
 
-describe('cota do Free na reserva e na renovação', () => {
+describe('cota do Free na reserva, no acerto e na renovação', () => {
   const FREE_ALTERNATIVES = [{ modelId: 'free-barato', worstCaseNanoUsd: 300 }];
+  const NOW = new Date('2026-12-03T15:00:00Z');
 
-  it('com a cota do dia, modelo fora do Free recebe 402 com as alternativas do Free', async () => {
+  it('modelo fora do Free nunca usa a cota, com ou sem marca: 402 com as alternativas do Free', async () => {
     const uid = testUid();
-    await setWallet(uid, { franchiseMicropoints: QUOTA, freeQuotaPeriodId: DAY });
+    // Sem marca alguma: a restrição vem da origem do saldo.
+    await setWallet(uid, { freeQuotaMicropoints: QUOTA });
 
-    await expect(
-      reserve(db, {
-        uid,
-        requestId: 'req-plus',
-        worstCaseNanoUsd: 1_000,
-        alternatives: [{ modelId: 'plus-caro', worstCaseNanoUsd: 1_000 }],
-        freeQuota: { periodId: DAY, modelAllowed: false, alternatives: FREE_ALTERNATIVES },
-        now: new Date('2026-12-03T15:00:00Z'),
-      }),
-    ).rejects.toMatchObject({
-      status: 402,
-      code: 'INSUFFICIENT_BALANCE',
-      details: { alternativeModels: ['free-barato'], topupAvailable: false },
-    });
+    for (const freeQuota of [{ modelAllowed: false, alternatives: FREE_ALTERNATIVES }, undefined]) {
+      await expect(
+        reserve(db, {
+          uid,
+          requestId: randomUUID(),
+          worstCaseNanoUsd: 1_000,
+          alternatives: [{ modelId: 'plus-caro', worstCaseNanoUsd: 1_000 }],
+          ...(freeQuota ? { freeQuota } : {}),
+          now: NOW,
+        }),
+      ).rejects.toMatchObject({
+        status: 402,
+        code: 'INSUFFICIENT_BALANCE',
+        details: { alternativeModels: freeQuota ? ['free-barato'] : [], topupAvailable: false },
+      });
+    }
     expect((await readWallet(db, uid)).heldMicropoints).toBe(0);
   });
 
-  it('com a cota do dia, modelo do Free reserva da cota', async () => {
+  it('modelo do Free reserva da cota e o acerto debita a cota, com o ledger batendo', async () => {
     const uid = testUid();
-    await setWallet(uid, { franchiseMicropoints: QUOTA, freeQuotaPeriodId: DAY });
+    await setWallet(uid, {});
+    await grantFreeQuota(db, input(uid));
 
     await reserve(db, {
       uid,
       requestId: 'req-free',
       worstCaseNanoUsd: 300,
       alternatives: [],
-      freeQuota: { periodId: DAY, modelAllowed: true, alternatives: FREE_ALTERNATIVES },
-      now: new Date('2026-12-03T15:00:00Z'),
+      freeQuota: { modelAllowed: true, alternatives: FREE_ALTERNATIVES },
+      now: NOW,
+    });
+    expect((await readWallet(db, uid)).heldMicropoints).toBe(300);
+
+    await settle(db, {
+      uid,
+      requestId: 'req-free',
+      costNanoUsd: 120,
+      model: 'served/model',
+      tokensIn: 10,
+      tokensOut: 5,
+      finishReason: 'stop',
+      deliveredText: true,
     });
 
-    expect(await readWallet(db, uid)).toMatchObject({
-      heldMicropoints: 300,
-      freeQuotaPeriodId: DAY,
+    const wallet = await readWallet(db, uid);
+    expect(wallet).toMatchObject({
+      franchiseMicropoints: 0,
+      heldMicropoints: 0,
+      freeQuotaMicropoints: QUOTA - 120,
     });
+    const usage = await db.doc(`users/${uid}/ledger/req-free_usage`).get();
+    expect(usage.data()).toMatchObject({ franchiseMicropoints: 0, freeQuotaMicropoints: -120 });
+    expect(await ledgerSum(db, uid)).toBe(
+      wallet.franchiseMicropoints + wallet.topupMicropoints + (wallet.freeQuotaMicropoints ?? 0),
+    );
   });
 
-  it('a renovação mensal do plano completa a franquia cheia e tira a marca', async () => {
+  it('a renovação mensal completa a franquia cheia, tira a marca e não mexe na cota', async () => {
     const uid = testUid();
-    await setWallet(uid, { franchiseMicropoints: 7_000_000, freeQuotaPeriodId: DAY });
+    await setWallet(uid, { freeQuotaMicropoints: 7_000_000, freeQuotaPeriodId: DAY });
 
     await creditAllowance(db, { uid, periodId: '2027-01', allowanceNanoUsd: 500_000_000 });
 
@@ -207,6 +237,7 @@ describe('cota do Free na reserva e na renovação', () => {
       franchiseMicropoints: 500_000_000,
       topupMicropoints: 0,
       heldMicropoints: 0,
+      freeQuotaMicropoints: 7_000_000,
     });
     const entry = await db.doc(`users/${uid}/ledger/allowance-2027-01_allowance`).get();
     expect(entry.get('source')).toBe('plan');

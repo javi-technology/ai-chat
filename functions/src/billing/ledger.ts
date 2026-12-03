@@ -22,6 +22,8 @@ export interface LedgerEntry {
   franchiseMicropoints: number;
   /** Parte do valor que mexeu no saldo de recarga. */
   topupMicropoints: number;
+  /** Parte do valor que mexeu no saldo da cota do Free; ausente quando zero. */
+  freeQuotaMicropoints?: number;
   /** Custo real em nano-USD; `null` quando o lançamento não vem de custo. */
   costNanoUsd: number | null;
   /** `null` quando não há conversão de custo (`account_closure`). */

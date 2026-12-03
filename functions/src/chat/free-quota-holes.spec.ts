@@ -1,0 +1,43 @@
+import { randomUUID } from 'node:crypto';
+import request from 'supertest';
+import { readWallet } from '../billing/credits';
+import { BROWSER_UA, chatApp, chatUser, seedChat, TEST_PLAN, testModel } from '../testing/chat';
+import { testDb } from '../testing/firestore';
+
+const db = testDb();
+const DAY_1 = new Date('2026-12-03T18:00:00Z');
+const DAY_2 = new Date('2026-12-04T18:00:00Z');
+
+async function plusSubscriberWithZeroBalance() {
+  await seedChat(db);
+  const plusModelId = `model-${randomUUID()}`;
+  await db.doc(`models/${plusModelId}`).set(testModel({ tier: 'standard', name: 'Modelo Plus' }));
+  await db
+    .doc('plans/plus')
+    .set({ ...TEST_PLAN, allowanceNanoUsd: 0, tiers: ['basic', 'standard'] });
+  const user = await chatUser(db, 'plus');
+  return { ...user, plusModelId };
+}
+
+function send(auth: string, modelId: string, now: Date, fetch: typeof globalThis.fetch) {
+  return request(chatApp(db, { fetch, now: () => now }))
+    .post('/messages')
+    .set('Authorization', auth)
+    .set('User-Agent', BROWSER_UA)
+    .send({ requestId: randomUUID(), modelId, content: 'Olá' });
+}
+
+describe('a cota do Free nunca paga modelo de fora do Free', () => {
+  it('cota integral de ontem, sem saldo pago: modelo Plus hoje dá 402 sem chamar a OpenRouter', async () => {
+    const ctx = await plusSubscriberWithZeroBalance();
+    const fetch = vi.fn<typeof globalThis.fetch>();
+    // Ontem a cota foi concedida num envio recusado (modelo Plus) e ficou inteira.
+    expect((await send(ctx.auth, ctx.plusModelId, DAY_1, fetch)).status).toBe(402);
+
+    const response = await send(ctx.auth, ctx.plusModelId, DAY_2, fetch);
+
+    expect(response.status).toBe(402);
+    expect(fetch).not.toHaveBeenCalled();
+    expect((await readWallet(db, ctx.uid)).heldMicropoints).toBe(0);
+  });
+});

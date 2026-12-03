@@ -2,7 +2,7 @@ import type { Firestore } from 'firebase-admin/firestore';
 import { nanoUsdToMicropoints } from './conversion';
 import { readCurrentConversionRate } from './conversion-rate';
 import { createLedgerEntry, ledgerEntryRef } from './ledger';
-import { readWalletInTransaction, writeWallet, type Wallet } from './wallet';
+import { availableBalance, freeQuotaBalance, readWalletInTransaction, writeWallet } from './wallet';
 
 /**
  * Cota diária do Free para o assinante que zerou (bloco 2): quando o saldo do
@@ -27,7 +27,7 @@ export function shouldGrantFreeQuota(
   return planAvailableMicropoints < cheapestFreeMessageMicropoints;
 }
 
-/** Valor (bloco 2): completa o saldo livre até a cota do dia. */
+/** Valor (bloco 2): completa o saldo da cota até a cota do dia. */
 export function freeQuotaCreditMicropoints(
   quotaMicropoints: number,
   availableMicropoints: number,
@@ -35,44 +35,36 @@ export function freeQuotaCreditMicropoints(
   return Math.max(0, quotaMicropoints - availableMicropoints);
 }
 
-/** A carteira está na cota do Free do dia `periodId`. */
-export function isFreeQuotaActive(wallet: Wallet, periodId: string): boolean {
-  return wallet.freeQuotaPeriodId === periodId;
-}
-
 /**
- * Concede a cota do dia quando o gatilho vale, com o lançamento `allowance`
- * de `source: 'free_quota'` e id único `allowance-free-AAAA-MM-DD`
- * (idempotente: uma por dia, mesmo gasta). Devolve se a cota do dia está
- * ativa. Sobra de cota de outro dia não conta como saldo do plano.
+ * Concede a cota do dia quando o gatilho vale: lançamento `allowance` de
+ * `source: 'free_quota'` e id único `allowance-free-AAAA-MM-DD` (uma por dia,
+ * mesmo gasta), creditado no saldo separado `freeQuotaMicropoints`, que só
+ * reserva de modelo do Free usa. O gatilho olha só o saldo pago.
  */
-export async function grantFreeQuota(db: Firestore, input: FreeQuotaInput): Promise<boolean> {
+export async function grantFreeQuota(db: Firestore, input: FreeQuotaInput): Promise<void> {
   const { uid, periodId } = input;
   const requestId = `allowance-free-${periodId}`;
-  return db.runTransaction(async (tx) => {
+  await db.runTransaction(async (tx) => {
     const wallet = await readWalletInTransaction(tx, db, uid);
     const existing = await tx.get(ledgerEntryRef(db, uid, requestId, 'allowance'));
     const rate = await readCurrentConversionRate(tx, db);
-    if (isFreeQuotaActive(wallet, periodId)) return true;
-    if (existing.exists || input.cheapestFreeWorstCaseNanoUsd === null) return false;
+    if (existing.exists || input.cheapestFreeWorstCaseNanoUsd === null) return;
 
-    const free = wallet.franchiseMicropoints + wallet.topupMicropoints - wallet.heldMicropoints;
-    const staleQuota = wallet.freeQuotaPeriodId === undefined ? 0 : wallet.franchiseMicropoints;
     const cheapest = nanoUsdToMicropoints(input.cheapestFreeWorstCaseNanoUsd, rate.pointsPerUsd);
-    if (!shouldGrantFreeQuota(free - staleQuota, cheapest)) return false;
+    if (!shouldGrantFreeQuota(availableBalance(wallet), cheapest)) return;
 
     const quota = nanoUsdToMicropoints(input.allowanceNanoUsd, rate.pointsPerUsd);
-    const credit = freeQuotaCreditMicropoints(quota, free);
-    if (credit <= 0) return false;
-
+    const current = freeQuotaBalance(wallet);
+    const credit = freeQuotaCreditMicropoints(quota, current);
     createLedgerEntry(tx, db, {
       uid,
       type: 'allowance',
       source: 'free_quota',
       requestId,
       amountMicropoints: credit,
-      franchiseMicropoints: credit,
+      franchiseMicropoints: 0,
       topupMicropoints: 0,
+      freeQuotaMicropoints: credit,
       costNanoUsd: null,
       ...rate,
       model: null,
@@ -81,9 +73,8 @@ export async function grantFreeQuota(db: Firestore, input: FreeQuotaInput): Prom
     });
     writeWallet(tx, db, uid, {
       ...wallet,
-      franchiseMicropoints: wallet.franchiseMicropoints + credit,
+      freeQuotaMicropoints: current + credit,
       freeQuotaPeriodId: periodId,
     });
-    return true;
   });
 }

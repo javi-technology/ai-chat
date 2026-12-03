@@ -28,7 +28,7 @@ export async function ensureAllowance(
 /**
  * Assinante que zerou recebe a cota diária do Free (bloco 2), que só paga
  * modelos das faixas do Free. Concede quando o gatilho vale e devolve a regra
- * da cota para a reserva; no Free (ou sem `plans/free`), nada muda.
+ * da cota para a reserva. No Free (ou sem `plans/free`), nada muda.
  */
 export async function ensureFreeQuota(
   db: Firestore,
@@ -74,5 +74,5 @@ export async function ensureFreeQuota(
     allowanceNanoUsd: free.allowanceNanoUsd,
     cheapestFreeWorstCaseNanoUsd: cheapest,
   });
-  return { periodId, modelAllowed: free.tiers.includes(model.tier), alternatives };
+  return { modelAllowed: free.tiers.includes(model.tier), alternatives };
 }
