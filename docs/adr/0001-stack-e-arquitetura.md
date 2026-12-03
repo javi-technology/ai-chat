@@ -378,12 +378,12 @@ por mensagem, stream médio de 20 s.
 |---|---|---|
 | Firebase Hosting | 10 GB armazenados e 360 MB/dia de transferência grátis | US$ 0 |
 | Firebase Auth (e-mail/senha) | sem custo por usuário nesse método | US$ 0 |
-| Firestore, banco nomeado (sem cota grátis) | ~US$ 0,09/100 mil escritas, ~US$ 0,03/100 mil leituras (São Paulo) | ~US$ 0,30 escritas + ~US$ 0,40 leituras ≈ **US$ 1** |
+| Firestore, banco nomeado (sem cota grátis) | US$ 0,18/100 mil escritas, US$ 0,06/100 mil leituras (`nam5`, Standard edition; [preços do Firestore](https://cloud.google.com/firestore/pricing), consultado em 2026-12-03) | 300 mil escritas ≈ US$ 0,54 + 1,2 milhão de leituras ≈ US$ 0,72 ≈ **US$ 1,26** |
 | Functions/Cloud Run, `minInstances: 0` | grátis até 180 mil vCPU-s, 360 mil GiB-s e 2 M requisições/mês | US$ 0 a ~US$ 15 (no pior caso, sem sobreposição de streams, ~600 mil vCPU-s/mês) |
 | Functions agendadas | 3 jobs do Cloud Scheduler grátis por conta | US$ 0 (o projeto pode já usar jobs; extras a US$ 0,10/job/mês) |
 | Secret Manager | 6 versões ativas e 10 mil acessos grátis | US$ 0 |
 | `minInstances: 1` (opcional, pendente) | instância ociosa | +~US$ 10–15 |
-| **Total de infraestrutura** | | **~US$ 1–16/mês**, sem `minInstances` |
+| **Total de infraestrutura** | | **~US$ 1,26–16,26/mês**, sem `minInstances` |
 
 Inferência domina o custo. Exemplo ilustrativo (não é preço de catálogo):
 modelo barato a US$ 0,10/M tokens de entrada e US$ 0,40/M de saída; mensagem
@@ -489,7 +489,7 @@ só se confirma ao criar o site (`firebase hosting:sites:create ai-chat`).
   fixo; mitigado por carteira por usuário e limite de streams simultâneos.
 - **Custo por usuário:** limitado pela franquia em pontos e pelo `max_tokens`
   do plano; o fator pontos/USD versionado ajusta margem sem migrar dados.
-- **Custo de infraestrutura do Free:** ~US$ 1–16/mês no cenário acima;
+- **Custo de infraestrutura do Free:** ~US$ 1,26–16,26/mês no cenário acima;
   cresce com o tempo de stream (CPU das Functions), não com o número de
   usuários cadastrados.
 - **Saldo da OpenRouter zerado:** derruba todos os usuários; alerta e recarga
@@ -584,7 +584,8 @@ ADR previa. A região de um banco Firestore não muda depois de criado.
   https://firebase.google.com/docs/functions/locations
 - Firestore, locais (`nam5` e `southamerica-east1`):
   https://firebase.google.com/docs/firestore/locations
-- Firestore, preços e cota gratuita só no `(default)`:
+- Firestore, preços por local (tarifa de `nam5` consultada em 2026-12-03) e
+  cota gratuita só no `(default)`:
   https://cloud.google.com/firestore/pricing
 - Firestore, boas práticas (taxa de escrita por documento):
   https://firebase.google.com/docs/firestore/best-practices
