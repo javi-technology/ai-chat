@@ -49,6 +49,15 @@ export function requestAlreadyProcessedError(): HttpError {
   );
 }
 
+/** Já há `MAX_OPEN_STREAMS` respostas em andamento para o usuário (ADR 0001). */
+export function tooManyStreamsError(): HttpError {
+  return new HttpError(
+    429,
+    'TOO_MANY_STREAMS',
+    'Você já tem respostas em andamento. Aguarde uma terminar para enviar outra.',
+  );
+}
+
 /** Sem token, token inválido, expirado ou revogado. */
 export function unauthenticatedError(): HttpError {
   return new HttpError(401, 'UNAUTHENTICATED', 'Sessão inválida ou expirada. Entre novamente.');
@@ -157,6 +166,38 @@ export function phoneNotVerifiedError(): HttpError {
     403,
     'PHONE_NOT_VERIFIED',
     'Confirme seu celular por SMS para usar o plano Free.',
+  );
+}
+
+/** `plans/{planId}` ausente ou inválido: o chat falha fechado. */
+export function planUnavailableError(): HttpError {
+  return new HttpError(503, 'PLAN_UNAVAILABLE', 'Plano indisponível no momento.');
+}
+
+/** Modelo fora do catálogo, oculto ou que falhou na OpenRouter antes do stream. */
+export function modelUnavailableError(): HttpError {
+  return new HttpError(
+    503,
+    'MODEL_UNAVAILABLE',
+    'Este modelo está indisponível no momento. Escolha outro modelo.',
+  );
+}
+
+/** Moderação da OpenRouter ou do provedor (bloco 6). */
+export function contentBlockedError(): HttpError {
+  return new HttpError(
+    422,
+    'CONTENT_BLOCKED',
+    'Sua mensagem foi bloqueada pela moderação do provedor. Reformule e tente de novo.',
+  );
+}
+
+/** Falha que derruba o chat para todos (ex.: crédito da OpenRouter acabou). */
+export function serviceUnavailableError(): HttpError {
+  return new HttpError(
+    503,
+    'SERVICE_UNAVAILABLE',
+    'O serviço de IA está indisponível no momento. Tente de novo em alguns minutos.',
   );
 }
 
