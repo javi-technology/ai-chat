@@ -233,7 +233,9 @@ export class ChatPage {
         // Um requestId novo a cada envio: o servidor recusa reenvio do mesmo.
         { requestId: crypto.randomUUID(), modelId, content },
         (event) => {
-          this.onEvent(event);
+          // Só o envio atual mexe na tela: um evento atrasado de um envio
+          // parado não pode prender um chat novo à conversa antiga.
+          if (this.controller === controller) this.onEvent(event);
         },
         controller.signal,
       );

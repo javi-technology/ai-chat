@@ -279,6 +279,46 @@ describe('ChatPage', () => {
       expect(root.textContent).toContain('O modelo não gerou resposta; o consumo foi estornado.');
     });
 
+    it('eventos atrasados de um envio parado não prendem a tela à conversa antiga', async () => {
+      const { api, data, root, update } = await render();
+      let lateEmit!: (event: StreamEvent) => void;
+      api.sendMessage.mockImplementationOnce((_id, _request, onEvent, s) => {
+        lateEmit = onEvent;
+        return new Promise((resolve) => {
+          s.addEventListener('abort', () => {
+            resolve();
+          });
+        });
+      });
+
+      typeDraft(root, 'Primeira');
+      await update();
+      sendButton(root).click();
+      await update();
+      buttonByText(root, 'Parar').click();
+      await update();
+      buttonByText(root, 'Novo chat').click();
+      await update();
+      api.sendMessage.mockImplementationOnce(() => new Promise(() => undefined));
+      sendButton(root).click();
+      await update();
+
+      lateEmit({
+        type: 'start',
+        conversationId: 'antiga',
+        userMessageId: 'u-old',
+        assistantMessageId: 'a-old',
+      });
+      lateEmit({ type: 'delta', text: 'resposta velha' });
+      lateEmit({ type: 'error', code: 'MODEL_UNAVAILABLE', message: 'x' });
+      await update();
+
+      expect(data.messages).not.toHaveBeenCalledWith('antiga');
+      expect(root.textContent).not.toContain('resposta velha');
+      expect(root.querySelector('[role="alert"]')).toBeNull();
+      expect((query(root, 'textarea') as HTMLTextAreaElement).value).toBe('Primeira');
+    });
+
     it('Parar aborta o envio em andamento', async () => {
       const { api, root, update } = await render();
       let signal!: AbortSignal;
