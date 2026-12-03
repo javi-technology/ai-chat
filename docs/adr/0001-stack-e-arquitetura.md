@@ -611,10 +611,15 @@ ADR previa. A região de um banco Firestore não muda depois de criado.
 O chat seguiu o desenho acima, com estes nomes e ajustes:
 
 - **Rotas da `chatApi`:** `GET /catalog` (faixas e custo indicativo; credita a
-  franquia do período antes de a tela ler o saldo), `POST /conversations`,
-  `PATCH` e `DELETE /conversations/:id` e
-  `POST /conversations/:id/messages` (SSE com eventos `start`, `delta`,
-  `done` e `error`). O CORS libera também `PATCH`.
+  franquia do período antes de a tela ler o saldo), `PATCH` e
+  `DELETE /conversations/:id`, `POST /conversations/:id/messages` e
+  `POST /messages` (SSE com eventos `start`, `delta`, `done` e `error`). O
+  CORS libera também `PATCH`.
+- **Conversa nova** (`POST /messages`): não existe `POST /conversations`. A
+  conversa nasce na mesma transação que grava a primeira mensagem do usuário,
+  depois do rate limit, do modelo, do contexto, da reserva e da OpenRouter
+  aceitar a chamada; o id volta no evento `start`. Assim, um envio recusado
+  (402, 429, 503, 422, 400) não deixa conversa vazia na lista.
 - **Erro antes do stream** responde JSON com o status do erro (a reserva é
   liberada antes): moderação vira `422 CONTENT_BLOCKED`, crédito da
   OpenRouter esgotado vira `503 SERVICE_UNAVAILABLE`, e o resto, `503

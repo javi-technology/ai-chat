@@ -171,17 +171,19 @@ export function sendMessage({
     // TypeScript estreitaria `aborted` para sempre falso depois do 1º teste.
     const clientGone = () => upstream.signal.aborted;
     const { uid } = currentUser(res);
-    const conversationId = req.params['id'];
-    if (typeof conversationId !== 'string') throw invalidRequestError();
+    // Sem `:id` (`POST /messages`), é um chat novo: a conversa só nasce na
+    // transação que grava a mensagem do usuário, depois de todas as checagens.
+    const param: unknown = req.params['id'];
+    const conversationId = typeof param === 'string' ? param : null;
     const body = parseBody(req.body);
-    await requireOwnConversation(db, uid, conversationId);
+    if (conversationId !== null) await requireOwnConversation(db, uid, conversationId);
 
     const planId = await readPlanId(db, uid);
     const plan = await readPlan(db, planId);
     const model: CatalogEntry = await readModel(db, body.modelId);
     if (!plan.tiers.includes(model.tier)) throw modelNotInPlanError();
 
-    const history = await listMessages(db, conversationId);
+    const history = conversationId === null ? [] : await listMessages(db, conversationId);
     const context = toContext(history, body.content);
     const inputTokens = estimateContextTokens(context.map((message) => message.content));
     checkContextLimit(inputTokens, effectiveContextTokens(plan, model));
@@ -245,6 +247,7 @@ export function sendMessage({
     res.flushHeaders();
     writeEvent(res, {
       type: 'start',
+      conversationId: slots.conversationId,
       userMessageId: slots.userMessageId,
       assistantMessageId: slots.assistantMessageId,
     });
@@ -308,7 +311,7 @@ export function sendMessage({
     try {
       await saveAssistantMessage(
         db,
-        conversationId,
+        slots.conversationId,
         slots,
         {
           content: outcome.text,

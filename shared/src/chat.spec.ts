@@ -102,8 +102,18 @@ describe('streamEventSchema', () => {
       streamEventSchema.parse({ type: 'error', code: 'MODEL_UNAVAILABLE', message: 'x' }).type,
     ).toBe('error');
     expect(
-      streamEventSchema.parse({ type: 'start', userMessageId: 'a', assistantMessageId: 'b' }).type,
+      streamEventSchema.parse({
+        type: 'start',
+        conversationId: 'c',
+        userMessageId: 'a',
+        assistantMessageId: 'b',
+      }).type,
     ).toBe('start');
+    // O start leva a conversa: num chat novo, ela só nasce com o envio aceito.
+    expect(
+      streamEventSchema.safeParse({ type: 'start', userMessageId: 'a', assistantMessageId: 'b' })
+        .success,
+    ).toBe(false);
     expect(streamEventSchema.safeParse({ type: 'outro' }).success).toBe(false);
   });
 });

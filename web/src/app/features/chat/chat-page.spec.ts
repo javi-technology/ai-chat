@@ -49,7 +49,7 @@ class FakeChatData extends ChatData {
 }
 
 type SendFn = (
-  conversationId: string,
+  conversationId: string | null,
   request: SendMessageRequest,
   onEvent: (event: StreamEvent) => void,
   signal: AbortSignal,
@@ -58,7 +58,6 @@ type SendFn = (
 function fakeApi() {
   return {
     catalog: vi.fn(() => Promise.resolve(CATALOG)),
-    createConversation: vi.fn((title: string) => Promise.resolve({ id: 'new', title })),
     renameConversation: vi.fn(() => Promise.resolve()),
     deleteConversation: vi.fn(() => Promise.resolve()),
     sendMessage: vi.fn<SendFn>(() => Promise.resolve()),
@@ -132,8 +131,8 @@ describe('ChatPage', () => {
   });
 
   describe('envio', () => {
-    it('cria a conversa, envia com requestId novo e mostra a resposta em streaming', async () => {
-      const { api, root, update } = await render();
+    it('num chat novo, envia sem conversa, abre a que o servidor criou e mostra o streaming', async () => {
+      const { api, data, root, update } = await render();
       let emit!: (event: StreamEvent) => void;
       let finish!: () => void;
       api.sendMessage.mockImplementation((_id, _request, onEvent) => {
@@ -148,14 +147,20 @@ describe('ChatPage', () => {
       sendButton(root).click();
       await update();
 
-      expect(api.createConversation).toHaveBeenCalledWith('Como faço um bolo?');
       const [conversationId, request] = required(api.sendMessage.mock.calls[0]);
-      expect(conversationId).toBe('new');
+      expect(conversationId).toBeNull();
       expect(request).toMatchObject({ modelId: 'm1', content: 'Como faço um bolo?' });
       expect(request.requestId).toMatch(/^[0-9a-f-]{36}$/);
       expect(sendButton(root).disabled).toBe(true);
 
-      emit({ type: 'start', userMessageId: 'u1', assistantMessageId: 'a1' });
+      emit({
+        type: 'start',
+        conversationId: 'new',
+        userMessageId: 'u1',
+        assistantMessageId: 'a1',
+      });
+      await update();
+      expect(data.messages).toHaveBeenCalledWith('new');
       emit({ type: 'delta', text: 'Misture ' });
       emit({ type: 'delta', text: 'tudo.' });
       await update();
@@ -171,7 +176,8 @@ describe('ChatPage', () => {
       await update();
       sendButton(root).click();
       await update();
-      const second = required(api.sendMessage.mock.calls[1])[1];
+      const [secondConversation, second] = required(api.sendMessage.mock.calls[1]);
+      expect(secondConversation).toBe('new');
       expect(second.requestId).not.toBe(request.requestId);
     });
 
@@ -191,6 +197,24 @@ describe('ChatPage', () => {
       );
       expect((query(root, 'textarea') as HTMLTextAreaElement).value).toBe('Minha pergunta');
       expect(sendButton(root).disabled).toBe(false);
+    });
+
+    it('envio recusado num chat novo continua sem conversa aberta', async () => {
+      const { api, data, root, update } = await render();
+      api.sendMessage.mockRejectedValue(
+        new ApiRequestError('INSUFFICIENT_BALANCE', 'Saldo insuficiente.', 402),
+      );
+
+      typeDraft(root, 'Oi');
+      await update();
+      sendButton(root).click();
+      await update();
+      api.sendMessage.mockResolvedValue(undefined);
+      sendButton(root).click();
+      await update();
+
+      expect(data.messages).not.toHaveBeenCalled();
+      expect(required(api.sendMessage.mock.calls[1])[0]).toBeNull();
     });
 
     it('saldo insuficiente sugere os modelos que cabem', async () => {
@@ -214,7 +238,12 @@ describe('ChatPage', () => {
     it('erro no meio do stream aparece em pt-BR', async () => {
       const { api, root, update } = await render();
       api.sendMessage.mockImplementation((_id, _request, onEvent) => {
-        onEvent({ type: 'start', userMessageId: 'u', assistantMessageId: 'a' });
+        onEvent({
+          type: 'start',
+          conversationId: 'c1',
+          userMessageId: 'u',
+          assistantMessageId: 'a',
+        });
         onEvent({ type: 'error', code: 'MODEL_UNAVAILABLE', message: 'x' });
         return Promise.resolve();
       });
@@ -232,7 +261,12 @@ describe('ChatPage', () => {
     it('resposta vazia avisa que o consumo foi estornado', async () => {
       const { api, root, update } = await render();
       api.sendMessage.mockImplementation((_id, _request, onEvent) => {
-        onEvent({ type: 'start', userMessageId: 'u', assistantMessageId: 'a' });
+        onEvent({
+          type: 'start',
+          conversationId: 'c1',
+          userMessageId: 'u',
+          assistantMessageId: 'a',
+        });
         onEvent({ type: 'done', emptyResponse: true });
         return Promise.resolve();
       });
@@ -250,7 +284,12 @@ describe('ChatPage', () => {
       let signal!: AbortSignal;
       api.sendMessage.mockImplementation((_id, _request, onEvent, s) => {
         signal = s;
-        onEvent({ type: 'start', userMessageId: 'u', assistantMessageId: 'a' });
+        onEvent({
+          type: 'start',
+          conversationId: 'c1',
+          userMessageId: 'u',
+          assistantMessageId: 'a',
+        });
         return new Promise((resolve) => {
           s.addEventListener('abort', () => {
             resolve();

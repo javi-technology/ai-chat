@@ -2,6 +2,7 @@ import { Timestamp, type Firestore, type Transaction } from 'firebase-admin/fire
 import { CONVERSATIONS } from '../account/deletion';
 import { accountDeletionRef } from '../account/deletion-marker';
 import { profileRef } from '../account/profile';
+import { titleFromFirstMessage } from '@ai-chat/shared';
 import { accountDeletionPendingError, HttpError, profileRequiredError } from '../errors';
 
 /**
@@ -52,22 +53,6 @@ async function requireActiveAccount(tx: Transaction, db: Firestore, uid: string)
   if (!profile.exists) throw profileRequiredError();
 }
 
-export async function createConversation(
-  db: Firestore,
-  uid: string,
-  title: string,
-  now: Date,
-): Promise<string> {
-  const ref = db.collection(CONVERSATIONS).doc();
-  const at = Timestamp.fromDate(now);
-  await db.runTransaction(async (tx) => {
-    await requireActiveAccount(tx, db, uid);
-    tx.create(ref, { uid, title, messageCount: 0, createdAt: at, updatedAt: at });
-  });
-  return ref.id;
-}
-
-/** Conversa de outro usuário responde igual a inexistente: 404. */
 export async function requireOwnConversation(
   db: Firestore,
   uid: string,
@@ -102,6 +87,7 @@ export async function listMessages(
 }
 
 export interface MessageSlots {
+  conversationId: string;
   userMessageId: string;
   assistantMessageId: string;
   /** Posição reservada para a resposta (logo depois da mensagem do usuário). */
@@ -112,24 +98,34 @@ export interface MessageSlots {
  * Grava a mensagem do usuário e reserva a posição seguinte para a resposta,
  * em transação sobre a conversa (dois envios não pegam a mesma posição), com
  * a conta ainda ativa (perfil e sem exclusão pendente).
+ *
+ * Sem `conversationId` (chat novo), a conversa nasce nesta mesma transação,
+ * com o título da primeira mensagem: só depois de todas as checagens do envio,
+ * então um envio recusado nunca deixa conversa vazia.
  */
 export async function appendUserMessage(
   db: Firestore,
   uid: string,
-  conversationId: string,
+  conversationId: string | null,
   message: { content: string; requestId: string; modelId: string },
   now: Date,
 ): Promise<MessageSlots> {
-  const conversation = conversationRef(db, conversationId);
-  const messages = messagesOf(db, conversationId);
+  const conversation =
+    conversationId === null
+      ? db.collection(CONVERSATIONS).doc()
+      : conversationRef(db, conversationId);
+  const messages = conversation.collection('messages');
   const user = messages.doc();
   const assistant = messages.doc();
   const at = Timestamp.fromDate(now);
   return db.runTransaction(async (tx) => {
     await requireActiveAccount(tx, db, uid);
-    const doc = await tx.get(conversation);
-    if (!doc.exists || doc.get('uid') !== uid) throw conversationNotFoundError();
-    const position = (doc.get('messageCount') as number | undefined) ?? 0;
+    let position = 0;
+    if (conversationId !== null) {
+      const doc = await tx.get(conversation);
+      if (!doc.exists || doc.get('uid') !== uid) throw conversationNotFoundError();
+      position = (doc.get('messageCount') as number | undefined) ?? 0;
+    }
     const stored: StoredMessage = {
       role: 'user',
       status: 'complete',
@@ -138,8 +134,19 @@ export async function appendUserMessage(
       ...message,
     };
     tx.create(user, stored);
-    tx.update(conversation, { messageCount: position + 2, updatedAt: at });
+    if (conversationId === null) {
+      tx.create(conversation, {
+        uid,
+        title: titleFromFirstMessage(message.content),
+        messageCount: 2,
+        createdAt: at,
+        updatedAt: at,
+      });
+    } else {
+      tx.update(conversation, { messageCount: position + 2, updatedAt: at });
+    }
     return {
+      conversationId: conversation.id,
       userMessageId: user.id,
       assistantMessageId: assistant.id,
       assistantPosition: position + 1,

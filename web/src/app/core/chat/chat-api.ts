@@ -4,9 +4,7 @@ import { firstValueFrom } from 'rxjs';
 import {
   apiErrorSchema,
   catalogResponseSchema,
-  conversationResponseSchema,
   type CatalogResponse,
-  type ConversationResponse,
   type SendMessageRequest,
   type StreamEvent,
 } from '@ai-chat/shared';
@@ -58,12 +56,6 @@ export class ChatApi {
     return catalogResponseSchema.parse(await this.request('GET', '/catalog'));
   }
 
-  async createConversation(title: string): Promise<ConversationResponse> {
-    return conversationResponseSchema.parse(
-      await this.request('POST', '/conversations', { title }),
-    );
-  }
-
   async renameConversation(id: string, title: string): Promise<void> {
     await this.request('PATCH', `/conversations/${encodeURIComponent(id)}`, { title });
   }
@@ -74,10 +66,12 @@ export class ChatApi {
 
   /**
    * Envia a mensagem e repassa os eventos do SSE. Erro antes do stream lança
-   * `ApiRequestError`; o cancelamento pelo `signal` termina sem erro.
+   * `ApiRequestError`; o cancelamento pelo `signal` termina sem erro. Sem
+   * `conversationId` (chat novo), o servidor cria a conversa só se aceitar o
+   * envio e devolve o id no evento `start`.
    */
   async sendMessage(
-    conversationId: string,
+    conversationId: string | null,
     request: SendMessageRequest,
     onEvent: (event: StreamEvent) => void,
     signal: AbortSignal,
@@ -87,7 +81,9 @@ export class ChatApi {
       // Cancelado enquanto o token era renovado: nada sai.
       if (signal.aborted) return;
       const response = await this.fetch(
-        `${this.base}/conversations/${encodeURIComponent(conversationId)}/messages`,
+        conversationId === null
+          ? `${this.base}/messages`
+          : `${this.base}/conversations/${encodeURIComponent(conversationId)}/messages`,
         {
           method: 'POST',
           headers: {

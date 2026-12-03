@@ -59,16 +59,8 @@ describe('ChatApi (REST)', () => {
     expect(await result).toEqual(CATALOG);
   });
 
-  it('cria, renomeia e apaga conversas', async () => {
+  it('renomeia e apaga conversas', async () => {
     const { api, http } = setup();
-
-    const created = api.createConversation('Receitas');
-    await flushMicrotasks();
-    const post = http.expectOne('https://api.test/conversations');
-    expect(post.request.method).toBe('POST');
-    expect(post.request.body).toEqual({ title: 'Receitas' });
-    post.flush({ id: 'c1', title: 'Receitas' });
-    expect(await created).toEqual({ id: 'c1', title: 'Receitas' });
 
     const renamed = api.renameConversation('c1', 'Bolos');
     await flushMicrotasks();
@@ -116,7 +108,7 @@ describe('ChatApi.sendMessage', () => {
       .mockResolvedValue(
         new Response(
           streamOf(
-            'data: {"type":"start","userMessageId":"u","assistantMessageId":"a"}\n\n',
+            'data: {"type":"start","conversationId":"c1","userMessageId":"u","assistantMessageId":"a"}\n\n',
             'data: {"type":"delta","text":"Oi"}\n\ndata: {"type":"do',
             'ne","emptyResponse":false}\n\n',
           ),
@@ -136,6 +128,19 @@ describe('ChatApi.sendMessage', () => {
     expect(init?.signal).toBe(controller.signal);
     expect(new Headers(init?.headers).get('Authorization')).toBe('Bearer id-token');
     expect(JSON.parse(init?.body as string)).toEqual(REQUEST);
+  });
+
+  it('sem conversa (chat novo), envia para /messages', async () => {
+    const fetchFn = vi
+      .fn<typeof fetch>()
+      .mockResolvedValue(
+        new Response(streamOf('data: {"type":"done","emptyResponse":false}\n\n'), { status: 200 }),
+      );
+    const { api } = setup(fetchFn);
+
+    await api.sendMessage(null, REQUEST, () => undefined, new AbortController().signal);
+
+    expect(fetchFn.mock.calls[0]?.[0]).toBe('https://api.test/messages');
   });
 
   it('erro antes do stream vira ApiRequestError com os detalhes (alternativas do 402)', async () => {

@@ -12,7 +12,7 @@ import { invalidRequestError } from '../errors';
 import { ensureAllowance } from './allowance';
 import { buildCatalog } from './catalog-response';
 import { sendMessage, type SendMessageDeps } from './send-message';
-import { createConversation, deleteConversation, renameConversation } from './conversations';
+import { deleteConversation, renameConversation } from './conversations';
 
 export interface ChatRoutesDeps extends Omit<SendMessageDeps, 'db' | 'now'> {
   db: Firestore;
@@ -58,12 +58,6 @@ export function chatRoutes({
     res.json(buildCatalog(planId, plan, models, rate.pointsPerUsd));
   });
 
-  router.post('/conversations', ...chatUser, async (req, res) => {
-    const title = titleOf(req.body);
-    const id = await createConversation(db, currentUser(res).uid, title, now());
-    res.status(201).json({ id, title });
-  });
-
   router.patch('/conversations/:id', ...chatUser, async (req, res) => {
     const id = idParam(req.params['id']);
     const title = titleOf(req.body);
@@ -76,12 +70,14 @@ export function chatRoutes({
     res.status(204).end();
   });
 
-  router.post(
-    '/conversations/:id/messages',
+  const send = [
     ...chatUser,
     rateLimitMessages({ db, ipHashSecret, now, memory }),
     sendMessage({ db, now, ...openrouter }),
-  );
+  ];
+  // Chat novo: a conversa nasce com a primeira mensagem aceita.
+  router.post('/messages', ...send);
+  router.post('/conversations/:id/messages', ...send);
 
   return router;
 }

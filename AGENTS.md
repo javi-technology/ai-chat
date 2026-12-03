@@ -91,8 +91,11 @@ Antes de cada commit: `npm run format`, `npm run lint`, `npm run typecheck` e
   fechado (`503 CONVERSION_RATE_UNAVAILABLE`); o documento é criado na operação, não
   por seed no código.
 - **Chat (desde a #9)**: rotas em `functions/src/chat/` (`GET /catalog`,
-  `POST/PATCH/DELETE /conversations`, `POST /conversations/:id/messages` com
-  SSE `start`/`delta`/`done`/`error`). O envio faz `worstCaseNanoUsd` →
+  `PATCH/DELETE /conversations/:id`, `POST /conversations/:id/messages` e
+  `POST /messages` para chat novo, com SSE `start`/`delta`/`done`/`error`).
+  Não há `POST /conversations`: a conversa nova nasce na transação da
+  primeira mensagem aceita e o id vai no `start`, então envio recusado não
+  deixa conversa vazia. O envio faz `worstCaseNanoUsd` →
   `reserve` (no máximo 2 reservas `open` por usuário, `429 TOO_MANY_STREAMS`)
   antes da OpenRouter, `settle` com o `usage` do último chunk,
   `markPendingCost` no abort ou sem `usage`, `releaseReservation` em erro

@@ -1,6 +1,5 @@
-import type { Timestamp } from 'firebase-admin/firestore';
 import request from 'supertest';
-import { catalogResponseSchema, conversationResponseSchema } from '@ai-chat/shared';
+import { catalogResponseSchema } from '@ai-chat/shared';
 import { BROWSER_UA, chatApp, chatUser, seedChat, testModel } from '../testing/chat';
 import { testDb } from '../testing/firestore';
 
@@ -12,7 +11,7 @@ function codeOf(response: request.Response): unknown {
 const NOW = new Date('2026-12-03T15:00:00Z');
 
 describe('POST /conversations', () => {
-  it('cria a conversa do usuário com o título', async () => {
+  it('não existe: a conversa só nasce com a primeira mensagem aceita (POST /messages)', async () => {
     await seedChat(db);
     const { uid, auth } = await chatUser(db);
 
@@ -20,29 +19,11 @@ describe('POST /conversations', () => {
       .post('/conversations')
       .set('Authorization', auth)
       .set('User-Agent', BROWSER_UA)
-      .send({ title: '  Receitas  ' });
+      .send({ title: 'Receitas' });
 
-    expect(response.status).toBe(201);
-    const { id, title } = conversationResponseSchema.parse(response.body);
-    expect(title).toBe('Receitas');
-    const doc = await db.doc(`conversations/${id}`).get();
-    expect(doc.data()).toMatchObject({ uid, title: 'Receitas', messageCount: 0 });
-    expect((doc.get('updatedAt') as Timestamp).toDate()).toEqual(NOW);
-  });
-
-  it('recusa título inválido com 400 INVALID_REQUEST', async () => {
-    const { auth } = await chatUser(db);
-    const response = await request(chatApp(db))
-      .post('/conversations')
-      .set('Authorization', auth)
-      .send({ title: '' });
-    expect(response.status).toBe(400);
-    expect(codeOf(response)).toBe('INVALID_REQUEST');
-  });
-
-  it('exige usuário do ai-chat (requireAiChatUser)', async () => {
-    const response = await request(chatApp(db)).post('/conversations').send({ title: 'x' });
-    expect(response.status).toBe(401);
+    expect(response.status).toBe(404);
+    const left = await db.collection('conversations').where('uid', '==', uid).get();
+    expect(left.empty).toBe(true);
   });
 });
 

@@ -93,6 +93,8 @@ export type CatalogResponse = z.infer<typeof catalogResponseSchema>;
 export const streamEventSchema = z.discriminatedUnion('type', [
   z.object({
     type: z.literal('start'),
+    /** Conversa da mensagem; num chat novo, criada junto com o envio aceito. */
+    conversationId: z.string().min(1),
     userMessageId: z.string().min(1),
     assistantMessageId: z.string().min(1),
   }),

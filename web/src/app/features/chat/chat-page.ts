@@ -15,7 +15,6 @@ import { of, switchMap } from 'rxjs';
 import {
   estimateContextTokens,
   isLongConversation,
-  titleFromFirstMessage,
   type CatalogModel,
   type CatalogResponse,
   type StreamEvent,
@@ -220,11 +219,9 @@ export class ChatPage {
     const controller = new AbortController();
     this.controller = controller;
     try {
-      let conversationId = this.activeId();
-      if (conversationId === null) {
-        conversationId = (await this.api.createConversation(titleFromFirstMessage(content))).id;
-        this.activeId.set(conversationId);
-      }
+      // Chat novo vai sem conversa: o servidor só a cria se aceitar o envio,
+      // e o id chega no evento `start`.
+      const conversationId = this.activeId();
       this.pending.set({
         userContent: content,
         userMessageId: null,
@@ -257,7 +254,15 @@ export class ChatPage {
     switch (event.type) {
       case 'start':
         this.draft.setValue('');
-        this.pending.update((p) => p && { ...p, ...event });
+        this.pending.update(
+          (p) =>
+            p && {
+              ...p,
+              userMessageId: event.userMessageId,
+              assistantMessageId: event.assistantMessageId,
+            },
+        );
+        if (this.activeId() === null) this.activeId.set(event.conversationId);
         break;
       case 'delta':
         this.pending.update((p) => p && { ...p, text: p.text + event.text });

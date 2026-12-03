@@ -94,7 +94,7 @@ describe('POST /conversations/:id/messages', () => {
     expect(response.headers['content-type']).toContain('text/event-stream');
     expect(response.headers['cache-control']).toBe('no-cache');
     const events = parseEvents(response.text);
-    expect(events[0]?.type).toBe('start');
+    expect(events[0]).toMatchObject({ type: 'start', conversationId: ctx.conversationId });
     expect(
       events
         .filter((e) => e.type === 'delta')
