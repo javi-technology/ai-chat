@@ -45,14 +45,16 @@ Opções avaliadas em [`opcoes-bloco-2-franquia.md`](opcoes-bloco-2-franquia.md)
 
 Opções avaliadas em [`opcoes-bloco-3-planos.md`](opcoes-bloco-3-planos.md).
 
-- [ ] Quais modelos cada plano acessa e quem decide o catálogo?
-  - **Decisão:**
-- [ ] Plano anual com desconto?
-  - **Decisão:**
-- [ ] Teste grátis (exige cartão?)
-  - **Decisão:**
-- [ ] Upgrade, downgrade e proporcional no meio do ciclo.
-  - **Decisão:**
+- [x] Quais modelos cada plano acessa e quem decide o catálogo?
+  - **Decisão:** escada por faixa: Free só no Básico, Plus no Básico e no Padrão, Pro nas quatro faixas (raciocínio só em Avançado e Premium, decidido no bloco 1). Planos: Free R$ 0, Plus R$ 29,90 e Pro R$ 89,90. O catálogo fica no Firestore: `models/{id}` com preço em nano-USD, faixa, contexto e `supportsReasoning`, atualizado pela `sincronizarModelos` diária a partir de `GET /api/v1/models`; `plans/{id}` com preço, faixas liberadas, `max_tokens`, limite de contexto, anexos e franquia. Preço de modelo e de plano mudam por documento, sem deploy; a faixa é derivada dos tetos do spike (1.000 / 5.000 / 20.000 µUSD por mensagem típica) e modelo de raciocínio é forçado para Avançado/Premium. Como o fator pontos/USD ainda não tem valor, a franquia fica em US$ de inferência: a meta de 40% do valor depois de impostos e gateway dá ≈ US$ 1,88/mês no Plus e ≈ US$ 5,66/mês no Pro (premissas: câmbio R$ 5,40/US$, imposto 6%, gateway 4% e os 5,5% da OpenRouter embutidos).
+  - **Pendente:** `max_tokens`, limite de contexto e anexos por plano (proposta em [`opcoes-bloco-3-planos.md`](opcoes-bloco-3-planos.md)), a quantidade da cota diária do Free e o valor do fator pontos/USD.
+- [x] Plano anual com desconto?
+  - **Decisão:** sim, 1 mês grátis (12 meses pelo preço de 11; 8,3%), com a mesma franquia mensal e pagamento único, quando o gateway existir (bloco 5). A inferência fica em 43,6% da receita do anual, 3,6 p.p. acima da meta de 40%, coberto pelo caixa antecipado e pela retenção; 2 meses grátis levariam a 48% ou exigiriam franquia 17% menor.
+  - **Pendente:** reembolso e cancelamento proporcional do anual (bloco 5, #12) e se a troca de plano no anual acontece só na renovação.
+- [x] Teste grátis (exige cartão?)
+  - **Decisão:** não há teste grátis; o Free é o teste, com a cota diária do bloco 2. Custo de aquisição zero e nenhum risco de abuso antes do antiabuso do bloco 6 (#8). Um teste de 7 dias no Plus custaria até ≈ R$ 2,51 por conta (7/30 da verba de inferência) sem receita, e a versão com cartão só existe depois do gateway (#10).
+- [x] Upgrade, downgrade e proporcional no meio do ciclo.
+  - **Decisão:** upgrade imediato com proporcional: cobra a diferença dos dias restantes e libera a franquia proporcional (Plus → Pro no dia 15: R$ 30,00 e metade da franquia do Pro); downgrade vale no próximo ciclo, sem reembolso. O ledger ganha um segundo id de `franquia` no ciclo (`franquia-<cicloId>-upgrade-<n>_franquia`), sem tipo novo. Sem gateway (#10), a troca de plano só acontece na renovação.
 
 ## 4. Dados e privacidade
 
