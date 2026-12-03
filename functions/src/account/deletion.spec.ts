@@ -16,6 +16,7 @@ function deps(overrides: Partial<AppDeps> = {}): AppDeps {
     db,
     verifyIdToken: fakeVerifyIdToken,
     ipHashSecret: () => 'segredo-de-teste',
+    sendOobEmail: () => Promise.resolve(),
     now: () => NOW,
     ...overrides,
   };

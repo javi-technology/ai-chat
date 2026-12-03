@@ -5,7 +5,7 @@ import { defineSecret } from 'firebase-functions/params';
 import { getAuth } from 'firebase-admin/auth';
 import { createApp } from './app';
 import { completePendingDeletions } from './account/deletion';
-import { adminAuthDeps } from './auth/admin';
+import { adminAuthDeps, adminOobSender } from './auth/admin';
 import { reconcileReservations as reconcile } from './billing/reconciliation';
 import { getDb } from './firestore/db';
 import { fetchGenerationCost } from './openrouter/generation';
@@ -32,6 +32,7 @@ export const chatApi = onRequest(
     db: getDb(),
     ...adminAuthDeps(getAuth()),
     ipHashSecret: () => ipHashSecret.value(),
+    sendOobEmail: adminOobSender(process.env['GCLOUD_PROJECT'] ?? ''),
     allowedOrigins: ALLOWED_ORIGINS,
   }),
 );

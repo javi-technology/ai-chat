@@ -1,6 +1,11 @@
 import { logger } from 'firebase-functions';
 import { testDb, testUid } from '../testing/firestore';
-import { DEFAULT_RATE_LIMITS, readPlanId, readRateLimits } from './rate-limit-config';
+import {
+  DEFAULT_RATE_LIMITS,
+  readPlanId,
+  readRateLimits,
+  type RateLimits,
+} from './rate-limit-config';
 
 const db = testDb();
 
@@ -18,6 +23,7 @@ describe('DEFAULT_RATE_LIMITS', () => {
       },
       messagesPerIpPerMinute: 120,
       profileCreationPerIp: { perHour: 5, perDay: 20 },
+      authEmail: { perEmailPerHour: 3, perIpPerHour: 10 },
     });
   });
 });
@@ -31,6 +37,17 @@ describe('readRateLimits', () => {
     await db.doc('config/rateLimits').set(custom);
 
     expect(await readRateLimits(db)).toEqual(custom);
+  });
+
+  it('completa com o padrão os limites de e-mail ausentes numa configuração antiga', async () => {
+    const old: Partial<RateLimits> = { ...DEFAULT_RATE_LIMITS, messagesPerIpPerMinute: 300 };
+    delete old.authEmail;
+    await db.doc('config/rateLimits').set(old);
+
+    expect(await readRateLimits(db)).toEqual({
+      ...old,
+      authEmail: DEFAULT_RATE_LIMITS.authEmail,
+    });
   });
 
   it('cai no padrão do código, com aviso no log, sem a configuração', async () => {

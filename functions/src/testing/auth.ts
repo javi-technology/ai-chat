@@ -7,6 +7,8 @@ interface FakeTokenInput {
   authTime?: number;
   /** Claim `phone_number` (telefone vinculado ao usuário do Auth). */
   phoneNumber?: string;
+  /** Claim `email`. */
+  email?: string;
 }
 
 /** Token falso que `fakeVerifyIdToken` aceita; evita o emulador do Auth nos testes. */
@@ -15,8 +17,9 @@ export function fakeIdToken({
   emailVerified = true,
   authTime = Math.floor(Date.now() / 1000),
   phoneNumber,
+  email,
 }: FakeTokenInput): string {
-  const claims = { uid, emailVerified, authTime, phoneNumber };
+  const claims = { uid, emailVerified, authTime, phoneNumber, email };
   return `fake.${Buffer.from(JSON.stringify(claims)).toString('base64url')}`;
 }
 
@@ -28,11 +31,13 @@ export function fakeVerifyIdToken(token: string): Promise<VerifiedToken> {
     emailVerified: boolean;
     authTime: number;
     phoneNumber?: string;
+    email?: string;
   };
   return Promise.resolve({
     uid: claims.uid,
     email_verified: claims.emailVerified,
     auth_time: claims.authTime,
     ...(claims.phoneNumber ? { phone_number: claims.phoneNumber } : {}),
+    ...(claims.email ? { email: claims.email } : {}),
   });
 }

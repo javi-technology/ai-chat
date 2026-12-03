@@ -14,6 +14,10 @@ const rateLimitsSchema = z.object({
   }),
   messagesPerIpPerMinute: limit,
   profileCreationPerIp: z.object({ perHour: limit, perDay: limit }),
+  /** Nova senha e reenvio da verificação (`/auth/*`); padrão se ausente. */
+  authEmail: z
+    .object({ perEmailPerHour: limit, perIpPerHour: limit })
+    .default({ perEmailPerHour: 3, perIpPerHour: 10 }),
 });
 
 export type RateLimits = z.infer<typeof rateLimitsSchema>;
@@ -31,6 +35,7 @@ export const DEFAULT_RATE_LIMITS: RateLimits = {
   },
   messagesPerIpPerMinute: 120,
   profileCreationPerIp: { perHour: 5, perDay: 20 },
+  authEmail: { perEmailPerHour: 3, perIpPerHour: 10 },
 };
 
 /**

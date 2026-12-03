@@ -9,6 +9,7 @@ const deps: AppDeps = {
   db: {} as unknown as Firestore,
   verifyIdToken: fakeVerifyIdToken,
   ipHashSecret: () => 'segredo-de-teste',
+  sendOobEmail: () => Promise.resolve(),
 };
 
 describe('createApp', () => {

@@ -1,3 +1,4 @@
+import { createHmac } from 'node:crypto';
 import type { NextFunction, Request, RequestHandler, Response } from 'express';
 import type { Firestore } from 'firebase-admin/firestore';
 import { currentUser } from '../auth/authenticate';
@@ -95,6 +96,47 @@ export function rateLimitMessages({
     if (byUser.allowed) next();
     else await refuse(db, res, next, byUser, time);
   };
+}
+
+export type AuthEmailKind = 'password_reset' | 'verification_email';
+
+/**
+ * HMAC do e-mail normalizado para os contadores: o e-mail nunca é gravado nem
+ * logado em claro. Usa o segredo do IP com outro prefixo (separação de
+ * domínio), sem segredo novo na operação.
+ */
+function emailKey(email: string, secret: string): string {
+  return createHmac('sha256', secret).update(`email:${email}`).digest('base64url').slice(0, 32);
+}
+
+/**
+ * Limite dos e-mails do Auth pedidos à `chatApi` (nova senha e reenvio da
+ * verificação): por IP e por e-mail, por hora, em `config/rateLimits.authEmail`.
+ * Recusa com `429 RATE_LIMITED` e `Retry-After`.
+ */
+export async function consumeAuthEmailQuota(
+  { db, ipHashSecret, now }: AbuseDeps,
+  req: Request,
+  res: Response,
+  kind: AuthEmailKind,
+  email: string,
+): Promise<void> {
+  const time = now();
+  const secret = ipHashSecret();
+  const { authEmail } = await readRateLimits(db);
+  const perIp = [{ name: 'hour', limit: authEmail.perIpPerHour, windowMs: HOUR }];
+  const perEmail = [{ name: 'hour', limit: authEmail.perEmailPerHour, windowMs: HOUR }];
+  for (const [id, windows] of [
+    [`${kind}_ip_${ipKey(req, secret)}`, perIp],
+    [`${kind}_email_${emailKey(email, secret)}`, perEmail],
+  ] as const) {
+    const result = await consumeWindows(db, id, windows, time);
+    if (!result.allowed) {
+      const retryAfterSeconds = result.retryAfterSeconds ?? 1;
+      res.set('Retry-After', String(retryAfterSeconds));
+      throw rateLimitedError(retryAfterSeconds);
+    }
+  }
 }
 
 /**

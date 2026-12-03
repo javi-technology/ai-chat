@@ -1,9 +1,10 @@
-import type { RequestHandler, Response } from 'express';
+import type { Request, RequestHandler, Response } from 'express';
 import { emailNotVerifiedError, unauthenticatedError } from '../errors';
 
 /** Claims do ID token que a API usa (subconjunto do `DecodedIdToken` do Admin SDK). */
 export interface VerifiedToken {
   uid: string;
+  email?: string;
   email_verified?: boolean;
   /** Momento do login, em segundos desde a época. */
   auth_time: number;
@@ -17,6 +18,8 @@ export type VerifyIdToken = (idToken: string) => Promise<VerifiedToken>;
 /** Usuário autenticado na requisição, guardado em `res.locals`. */
 export interface AuthenticatedUser {
   uid: string;
+  /** E-mail do login (claim `email`), ou `null`. Nunca vai para o log. */
+  email: string | null;
   emailVerified: boolean;
   /** Momento do login, em segundos desde a época. */
   authTime: number;
@@ -26,26 +29,32 @@ export interface AuthenticatedUser {
 
 const BEARER = /^Bearer (\S+)$/;
 
+/** Token de `Authorization: Bearer`; nunca vai para o log. */
+export function bearerToken(req: Request): string | null {
+  return BEARER.exec(req.get('Authorization') ?? '')?.[1] ?? null;
+}
+
 /**
  * Valida `Authorization: Bearer <ID token>` com o Admin SDK (ADR 0001). O
  * token nunca é logado.
  */
 export function authenticate(verifyIdToken: VerifyIdToken): RequestHandler {
   return async (req, res, next) => {
-    const match = BEARER.exec(req.get('Authorization') ?? '');
-    if (!match?.[1]) {
+    const idToken = bearerToken(req);
+    if (!idToken) {
       next(unauthenticatedError());
       return;
     }
     let token: VerifiedToken;
     try {
-      token = await verifyIdToken(match[1]);
+      token = await verifyIdToken(idToken);
     } catch {
       next(unauthenticatedError());
       return;
     }
     const user: AuthenticatedUser = {
       uid: token.uid,
+      email: token.email ?? null,
       emailVerified: token.email_verified === true,
       authTime: token.auth_time,
       phoneVerified: typeof token.phone_number === 'string' && token.phone_number !== '',

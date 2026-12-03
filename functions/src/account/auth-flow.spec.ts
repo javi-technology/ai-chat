@@ -5,7 +5,7 @@ import express from 'express';
 import request from 'supertest';
 import { apiErrorSchema } from '@ai-chat/shared';
 import { createApp } from '../app';
-import { adminAuthDeps } from '../auth/admin';
+import { adminAuthDeps, adminOobSender } from '../auth/admin';
 import { errorHandler } from '../errors';
 import { testDb } from '../testing/firestore';
 import { requireAiChatUser } from './require-user';
@@ -93,7 +93,14 @@ function app() {
   server.post('/chat-probe', ...requireAiChatUser({ db, ...adminAuthDeps(auth) }), (_req, res) => {
     res.json({ ok: true });
   });
-  server.use(createApp({ db, ...adminAuthDeps(auth), ipHashSecret: () => randomUUID() }));
+  server.use(
+    createApp({
+      db,
+      ...adminAuthDeps(auth),
+      ipHashSecret: () => randomUUID(),
+      sendOobEmail: adminOobSender(PROJECT_ID),
+    }),
+  );
   server.use(errorHandler);
   return server;
 }
@@ -191,6 +198,30 @@ describe('fluxo de conta com o Firebase Auth', () => {
 
     expect(response.status).toBe(401);
     expect(apiErrorSchema.parse(response.body).code).toBe('UNAUTHENTICATED');
+  });
+
+  it('pede pela chatApi o e-mail de nova senha e o reenvio da verificação', async () => {
+    const email = `oob-${randomUUID()}@example.com`;
+    const signUp = await identityToolkit<SignInResult>('signUp', {
+      email,
+      password: 'segredo-forte-1',
+      returnSecureToken: true,
+    });
+    const server = app();
+
+    const reset = await request(server).post('/auth/password-reset').send({ email });
+    const resend = await request(server)
+      .post('/auth/verification-email')
+      .set('Authorization', `Bearer ${signUp.idToken}`);
+
+    expect(reset.status).toBe(204);
+    expect(resend.status).toBe(204);
+    const response = await fetch(emulatorUrl(`emulator/v1/projects/${PROJECT_ID}/oobCodes`));
+    const { oobCodes } = (await response.json()) as {
+      oobCodes: { email: string; requestType: string }[];
+    };
+    const types = oobCodes.filter((c) => c.email === email).map((c) => c.requestType);
+    expect(types).toEqual(expect.arrayContaining(['PASSWORD_RESET', 'VERIFY_EMAIL']));
   });
 
   it('rejeita token inválido com o Admin SDK real', async () => {

@@ -104,6 +104,25 @@ export function accountDeletionBlockedError(): HttpError {
   );
 }
 
+/** Corpo de `/auth/password-reset` sem e-mail válido. */
+export function invalidEmailError(): HttpError {
+  return new HttpError(400, 'INVALID_EMAIL', 'Informe um e-mail válido.');
+}
+
+/** Login sem e-mail (só telefone, por exemplo): não há o que verificar. */
+export function emailMissingError(): HttpError {
+  return new HttpError(400, 'EMAIL_MISSING', 'Sua conta não tem e-mail para confirmar.');
+}
+
+/** O Firebase não aceitou o envio do e-mail (permissão ou falha dele). */
+export function emailServiceUnavailableError(): HttpError {
+  return new HttpError(
+    503,
+    'EMAIL_SERVICE_UNAVAILABLE',
+    'Não foi possível enviar o e-mail agora. Tente de novo em alguns minutos.',
+  );
+}
+
 /** Exclusão anterior ainda não concluída (marcador `accountDeletions/{uid}`). */
 export function accountDeletionPendingError(): HttpError {
   return new HttpError(
