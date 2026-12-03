@@ -1,0 +1,311 @@
+import { Component, computed, inject, signal } from '@angular/core';
+import { takeUntilDestroyed, toObservable } from '@angular/core/rxjs-interop';
+import { FormControl, ReactiveFormsModule } from '@angular/forms';
+import { RouterLink } from '@angular/router';
+import { of, switchMap } from 'rxjs';
+import {
+  estimateContextTokens,
+  isLongConversation,
+  titleFromFirstMessage,
+  type CatalogModel,
+  type CatalogResponse,
+  type StreamEvent,
+  type Tier,
+} from '@ai-chat/shared';
+import { ApiRequestError } from '../../core/api/account-api';
+import { AuthGateway } from '../../core/auth/auth-gateway';
+import { ChatApi } from '../../core/chat/chat-api';
+import {
+  ChatData,
+  type ChatMessageView,
+  type ConversationSummary,
+} from '../../core/chat/chat-data';
+import { ConfirmDialog } from '../../shared/confirm-dialog/confirm-dialog';
+import { chatErrorMessage, formatPoints } from './chat-format';
+
+const TIER_LABELS: Record<Tier, string> = {
+  basic: 'Básico',
+  standard: 'Padrão',
+  advanced: 'Avançado',
+  premium: 'Premium',
+};
+
+/** Saldo na tela: carregando, sem dado (carteira ausente), indisponível ou valor. */
+type BalanceView =
+  | { kind: 'loading' }
+  | { kind: 'missing' }
+  | { kind: 'failed' }
+  | { kind: 'value'; micropoints: number };
+
+/** Resposta em andamento, mostrada até a mensagem gravada chegar do Firestore. */
+interface PendingReply {
+  userContent: string;
+  userMessageId: string | null;
+  assistantMessageId: string | null;
+  text: string;
+}
+
+/** Chat: histórico, seleção de modelo por faixa, envio com streaming e saldo. */
+@Component({
+  selector: 'app-chat',
+  imports: [ConfirmDialog, ReactiveFormsModule, RouterLink],
+  templateUrl: './chat-page.html',
+})
+export class ChatPage {
+  private readonly api = inject(ChatApi);
+  private readonly data = inject(ChatData);
+  private readonly uid = inject(AuthGateway).user()?.uid ?? null;
+
+  protected readonly tierLabels = TIER_LABELS;
+  protected readonly formatPoints = formatPoints;
+
+  protected readonly catalog = signal<CatalogResponse | null>(null);
+  protected readonly catalogFailed = signal(false);
+  protected readonly modelId = new FormControl('', { nonNullable: true });
+  private readonly selectedModelId = signal('');
+
+  protected readonly conversations = signal<ConversationSummary[] | null>(null);
+  protected readonly conversationsFailed = signal(false);
+  protected readonly activeId = signal<string | null>(null);
+  protected readonly messages = signal<ChatMessageView[]>([]);
+  protected readonly balance = signal<BalanceView>({ kind: 'loading' });
+
+  protected readonly draft = new FormControl('', { nonNullable: true });
+  protected readonly sending = signal(false);
+  protected readonly pending = signal<PendingReply | null>(null);
+  protected readonly error = signal<string | null>(null);
+  protected readonly notice = signal<string | null>(null);
+  private controller: AbortController | null = null;
+
+  protected readonly renamingId = signal<string | null>(null);
+  protected readonly renameTitle = new FormControl('', { nonNullable: true });
+  protected readonly deleteTarget = signal<ConversationSummary | null>(null);
+  protected readonly deleting = signal(false);
+
+  protected readonly selectedModel = computed<CatalogModel | null>(() => {
+    const id = this.selectedModelId();
+    for (const tier of this.catalog()?.tiers ?? []) {
+      const model = tier.models.find((m) => m.id === id);
+      if (model) return model;
+    }
+    return null;
+  });
+
+  protected readonly showPendingUser = computed(() => {
+    const pending = this.pending();
+    if (!pending) return false;
+    return !this.messages().some((m) => m.id === pending.userMessageId);
+  });
+
+  protected readonly showPendingReply = computed(() => {
+    const pending = this.pending();
+    if (!pending) return false;
+    return !this.messages().some((m) => m.id === pending.assistantMessageId);
+  });
+
+  /** Aviso do bloco 1: a partir de 50% do contexto efetivo do modelo escolhido. */
+  protected readonly longConversation = computed(() => {
+    const model = this.selectedModel();
+    if (!model || this.activeId() === null) return false;
+    const tokens = estimateContextTokens(this.messages().map((m) => m.content));
+    return isLongConversation(tokens, model.contextTokens);
+  });
+
+  private readonly modelNames = computed(
+    () =>
+      new Map(
+        (this.catalog()?.tiers ?? []).flatMap((tier) => tier.models.map((m) => [m.id, m.name])),
+      ),
+  );
+
+  constructor() {
+    this.modelId.valueChanges.pipe(takeUntilDestroyed()).subscribe((id) => {
+      this.selectedModelId.set(id);
+    });
+    void this.loadCatalog();
+    if (this.uid === null) return;
+    this.data
+      .conversations(this.uid)
+      .pipe(takeUntilDestroyed())
+      .subscribe({
+        next: (list) => {
+          this.conversations.set(list);
+        },
+        error: () => {
+          this.conversationsFailed.set(true);
+        },
+      });
+    this.data
+      .balance(this.uid)
+      .pipe(takeUntilDestroyed())
+      .subscribe({
+        next: (micropoints) => {
+          this.balance.set(
+            micropoints === null ? { kind: 'missing' } : { kind: 'value', micropoints },
+          );
+        },
+        error: () => {
+          this.balance.set({ kind: 'failed' });
+        },
+      });
+    toObservable(this.activeId)
+      .pipe(
+        switchMap((id) => (id === null ? of([]) : this.data.messages(id))),
+        takeUntilDestroyed(),
+      )
+      .subscribe({
+        next: (list) => {
+          this.messages.set(list);
+        },
+        error: () => {
+          this.error.set('Não foi possível carregar as mensagens.');
+        },
+      });
+  }
+
+  protected async loadCatalog(): Promise<void> {
+    this.catalogFailed.set(false);
+    try {
+      const catalog = await this.api.catalog();
+      this.catalog.set(catalog);
+      const first = catalog.tiers.find((t) => t.available)?.models[0];
+      if (first && this.modelId.value === '') this.modelId.setValue(first.id);
+    } catch {
+      this.catalogFailed.set(true);
+    }
+  }
+
+  protected openConversation(id: string): void {
+    if (this.sending()) return;
+    this.pending.set(null);
+    this.error.set(null);
+    this.notice.set(null);
+    this.activeId.set(id);
+  }
+
+  protected newChat(): void {
+    if (this.sending()) return;
+    this.pending.set(null);
+    this.error.set(null);
+    this.notice.set(null);
+    this.activeId.set(null);
+  }
+
+  protected canSend(): boolean {
+    return !this.sending() && this.draft.value.trim() !== '' && this.selectedModel() !== null;
+  }
+
+  /**
+   * Envia a mensagem. O botão fica desabilitado até a resposta, inclusive em
+   * falha; o texto digitado só sai da caixa quando o servidor aceita o envio.
+   */
+  protected async send(): Promise<void> {
+    if (!this.canSend()) return;
+    const content = this.draft.value.trim();
+    const modelId = this.selectedModelId();
+    this.sending.set(true);
+    this.error.set(null);
+    this.notice.set(null);
+    const controller = new AbortController();
+    this.controller = controller;
+    try {
+      let conversationId = this.activeId();
+      if (conversationId === null) {
+        conversationId = (await this.api.createConversation(titleFromFirstMessage(content))).id;
+        this.activeId.set(conversationId);
+      }
+      this.pending.set({
+        userContent: content,
+        userMessageId: null,
+        assistantMessageId: null,
+        text: '',
+      });
+      await this.api.sendMessage(
+        conversationId,
+        // Um requestId novo a cada envio: o servidor recusa reenvio do mesmo.
+        { requestId: crypto.randomUUID(), modelId, content },
+        (event) => {
+          this.onEvent(event);
+        },
+        controller.signal,
+      );
+    } catch (error) {
+      this.pending.set(null);
+      this.error.set(chatErrorMessage(error, this.modelNames()));
+    } finally {
+      this.controller = null;
+      this.sending.set(false);
+    }
+  }
+
+  protected stop(): void {
+    this.controller?.abort();
+  }
+
+  private onEvent(event: StreamEvent): void {
+    switch (event.type) {
+      case 'start':
+        this.draft.setValue('');
+        this.pending.update((p) => p && { ...p, ...event });
+        break;
+      case 'delta':
+        this.pending.update((p) => p && { ...p, text: p.text + event.text });
+        break;
+      case 'done':
+        if (event.emptyResponse) {
+          this.notice.set('O modelo não gerou resposta; o consumo foi estornado.');
+        }
+        break;
+      case 'error':
+        this.error.set(
+          chatErrorMessage(new ApiRequestError(event.code, event.message, 503), this.modelNames()),
+        );
+        break;
+    }
+  }
+
+  protected startRename(conversation: ConversationSummary): void {
+    this.renameTitle.setValue(conversation.title);
+    this.renamingId.set(conversation.id);
+  }
+
+  protected cancelRename(): void {
+    this.renamingId.set(null);
+  }
+
+  protected async saveRename(): Promise<void> {
+    const id = this.renamingId();
+    const title = this.renameTitle.value.trim();
+    if (id === null || title === '') return;
+    try {
+      await this.api.renameConversation(id, title);
+      this.renamingId.set(null);
+    } catch (error) {
+      this.error.set(chatErrorMessage(error, this.modelNames()));
+    }
+  }
+
+  protected askDelete(conversation: ConversationSummary): void {
+    this.deleteTarget.set(conversation);
+  }
+
+  protected cancelDelete(): void {
+    this.deleteTarget.set(null);
+  }
+
+  protected async confirmDelete(): Promise<void> {
+    const target = this.deleteTarget();
+    if (!target || this.deleting()) return;
+    this.deleting.set(true);
+    try {
+      await this.api.deleteConversation(target.id);
+      if (this.activeId() === target.id) this.newChat();
+      this.deleteTarget.set(null);
+    } catch (error) {
+      this.error.set(chatErrorMessage(error, this.modelNames()));
+      this.deleteTarget.set(null);
+    } finally {
+      this.deleting.set(false);
+    }
+  }
+}

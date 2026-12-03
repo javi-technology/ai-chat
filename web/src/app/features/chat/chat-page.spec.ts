@@ -1,0 +1,369 @@
+import { TestBed } from '@angular/core/testing';
+import { provideRouter } from '@angular/router';
+import { Subject } from 'rxjs';
+import type { CatalogResponse, SendMessageRequest, StreamEvent } from '@ai-chat/shared';
+import { ApiRequestError } from '../../core/api/account-api';
+import { AuthGateway } from '../../core/auth/auth-gateway';
+import { ChatApi } from '../../core/chat/chat-api';
+import {
+  ChatData,
+  type ChatMessageView,
+  type ConversationSummary,
+} from '../../core/chat/chat-data';
+import { buttonByText, query, required } from '../../../testing/dom';
+import { FakeAuthGateway, settle } from '../../../testing/fake-auth-gateway';
+import { ChatPage } from './chat-page';
+
+const CATALOG: CatalogResponse = {
+  planId: 'free',
+  tiers: [
+    {
+      tier: 'basic',
+      available: true,
+      models: [
+        { id: 'm1', name: 'Modelo Um', indicativeMicropoints: 350_000, contextTokens: 100 },
+        { id: 'm0', name: 'Modelo Barato', indicativeMicropoints: 100_000, contextTokens: 8000 },
+      ],
+    },
+    { tier: 'standard', available: false, models: [] },
+    { tier: 'advanced', available: false, models: [] },
+    {
+      tier: 'premium',
+      available: false,
+      models: [{ id: 'p1', name: 'Topo', indicativeMicropoints: 20_000_000, contextTokens: 8000 }],
+    },
+  ],
+};
+
+class FakeChatData extends ChatData {
+  readonly conversations$ = new Subject<ConversationSummary[]>();
+  readonly messages$ = new Map<string, Subject<ChatMessageView[]>>();
+  readonly balance$ = new Subject<number | null>();
+
+  conversations = vi.fn(() => this.conversations$.asObservable());
+  messages = vi.fn((id: string) => {
+    if (!this.messages$.has(id)) this.messages$.set(id, new Subject());
+    return required(this.messages$.get(id)).asObservable();
+  });
+  balance = vi.fn(() => this.balance$.asObservable());
+}
+
+type SendFn = (
+  conversationId: string,
+  request: SendMessageRequest,
+  onEvent: (event: StreamEvent) => void,
+  signal: AbortSignal,
+) => Promise<void>;
+
+function fakeApi() {
+  return {
+    catalog: vi.fn(() => Promise.resolve(CATALOG)),
+    createConversation: vi.fn((title: string) => Promise.resolve({ id: 'new', title })),
+    renameConversation: vi.fn(() => Promise.resolve()),
+    deleteConversation: vi.fn(() => Promise.resolve()),
+    sendMessage: vi.fn<SendFn>(() => Promise.resolve()),
+  };
+}
+
+async function render() {
+  const data = new FakeChatData();
+  const api = fakeApi();
+  TestBed.configureTestingModule({
+    providers: [
+      provideRouter([]),
+      { provide: AuthGateway, useValue: new FakeAuthGateway() },
+      { provide: ChatData, useValue: data },
+      { provide: ChatApi, useValue: api },
+    ],
+  });
+  const fixture = TestBed.createComponent(ChatPage);
+  await settle(fixture);
+  const root = fixture.nativeElement as HTMLElement;
+  return { data, api, fixture, root, update: () => settle(fixture) };
+}
+
+function typeDraft(root: HTMLElement, text: string): void {
+  const box = query(root, 'textarea') as HTMLTextAreaElement;
+  box.value = text;
+  box.dispatchEvent(new Event('input'));
+}
+
+function sendButton(root: HTMLElement): HTMLButtonElement {
+  return buttonByText(root, 'Enviar');
+}
+
+describe('ChatPage', () => {
+  describe('saldo e modelos', () => {
+    it('mostra o saldo em pontos e "sem dado" quando a carteira não existe', async () => {
+      const { data, root, update } = await render();
+
+      data.balance$.next(12_500_000);
+      await update();
+      expect(query(root, '[data-testid="balance"]').textContent).toContain('12,5 pontos');
+
+      data.balance$.next(null);
+      await update();
+      const balance = query(root, '[data-testid="balance"]').textContent;
+      expect(balance).toContain('sem dado');
+      expect(balance).not.toMatch(/\b0 pontos/);
+    });
+
+    it('falha ao ler o saldo aparece como indisponível, não como zero', async () => {
+      const { data, root, update } = await render();
+      data.balance$.error(new Error('offline'));
+      await update();
+      expect(query(root, '[data-testid="balance"]').textContent).toContain('indisponível');
+    });
+
+    it('agrupa os modelos por faixa com o custo indicativo e trava as faixas fora do plano', async () => {
+      const { root } = await render();
+
+      const select = query(root, 'select[name="model"]') as HTMLSelectElement;
+      const groups = Array.from(select.querySelectorAll('optgroup')).map((g) => g.label);
+      expect(groups).toEqual(['Básico', 'Padrão', 'Avançado', 'Premium']);
+      const premium = required(select.querySelector<HTMLOptionElement>('option[value="p1"]'));
+      expect(premium.disabled).toBe(true);
+      expect(premium.textContent).toContain('não incluso no seu plano');
+      expect(select.value).toBe('m1');
+      expect(query(root, '[data-testid="indicative-cost"]').textContent).toContain(
+        '~0,35 pontos por mensagem',
+      );
+    });
+  });
+
+  describe('envio', () => {
+    it('cria a conversa, envia com requestId novo e mostra a resposta em streaming', async () => {
+      const { api, root, update } = await render();
+      let emit!: (event: StreamEvent) => void;
+      let finish!: () => void;
+      api.sendMessage.mockImplementation((_id, _request, onEvent) => {
+        emit = onEvent;
+        return new Promise((resolve) => {
+          finish = resolve;
+        });
+      });
+
+      typeDraft(root, 'Como faço um bolo?');
+      await update();
+      sendButton(root).click();
+      await update();
+
+      expect(api.createConversation).toHaveBeenCalledWith('Como faço um bolo?');
+      const [conversationId, request] = required(api.sendMessage.mock.calls[0]);
+      expect(conversationId).toBe('new');
+      expect(request).toMatchObject({ modelId: 'm1', content: 'Como faço um bolo?' });
+      expect(request.requestId).toMatch(/^[0-9a-f-]{36}$/);
+      expect(sendButton(root).disabled).toBe(true);
+
+      emit({ type: 'start', userMessageId: 'u1', assistantMessageId: 'a1' });
+      emit({ type: 'delta', text: 'Misture ' });
+      emit({ type: 'delta', text: 'tudo.' });
+      await update();
+      expect(root.textContent).toContain('Misture tudo.');
+      expect((query(root, 'textarea') as HTMLTextAreaElement).value).toBe('');
+
+      emit({ type: 'done', emptyResponse: false });
+      finish();
+      await update();
+      expect(buttonByText(root, 'Enviar')).toBeTruthy();
+
+      typeDraft(root, 'De novo');
+      await update();
+      sendButton(root).click();
+      await update();
+      const second = required(api.sendMessage.mock.calls[1])[1];
+      expect(second.requestId).not.toBe(request.requestId);
+    });
+
+    it('erro antes do stream mostra a mensagem, preserva o texto e libera o botão', async () => {
+      const { api, root, update } = await render();
+      api.sendMessage.mockRejectedValue(
+        new ApiRequestError('RATE_LIMITED', 'Muitas tentativas em pouco tempo.', 429),
+      );
+
+      typeDraft(root, 'Minha pergunta');
+      await update();
+      sendButton(root).click();
+      await update();
+
+      expect(query(root, '[role="alert"]').textContent).toContain(
+        'Muitas tentativas em pouco tempo.',
+      );
+      expect((query(root, 'textarea') as HTMLTextAreaElement).value).toBe('Minha pergunta');
+      expect(sendButton(root).disabled).toBe(false);
+    });
+
+    it('saldo insuficiente sugere os modelos que cabem', async () => {
+      const { api, root, update } = await render();
+      api.sendMessage.mockRejectedValue(
+        new ApiRequestError('INSUFFICIENT_BALANCE', 'Saldo insuficiente.', 402, {
+          alternativeModels: ['m0'],
+        }),
+      );
+
+      typeDraft(root, 'Oi');
+      await update();
+      sendButton(root).click();
+      await update();
+
+      expect(query(root, '[role="alert"]').textContent).toContain(
+        'Cabem no seu saldo: Modelo Barato.',
+      );
+    });
+
+    it('erro no meio do stream aparece em pt-BR', async () => {
+      const { api, root, update } = await render();
+      api.sendMessage.mockImplementation((_id, _request, onEvent) => {
+        onEvent({ type: 'start', userMessageId: 'u', assistantMessageId: 'a' });
+        onEvent({ type: 'error', code: 'MODEL_UNAVAILABLE', message: 'x' });
+        return Promise.resolve();
+      });
+
+      typeDraft(root, 'Oi');
+      await update();
+      sendButton(root).click();
+      await update();
+
+      expect(query(root, '[role="alert"]').textContent).toContain(
+        'Este modelo está indisponível no momento.',
+      );
+    });
+
+    it('resposta vazia avisa que o consumo foi estornado', async () => {
+      const { api, root, update } = await render();
+      api.sendMessage.mockImplementation((_id, _request, onEvent) => {
+        onEvent({ type: 'start', userMessageId: 'u', assistantMessageId: 'a' });
+        onEvent({ type: 'done', emptyResponse: true });
+        return Promise.resolve();
+      });
+
+      typeDraft(root, 'Oi');
+      await update();
+      sendButton(root).click();
+      await update();
+
+      expect(root.textContent).toContain('O modelo não gerou resposta; o consumo foi estornado.');
+    });
+
+    it('Parar aborta o envio em andamento', async () => {
+      const { api, root, update } = await render();
+      let signal!: AbortSignal;
+      api.sendMessage.mockImplementation((_id, _request, onEvent, s) => {
+        signal = s;
+        onEvent({ type: 'start', userMessageId: 'u', assistantMessageId: 'a' });
+        return new Promise((resolve) => {
+          s.addEventListener('abort', () => {
+            resolve();
+          });
+        });
+      });
+
+      typeDraft(root, 'Oi');
+      await update();
+      sendButton(root).click();
+      await update();
+      buttonByText(root, 'Parar').click();
+      await update();
+
+      expect(signal.aborted).toBe(true);
+      expect(root.textContent).not.toContain('Parar');
+      typeDraft(root, 'Outra');
+      await update();
+      expect(sendButton(root).disabled).toBe(false);
+    });
+  });
+
+  describe('histórico', () => {
+    const LIST: ConversationSummary[] = [
+      { id: 'c1', title: 'Receitas', updatedAt: null },
+      { id: 'c2', title: 'Viagem', updatedAt: null },
+    ];
+
+    it('diferencia lista vazia de falha ao carregar', async () => {
+      const empty = await render();
+      empty.data.conversations$.next([]);
+      await empty.update();
+      expect(empty.root.textContent).toContain('Nenhuma conversa ainda.');
+
+      TestBed.resetTestingModule();
+      const failed = await render();
+      failed.data.conversations$.error(new Error('offline'));
+      await failed.update();
+      expect(failed.root.textContent).toContain('Não foi possível carregar as conversas.');
+    });
+
+    it('abre a conversa e mostra as mensagens com o status', async () => {
+      const { data, root, update } = await render();
+      data.conversations$.next(LIST);
+      await update();
+
+      buttonByText(root, 'Receitas').click();
+      await update();
+      required(data.messages$.get('c1')).next([
+        { id: 'm1', role: 'user', content: 'Oi', status: 'complete' },
+        { id: 'm2', role: 'assistant', content: 'Olá', status: 'interrupted' },
+      ]);
+      await update();
+
+      expect(data.messages).toHaveBeenCalledWith('c1');
+      expect(root.textContent).toContain('Olá');
+      expect(root.textContent).toContain('Resposta interrompida');
+    });
+
+    it('renomeia a conversa', async () => {
+      const { api, data, root, update } = await render();
+      data.conversations$.next(LIST);
+      await update();
+
+      query(root, 'button[aria-label="Renomear Receitas"]').click();
+      await update();
+      const field = query(root, 'input[name="title"]') as HTMLInputElement;
+      field.value = 'Bolos';
+      field.dispatchEvent(new Event('input'));
+      buttonByText(root, 'Salvar').click();
+      await update();
+
+      expect(api.renameConversation).toHaveBeenCalledWith('c1', 'Bolos');
+    });
+
+    it('apaga só depois de confirmar no modal do projeto', async () => {
+      const confirmSpy = vi.spyOn(window, 'confirm');
+      const { api, data, root, update } = await render();
+      data.conversations$.next(LIST);
+      await update();
+
+      query(root, 'button[aria-label="Apagar Viagem"]').click();
+      await update();
+      expect(api.deleteConversation).not.toHaveBeenCalled();
+      expect(query(root, '[role="dialog"]').textContent).toContain('Apagar a conversa?');
+
+      buttonByText(root, 'Apagar').click();
+      await update();
+
+      expect(api.deleteConversation).toHaveBeenCalledWith('c2');
+      expect(confirmSpy).not.toHaveBeenCalled();
+      expect(root.querySelector('[role="dialog"]')).toBeNull();
+    });
+  });
+
+  it('conversa longa avisa sobre o custo e oferece novo chat', async () => {
+    const { data, root, update } = await render();
+    data.conversations$.next([{ id: 'c1', title: 'Longa', updatedAt: null }]);
+    await update();
+    buttonByText(root, 'Longa').click();
+    await update();
+    // Contexto efetivo do Modelo Um: 100 tokens; 50% = 50 tokens (~138 caracteres).
+    required(data.messages$.get('c1')).next([
+      { id: 'm1', role: 'user', content: 'a'.repeat(150), status: 'complete' },
+    ]);
+    await update();
+
+    const warning = query(root, '[data-testid="long-conversation"]');
+    expect(warning.textContent).toContain(
+      'Esta conversa está longa: cada mensagem reenvia o histórico e custa mais pontos. Continuar em um novo chat economiza pontos.',
+    );
+    buttonByText(warning, 'Novo chat').click();
+    await update();
+    expect(root.querySelector('[data-testid="long-conversation"]')).toBeNull();
+  });
+});

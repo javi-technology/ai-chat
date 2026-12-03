@@ -1,3 +1,4 @@
+import { Component } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { Router, provideRouter } from '@angular/router';
 import { AuthGateway } from '../../core/auth/auth-gateway';
@@ -5,6 +6,9 @@ import { ProfileSetup, type ProfileState } from '../../core/auth/profile-setup';
 import { buttonByText, query } from '../../../testing/dom';
 import { FakeAuthGateway, settle } from '../../../testing/fake-auth-gateway';
 import { HomePage } from './home-page';
+
+@Component({ selector: 'app-chat', template: '<p>chat</p>' })
+class ChatStub {}
 
 async function render(ensure: () => Promise<ProfileState>) {
   const profile = { ensure: vi.fn(ensure) };
@@ -15,6 +19,8 @@ async function render(ensure: () => Promise<ProfileState>) {
       { provide: ProfileSetup, useValue: profile },
     ],
   });
+  // O chat tem testes próprios; aqui basta saber que ele aparece.
+  TestBed.overrideComponent(HomePage, { set: { imports: [ChatStub] } });
   const navigate = vi.spyOn(TestBed.inject(Router), 'navigateByUrl').mockResolvedValue(true);
   const fixture = TestBed.createComponent(HomePage);
   await settle(fixture);
@@ -22,13 +28,11 @@ async function render(ensure: () => Promise<ProfileState>) {
 }
 
 describe('HomePage', () => {
-  it('mostra o produto quando a conta está pronta', async () => {
+  it('mostra o chat quando a conta está pronta', async () => {
     const { profile, root } = await render(() => Promise.resolve('ready'));
 
     expect(profile.ensure).toHaveBeenCalledWith(expect.objectContaining({ uid: 'ana' }));
-    expect(query(root, 'h1').textContent.trim()).toBe('ai-chat');
-    expect(root.textContent).toContain('Em construção');
-    expect(query(root, 'a[href="/account"]').textContent).toContain('Minha conta');
+    expect(query(root, 'app-chat').textContent).toContain('chat');
   });
 
   it('leva para o aceite dos termos quando falta o perfil', async () => {
@@ -53,6 +57,6 @@ describe('HomePage', () => {
     buttonByText(root, 'Tentar de novo').click();
     await settle(fixture);
 
-    expect(root.textContent).toContain('Em construção');
+    expect(query(root, 'app-chat')).toBeTruthy();
   });
 });

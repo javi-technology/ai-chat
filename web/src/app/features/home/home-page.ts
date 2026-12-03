@@ -1,13 +1,14 @@
 import { Component, inject, signal, type OnInit } from '@angular/core';
-import { Router, RouterLink } from '@angular/router';
+import { Router } from '@angular/router';
 import { AuthGateway } from '../../core/auth/auth-gateway';
 import { ProfileSetup } from '../../core/auth/profile-setup';
+import { ChatPage } from '../chat/chat-page';
 
 type HomeState = 'loading' | 'ready' | 'failed';
 
-/** Início do app (o chat entra na #9). Garante o perfil antes de liberar. */
+/** Início do app: garante o perfil antes de liberar o chat. */
 @Component({
-  imports: [RouterLink],
+  imports: [ChatPage],
   templateUrl: './home-page.html',
 })
 export class HomePage implements OnInit {

@@ -1,22 +1,22 @@
-<main class="flex min-h-dvh flex-col items-center justify-center gap-3 p-6 text-center">
-  <h1 class="text-3xl font-semibold">ai-chat</h1>
-  @switch (state()) {
-    @case ('loading') {
-      <p class="text-base text-text-muted">Carregando…</p>
-    }
-    @case ('failed') {
-      <p role="alert" class="text-base text-danger">Não foi possível carregar sua conta.</p>
-      <button
-        type="button"
-        class="rounded-md border border-border px-4 py-2 text-sm"
-        (click)="load()"
-      >
-        Tentar de novo
-      </button>
-    }
-    @case ('ready') {
-      <p class="text-base">Em construção.</p>
-      <a routerLink="/account" class="text-sm text-primary underline">Minha conta</a>
-    }
+@switch (state()) {
+  @case ('ready') {
+    <app-chat />
   }
-</main>
+  @default {
+    <main class="flex min-h-dvh flex-col items-center justify-center gap-3 p-6 text-center">
+      <h1 class="text-3xl font-semibold">ai-chat</h1>
+      @if (state() === 'loading') {
+        <p class="text-base text-text-muted">Carregando…</p>
+      } @else {
+        <p role="alert" class="text-base text-danger">Não foi possível carregar sua conta.</p>
+        <button
+          type="button"
+          class="rounded-md border border-border px-4 py-2 text-sm"
+          (click)="load()"
+        >
+          Tentar de novo
+        </button>
+      }
+    </main>
+  }
+}
