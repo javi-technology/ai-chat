@@ -61,8 +61,11 @@ export interface ReservationInput {
   requestId: string;
   /** Pior caso do pedido (ver `worstCaseNanoUsd`). */
   worstCaseNanoUsd: number;
-  /** Modelos liberados no plano, para sugerir os que o saldo cobre. */
-  alternatives: readonly Alternative[];
+  /**
+   * Modelos liberados no plano, para sugerir os que o saldo cobre. Como
+   * função, só é chamada no caminho do `402` (fora da transação).
+   */
+  alternatives: readonly Alternative[] | (() => Promise<readonly Alternative[]>);
   now: Date;
 }
 
@@ -75,7 +78,41 @@ export interface ReservationInput {
  * Com `MAX_OPEN_STREAMS` respostas em andamento, lança `429 TOO_MANY_STREAMS`.
  * Sem saldo livre, lança `402 INSUFFICIENT_BALANCE` sem bloquear nada.
  */
+/** Saldo livre não cobre o pior caso; as alternativas saem fora da transação. */
+class Shortfall extends Error {
+  constructor(
+    readonly available: number,
+    readonly pointsPerUsd: number,
+  ) {
+    super('Saldo livre não cobre o pior caso.');
+    this.name = 'Shortfall';
+  }
+}
+
+async function alternativesThatFit(
+  alternatives: ReservationInput['alternatives'],
+  { available, pointsPerUsd }: Shortfall,
+): Promise<string[]> {
+  const list = typeof alternatives === 'function' ? await alternatives() : alternatives;
+  return list
+    .map((a) => ({ ...a, micropoints: nanoUsdToMicropoints(a.worstCaseNanoUsd, pointsPerUsd) }))
+    .filter((a) => a.micropoints <= available)
+    .sort((a, b) => a.micropoints - b.micropoints)
+    .map((a) => a.modelId);
+}
+
 export async function reserve(db: Firestore, input: ReservationInput): Promise<Reservation> {
+  try {
+    return await reserveInTransaction(db, input);
+  } catch (error) {
+    if (!(error instanceof Shortfall)) throw error;
+    const alternativeModels = await alternativesThatFit(input.alternatives, error);
+    // Recarga só existe depois do gateway (#10).
+    throw insufficientBalanceError({ alternativeModels, topupAvailable: false });
+  }
+}
+
+async function reserveInTransaction(db: Firestore, input: ReservationInput): Promise<Reservation> {
   const { uid, requestId, now } = input;
   return db.runTransaction(async (tx) => {
     const wallet = await readWalletInTransaction(tx, db, uid);
@@ -100,18 +137,7 @@ export async function reserve(db: Firestore, input: ReservationInput): Promise<R
 
     const worstCase = nanoUsdToMicropoints(input.worstCaseNanoUsd, rate.pointsPerUsd);
     const available = availableBalance(wallet);
-    if (worstCase > available) {
-      const alternativeModels = [...input.alternatives]
-        .map((a) => ({
-          ...a,
-          micropoints: nanoUsdToMicropoints(a.worstCaseNanoUsd, rate.pointsPerUsd),
-        }))
-        .filter((a) => a.micropoints <= available)
-        .sort((a, b) => a.micropoints - b.micropoints)
-        .map((a) => a.modelId);
-      // Recarga só existe depois do gateway (#10).
-      throw insufficientBalanceError({ alternativeModels, topupAvailable: false });
-    }
+    if (worstCase > available) throw new Shortfall(available, rate.pointsPerUsd);
 
     const reservation: Reservation = {
       uid,

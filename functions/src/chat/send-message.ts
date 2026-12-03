@@ -195,7 +195,7 @@ export function sendMessage({
         maxTokens: plan.maxTokens,
         models: [modelPrice(model)],
       }),
-      alternatives: await alternativesFor(db, plan, inputTokens),
+      alternatives: () => alternativesFor(db, plan, inputTokens),
       now: now(),
     });
     // Ninguém mais ouve: devolve o bloqueio sem gerar custo na OpenRouter.

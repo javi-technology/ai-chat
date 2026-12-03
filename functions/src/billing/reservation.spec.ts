@@ -175,6 +175,27 @@ describe('reserve', () => {
     expect((await db.doc(`reservations/${uid}_req-1`).get()).exists).toBe(false);
   });
 
+  it('calcula as alternativas só quando o saldo não cobre (função preguiçosa)', async () => {
+    const uid = await walletWith(1_000);
+    const alternatives = vi.fn(() =>
+      Promise.resolve([
+        { modelId: 'standard', worstCaseNanoUsd: 900 },
+        { modelId: 'premium', worstCaseNanoUsd: 50_000 },
+      ]),
+    );
+
+    await reserve(db, { uid, requestId: 'ok', worstCaseNanoUsd: 100, alternatives, now: NOW });
+    expect(alternatives).not.toHaveBeenCalled();
+
+    await expect(
+      reserve(db, { uid, requestId: 'caro', worstCaseNanoUsd: 5_000, alternatives, now: NOW }),
+    ).rejects.toMatchObject({
+      status: 402,
+      details: { alternativeModels: ['standard'], topupAvailable: false },
+    });
+    expect(alternatives).toHaveBeenCalledTimes(1);
+  });
+
   it('desconta o que já está reservado do saldo livre', async () => {
     const uid = await walletWith(1_000);
     await reserve(db, {
