@@ -1,11 +1,21 @@
 import { inject } from '@angular/core';
 import { Router, type CanActivateFn } from '@angular/router';
-import { AuthGateway } from '../auth/auth-gateway';
+import { AuthGateway, type SessionUser } from '../auth/auth-gateway';
+
+/**
+ * Sessão atual depois do estado inicial do Auth. O `whenReady()` guarda só o
+ * primeiro estado (null no boot sem sessão); login e cadastro chegam depois
+ * e só aparecem em `auth.user()`.
+ */
+async function currentUser(auth: AuthGateway): Promise<SessionUser | null> {
+  await auth.whenReady();
+  return auth.user() ?? null;
+}
 
 /** Exige sessão (verificada ou não). */
 export const signedInGuard: CanActivateFn = async () => {
   const router = inject(Router);
-  const user = await inject(AuthGateway).whenReady();
+  const user = await currentUser(inject(AuthGateway));
   return user ? true : router.parseUrl('/login');
 };
 
@@ -15,8 +25,7 @@ export const signedInGuard: CanActivateFn = async () => {
  */
 export const verifiedGuard: CanActivateFn = async () => {
   const router = inject(Router);
-  const auth = inject(AuthGateway);
-  const user = (await auth.whenReady()) && auth.user();
+  const user = await currentUser(inject(AuthGateway));
   if (!user) return router.parseUrl('/login');
   return user.emailVerified ? true : router.parseUrl('/verify-email');
 };
@@ -24,6 +33,6 @@ export const verifiedGuard: CanActivateFn = async () => {
 /** Telas de login e cadastro: quem já entrou vai para o início. */
 export const guestGuard: CanActivateFn = async () => {
   const router = inject(Router);
-  const user = await inject(AuthGateway).whenReady();
+  const user = await currentUser(inject(AuthGateway));
   return user ? router.parseUrl('/') : true;
 };

@@ -6,7 +6,9 @@ import {
   type ActivatedRouteSnapshot,
   type RouterStateSnapshot,
 } from '@angular/router';
+import type { Auth, User } from 'firebase/auth';
 import { AuthGateway } from '../auth/auth-gateway';
+import { FirebaseAuthGateway, type FirebaseAuthSdk } from '../auth/firebase-auth-gateway';
 import { FakeAuthGateway, VERIFIED_USER } from '../../../testing/fake-auth-gateway';
 import { guestGuard, signedInGuard, verifiedGuard } from './guards';
 
@@ -69,6 +71,59 @@ describe('guestGuard', () => {
 
   it('manda quem já entrou para o início', async () => {
     const { run, url } = setup(VERIFIED_USER);
+
+    expect(url(await run(guestGuard))).toBe('/');
+  });
+});
+
+describe('guardas depois de um boot sem sessão', () => {
+  // Gateway real: o `whenReady()` resolve uma vez só, com o primeiro estado
+  // do Auth (null no boot sem sessão); o login/cadastro chega depois.
+  function bootWithoutSession() {
+    let listener: ((user: User | null) => void) | undefined;
+    const sdk = {
+      onAuthStateChanged: (_auth: Auth, next: (user: User | null) => void) => {
+        listener = next;
+        return () => {};
+      },
+    } as unknown as FirebaseAuthSdk;
+    const gateway = new FirebaseAuthGateway({} as Auth, sdk);
+    listener?.(null);
+    TestBed.configureTestingModule({
+      providers: [provideRouter([]), { provide: AuthGateway, useValue: gateway }],
+    });
+    const router = TestBed.inject(Router);
+    const run = (guard: typeof signedInGuard) =>
+      TestBed.runInInjectionContext(() =>
+        guard({} as unknown as ActivatedRouteSnapshot, {} as unknown as RouterStateSnapshot),
+      ) as Promise<boolean | UrlTree>;
+    const url = (result: boolean | UrlTree) =>
+      result instanceof UrlTree ? router.serializeUrl(result) : result;
+    const signIn = (emailVerified: boolean) =>
+      listener?.({
+        uid: 'ana',
+        email: 'ana@example.com',
+        emailVerified,
+        phoneNumber: null,
+        providerData: [{ providerId: 'password' }],
+      } as unknown as User);
+    return { run, url, signIn };
+  }
+
+  it('libera a verificação de e-mail logo depois do cadastro', async () => {
+    const { run, url, signIn } = bootWithoutSession();
+    expect(url(await run(signedInGuard))).toBe('/login');
+
+    signIn(false);
+
+    expect(url(await run(signedInGuard))).toBe(true);
+  });
+
+  it('tira do login e do cadastro quem acabou de entrar', async () => {
+    const { run, url, signIn } = bootWithoutSession();
+    expect(url(await run(guestGuard))).toBe(true);
+
+    signIn(true);
 
     expect(url(await run(guestGuard))).toBe('/');
   });
