@@ -5,6 +5,7 @@ import { grantFreeQuota } from '../billing/free-quota';
 import { allowancePeriodId } from '../billing/period';
 import type { ReservationInput } from '../billing/reservation';
 import { worstCaseNanoUsd } from '../billing/worst-case';
+import { planUnavailableError } from '../errors';
 import { listModels, modelPrice, readPlan, type CatalogEntry, type Plan } from '../catalog/catalog';
 
 /**
@@ -28,7 +29,7 @@ export async function ensureAllowance(
 /**
  * Assinante que zerou recebe a cota diária do Free (bloco 2), que só paga
  * modelos das faixas do Free. Concede quando o gatilho vale e devolve a regra
- * da cota para a reserva. No Free (ou sem `plans/free`), nada muda.
+ * da cota para a reserva. No Free, nada muda; sem `plans/free` legível, `503`.
  */
 export async function ensureFreeQuota(
   db: Firestore,
@@ -53,7 +54,8 @@ export async function ensureFreeQuota(
   try {
     free = await readPlan(db, 'free');
   } catch {
-    return undefined;
+    // Sem como saber o que o Free cobre, falha fechado: nada de cota nem envio.
+    throw planUnavailableError();
   }
   const alternatives = (await listModels(db))
     .filter((entry) => free.tiers.includes(entry.tier))

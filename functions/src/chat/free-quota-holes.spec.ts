@@ -4,6 +4,20 @@ import { readWallet } from '../billing/credits';
 import { BROWSER_UA, chatApp, chatUser, seedChat, TEST_PLAN, testModel } from '../testing/chat';
 import { testDb } from '../testing/firestore';
 
+// Leitura de plans/free controlada pelo teste; o resto do catálogo é o real.
+const freePlanRead = vi.hoisted(() => ({ reject: false }));
+vi.mock('../catalog/catalog', async (importOriginal) => {
+  const original = await importOriginal<typeof import('../catalog/catalog')>();
+  return {
+    ...original,
+    readPlan: vi.fn((...args: Parameters<typeof original.readPlan>) =>
+      freePlanRead.reject && args[1] === 'free'
+        ? Promise.reject(new Error('firestore indisponível'))
+        : original.readPlan(...args),
+    ),
+  };
+});
+
 const db = testDb();
 const DAY_1 = new Date('2026-12-03T18:00:00Z');
 const DAY_2 = new Date('2026-12-04T18:00:00Z');
@@ -27,6 +41,10 @@ function send(auth: string, modelId: string, now: Date, fetch: typeof globalThis
     .send({ requestId: randomUUID(), modelId, content: 'Olá' });
 }
 
+afterEach(() => {
+  freePlanRead.reject = false;
+});
+
 describe('a cota do Free nunca paga modelo de fora do Free', () => {
   it('cota integral de ontem, sem saldo pago: modelo Plus hoje dá 402 sem chamar a OpenRouter', async () => {
     const ctx = await plusSubscriberWithZeroBalance();
@@ -39,5 +57,44 @@ describe('a cota do Free nunca paga modelo de fora do Free', () => {
     expect(response.status).toBe(402);
     expect(fetch).not.toHaveBeenCalled();
     expect((await readWallet(db, ctx.uid)).heldMicropoints).toBe(0);
+  });
+
+  describe('cota ativa e plans/free sem como validar: 503 sem reservar', () => {
+    async function withActiveQuota() {
+      const ctx = await plusSubscriberWithZeroBalance();
+      expect((await send(ctx.auth, ctx.plusModelId, DAY_1, vi.fn())).status).toBe(402);
+      return ctx;
+    }
+
+    async function expectRefused(ctx: { uid: string; auth: string; plusModelId: string }) {
+      const fetch = vi.fn<typeof globalThis.fetch>();
+      const response = await send(ctx.auth, ctx.plusModelId, DAY_1, fetch);
+      expect(response.status).toBe(503);
+      // 5xx leva a mensagem genérica em pt-BR, sem detalhe interno.
+      expect(response.body).toEqual({
+        code: 'PLAN_UNAVAILABLE',
+        message: 'Serviço temporariamente indisponível. Tente novamente.',
+      });
+      expect(fetch).not.toHaveBeenCalled();
+      expect((await readWallet(db, ctx.uid)).heldMicropoints).toBe(0);
+    }
+
+    it('plans/free ausente', async () => {
+      const ctx = await withActiveQuota();
+      await db.doc('plans/free').delete();
+      await expectRefused(ctx);
+    });
+
+    it('plans/free inválido', async () => {
+      const ctx = await withActiveQuota();
+      await db.doc('plans/free').set({ tiers: [] });
+      await expectRefused(ctx);
+    });
+
+    it('leitura de plans/free rejeitada', async () => {
+      const ctx = await withActiveQuota();
+      freePlanRead.reject = true;
+      await expectRefused(ctx);
+    });
   });
 });
