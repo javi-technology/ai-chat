@@ -4,6 +4,7 @@ import { onSchedule } from 'firebase-functions/v2/scheduler';
 import { defineSecret } from 'firebase-functions/params';
 import { getAuth } from 'firebase-admin/auth';
 import { createApp } from './app';
+import { adminAuthDeps } from './auth/admin';
 import { reconcileReservations as reconcile } from './billing/reconciliation';
 import { getDb } from './firestore/db';
 import { fetchGenerationCost } from './openrouter/generation';
@@ -25,8 +26,7 @@ const ALLOWED_ORIGINS = [
 export const chatApi = onRequest(
   createApp({
     db: getDb(),
-    verifyIdToken: (idToken) => getAuth().verifyIdToken(idToken),
-    revokeSessions: (uid) => getAuth().revokeRefreshTokens(uid),
+    ...adminAuthDeps(getAuth()),
     allowedOrigins: ALLOWED_ORIGINS,
   }),
 );
