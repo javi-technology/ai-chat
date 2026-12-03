@@ -68,7 +68,9 @@ describe('LoginPage', () => {
   it('avisa que a conta foi excluída', async () => {
     const { root } = await render({ deleted: '1' });
 
-    expect(query(root, '[role="status"]').textContent).toContain('Sua conta foi excluída.');
+    expect(query(root, '[role="status"]').textContent).toContain(
+      'Sua conta do ai-chat foi excluída. Seu login continua valendo nos outros apps.',
+    );
   });
 
   it('tem links para cadastro e recuperação de senha', async () => {

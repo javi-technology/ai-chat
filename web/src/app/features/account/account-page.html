@@ -15,7 +15,8 @@
   <section class="mt-6 flex flex-col gap-3 border-t border-border pt-6">
     <h2 class="text-lg font-semibold text-danger">Excluir conta</h2>
     <p class="text-sm text-text-muted">
-      Apaga suas conversas, seu saldo e seus dados do ai-chat na hora. Não pode ser desfeito.
+      Apaga suas conversas, seu saldo e seus dados do ai-chat na hora. Não pode ser desfeito. Seu
+      login, compartilhado com outros apps, continua existindo.
     </p>
     <button
       type="button"
@@ -36,8 +37,14 @@
     >
       <p>
         Suas conversas, mensagens, saldo de pontos e dados do ai-chat serão apagados agora. A
-        exclusão não pode ser desfeita. Os lançamentos financeiros ficam guardados sem conteúdo das
-        conversas, por obrigação legal.
+        exclusão não pode ser desfeita.
+      </p>
+      <p class="mt-2">
+        Seu login é compartilhado com outros apps e continua existindo. Se voltar, você entra como
+        usuário novo do ai-chat, com novo aceite dos termos e sem saldo.
+      </p>
+      <p class="mt-2">
+        Os lançamentos financeiros ficam guardados sem conteúdo das conversas, por obrigação legal.
       </p>
       @if (needsPassword()) {
         <label class="mt-4 flex flex-col gap-1 text-sm text-text">
