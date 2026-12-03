@@ -58,14 +58,24 @@ Opções avaliadas em [`opcoes-bloco-3-planos.md`](opcoes-bloco-3-planos.md).
 
 ## 4. Dados e privacidade
 
-- [ ] Por quanto tempo guarda o histórico? O usuário pode apagar tudo?
-  - **Decisão:**
-- [ ] Usa as conversas para treino? (Provavelmente não; pode virar argumento de venda.)
-  - **Decisão:**
-- [ ] Política de retenção dos provedores via OpenRouter: filtrar só os que não retêm ou não treinam com os dados?
-  - **Decisão:**
-- [ ] LGPD: base legal, exportação e exclusão de dados, encarregado.
-  - **Decisão:**
+Opções avaliadas em [`opcoes-bloco-4-dados-privacidade.md`](opcoes-bloco-4-dados-privacidade.md).
+
+- [x] Por quanto tempo guarda o histórico? O usuário pode apagar tudo?
+  - **Decisão:** enquanto a conta estiver ativa; após 12 meses sem uso, aviso com 30 dias de antecedência e expurgo do histórico. O usuário pode apagar uma conversa na hora e a conta inteira de forma imediata e definitiva: exclusão em cascata das conversas e mensagens, da carteira e do usuário do Auth, com revogação de sessão. O ledger financeiro é mantido **sem conteúdo** (valor, modelo, tokens e data), por obrigação legal. Cópias de backup expiram na janela do PITR (até 7 dias), e a política declara esse prazo.
+  - **Por quê:** preserva o produto para quem usa, limita o passivo de contas abandonadas com um critério objetivo e atende o direito de eliminação sem lixeira.
+  - **Pendente:** base legal da retenção e prazo de guarda do ledger financeiro (revisão jurídica, #12).
+- [x] Usa as conversas para treino? (Provavelmente não; pode virar argumento de venda.)
+  - **Decisão:** não. As conversas não são usadas para treinar nem ajustar modelos, e ninguém lê o conteúdo por padrão; o acesso fica restrito a obrigação legal e segurança, registrado e auditado. A promessa aparece na tela de privacidade, no onboarding, nos termos e no material comercial ("Suas conversas não são usadas para treinar modelos"), com ressalva para a triagem de CSAM e para a retenção de segurança dos provedores.
+  - **Por quê:** é a promessa mais forte e a única que não depende de pipeline de dados; o filtro de provedores do item seguinte sustenta a frase.
+  - **Pendente:** texto final da cláusula e das ressalvas (revisão jurídica, #12).
+- [x] Política de retenção dos provedores via OpenRouter: filtrar só os que não retêm ou não treinam com os dados?
+  - **Decisão:** ZDR com Safety Retention permitida: `provider.zdr: true` e `data_collection: "deny"` por requisição, com a exceção de Safety Retention ligada (Google pode reter até 90 dias prompts sinalizados, sem treino); endpoint que exige revisão humana (`aws_review`) fica fora. Lista inicial: Azure, Amazon Bedrock, Google Vertex, DeepInfra e Together; Groq, Fireworks, Mistral, xAI, Nebius, Parasail, Baseten, CoreWeave e Cloudflare entram como candidatos até a conferência do DPA; OpenAI e Anthropic first-party ficam fora do ZDR estrito, e modelos `:free` ficam fora. Revisão mensal junto do fator pontos/USD: o endpoint ZDR ainda existe, a política ainda não treina, a retenção é de no máximo 30 dias (Google até 90) e o contrato cobre LGPD e transferência; o que sair da política é removido do roteamento. A lista fica em configuração e a `sincronizarModelos` grava a política por endpoint, sem deploy.
+  - **Por quê:** mantém Gemini e o catálogo sem abrir mão do "não treinamos"; o ZDR estrito derrubaria Gemini e Claude Fable 5.2.
+  - **Pendente:** DPA com a OpenRouter, contratos dos provedores candidatos e revisão jurídica da transferência internacional (art. 33).
+- [x] LGPD: base legal, exportação e exclusão de dados, encarregado.
+  - **Decisão:** exportação em autoatendimento (JSON), com limite de uso e link temporário; exclusão de conta imediata e definitiva, com o ledger financeiro sem conteúdo; encarregado interno no MVP, com canal publicado na política e no app.
+  - **Por quê:** atende acesso/portabilidade e eliminação sem fila de suporte, e o encarregado interno basta no MVP.
+  - **Pendente (revisão jurídica, não decidido):** base legal (contrato + legítimo interesse + obrigação legal, com dado sensível à parte), transferência internacional (art. 33), enquadramento como agente de pequeno porte e forma do encarregado, comunicação de incidente (art. 48) e retenção do ledger financeiro.
 
 ## 5. Cobrança
 
