@@ -135,3 +135,33 @@ describe('gravação do generationId durante o stream', () => {
     );
   });
 });
+
+describe('falha no meio do stream', () => {
+  it('aborta a OpenRouter quando quem saiu não foi o cliente', async () => {
+    const ctx = await setup();
+    let signal: AbortSignal | null | undefined;
+    const encoder = new TextEncoder();
+    const fetch = vi.fn<typeof globalThis.fetch>((_url, init) => {
+      signal = init?.signal;
+      const body = new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(encoder.encode(`data: ${JSON.stringify(contentChunk('Oi'))}\n\n`));
+          controller.error(new Error('conexão caiu'));
+        },
+      });
+      return Promise.resolve(new Response(body, { status: 200 }));
+    });
+
+    const response = await request(chatApp(db, { fetch }))
+      .post(`/conversations/${ctx.conversationId}/messages`)
+      .set('Authorization', ctx.auth)
+      .set('User-Agent', BROWSER_UA)
+      .send({ requestId: randomUUID(), modelId: ctx.modelId, content: 'Olá' });
+
+    expect(parseEvents(response.text).at(-1)).toMatchObject({
+      type: 'error',
+      code: 'MODEL_UNAVAILABLE',
+    });
+    expect(signal?.aborted).toBe(true);
+  });
+});

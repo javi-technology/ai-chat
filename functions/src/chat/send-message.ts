@@ -286,7 +286,11 @@ export function sendMessage({
       }
     } catch {
       if (clientGone()) outcome.aborted = true;
-      else outcome.failed = true;
+      else {
+        outcome.failed = true;
+        // O stream quebrou do nosso lado: não deixa a OpenRouter seguir gerando.
+        upstream.abort();
+      }
     } finally {
       clearInterval(heartbeat);
     }
