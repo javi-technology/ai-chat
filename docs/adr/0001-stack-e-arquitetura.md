@@ -1,0 +1,498 @@
+# ADR 0001: Stack e arquitetura inicial
+
+- **Status:** proposto (stack decidida pelo dono; detalhes técnicos em revisão
+  na issue #1)
+- **Data:** 2026-12-02
+- **Issue:** #1
+
+## Contexto
+
+O repositório só tem `docs/`. A stack escolhida aqui vale para todas as
+issues seguintes. O bloco 1 de `docs/regras-de-negocio-chat-ia.md` já está
+decidido e define requisitos técnicos:
+
+- pontos internos ancorados no custo real devolvido pela OpenRouter
+  (`usage: {include: true}`), guardado como inteiro em micro-USD;
+- livro-razão (ledger) imutável, só inserção, com tipo (franquia, recarga,
+  consumo, estorno), valor, id da requisição, modelo, tokens, custo em USD e
+  câmbio; o saldo é a soma dos lançamentos;
+- reserva do pior caso antes do envio e acerto pelo custo real depois;
+  streaming interrompido cobra só o que foi gerado;
+- `max_tokens` e teto de custo por mensagem definidos por plano.
+
+`docs/analise-monetizacao-chat-ia.md` acrescenta: os modelos `:free` da
+OpenRouter têm limite por chave (20 req/min, 1.000 req/dia), não por usuário,
+então o plano Free usa modelos pagos baratos com cota diária por usuário; a
+OpenRouter cobra 5,5% na compra de créditos.
+
+**Baseline do MVP** que a arquitetura precisa atender:
+
+1. login com e-mail verificado;
+2. chat com streaming;
+3. histórico de conversas (listar, renomear, apagar);
+4. seleção de modelo por faixa (Básico, Padrão, Avançado, Premium) com custo
+   indicativo;
+5. débito de pontos com ledger;
+6. plano Free com cota diária.
+
+Fora do MVP até o bloco 7 ser decidido: anexos, memória, busca na web e
+geração de imagem. Pagamento (bloco 5) também não entra no baseline, mas a
+arquitetura precisa ter onde encaixá-lo.
+
+Restrições do dono: tudo em pt-BR, TDD no código, segredos só em variáveis de
+ambiente ou cofre, issues no repositório sem board.
+
+### Estado atual do projeto Firebase `javitech-8797d`
+
+Levantado com a Firebase CLI em 2026-12-02. O projeto é **compartilhado** com
+outros apps do dono:
+
+- Firestore: bancos `(default)`, `casamentoplanejamentojavidb` e
+  `musicdownloaderdb`, todos em `nam5` (multirregião EUA);
+- Functions: uma função `api` (v2, HTTPS, `us-central1`, Node 22);
+- Hosting: sites `javitech-8797d` e `casamentoplanejamentojavi`;
+- local padrão de recursos do projeto: `us-central`.
+
+Isso pesa em três decisões abaixo: banco nomeado próprio, `codebase` separado
+nas Functions e site de Hosting próprio.
+
+## Decisão do dono (registrada, não reaberta)
+
+- **Frontend:** Angular (versão estável mais recente) + Tailwind CSS, no
+  Firebase Hosting.
+- **Backend:** TypeScript em Cloud Functions for Firebase, 2ª geração.
+- **Banco:** Firestore.
+- **Autenticação:** Firebase Auth com e-mail verificado.
+- **Plataforma:** recursos da GCP/Firebase, no projeto `javitech-8797d`.
+
+Saem desta versão do ADR: Postgres, Neon, Fly.io, Better Auth e `docker
+compose` com Postgres. As perguntas abertas sobre esses itens ficam
+respondidas por esta decisão.
+
+## Opções consideradas (dentro da stack decidida)
+
+### Transporte do streaming
+
+| Opção | Prós | Contras |
+|---|---|---|
+| **A. SSE sobre `POST` numa função HTTP (`onRequest`), chamada pela URL da própria função** | Mesmo formato que a OpenRouter devolve; o Cloud Run (base das Functions 2ª geração) suporta resposta em streaming; `req.on('close')` detecta desconexão; controle total de cabeçalhos e eventos | Precisa de CORS (origem diferente do Hosting) e de validar o ID token à mão |
+| B. A mesma função via rewrite do Firebase Hosting (mesma origem) | Sem CORS | O CDN do Hosting **bufferiza** a resposta inteira: os eventos chegam todos no fim. Relatado pela equipe do Firebase e por desenvolvedores (fontes abaixo); além disso o rewrite tem limite de 60 s, curto para modelos de raciocínio |
+| C. Função callable com streaming (`onCall` + `response.sendChunk`, cliente `httpsCallable(...).stream()`) | Autenticação e App Check automáticos | Mesmo problema do Hosting se passar por rewrite; a documentação não descreve cancelamento pelo cliente nem como o servidor percebe a desconexão, que é o que a cobrança precisa |
+| D. WebSocket | Bidirecional | Nada no MVP precisa de canal bidirecional; mais protocolo para manter; mesmo limite de duração de requisição do Cloud Run |
+
+### Onde fica o banco do ai-chat
+
+| Opção | Prós | Contras |
+|---|---|---|
+| **A. Banco Firestore nomeado `ai-chat` em `southamerica-east1` (São Paulo)** | Isolado dos outros apps (rules, índices, backup e custo separados); mesma região das Functions, então cada transação de saldo não cruza para os EUA | Banco nomeado **não tem cota gratuita** (cobra desde a primeira operação). No volume do MVP isso dá centavos (ver custo) |
+| B. Banco `(default)` em `nam5` | Cota gratuita diária (50 mil leituras, 20 mil escritas) | Compartilhado com outros apps (rules num arquivo só); local `nam5` não muda; cada transação de saldo vinda de São Paulo soma ida e volta aos EUA, várias vezes por mensagem |
+
+## Decisão técnica
+
+### Componentes
+
+- **`web/`**: Angular + Tailwind CSS (v4, via `@tailwindcss/postcss`), SPA
+  estática no Firebase Hosting no **site próprio `ai-chat`** do projeto
+  (decidido pelo dono; URL padrão `https://ai-chat.web.app`). Usa o SDK web
+  do Firebase para Auth e para **leitura** do Firestore (lista de conversas e
+  mensagens em tempo real, saldo). O cliente **nunca escreve** no Firestore.
+- **`functions/`**: TypeScript, Cloud Functions for Firebase 2ª geração,
+  região `southamerica-east1`, Node 22, `codebase: "ai-chat"` no
+  `firebase.json`. O `codebase` próprio impede que um `firebase deploy` deste
+  repositório tente apagar a função `api` que já existe no projeto. Funções:
+  - `chatApi` (`onRequest`, app Express): envio de mensagem com SSE, renomear e
+    apagar conversa, catálogo de modelos com custo indicativo;
+  - `reconciliarReservas` (`onSchedule`, a cada minuto);
+  - `sincronizarModelos` (`onSchedule`, diário);
+  - `conferirLedger` (`onSchedule`, diário).
+- **Contrato:** schemas `zod` em `shared/`, usados pelo `web` e embutidos no
+  bundle das Functions (`tsup`/`esbuild`), porque o deploy das Functions só
+  envia a pasta `functions/` e não resolve pacotes locais do workspace.
+- **Firestore:** banco nomeado `ai-chat`, `southamerica-east1`.
+- **OpenRouter:** chamada HTTP direta à API compatível com OpenAI
+  (`/api/v1/chat/completions` com `stream: true` e `usage: {include: true}`),
+  parser `eventsource-parser`. Sem SDK.
+- **Log:** `logger` do `firebase-functions` (JSON estruturado no Cloud
+  Logging), com nome de evento e campos; nunca corpo de mensagem nem token.
+
+### Diagrama de componentes
+
+```mermaid
+flowchart LR
+  U[Navegador<br/>Angular + Tailwind] -- "estático" --> H[Firebase Hosting<br/>site ai-chat]
+  U -- "login, verificação de e-mail" --> AUTH[Firebase Auth<br/>projeto javitech-8797d]
+  U -- "leitura em tempo real<br/>(rules: só o dono, sem escrita)" --> FS
+  U -- "POST + SSE direto na URL da função<br/>Authorization: Bearer ID token<br/>CORS só das origens do Hosting" --> API
+
+  subgraph GCP["southamerica-east1"]
+    API["chatApi<br/>Functions 2ª geração (Cloud Run)"]
+    SCH["onSchedule<br/>reconciliarReservas, sincronizarModelos, conferirLedger"]
+    FS[("Firestore nomeado 'ai-chat'<br/>users, wallets, reservations,<br/>users/{uid}/ledger, conversations, models")]
+  end
+
+  SM[Secret Manager<br/>OPENROUTER_API_KEY] -. defineSecret .-> API
+  SM -. defineSecret .-> SCH
+  API -- "Admin SDK, runTransaction" --> FS
+  SCH --> FS
+  API -- "stream chat/completions" --> OR[OpenRouter]
+  SCH -- "GET /generation, GET /models" --> OR
+  PG[Gateway de pagamento<br/>bloco 5, fora do MVP] -. "webhook idempotente → lançamento 'recarga'" .-> API
+```
+
+### Modelo de dados do dinheiro
+
+Todos no banco `ai-chat`; escritos **só pelo Admin SDK** nas Functions.
+
+- **`wallets/{uid}`**: `balancePoints` e `heldPoints` (inteiros, menor unidade
+  de ponto), `updatedAt`. É a materialização do saldo e o **documento de
+  serialização** do usuário.
+- **`users/{uid}/ledger/{requestId}_{tipo}`** (só inserção): `type`
+  (`franquia` | `recarga` | `consumo` | `estorno`), `amountPoints` (inteiro
+  com sinal), `costMicroUsd` (inteiro), `conversionRateId`, `requestId`,
+  `model`, `tokensIn`, `tokensOut`, `createdAt`. O id determinístico garante
+  idempotência: o mesmo acerto não entra duas vezes. Ficar sob `users/{uid}`
+  evita colisão de `requestId` entre usuários; auditoria geral usa
+  `collectionGroup('ledger')`.
+- **`reservations/{uid}_{requestId}`**: `heldPoints`, `status` (`aberta` |
+  `acertada` | `pendente_custo` | `liberada`), `generationId` da OpenRouter,
+  `expiresAt`, `attempts`. Reserva não é lançamento: é bloqueio temporário de
+  saldo; o ledger só recebe o consumo real.
+- **`conversionRates/{id}`**: fator pontos/USD versionado (revisão mensal do
+  bloco 1); cada lançamento aponta para o fator usado.
+
+**Imutabilidade do ledger:**
+
+- Security rules: `allow read: if request.auth.uid == uid;` e
+  `allow write: if false;` em `users/{uid}/ledger`, `wallets`,
+  `reservations` e `conversionRates`. O cliente não cria, altera nem apaga.
+- O Admin SDK ignora as rules, então no backend a garantia é de código: o
+  módulo `billing` é o único que escreve nessas coleções e só usa `create()`
+  no ledger (falha com `ALREADY_EXISTS` se o id já existir). Teste automatizado
+  cobre que nenhum caminho faz `update`/`set`/`delete` em lançamento.
+- Correção é lançamento de `estorno`, nunca edição.
+- `conferirLedger` compara `wallets.balancePoints` com a agregação
+  `sum(amountPoints)` do ledger de cada usuário e registra aviso de
+  divergência. Backup com exportação agendada ou PITR do Firestore.
+
+Essa garantia é mais fraca que um trigger de banco relacional (uma conta de
+serviço com papel de escrita consegue alterar um lançamento). É aceitável no
+MVP com o acesso ao projeto restrito ao dono e a conferência diária.
+
+### Serialização de saldo e cota
+
+Toda mutação de dinheiro acontece em `db.runTransaction()` do Admin SDK que
+começa lendo `wallets/{uid}`. No SDK de servidor as transações usam
+**concorrência pessimista**: o documento lido fica travado até o commit, e
+uma segunda transação do mesmo usuário espera (ou é repetida pelo SDK) e
+enxerga o resultado da primeira. Usuários diferentes não disputam entre si.
+
+- **Reserva** (na transação): lê carteira, franquia do dia e reserva com o
+  mesmo `requestId`. Se a reserva já existe, devolve a existente (reenvio
+  idempotente). Se `balancePoints - heldPoints < piorCaso`, responde `402`
+  com `code: 'SALDO_INSUFICIENTE'` e as alternativas (modelo mais barato,
+  recarga), sem chamar a OpenRouter. Senão, incrementa `heldPoints` e cria a
+  reserva com `expiresAt`.
+- **Pior caso:** tokens de entrada estimados + `max_tokens` do plano, vezes o
+  preço do modelo em `models/{id}`; o teto por mensagem do plano limita esse
+  valor (acima dele, oferece modelo mais barato).
+- **Acerto** (na transação): cria o lançamento `consumo` com o custo real
+  (`create()` no id `${requestId}_consumo`), diminui `balancePoints` pelo real
+  e `heldPoints` pela reserva, marca a reserva `acertada`. Se o custo real
+  passar da reserva, cobra o real e registra aviso; o saldo pode ficar
+  levemente negativo e a próxima reserva falha.
+- **Cota diária do Free:** franquia em pontos, não contador de mensagens. Na
+  transação de reserva, se não existe `users/{uid}/ledger/franquia-AAAA-MM-DD_franquia`
+  (data em `America/Sao_Paulo`), cria o lançamento e soma na carteira. Como a
+  carteira está travada, duas requisições simultâneas não criam duas
+  franquias, e o id determinístico impede duplicata mesmo se algo escapar.
+  Sem cron de cota. A regra da sobra do dia anterior (expira ou acumula)
+  depende do bloco 2; a estrutura atende os dois casos.
+
+**Limite real e por que basta no MVP:** a documentação do Firestore não fixa
+uma taxa máxima por documento ("depende da carga") e recomenda reduzir a taxa
+de escrita em documentos individuais; o número usado na prática é ~1 escrita
+sustentada por segundo por documento. Cada mensagem escreve a carteira duas
+vezes (reserva e acerto), e um usuário humano manda poucas mensagens por
+minuto, então a carga por documento fica uma ou duas ordens de grandeza
+abaixo do limite. Picos curtos (várias abas) apenas esperam o lock. Para
+fechar a porta a automação, a API limita **2 streams simultâneos por usuário**
+(contador na própria carteira, na mesma transação); o rate limit completo é
+do bloco 6. Se um dia houver carteira compartilhada (conta de equipe), aí
+sim será preciso fragmentar o saldo.
+
+### Streaming, cancelamento, desconexão e cobrança
+
+Rota `POST /conversas/:id/mensagens` da `chatApi`, chamada **direto na URL da
+função** (`https://chatapi-<hash>-rj.a.run.app/...`), não pelo Hosting:
+
+1. CORS só para as origens do site `ai-chat` do Hosting. Valida
+   `Authorization: Bearer <ID token>` com `admin.auth().verifyIdToken()` e
+   exige `email_verified == true` (senão `403`, `code: 'EMAIL_NAO_VERIFICADO'`).
+2. Valida plano, modelo e `max_tokens`; faz a reserva (transação acima) e
+   grava a mensagem do usuário.
+3. Abre o stream na OpenRouter com um `AbortController` ligado a
+   `req.on('close')`.
+4. Repassa os deltas como eventos SSE (`delta`, `done`, `error`) com
+   `Content-Type: text/event-stream`, `Cache-Control: no-cache` e `flush` a
+   cada chunk; acumula o texto. Comentário SSE a cada 15 s durante silêncio
+   (raciocínio longo).
+5. Fim normal: grava a mensagem do assistente (`completa`) e acerta com o
+   `usage` do último chunk, antes de encerrar a resposta.
+
+**Cancelamento e desconexão:** o botão "parar" aborta o `fetch` no navegador;
+fechar a aba ou perder a rede tem o mesmo efeito. O servidor percebe o
+`close`, aborta a chamada à OpenRouter, grava o texto parcial como
+`interrompida` e marca a reserva `pendente_custo` com o `generationId` (vem
+no primeiro chunk). Não acerta ali: depois que a requisição termina, o Cloud
+Run pode estrangular a CPU da instância, então trabalho em segundo plano não
+é confiável. O acerto fica para a reconciliação.
+
+**Reconciliação das reservas pendentes** (`reconciliarReservas`, a cada
+minuto): busca reservas `pendente_custo` e `aberta` com `expiresAt` vencido
+(índice composto `status` + `expiresAt`), consulta
+`GET /api/v1/generation?id=...` e acerta pelo custo real. A OpenRouter leva
+alguns segundos para consolidar o custo; sem dado, incrementa `attempts` e
+tenta no próximo ciclo. Reserva sem `generationId` (a chamada à OpenRouter
+nem começou) é liberada. Depois de N tentativas sem custo, registra alerta e
+mantém o saldo bloqueado. **Ausência de custo nunca vira cobrança zero.** Na
+prática o saldo reservado fica preso por um a dois minutos após um
+cancelamento; aceitável no MVP. Se incomodar, a evolução é uma fila de tarefas
+(`onTaskDispatched`) com atraso de segundos.
+
+**Reconexão:** sem retomada de stream no MVP. Como a desconexão aborta a
+geração, ao voltar o cliente vê (pelo listener do Firestore) a resposta
+parcial marcada como interrompida, com opção de "regenerar".
+
+**Queda da instância no meio:** a reserva fica `aberta` até `expiresAt` e a
+reconciliação resolve.
+
+**Validar na implementação** (teste de integração na issue do chat): que o
+`close` do cliente chega ao container pelo front-end do Cloud Run e que o
+streaming flui sem buffer na URL direta em produção. Se o `close` não chegar,
+o custo continua limitado pela reserva, e a geração termina sozinha em
+`max_tokens`.
+
+### Timeout, concorrência e cold start
+
+- **Timeout da `chatApi`:** `timeoutSeconds: 900` (15 min). O máximo de função
+  HTTP 2ª geração é 3.600 s; 15 min cobre raciocínio longo com folga e limita
+  conexão esquecida. `expiresAt` da reserva = timeout + margem.
+- **Concorrência:** `concurrency: 80`, `cpu: 1`, `memory: "512MiB"`. Stream é
+  espera de rede, então uma instância atende dezenas de conversas.
+- **Cold start:** instância nova de Node com `firebase-admin` leva da ordem de
+  1 a 3 s (estimativa; medir). Isso soma ao primeiro token só quando não há
+  instância quente.
+- **`minInstances`:** começa em **0**. Uma instância mínima sempre quente
+  custa ~US$ 10–15/mês (estimativa: tarifa de instância ociosa do Cloud Run
+  para 1 vCPU e 512 MiB, com o acréscimo de preço da região de São Paulo;
+  confirmar na calculadora). **Pendente de decisão do dono** quando houver
+  usuários.
+
+### Segredos
+
+- `OPENROUTER_API_KEY` no Secret Manager, declarada com
+  `defineSecret('OPENROUTER_API_KEY')` e ligada só às funções que a usam
+  (`secrets: [openrouterKey]`). Criação com
+  `firebase functions:secrets:set OPENROUTER_API_KEY`.
+- Nada de chave em arquivo. Configuração não secreta (região, origens de CORS)
+  via `defineString`/`.env` de parâmetros do Firebase, sem segredo.
+- No emulador, o segredo vem de `functions/.secret.local` (no `.gitignore`).
+
+### E-mail de verificação
+
+O Firebase Auth envia o e-mail de verificação sozinho
+(`sendEmailVerification`); **Resend sai**. No Blaze, o limite é 100 mil
+e-mails de verificação por dia (1 mil no Spark).
+
+Ponto de atenção do projeto compartilhado: o **template e o remetente do
+e-mail são do projeto**, não do app. O e-mail de verificação do ai-chat terá o
+mesmo nome e remetente que os outros apps do `javitech-8797d`, e uma conta
+criada em outro app do projeto também consegue entrar no ai-chat. No MVP isso
+é aceitável: o ai-chat cria o próprio perfil (`users/{uid}`) no primeiro
+acesso e só considera usuário quem tem esse perfil. **Pendente de decisão:**
+aceitar o template único do projeto (recomendado no MVP) ou enviar e-mail
+próprio do ai-chat (link gerado por `generateEmailVerificationLink` no Admin
+SDK e enviado por um serviço como o Resend).
+
+### Ambiente local
+
+Firebase Emulator Suite (`firebase emulators:start`) com Auth, Firestore,
+Functions e Hosting:
+
+- o Auth emulator mostra o link de verificação no log, sem enviar e-mail;
+- testes das **security rules** com `@firebase/rules-unit-testing` no
+  emulador do Firestore (cliente não escreve em nenhuma coleção; só lê o que
+  é seu);
+- testes das Functions com Vitest rodando sob `firebase emulators:exec`
+  (transações reais de reserva e acerto, concorrência com requisições
+  paralelas); a OpenRouter é simulada por um servidor HTTP local de teste
+  nos testes automatizados;
+- testes do Angular com Vitest + jsdom;
+- Java (exigido pelo emulador do Firestore) e Firebase CLI são os únicos
+  pré-requisitos além do Node.
+
+### Deploy
+
+- Plano **Blaze** (obrigatório: Functions 2ª geração e chamadas de rede para
+  fora do Google, como a OpenRouter, só funcionam no Blaze). Orçamento com
+  alerta no Cloud Billing.
+- Região `southamerica-east1` para Functions (suporta 1ª e 2ª geração, segundo
+  a página de locais do Firebase) e para o banco nomeado `ai-chat` (o Firestore
+  lista São Paulo como local regional). O local do banco não muda depois de
+  criado.
+- `firebase deploy --only hosting:ai-chat,functions:ai-chat,firestore:ai-chat`
+  pelo GitHub Actions em merge na `main`, com conta de serviço de deploy (sem
+  chave no repositório; Workload Identity Federation).
+- CI: lint, testes com emuladores e build.
+
+### Custo estimado (plano Free, MVP)
+
+Preços consultados em dez/2026; confirmar nas páginas oficiais. Cenário:
+1.000 mensagens/dia (~30 mil/mês), ~10 escritas e ~40 leituras de Firestore
+por mensagem, stream médio de 20 s.
+
+| Item | Base | Custo/mês |
+|---|---|---|
+| Firebase Hosting | 10 GB armazenados e 360 MB/dia de transferência grátis | US$ 0 |
+| Firebase Auth (e-mail/senha) | sem custo por usuário nesse método | US$ 0 |
+| Firestore, banco nomeado (sem cota grátis) | ~US$ 0,09/100 mil escritas, ~US$ 0,03/100 mil leituras (São Paulo) | ~US$ 0,30 escritas + ~US$ 0,40 leituras ≈ **US$ 1** |
+| Functions/Cloud Run, `minInstances: 0` | grátis até 180 mil vCPU-s, 360 mil GiB-s e 2 M requisições/mês | US$ 0 a ~US$ 15 (no pior caso, sem sobreposição de streams, ~600 mil vCPU-s/mês) |
+| Functions agendadas | 3 jobs do Cloud Scheduler grátis por conta | US$ 0 (o projeto pode já usar jobs; extras a US$ 0,10/job/mês) |
+| Secret Manager | 6 versões ativas e 10 mil acessos grátis | US$ 0 |
+| `minInstances: 1` (opcional, pendente) | instância ociosa | +~US$ 10–15 |
+| **Total de infraestrutura** | | **~US$ 1–16/mês**, sem `minInstances` |
+
+Inferência domina o custo. Exemplo ilustrativo (não é preço de catálogo):
+modelo barato a US$ 0,10/M tokens de entrada e US$ 0,40/M de saída; mensagem
+com 2.000 tokens de entrada e 500 de saída custa ~US$ 0,0004; um usuário Free
+com 30 mensagens/dia custa ~US$ 0,36/mês de modelo, mais 5,5% da OpenRouter.
+O teto por usuário é a franquia diária em pontos, que o bloco 2 vai fixar.
+
+## Comparação com a stack que o dono já usa
+
+| Peça | `dindin` (Angular + Express/Firebase) | `secretaria-monorepo` (Angular + Azure Functions + SQL Server) | ai-chat |
+|---|---|---|---|
+| Front | Angular | Angular | **Reusa** Angular; acrescenta Tailwind |
+| Back | Express sobre Firebase | Azure Functions | **Mesma família do `dindin`**: Express dentro de `onRequest` 2ª geração |
+| Banco | Firestore | SQL Server | **Firestore**, mas em banco nomeado próprio e com transações no Admin SDK para dinheiro |
+| Auth | Firebase Auth | — | **Reusa** Firebase Auth, agora exigindo e-mail verificado no backend |
+| Hospedagem | Firebase/GCP | Azure | **Firebase Hosting + Functions**, no mesmo projeto `javitech-8797d` |
+
+**O que se reaproveita do `dindin`** (a conferir no repositório dele na
+implementação): estrutura do `firebase.json` (inclusive a seção de
+emuladores), padrão de Express em `onRequest`, inicialização do Firebase no
+Angular, guarda de rota por usuário logado, testes de rules com emulador e o
+pipeline de deploy.
+
+**O que é diferente:**
+
+- streaming SSE na URL direta da função (não pelo Hosting), com CORS;
+- dinheiro: ledger só de inserção, carteira e reservas em `runTransaction`,
+  idempotência por id determinístico e reconciliação agendada;
+- região `southamerica-east1` e banco nomeado, em vez do `(default)` em
+  `nam5`;
+- `codebase` próprio nas Functions para conviver com a função `api` que já
+  está no projeto;
+- segredos com `defineSecret` (Secret Manager).
+
+## Perguntas abertas para o dono
+
+1. **Custo de cancelamento:** alguns provedores não interrompem a geração ao
+   abortar o stream e a OpenRouter cobra a resposta inteira. Repassamos o
+   custo real ao usuário (com aviso na interface) ou absorvemos a diferença?
+2. **`minInstances`:** pagar ~US$ 10–15/mês por uma instância sempre quente
+   (sem cold start no primeiro token) ou começar com 0 e medir? Recomendação:
+   começar com 0.
+3. **Domínio próprio:** usar domínio próprio no site do Hosting (registro
+   ~US$ 10–15/ano; conexão do domínio no Hosting é grátis) ou o
+   `*.web.app` no MVP? A API continua na URL `*.run.app` em qualquer caso
+   (domínio próprio na API exigiria load balancer, ~US$ 18/mês, sem
+   necessidade no MVP).
+4. **E-mail de verificação:** aceitar o template e o remetente únicos do
+   projeto `javitech-8797d` (recomendado no MVP) ou enviar e-mail próprio do
+   ai-chat?
+5. **Plano Blaze e orçamento:** confirmar que o `javitech-8797d` está (ou pode
+   ficar) no Blaze e qual valor de alerta de orçamento usar.
+
+Decidido depois da revisão: o site do Hosting se chama `ai-chat`. O id de
+site é único entre todos os projetos Firebase; em 2026-12-02
+`https://ai-chat.web.app` respondia "Site Not Found", mas a disponibilidade
+só se confirma ao criar o site (`firebase hosting:sites:create ai-chat`).
+
+## Consequências
+
+- Tudo na família Firebase que o dono já opera; um projeto, um faturamento.
+- Corrida de saldo e cota resolvida por transação no documento da carteira
+  de cada usuário, sem Redis nem fila. O custo é que toda mutação de dinheiro
+  precisa passar pelo módulo `billing`; escrita em `wallets`, `reservations`
+  ou ledger fora dele é bug.
+- Firestore indisponível = chat indisponível: sem reserva não há chamada à
+  OpenRouter (falha fechada, de propósito).
+- O streaming não passa pelo Hosting: a API tem origem própria, CORS e token
+  no cabeçalho.
+- Saldo de um cancelamento fica bloqueado por um a dois minutos até a
+  reconciliação.
+- Imutabilidade do ledger depende de rules (cliente) e de disciplina de
+  código (backend), com conferência diária.
+- Projeto compartilhado: usuários do Auth, template de e-mail, cota do Cloud
+  Scheduler e faturamento são comuns aos outros apps.
+- Pagamento (bloco 5) entra como webhook na `chatApi`, idempotente pelo id do
+  evento do gateway (id determinístico do lançamento `recarga`).
+
+## Riscos
+
+- **Latência:** cold start de 1–3 s com `minInstances: 0`; a OpenRouter roteia
+  para provedores fora do Brasil, então o primeiro token depende mais do
+  modelo do que da nossa infraestrutura.
+- **Buffer no caminho do stream:** se algum proxy bufferizar a resposta, o
+  usuário vê a resposta toda de uma vez. Mitigação: URL direta da função,
+  `flush` por chunk e teste em produção antes de liberar.
+- **Indisponibilidade de modelo:** erro antes do primeiro token libera a
+  reserva e devolve `code: 'MODELO_INDISPONIVEL'` com sugestão de outro modelo
+  da mesma faixa; fallback automático depende do bloco 8.
+- **Cancelamento na OpenRouter:** nem todo provedor para de gerar ao abortar;
+  nesses a OpenRouter cobra a resposta inteira (pergunta 1).
+- **Custo após abort:** o uso não vem no stream abortado e `/generation` leva
+  alguns segundos; o comportamento precisa de teste de integração antes de
+  liberar o chat.
+- **Contenção no Firestore:** limite por documento não é publicado como número
+  fixo; mitigado por carteira por usuário e limite de streams simultâneos.
+- **Custo por usuário:** limitado pela franquia em pontos e pelo `max_tokens`
+  do plano; o fator pontos/USD versionado ajusta margem sem migrar dados.
+- **Custo de infraestrutura do Free:** ~US$ 1–16/mês no cenário acima;
+  cresce com o tempo de stream (CPU das Functions), não com o número de
+  usuários cadastrados.
+- **Saldo da OpenRouter zerado:** derruba todos os usuários; alerta e recarga
+  automática ficam para o bloco 8.
+
+## Fontes
+
+- Firebase, locais das Functions (São Paulo com 1ª e 2ª geração):
+  https://firebase.google.com/docs/functions/locations
+- Firestore, locais (southamerica-east1):
+  https://firebase.google.com/docs/firestore/locations
+- Firestore, preços e cota gratuita só no `(default)`:
+  https://cloud.google.com/firestore/pricing
+- Firestore, boas práticas (taxa de escrita por documento):
+  https://firebase.google.com/docs/firestore/best-practices
+- Firestore, transações (servidor com controle pessimista):
+  https://firebase.google.com/docs/firestore/transaction-data-contention
+- Cloud Run, preços e camada gratuita: https://cloud.google.com/run/pricing
+- Cloud Run, streaming de resposta HTTP/SSE:
+  https://cloud.google.com/blog/products/serverless/cloud-run-now-supports-http-grpc-server-streaming
+- Cloud Run, requisições longas e timeout de até 60 min:
+  https://docs.cloud.google.com/run/docs/triggering/websockets e
+  https://docs.cloud.google.com/functions/docs/configuring/timeout
+- Firebase Hosting bufferiza respostas de rewrites (equipe do Firebase, 2022):
+  https://groups.google.com/g/firebase-talk/c/OaLXVN50hfM
+- Relato de SSE chegando de uma vez e timeout de 60 s no rewrite do Hosting:
+  https://github.com/ArtyomTalonchick/tv-shows-explorer/issues/88 e
+  https://github.com/vuejs/vuefire/discussions/1474
+- Functions callable com streaming:
+  https://firebase.google.com/docs/functions/callable
+- Firebase Auth, limites de e-mail (verificação: 1 mil/dia no Spark,
+  100 mil/dia no Blaze): https://firebase.google.com/docs/auth/limits
+- OpenRouter, limites: https://openrouter.ai/docs/api/reference/limits.md
+- OpenRouter, taxas: https://openrouter.ai/docs/faq
+- OpenRouter, streaming e cancelamento:
+  https://openrouter.ai/docs/api/reference/streaming
