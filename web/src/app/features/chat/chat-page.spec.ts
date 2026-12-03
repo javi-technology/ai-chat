@@ -318,6 +318,7 @@ describe('ChatPage', () => {
       query(root, 'button[aria-label="Renomear Receitas"]').click();
       await update();
       const field = query(root, 'input[name="title"]') as HTMLInputElement;
+      expect(document.activeElement).toBe(field);
       field.value = 'Bolos';
       field.dispatchEvent(new Event('input'));
       buttonByText(root, 'Salvar').click();

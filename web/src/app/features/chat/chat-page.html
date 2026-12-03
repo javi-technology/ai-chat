@@ -25,6 +25,7 @@
           @if (renamingId() === conversation.id) {
             <form class="flex gap-1" (submit)="$event.preventDefault(); saveRename()">
               <input
+                #renameInput
                 name="title"
                 aria-label="Novo título"
                 maxlength="100"

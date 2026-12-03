@@ -1,4 +1,13 @@
-import { Component, computed, inject, signal } from '@angular/core';
+import {
+  afterNextRender,
+  Component,
+  computed,
+  ElementRef,
+  inject,
+  Injector,
+  signal,
+  viewChild,
+} from '@angular/core';
 import { takeUntilDestroyed, toObservable } from '@angular/core/rxjs-interop';
 import { FormControl, ReactiveFormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
@@ -79,6 +88,8 @@ export class ChatPage {
 
   protected readonly renamingId = signal<string | null>(null);
   protected readonly renameTitle = new FormControl('', { nonNullable: true });
+  private readonly renameInput = viewChild<ElementRef<HTMLInputElement>>('renameInput');
+  private readonly injector = inject(Injector);
   protected readonly deleteTarget = signal<ConversationSummary | null>(null);
   protected readonly deleting = signal(false);
 
@@ -267,6 +278,12 @@ export class ChatPage {
   protected startRename(conversation: ConversationSummary): void {
     this.renameTitle.setValue(conversation.title);
     this.renamingId.set(conversation.id);
+    afterNextRender(
+      () => {
+        this.renameInput()?.nativeElement.focus();
+      },
+      { injector: this.injector },
+    );
   }
 
   protected cancelRename(): void {
