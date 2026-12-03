@@ -12,9 +12,9 @@ export interface EntradaAcerto {
   costNanoUsd: number;
   /** Modelo efetivamente servido (campo `model` do stream). */
   model: string;
-  /** Tokens nativos cobrados pelo provedor. */
-  tokensIn: number;
-  tokensOut: number;
+  /** Tokens nativos cobrados pelo provedor; `null` se a fonte não trouxe. */
+  tokensIn: number | null;
+  tokensOut: number | null;
   finishReason: string | null;
   /** Algum texto (não raciocínio) chegou ao usuário. */
   entregouTexto: boolean;
