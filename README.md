@@ -7,7 +7,7 @@ regras de negócio em [docs/](docs/).
 ## Estrutura
 
 ```
-web/        Angular + Tailwind CSS (SPA no Firebase Hosting, site ai-chat)
+web/        Angular + Tailwind CSS (SPA no Firebase Hosting, site ai-chat-javi)
 functions/  Cloud Functions for Firebase 2ª geração, TypeScript (codebase ai-chat)
 shared/     contratos zod usados pelo web e embutidos no bundle das Functions
 docs/       regras de negócio, análises e ADRs
@@ -44,7 +44,7 @@ npm run emulators        # builda as Functions e sobe os emuladores
 ```
 
 A API responde em
-`http://localhost:5001/javitech-8797d/southamerica-east1/chatApi/health`.
+`http://localhost:5001/aichat-a7bbe/southamerica-east1/chatApi/health`.
 
 O `ng serve` usa `src/environments/environment.development.ts`, apontado para
 os emuladores (Auth em `127.0.0.1:9099` e a API acima). O link de verificação de
@@ -73,7 +73,7 @@ está no `.gitignore`).
 ## Documentos criados na operação (produção)
 
 O código não grava valores de negócio por seed: sem estes documentos no banco
-`aichatdb`, a rota correspondente falha fechado com `503`.
+padrão `(default)` do projeto `aichat-a7bbe`, a rota correspondente falha fechado com `503`.
 
 | Documento               | Campos                                                                                                                                                                                            | Sem ele                                                                   |
 | ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- |

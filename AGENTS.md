@@ -79,10 +79,10 @@ Antes de cada commit: `npm run format`, `npm run lint`, `npm run typecheck` e
 
 ## Notas para as próximas issues
 
-- **Firestore** (desde a #7): banco nomeado `aichatdb` em `nam5` (multirregião
-  EUA, longe das Functions em `southamerica-east1`; ver ADR 0001, #29) na
-  seção `firestore` do
-  `firebase.json`, `firestore.rules` e `firestore.indexes.json` na raiz. Os
+- **Firestore** (desde a #7): projeto Firebase próprio `aichat-a7bbe`
+  (`.firebaserc`), banco padrão `(default)` em `nam5` (multirregião EUA, longe
+  das Functions em `southamerica-east1`; ver ADR 0001, #29) na seção
+  `firestore` do `firebase.json`, `firestore.rules` e `firestore.indexes.json` na raiz. Os
   testes das Functions rodam sob `firebase emulators:exec` (Java 21+ local e no
   CI) e dividem o emulador, por isso sem paralelismo entre arquivos; use
   `testUid()` de `functions/src/testing/firestore.ts` para isolar carteiras.

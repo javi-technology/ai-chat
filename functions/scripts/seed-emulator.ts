@@ -5,6 +5,6 @@ import { initializeApp } from 'firebase-admin/app';
 import { getFirestore } from 'firebase-admin/firestore';
 import { seedEmulator } from '../src/testing/seed-emulator.ts';
 
-const app = initializeApp({ projectId: process.env['GCLOUD_PROJECT'] ?? 'javitech-8797d' });
-await seedEmulator(getFirestore(app, 'aichatdb'), process.env);
+const app = initializeApp({ projectId: process.env['GCLOUD_PROJECT'] ?? 'aichat-a7bbe' });
+await seedEmulator(getFirestore(app), process.env);
 console.info('Emulador populado.');

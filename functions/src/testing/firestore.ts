@@ -5,7 +5,7 @@ import { DATABASE_NAME } from '../firestore/db';
 
 /**
  * Firestore do emulador (`firebase emulators:exec` define
- * FIRESTORE_EMULATOR_HOST), no mesmo banco nomeado da produção (`DATABASE_NAME`).
+ * FIRESTORE_EMULATOR_HOST), no mesmo banco da produção (`DATABASE_NAME`).
  */
 export function testDb(): Firestore {
   if (!process.env['FIRESTORE_EMULATOR_HOST']) {

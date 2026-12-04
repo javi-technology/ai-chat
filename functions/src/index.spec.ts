@@ -1,4 +1,11 @@
+import type { RequestListener } from 'node:http';
+import request from 'supertest';
 import { chatApi, completeAccountDeletions, reconcileReservations } from './index';
+
+/** A `chatApi` como servidor HTTP do supertest (o Express completa o `req`). */
+const chatApiServer: RequestListener = (req, res) => {
+  void chatApi(req as Parameters<typeof chatApi>[0], res as Parameters<typeof chatApi>[1]);
+};
 
 describe('chatApi', () => {
   it('é uma função HTTPS publicada em southamerica-east1', () => {
@@ -20,6 +27,24 @@ describe('chatApi', () => {
       cpu: 1,
       availableMemoryMb: 512,
     });
+  });
+
+  it.each(['https://ai-chat-javi.web.app', 'https://ai-chat-javi.firebaseapp.com'])(
+    'libera o CORS para o site ai-chat-javi do Hosting (%s)',
+    async (origin) => {
+      const response = await request(chatApiServer).options('/me').set('Origin', origin);
+
+      expect(response.status).toBe(204);
+      expect(response.headers['access-control-allow-origin']).toBe(origin);
+    },
+  );
+
+  it('não libera o CORS para o site antigo ai-chat', async () => {
+    const response = await request(chatApiServer)
+      .options('/me')
+      .set('Origin', 'https://ai-chat.web.app');
+
+    expect(response.headers['access-control-allow-origin']).toBeUndefined();
   });
 });
 

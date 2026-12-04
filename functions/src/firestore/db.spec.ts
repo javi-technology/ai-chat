@@ -7,9 +7,9 @@ interface FirebaseJson {
   firestore: { database: string }[];
 }
 
-describe('banco Firestore nomeado', () => {
-  it('se chama aichatdb', () => {
-    expect(DATABASE_NAME).toBe('aichatdb');
+describe('banco Firestore do ai-chat', () => {
+  it('é o banco padrão do projeto', () => {
+    expect(DATABASE_NAME).toBe('(default)');
   });
 
   it('é o mesmo declarado no firebase.json', () => {
