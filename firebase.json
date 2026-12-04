@@ -7,7 +7,7 @@
   },
   "firestore": [
     {
-      "database": "aichatdb",
+      "database": "(default)",
       "location": "nam5",
       "rules": "firestore.rules",
       "indexes": "firestore.indexes.json"
