@@ -7,6 +7,8 @@
   [seção própria](#atualização-pós-spike-3-2026-12-02)
 - **Atualização da região do banco:** 2026-12-03 (issue #29); ver
   [seção própria](#atualização-região-do-banco-29)
+- **Atualização do projeto Firebase:** 2026-12-03; ver
+  [seção própria](#atualização-projeto-firebase-próprio-aichat-a7bbe)
 
 ## Contexto
 
@@ -121,7 +123,8 @@ Consequências da escolha do Firebase Auth:
 - **Contrato:** schemas `zod` em `shared/`, usados pelo `web` e embutidos no
   bundle das Functions (`tsup`/`esbuild`), porque o deploy das Functions só
   envia a pasta `functions/` e não resolve pacotes locais do workspace.
-- **Firestore:** banco nomeado `aichatdb`, `nam5` (multirregião EUA).
+- **Firestore:** banco padrão `(default)` do projeto `aichat-a7bbe`, `nam5`
+  (multirregião EUA).
 - **OpenRouter:** chamada HTTP direta à API compatível com OpenAI
   (`/api/v1/chat/completions` com `stream: true` e `usage: {include: true}`),
   parser `eventsource-parser`. Sem SDK.
@@ -133,7 +136,7 @@ Consequências da escolha do Firebase Auth:
 ```mermaid
 flowchart LR
   U[Navegador<br/>Angular + Tailwind] -- "estático" --> H[Firebase Hosting<br/>site ai-chat]
-  U -- "login, verificação de e-mail" --> AUTH[Firebase Auth<br/>projeto javitech-8797d]
+  U -- "login, verificação de e-mail" --> AUTH[Firebase Auth<br/>projeto aichat-a7bbe]
   U -- "leitura em tempo real<br/>(rules: só o dono, sem escrita)" --> FS
   U -- "POST + SSE direto na URL da função<br/>Authorization: Bearer ID token<br/>CORS só das origens do Hosting" --> API
 
@@ -143,7 +146,7 @@ flowchart LR
   end
 
   subgraph US["nam5 (multirregião EUA)"]
-    FS[("Firestore nomeado 'aichatdb'<br/>users, wallets, reservations,<br/>users/{uid}/ledger, conversations, models")]
+    FS[("Firestore padrão '(default)'<br/>users, wallets, reservations,<br/>users/{uid}/ledger, conversations, models")]
   end
 
   SM[Secret Manager<br/>OPENROUTER_API_KEY] -. defineSecret .-> API
@@ -157,7 +160,7 @@ flowchart LR
 
 ### Modelo de dados do dinheiro
 
-Todos no banco `aichatdb`; escritos **só pelo Admin SDK** nas Functions.
+Todos no banco padrão `(default)`; escritos **só pelo Admin SDK** nas Functions.
 
 - **`wallets/{uid}`**: `balancePoints` e `heldPoints` (inteiros, menor unidade
   de ponto), `updatedAt`. É a materialização do saldo e o **documento de
@@ -388,10 +391,10 @@ Functions e Hosting:
   fora do Google, como a OpenRouter, só funcionam no Blaze). Orçamento com
   alerta no Cloud Billing.
 - Região `southamerica-east1` para Functions (suporta 1ª e 2ª geração, segundo
-  a página de locais do Firebase). O banco nomeado `aichatdb` fica em `nam5`
-  (multirregião EUA), onde já foi criado; o local do banco não muda depois de
+  a página de locais do Firebase). O banco padrão `(default)` do `aichat-a7bbe` fica em
+  `nam5` (multirregião EUA), onde foi criado; o local do banco não muda depois de
   criado (ver [atualização da região do banco](#atualização-região-do-banco-29)).
-- `firebase deploy --only hosting:ai-chat,functions:ai-chat,firestore:aichatdb`
+- `firebase deploy --only hosting:ai-chat,functions:ai-chat,firestore`
   pelo GitHub Actions em merge na `main`, com conta de serviço de deploy (sem
   chave no repositório; Workload Identity Federation).
 - CI: lint, testes com emuladores e build.
@@ -677,3 +680,12 @@ O chat seguiu o desenho acima, com estes nomes e ajustes:
 - OpenRouter, taxas: https://openrouter.ai/docs/faq
 - OpenRouter, streaming e cancelamento:
   https://openrouter.ai/docs/api/reference/streaming
+
+## Atualização: projeto Firebase próprio `aichat-a7bbe`
+
+Em 2026-12-03 o ai-chat saiu do projeto compartilhado `javitech-8797d` (banco
+nomeado `aichatdb`) para o projeto próprio `aichat-a7bbe`, no banco padrão
+`(default)`, também em `nam5` (multirregião EUA). As seções anteriores
+continuam como registro histórico das decisões tomadas no projeto
+compartilhado; a configuração vigente está no `.firebaserc`, no `firebase.json`
+e em `functions/src/firestore/db.ts`.
