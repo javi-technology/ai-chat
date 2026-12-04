@@ -2,7 +2,7 @@
 
 **RASCUNHO · NÃO PUBLICADO · PENDENTE DE REVISÃO JURÍDICA**
 
-Versão de trabalho: `rascunho-2026-12-03-a`. Sem vigência ou versão publicada.
+Versão de trabalho: `rascunho-2026-12-04-a`. Sem vigência ou versão publicada.
 Revisão jurídica ainda não registrada; cabe a Vinicius/advogado indicado,
 com registro por Vinicius. Consulte as [pendências e fontes](README.md).
 
@@ -74,9 +74,8 @@ de assinatura já implementado.
 
 ## 5. Histórico e exclusão
 
-A regra do bloco 4 mantém o histórico enquanto a conta está ativa e determina
-expurgo após 12 meses sem uso, com aviso 30 dias antes. Prevê apagar conversas
-e excluir os dados da conta sem lixeira, preservando separadamente o ledger
+O app armazena o histórico e permite apagar conversas e excluir os dados da
+conta sem lixeira, preservando separadamente o ledger
 sem texto de conversa e a janela de backup de até 7 dias. As condições,
 limitações atuais e comprovações pendentes estão na política de privacidade.
 

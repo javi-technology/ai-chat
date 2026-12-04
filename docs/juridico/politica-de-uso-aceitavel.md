@@ -2,7 +2,7 @@
 
 **RASCUNHO · NÃO PUBLICADO · PENDENTE DE REVISÃO JURÍDICA**
 
-Versão de trabalho: `rascunho-2026-12-03-a`. Sem vigência ou versão publicada.
+Versão de trabalho: `rascunho-2026-12-04-a`. Sem vigência ou versão publicada.
 Revisão jurídica ainda não registrada, a cargo de Vinicius/advogado indicado,
 com registro por Vinicius. Consulte [fontes e pendências](README.md).
 

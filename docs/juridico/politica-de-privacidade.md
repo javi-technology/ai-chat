@@ -2,7 +2,7 @@
 
 **RASCUNHO · NÃO PUBLICADO · PENDENTE DE REVISÃO JURÍDICA**
 
-Versão de trabalho: `rascunho-2026-12-03-a`. Sem vigência ou versão publicada.
+Versão de trabalho: `rascunho-2026-12-04-a`. Sem vigência ou versão publicada.
 Revisão jurídica por Vinicius/advogado indicado, ainda não registrada;
 Vinicius registrará quem revisou e quando. Veja [fontes e pendências](README.md).
 
@@ -71,27 +71,27 @@ dos provedores.
 
 ## 4. Retenção e exclusão por conjunto de dados
 
-| Camada                                              | Decisão ou comportamento identificado                                                                                                                    | Validação pendente antes da publicação                                                                                                                      |
-| --------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Histórico no app                                    | Bloco 4: enquanto a conta ativa; expurgo após 12 meses sem uso, com aviso 30 dias antes; exclusão de conversa sem lixeira                                | Comprovar expurgo e aviso implementados; validar redação e critério de inatividade sem reabrir o prazo decidido                                             |
-| Perfil, carteira, conversas e mensagens na exclusão | Bloco 4 e código: exclusão em cascata dos dados do ai-chat; pode haver impedimento temporário ou falha parcial (§ 5)                                     | Validar redação final e evidências de conclusão; não prometer eliminação simultânea de todas as camadas                                                     |
-| Cópias de backup                                    | Bloco 4: expiração na janela do PITR, até 7 dias                                                                                                         | Confirmar configuração efetiva, procedimento de recuperação e tratamento de exclusões em restauração                                                        |
-| OpenRouter/provedores                               | Processamento, ZDR e retenção de segurança conforme § 3                                                                                                  | Conferir contratos, prazos efetivos e exceção CSAM; apagar no app não comprova apagamento imediato nesses sistemas                                          |
-| Sinais e contadores de abuso                        | Código: sinais com `expiresAt` de 30 dias; contadores de limite com expiração por janela e TTL                                                           | Validar suficiência, efetividade e redação; TTL não promete remoção no instante exato da expiração                                                          |
-| Logs e registros de acesso                          | Regra: sem conteúdo de conversa; análise do bloco 4 cita 30 dias de logs; bloco 6 aponta possível conflito com guarda de registros de acesso por 6 meses | Advogado deve avaliar aplicabilidade e distinguir categorias; confirmar configuração e definir retenção final, sem converter hipótese em obrigação afirmada |
-| Ledger e evidências de disputas/segurança           | Ledger imutável preservado sem texto de conversa, ainda associado a identificadores                                                                      | Definir base legal, campos necessários, prazo, acesso e destinação; não declarar anonimização nem retenção ilimitada de evidências                          |
-| Identidade, telefone e sessões do Auth              | Código atual preserva usuário do Auth e não revoga sessões ao excluir dados do ai-chat                                                                   | Revisão aberta na #37 para Auth dedicado; não prometer preservação ou exclusão futura como decisão já aprovada                                              |
+| Camada                                              | Decisão ou comportamento identificado                                                                                | Validação pendente antes da publicação                                                                                             |
+| --------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| Histórico no app                                    | Armazenamento das conversas no app; exclusão de conversa sem lixeira                                                 | Validar redação final de retenção, sem prometer exclusão automática por inatividade                                                |
+| Perfil, carteira, conversas e mensagens na exclusão | Bloco 4 e código: exclusão em cascata dos dados do ai-chat; pode haver impedimento temporário ou falha parcial (§ 5) | Validar redação final e evidências de conclusão; não prometer eliminação simultânea de todas as camadas                            |
+| Cópias de backup                                    | Bloco 4: expiração na janela do PITR, até 7 dias                                                                     | Confirmar configuração efetiva, procedimento de recuperação e tratamento de exclusões em restauração                               |
+| OpenRouter/provedores                               | Processamento, ZDR e retenção de segurança conforme § 3                                                              | Conferir contratos, prazos efetivos e exceção CSAM; apagar no app não comprova apagamento imediato nesses sistemas                 |
+| Sinais e contadores de abuso                        | Código: sinais com `expiresAt` de 30 dias; contadores de limite com expiração por janela e TTL                       | Validar suficiência, efetividade e redação; TTL não promete remoção no instante exato da expiração                                 |
+| Registros de acesso                                 | Decisão de Vinicius: retenção de 6 meses, separada dos logs técnicos                                                 | Confirmar configuração efetiva e validar redação jurídica                                                                          |
+| Logs técnicos                                       | Decisão de Vinicius: retenção de 30 dias, sem conteúdo de conversa; conjunto distinto dos registros de acesso        | Confirmar configuração efetiva e validar redação jurídica                                                                          |
+| Ledger e evidências de disputas/segurança           | Ledger imutável preservado sem texto de conversa, ainda associado a identificadores                                  | Definir base legal, campos necessários, prazo, acesso e destinação; não declarar anonimização nem retenção ilimitada de evidências |
+| Identidade, telefone e sessões do Auth              | Código atual preserva usuário do Auth e não revoga sessões ao excluir dados do ai-chat                               | Revisão aberta na #37 para Auth dedicado; não prometer preservação ou exclusão futura como decisão já aprovada                     |
 
-O compromisso de não treino não elimina a retenção descrita acima. Não há
-prazo jurídico de ledger, evidências ou registros de acesso preenchido por
-suposição. A redação final de retenção e das exceções depende de revisão jurídica.
+O compromisso de não treino não elimina a retenção descrita acima. Registros
+de acesso por 6 meses e logs técnicos por 30 dias são conjuntos distintos,
+conforme a decisão de Vinicius para estes rascunhos. Não há prazo de ledger
+ou evidências preenchido por suposição. A redação final de retenção e das
+exceções depende de revisão jurídica.
 
-## 5. Acesso, exportação, exclusão e atendimento
+## 5. Acesso, exclusão e atendimento
 
-O bloco 4 decidiu exportação em autoatendimento em JSON, com limite de uso e
-link temporário. A disponibilidade desse fluxo ainda deve ser comprovada;
-não se apresenta aqui um botão ou canal inexistente como serviço disponível.
-O canal para outras solicitações do titular e os procedimentos/prazos de
+O canal para solicitações do titular e os procedimentos/prazos de
 atendimento e comunicação de incidentes estão pendentes de definição e revisão.
 
 A exclusão atual exige reautenticação recente (até 5 minutos). Enquanto houver

@@ -2,7 +2,7 @@
 
 **RASCUNHO · NÃO PUBLICADO · PENDENTE DE REVISÃO JURÍDICA**
 
-Versão de trabalho: `rascunho-2026-12-03-a`. Sem vigência ou versão publicada.
+Versão de trabalho: `rascunho-2026-12-04-a`. Sem vigência ou versão publicada.
 
 Este conjunto prepara a revisão dos [termos de uso](termos-de-uso.md), da
 [política de privacidade](politica-de-privacidade.md) e da
@@ -31,13 +31,20 @@ não são decisões finais de cobrança. A #37 confirma o destino dedicado do Au
 mas mantém a revisão das decisões de exclusão, SMS e Identity Platform pendente.
 Não se presume comportamento futuro aprovado.
 
-| Origem                        | Trechos nos rascunhos                             | Regra preservada                                                                                                       |
-| ----------------------------- | ------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
-| Bloco 4, histórico e exclusão | Privacidade §§ 3–5; termos § 5                    | 12 meses sem uso, aviso 30 dias antes, exclusão sem lixeira, ledger separado e PITR até 7 dias como decisão de produto |
-| Bloco 4, treino e provedores  | Privacidade §§ 2–3; termos § 3; uso aceitável § 3 | Não treino; ZDR com retenção de segurança permitida; ressalva CSAM                                                     |
-| Bloco 6, limites e automação  | Termos § 2; uso aceitável §§ 1–3                  | Conta pessoal, interface, proibição de scripts e revenda; sinais sem conteúdo                                          |
-| Bloco 6, moderação            | Uso aceitável §§ 2–3                              | OpenRouter/provedores; sem classificador próprio aprovado; ações por categoria ainda abertas                           |
-| Bloco 9 e DOD da #12          | Termos §§ 1 e 6; uso aceitável § 1                | Aviso de erro da IA e responsabilidade pelo uso; revisão e aceite ainda necessários                                    |
+Para estes rascunhos, prevalece a decisão expressa de Vinicius, recebida pela
+Torre nesta revisão: retirar exportação em JSON e expurgo por inatividade,
+pois não estão implementados. Não são promessas nem requisitos de implementação
+desta entrega. Registros de acesso por 6 meses e logs técnicos por 30 dias
+são conjuntos distintos. As regras históricas fora de `docs/juridico/` não
+foram alteradas; as demais pendências jurídicas permanecem.
+
+| Origem                                                                          | Trechos nos rascunhos                             | Regra preservada                                                                                                                                     |
+| ------------------------------------------------------------------------------- | ------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Bloco 4, histórico e exclusão, com a decisão expressa de Vinicius nesta revisão | Privacidade §§ 4–5; termos § 5                    | Armazenamento do histórico, exclusão sem lixeira, ledger separado e PITR até 7 dias como decisão de produto; sem promessa de expurgo por inatividade |
+| Bloco 4, treino e provedores                                                    | Privacidade §§ 2–3; termos § 3; uso aceitável § 3 | Não treino; ZDR com retenção de segurança permitida; ressalva CSAM                                                                                   |
+| Bloco 6, limites e automação                                                    | Termos § 2; uso aceitável §§ 1–3                  | Conta pessoal, interface, proibição de scripts e revenda; sinais sem conteúdo                                                                        |
+| Bloco 6, moderação                                                              | Uso aceitável §§ 2–3                              | OpenRouter/provedores; sem classificador próprio aprovado; ações por categoria ainda abertas                                                         |
+| Bloco 9 e DOD da #12                                                            | Termos §§ 1 e 6; uso aceitável § 1                | Aviso de erro da IA e responsabilidade pelo uso; revisão e aceite ainda necessários                                                                  |
 
 ## Checklist antes de publicar
 
@@ -49,9 +56,9 @@ jurídica, decisão de produto ainda aberta e comprovação de implementação.
 | [ ] Identificar controlador, endereço, contato e canal de privacidade; confirmar encarregado e enquadramento | Privacidade § 1; termos § 6. Encarregado interno é a escolha do bloco 4; identidade, canal e enquadramento não estão preenchidos                                                                                                                 | Vinicius, com advogado indicado                                                          |
 | [ ] Validar bases legais por finalidade, dados sensíveis, idade mínima e atendimento a titulares/incidentes  | Privacidade §§ 2 e 5; termos §§ 2 e 6. Hipóteses da análise do bloco 4 não equivalem a parecer                                                                                                                                                   | Vinicius/advogado indicado                                                               |
 | [ ] Validar contratos/DPA, lista efetiva de operadores, países e mecanismo de transferência                  | Privacidade §§ 2–3. Lista inicial e candidatos do bloco 4 não comprovam contratação; confirmar políticas vigentes antes da publicação                                                                                                            | Vinicius/advogado indicado, com evidências técnicas da implementação                     |
-| [ ] Validar retenção por conjunto de dados e eventual obrigação de preservar evidências                      | Privacidade § 4. O bloco 6 registra possível conflito entre registros de acesso por 6 meses e logs de 30 dias do bloco 4; aplicabilidade e solução aguardam revisão, sem afirmar obrigação jurídica neste rascunho                               | Vinicius/advogado indicado                                                               |
+| [ ] Validar redação de retenção por conjunto de dados e eventual preservação de evidências                   | Privacidade § 4. Registros de acesso por 6 meses e logs técnicos por 30 dias são conjuntos distintos, conforme decisão de Vinicius; confirmar configuração efetiva e validar redação jurídica sem tratar os prazos como conflito                 | Vinicius/advogado indicado, com evidências técnicas da implementação                     |
 | [ ] Resolver premissas antigas de Auth compartilhado                                                         | Privacidade § 5; termos § 5; #37. `account/deletion.ts` preserva identidade e sessões; a justificativa compartilhada nos blocos 4/6 e no comentário do código está desatualizada frente ao destino dedicado. Não foi alterada por estes textos   | Vinicius na #37, com advogado e implementação posterior se aprovada                      |
-| [ ] Comprovar expurgo por inatividade, aviso, PITR e exportação JSON com link temporário                     | Privacidade §§ 4–5. São decisões do bloco 4; `account/routes.ts` não oferece exportação e `index.ts` não agenda expurgo de inatividade. A configuração efetiva de PITR não foi consultada; não prometer disponibilidade antes da validação       | Vinicius, com evidências técnicas da implementação                                       |
+| [ ] Confirmar configuração de backup/PITR                                                                    | Privacidade § 4; termos § 5. A configuração efetiva de PITR não foi consultada; confirmar a janela de até 7 dias prevista no bloco 4 e o procedimento de recuperação                                                                             | Vinicius, com evidências técnicas da implementação                                       |
 | [ ] Comprovar política efetiva de roteamento e revisão mensal                                                | Privacidade § 3. `openrouter/chat.ts` envia `zdr` e `data_collection: 'deny'`; `catalog/catalog.ts` ainda usa documentos operacionais sem política por endpoint. Não comprova sozinho Safety Retention, exclusão de `aws_review` ou contratos    | Vinicius, com evidências técnicas da implementação e revisão jurídica dos contratos      |
 | [ ] Definir procedimento de contestação e ações de moderação por categoria                                   | Uso aceitável §§ 2–3. Bloco 6 escolhe aplicação gradual, mas deixa ações por categoria abertas; `abuse/abuse-signals.ts` registra sinais e não suspende                                                                                          | Vinicius, com advogado indicado                                                          |
 | [ ] Concluir regras comerciais sem inventar cláusulas                                                        | Termos § 4; bloco 5 e #10 abertos: cobrança, carência, cancelamento, reembolso e requisitos fiscais                                                                                                                                              | Vinicius na #10, com advogado indicado                                                   |
