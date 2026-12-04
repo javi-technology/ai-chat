@@ -9,6 +9,8 @@
   [seção própria](#atualização-região-do-banco-29)
 - **Atualização do projeto Firebase:** 2026-12-03; ver
   [seção própria](#atualização-projeto-firebase-próprio-aichat-a7bbe)
+- **Atualização da região das Functions:** 2026-12-03 (issue #41); ver
+  [seção própria](#atualização-região-das-functions-41)
 
 ## Contexto
 
@@ -112,7 +114,7 @@ Consequências da escolha do Firebase Auth:
   do Firebase para Auth e para **leitura** do Firestore (lista de conversas e
   mensagens em tempo real, saldo). O cliente **nunca escreve** no Firestore.
 - **`functions/`**: TypeScript, Cloud Functions for Firebase 2ª geração,
-  região `southamerica-east1`, Node 22, `codebase: "ai-chat"` no
+  região `us-central1` (desde a #41; antes `southamerica-east1`), Node 22, `codebase: "ai-chat"` no
   `firebase.json`. O `codebase` próprio impede que um `firebase deploy` deste
   repositório tente apagar a função `api` que já existe no projeto. Funções:
   - `chatApi` (`onRequest`, app Express): envio de mensagem com SSE, renomear e
@@ -140,7 +142,7 @@ flowchart LR
   U -- "leitura em tempo real<br/>(rules: só o dono, sem escrita)" --> FS
   U -- "POST + SSE direto na URL da função<br/>Authorization: Bearer ID token<br/>CORS só das origens do Hosting" --> API
 
-  subgraph GCP["southamerica-east1"]
+  subgraph GCP["us-central1"]
     API["chatApi<br/>Functions 2ª geração (Cloud Run)"]
     SCH["onSchedule<br/>reconcileReservations, sincronizarModelos, conferirLedger"]
   end
@@ -390,8 +392,10 @@ Functions e Hosting:
 - Plano **Blaze** (obrigatório: Functions 2ª geração e chamadas de rede para
   fora do Google, como a OpenRouter, só funcionam no Blaze). Orçamento com
   alerta no Cloud Billing.
-- Região `southamerica-east1` para Functions (suporta 1ª e 2ª geração, segundo
-  a página de locais do Firebase). O banco padrão `(default)` do `aichat-a7bbe` fica em
+- Região `us-central1` para Functions (suporta 1ª e 2ª geração, segundo a
+  página de locais do Firebase), perto do banco em `nam5`; era
+  `southamerica-east1` até a
+  [atualização da região das Functions](#atualização-região-das-functions-41). O banco padrão `(default)` do `aichat-a7bbe` fica em
   `nam5` (multirregião EUA), onde foi criado; o local do banco não muda depois de
   criado (ver [atualização da região do banco](#atualização-região-do-banco-29)).
 - `firebase deploy --only hosting:ai-chat-javi,functions:ai-chat,firestore`
@@ -691,3 +695,30 @@ compartilhado; a configuração vigente está no `.firebaserc`, no `firebase.jso
 e em `functions/src/firestore/db.ts`. No projeto novo, o site do Hosting se
 chama `ai-chat-javi` (`https://ai-chat-javi.web.app`), no lugar do `ai-chat`
 decidido antes.
+
+## Atualização: região das Functions (#41)
+
+Em 2026-12-03 o dono decidiu mudar a região das Functions de
+`southamerica-east1` (São Paulo) para **`us-central1`** (Iowa), para aproximar a
+execução do banco padrão `(default)` do `aichat-a7bbe`, que fica em `nam5`
+(multirregião EUA). `nam5` é o local multirregional do banco, não um valor de
+região das Functions; o destino aprovado para elas é `us-central1`.
+
+- **Configuração:** `setGlobalOptions({ region: 'us-central1' })` em
+  `functions/src/index.ts`. A URL da `chatApi` no web passa a
+  `https://us-central1-aichat-a7bbe.cloudfunctions.net/chatApi`
+  (`web/src/environments/environment.ts`) e, no emulador,
+  `http://127.0.0.1:5001/aichat-a7bbe/us-central1/chatApi`.
+- **Consequência:** as transações de saldo (`reserve`, `settle`,
+  `releaseReservation`, `markPendingCost`, reconciliação) deixam de cruzar de
+  São Paulo para os EUA a cada tentativa, o que resolve o custo de latência
+  registrado na [atualização da região do banco](#atualização-região-do-banco-29).
+  Em troca, a ida e volta entre o navegador no Brasil e a `chatApi` passa a ir
+  aos EUA, uma vez por requisição (não por transação). A tarifa de
+  `us-central1` é menor que a de São Paulo; a estimativa de custo e a de
+  `minInstances` acima usaram a de São Paulo.
+- **Histórico:** as menções a `southamerica-east1` nas seções anteriores
+  ficam como registro das decisões da época.
+- **Publicação:** esta atualização só prepara o código. Nenhum deploy, migração
+  ou exclusão de Functions já publicadas acompanha a #41; uma função publicada
+  em `southamerica-east1` continua lá até ser removida na operação.

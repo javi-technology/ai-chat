@@ -10,7 +10,7 @@ import { reconcileReservations as reconcile } from './billing/reconciliation';
 import { getDb } from './firestore/db';
 import { fetchGenerationCost } from './openrouter/generation';
 
-setGlobalOptions({ region: 'southamerica-east1' });
+setGlobalOptions({ region: 'us-central1' });
 
 const openrouterApiKey = defineSecret('OPENROUTER_API_KEY');
 /** Segredo do HMAC do IP nos contadores de rate limit (bloco 6). */

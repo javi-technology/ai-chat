@@ -6,7 +6,7 @@ import { FIREBASE_APP } from '../firebase-app';
 import { createChatData } from './chat-data-factory';
 
 const ENV: AppEnvironment = {
-  apiBaseUrl: 'http://127.0.0.1:5001/demo-ai-chat/southamerica-east1/chatApi',
+  apiBaseUrl: 'http://127.0.0.1:5001/demo-ai-chat/us-central1/chatApi',
   firebase: { apiKey: 'test-api-key', projectId: 'demo-ai-chat' },
   useEmulators: true,
 };
