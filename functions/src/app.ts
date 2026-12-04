@@ -22,7 +22,7 @@ export interface AppDeps {
   /** `fetch` da OpenRouter; os testes passam uma OpenRouter simulada. */
   openrouterFetch?: typeof fetch;
   now?: () => Date;
-  /** Origens liberadas no CORS (site `ai-chat` do Hosting). */
+  /** Origens liberadas no CORS (site `ai-chat-javi` do Hosting). */
   allowedOrigins?: readonly string[];
 }
 

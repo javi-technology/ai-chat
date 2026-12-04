@@ -7,7 +7,7 @@ regras de negócio em [docs/](docs/).
 ## Estrutura
 
 ```
-web/        Angular + Tailwind CSS (SPA no Firebase Hosting, site ai-chat)
+web/        Angular + Tailwind CSS (SPA no Firebase Hosting, site ai-chat-javi)
 functions/  Cloud Functions for Firebase 2ª geração, TypeScript (codebase ai-chat)
 shared/     contratos zod usados pelo web e embutidos no bundle das Functions
 docs/       regras de negócio, análises e ADRs

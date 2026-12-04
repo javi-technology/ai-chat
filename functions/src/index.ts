@@ -19,10 +19,10 @@ const ipHashSecret = defineSecret('IP_HASH_SECRET');
 /** Tentativas (uma por minuto) sem custo no `/generation` antes do alerta. */
 const MAX_RECONCILIATION_ATTEMPTS = 10;
 
-/** Site `ai-chat` do Hosting; no emulador, também o `ng serve` local. */
+/** Site `ai-chat-javi` do Hosting; no emulador, também o `ng serve` local. */
 const ALLOWED_ORIGINS = [
-  'https://ai-chat.web.app',
-  'https://ai-chat.firebaseapp.com',
+  'https://ai-chat-javi.web.app',
+  'https://ai-chat-javi.firebaseapp.com',
   ...(process.env['FUNCTIONS_EMULATOR'] === 'true' ? ['http://localhost:4200'] : []),
 ];
 

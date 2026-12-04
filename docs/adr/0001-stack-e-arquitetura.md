@@ -107,8 +107,8 @@ Consequências da escolha do Firebase Auth:
 ### Componentes
 
 - **`web/`**: Angular + Tailwind CSS (v4, via `@tailwindcss/postcss`), SPA
-  estática no Firebase Hosting no **site próprio `ai-chat`** do projeto
-  (decidido pelo dono; URL padrão `https://ai-chat.web.app`). Usa o SDK web
+  estática no Firebase Hosting no **site próprio `ai-chat-javi`** do projeto
+  (decidido pelo dono; URL padrão `https://ai-chat-javi.web.app`). Usa o SDK web
   do Firebase para Auth e para **leitura** do Firestore (lista de conversas e
   mensagens em tempo real, saldo). O cliente **nunca escreve** no Firestore.
 - **`functions/`**: TypeScript, Cloud Functions for Firebase 2ª geração,
@@ -135,7 +135,7 @@ Consequências da escolha do Firebase Auth:
 
 ```mermaid
 flowchart LR
-  U[Navegador<br/>Angular + Tailwind] -- "estático" --> H[Firebase Hosting<br/>site ai-chat]
+  U[Navegador<br/>Angular + Tailwind] -- "estático" --> H[Firebase Hosting<br/>site ai-chat-javi]
   U -- "login, verificação de e-mail" --> AUTH[Firebase Auth<br/>projeto aichat-a7bbe]
   U -- "leitura em tempo real<br/>(rules: só o dono, sem escrita)" --> FS
   U -- "POST + SSE direto na URL da função<br/>Authorization: Bearer ID token<br/>CORS só das origens do Hosting" --> API
@@ -251,7 +251,7 @@ sim será preciso fragmentar o saldo.
 Rota `POST /conversas/:id/mensagens` da `chatApi`, chamada **direto na URL da
 função** (`https://chatapi-<hash>-rj.a.run.app/...`), não pelo Hosting:
 
-1. CORS só para as origens do site `ai-chat` do Hosting. Valida
+1. CORS só para as origens do site `ai-chat-javi` do Hosting. Valida
    `Authorization: Bearer <ID token>` com `admin.auth().verifyIdToken()` e
    exige `email_verified == true` (senão `403`, `code: 'EMAIL_NOT_VERIFIED'`; _atualização da #8_, antes `EMAIL_NAO_VERIFICADO`).
 2. Valida plano, modelo e `max_tokens`; faz a reserva (transação acima) e
@@ -394,7 +394,7 @@ Functions e Hosting:
   a página de locais do Firebase). O banco padrão `(default)` do `aichat-a7bbe` fica em
   `nam5` (multirregião EUA), onde foi criado; o local do banco não muda depois de
   criado (ver [atualização da região do banco](#atualização-região-do-banco-29)).
-- `firebase deploy --only hosting:ai-chat,functions:ai-chat,firestore`
+- `firebase deploy --only hosting:ai-chat-javi,functions:ai-chat,firestore`
   pelo GitHub Actions em merge na `main`, com conta de serviço de deploy (sem
   chave no repositório; Workload Identity Federation).
 - CI: lint, testes com emuladores e build.
@@ -688,4 +688,6 @@ nomeado `aichatdb`) para o projeto próprio `aichat-a7bbe`, no banco padrão
 `(default)`, também em `nam5` (multirregião EUA). As seções anteriores
 continuam como registro histórico das decisões tomadas no projeto
 compartilhado; a configuração vigente está no `.firebaserc`, no `firebase.json`
-e em `functions/src/firestore/db.ts`.
+e em `functions/src/firestore/db.ts`. No projeto novo, o site do Hosting se
+chama `ai-chat-javi` (`https://ai-chat-javi.web.app`), no lugar do `ai-chat`
+decidido antes.

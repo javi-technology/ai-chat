@@ -46,13 +46,13 @@ describe('createApp', () => {
 
   it('responde o preflight de CORS das origens configuradas', async () => {
     const response = await request(
-      createApp({ ...deps, allowedOrigins: ['https://ai-chat.web.app'] }),
+      createApp({ ...deps, allowedOrigins: ['https://ai-chat-javi.web.app'] }),
     )
       .options('/me')
-      .set('Origin', 'https://ai-chat.web.app')
+      .set('Origin', 'https://ai-chat-javi.web.app')
       .set('Access-Control-Request-Method', 'DELETE');
 
     expect(response.status).toBe(204);
-    expect(response.headers['access-control-allow-origin']).toBe('https://ai-chat.web.app');
+    expect(response.headers['access-control-allow-origin']).toBe('https://ai-chat-javi.web.app');
   });
 });

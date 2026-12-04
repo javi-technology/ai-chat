@@ -1,6 +1,6 @@
 {
   "hosting": {
-    "site": "ai-chat",
+    "site": "ai-chat-javi",
     "public": "web/dist/web/browser",
     "ignore": ["firebase.json", "**/.*", "**/node_modules/**"],
     "rewrites": [{ "source": "**", "destination": "/index.html" }]
