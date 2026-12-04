@@ -44,7 +44,10 @@ npm run emulators        # builda as Functions e sobe os emuladores
 ```
 
 A API responde em
-`http://localhost:5001/aichat-a7bbe/southamerica-east1/chatApi/health`.
+`http://localhost:5001/aichat-a7bbe/us-central1/chatApi/health`. Em produção a
+`chatApi` fica em `https://us-central1-aichat-a7bbe.cloudfunctions.net/chatApi`:
+as Functions rodam em `us-central1`, perto do banco `(default)`, que fica na
+multirregião `nam5` (local do banco, não região das Functions).
 
 O `ng serve` usa `src/environments/environment.development.ts`, apontado para
 os emuladores (Auth em `127.0.0.1:9099` e a API acima). O link de verificação de

@@ -33,7 +33,7 @@ Antes de cada commit: `npm run format`, `npm run lint`, `npm run typecheck` e
 
 - `web/`: Angular + Tailwind CSS. Testes em `*.spec.ts` ao lado do código,
   Vitest + jsdom (`ng test`), sem navegador real.
-- `functions/`: Cloud Functions 2ª geração em `southamerica-east1`,
+- `functions/`: Cloud Functions 2ª geração em `us-central1`,
   `codebase: "ai-chat"`. O app Express fica em `src/app.ts` (testado com
   supertest); `src/index.ts` só publica as funções. Bundle com `tsup` em `lib/`.
 - `shared/`: schemas `zod` do contrato da API. O `tsup` embute o pacote no
@@ -80,8 +80,8 @@ Antes de cada commit: `npm run format`, `npm run lint`, `npm run typecheck` e
 ## Notas para as próximas issues
 
 - **Firestore** (desde a #7): projeto Firebase próprio `aichat-a7bbe`
-  (`.firebaserc`), banco padrão `(default)` em `nam5` (multirregião EUA, longe
-  das Functions em `southamerica-east1`; ver ADR 0001, #29) na seção
+  (`.firebaserc`), banco padrão `(default)` em `nam5` (multirregião EUA; as
+  Functions ficam em `us-central1`, perto dele, desde a #41; ver ADR 0001) na seção
   `firestore` do `firebase.json`, `firestore.rules` e `firestore.indexes.json` na raiz. Os
   testes das Functions rodam sob `firebase emulators:exec` (Java 21+ local e no
   CI) e dividem o emulador, por isso sem paralelismo entre arquivos; use
