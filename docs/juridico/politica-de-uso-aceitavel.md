@@ -1,6 +1,6 @@
 # Política de uso aceitável do ai-chat
 
-**RASCUNHO · NÃO PUBLICADO · PENDENTE DE REVISÃO JURÍDICA**
+Versão v1, data 2026-12-08.
 
 Versão de trabalho: `rascunho-2026-12-04-a`. Sem vigência ou versão publicada.
 Revisão jurídica ainda não registrada, a cargo de Vinicius/advogado indicado,
