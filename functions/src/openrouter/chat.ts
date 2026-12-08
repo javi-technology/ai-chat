@@ -7,7 +7,7 @@ import {
   serviceUnavailableError,
   type HttpError,
 } from '../errors';
-import { providerPreference, type Tier } from './provider';
+import { providerPreference, reasoningPreference, type Tier } from './provider';
 
 const CHAT_URL = 'https://openrouter.ai/api/v1/chat/completions';
 
@@ -29,7 +29,8 @@ export interface ChatCompletionInput {
  * Corpo do `chat/completions`. ZDR e `data_collection: "deny"` em toda
  * requisição (bloco 4); nas faixas caras, `provider.order` com os provedores
  * que cancelam no abort (bloco 1). Os slugs foram conferidos contra
- * `GET /api/v1/providers` em 2026-12-03 (inclusive `xai`).
+ * `GET /api/v1/providers` em 2026-12-03 (inclusive `xai`). Em Básico e
+ * Padrão o raciocínio vai desligado (bloco 1).
  */
 export function chatCompletionBody({ model, tier, maxTokens, messages }: ChatCompletionInput) {
   return {
@@ -38,6 +39,7 @@ export function chatCompletionBody({ model, tier, maxTokens, messages }: ChatCom
     stream: true,
     max_tokens: maxTokens,
     provider: { zdr: true, data_collection: 'deny', ...providerPreference(tier) },
+    ...reasoningPreference(tier),
   };
 }
 
@@ -93,6 +95,8 @@ export interface ChatUsage {
   costNanoUsd: number;
   tokensIn: number | null;
   tokensOut: number | null;
+  /** `usage.completion_tokens_details.reasoning_tokens`; `null` se não veio. */
+  reasoningTokens: number | null;
 }
 
 /** Um chunk do stream, já normalizado. */
@@ -106,6 +110,11 @@ export interface ChatChunk {
   finishReason: string | null;
   /** `usage` com custo válido; `null` quando não veio ou veio sem custo. */
   usage: ChatUsage | null;
+  /**
+   * `reasoning_tokens` do `usage`, lido mesmo quando o custo falta (o aviso
+   * de raciocínio não depende do custo); `null` quando não veio.
+   */
+  reasoningTokens: number | null;
   /** Erro no meio do stream. */
   error: boolean;
 }
@@ -115,7 +124,12 @@ interface RawChunk {
   model?: unknown;
   error?: unknown;
   choices?: { delta?: { content?: unknown }; finish_reason?: unknown }[];
-  usage?: { prompt_tokens?: unknown; completion_tokens?: unknown; cost?: unknown };
+  usage?: {
+    prompt_tokens?: unknown;
+    completion_tokens?: unknown;
+    completion_tokens_details?: { reasoning_tokens?: unknown } | null;
+    cost?: unknown;
+  };
 }
 
 function stringOrNull(value: unknown): string | null {
@@ -137,6 +151,7 @@ function toUsage(raw: RawChunk['usage']): ChatUsage | null {
     costNanoUsd,
     tokensIn: countOrNull(raw.prompt_tokens),
     tokensOut: countOrNull(raw.completion_tokens),
+    reasoningTokens: countOrNull(raw.completion_tokens_details?.reasoning_tokens),
   };
 }
 
@@ -149,6 +164,7 @@ function toChunk(raw: RawChunk): ChatChunk {
     text: typeof content === 'string' ? content : '',
     finishReason: stringOrNull(choice?.finish_reason),
     usage: toUsage(raw.usage),
+    reasoningTokens: countOrNull(raw.usage?.completion_tokens_details?.reasoning_tokens),
     error: raw.error !== undefined,
   };
 }

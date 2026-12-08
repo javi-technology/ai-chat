@@ -37,6 +37,7 @@ import {
   type ChatMessage,
   type ChatUsage,
 } from '../openrouter/chat';
+import { allowsReasoning, type Tier } from '../openrouter/provider';
 import { effectiveContextTokens } from './catalog-response';
 import {
   appendUserMessage,
@@ -109,8 +110,31 @@ interface StreamOutcome {
   servedModel: string | null;
   finishReason: string | null;
   usage: ChatUsage | null;
+  /** Do `usage` bruto, independente do custo; `null` sem dado. */
+  reasoningTokens: number | null;
   failed: boolean;
   aborted: boolean;
+}
+
+/**
+ * Raciocínio em Básico ou Padrão, apesar do `reasoning: { enabled: false }`:
+ * o provedor ignorou o desligamento. Só avisa; a cobrança segue o consumo
+ * real (bloco 1).
+ */
+function warnReasoningInLowTier(
+  requestId: string,
+  model: { openrouterId: string; tier: Tier },
+  outcome: StreamOutcome,
+): void {
+  const { reasoningTokens } = outcome;
+  if (reasoningTokens === null || reasoningTokens === 0 || allowsReasoning(model.tier)) return;
+  logger.warn('openrouter.reasoning_in_low_tier', {
+    requestId,
+    model: model.openrouterId,
+    servedModel: outcome.servedModel,
+    tier: model.tier,
+    reasoningTokens,
+  });
 }
 
 /**
@@ -268,6 +292,7 @@ export function sendMessage({
       servedModel: null,
       finishReason: null,
       usage: null,
+      reasoningTokens: null,
       failed: false,
       aborted: false,
     };
@@ -281,6 +306,7 @@ export function sendMessage({
         outcome.servedModel = chunk.model ?? outcome.servedModel;
         outcome.finishReason = chunk.finishReason ?? outcome.finishReason;
         outcome.usage = chunk.usage ?? outcome.usage;
+        outcome.reasoningTokens = chunk.reasoningTokens ?? outcome.reasoningTokens;
         if (chunk.error) outcome.failed = true;
         if (chunk.text !== '') {
           outcome.text += chunk.text;
@@ -315,6 +341,7 @@ export function sendMessage({
     // Dinheiro primeiro: se a gravação da resposta falhar, o custo já está
     // acertado (ou pendente com o generationId), nunca liberado de graça.
     await generationRecorded;
+    warnReasoningInLowTier(key.requestId, model, outcome);
     await closeCost(db, key, outcome);
     let saved = true;
     try {

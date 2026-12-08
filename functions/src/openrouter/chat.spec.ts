@@ -21,8 +21,25 @@ describe('chatCompletionBody', () => {
       stream: true,
       max_tokens: 512,
       provider: { zdr: true, data_collection: 'deny' },
+      reasoning: { enabled: false },
     });
   });
+
+  it.each(['basic', 'standard'] as const)(
+    'desliga o raciocínio na faixa %s (bloco 1), sem usar exclude',
+    (tier) => {
+      const body = chatCompletionBody({ model: 'm', tier, maxTokens: 10, messages: [] });
+      expect(body.reasoning).toEqual({ enabled: false });
+    },
+  );
+
+  it.each(['advanced', 'premium'] as const)(
+    'não envia reasoning na faixa %s: vale o padrão do modelo',
+    (tier) => {
+      const body = chatCompletionBody({ model: 'm', tier, maxTokens: 10, messages: [] });
+      expect(body).not.toHaveProperty('reasoning');
+    },
+  );
 
   it('nas faixas caras prefere os provedores que cancelam no abort', () => {
     const body = chatCompletionBody({
@@ -120,7 +137,45 @@ describe('readChatStream', () => {
     expect(chunks.map((c) => c.text).join('')).toBe('Olá');
     expect(chunks[0]).toMatchObject({ generationId: 'gen-1', model: 'meta/llama' });
     expect(chunks.find((c) => c.finishReason)?.finishReason).toBe('stop');
-    expect(chunks.at(-1)?.usage).toEqual({ costNanoUsd: 550, tokensIn: 12, tokensOut: 3 });
+    expect(chunks.at(-1)?.usage).toEqual({
+      costNanoUsd: 550,
+      tokensIn: 12,
+      tokensOut: 3,
+      reasoningTokens: null,
+    });
+  });
+
+  it('lê os tokens de raciocínio de completion_tokens_details', async () => {
+    const chunks = await collect(
+      sseBody([
+        {
+          id: 'g',
+          model: 'm',
+          choices: [],
+          usage: {
+            prompt_tokens: 5,
+            completion_tokens: 40,
+            completion_tokens_details: { reasoning_tokens: 32 },
+            cost: 0.000001,
+          },
+        },
+        '[DONE]',
+      ]),
+    );
+    expect(chunks[0]?.usage?.reasoningTokens).toBe(32);
+  });
+
+  it('reasoning_tokens zero é zero; ausente ou inválido fica sem dado (null)', async () => {
+    const usage = (details: unknown) => ({
+      id: 'g',
+      model: 'm',
+      choices: [],
+      usage: { completion_tokens_details: details, cost: 0.000001 },
+    });
+    const chunks = await collect(
+      sseBody([usage({ reasoning_tokens: 0 }), usage({}), usage({ reasoning_tokens: '3' })]),
+    );
+    expect(chunks.map((c) => c.usage?.reasoningTokens)).toEqual([0, null, null]);
   });
 
   it('ignora comentários de keep-alive e o raciocínio (não é texto entregue)', async () => {
