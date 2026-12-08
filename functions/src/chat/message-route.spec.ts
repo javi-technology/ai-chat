@@ -148,7 +148,8 @@ describe('POST /conversations/:id/messages', () => {
     });
   });
 
-  function reasoningUsage(reasoningTokens: number) {
+  /** `reasoningTokens` `null`: o usage vem sem `completion_tokens_details`. */
+  function reasoningUsage(reasoningTokens: number | null) {
     return [
       contentChunk('Oi'),
       {
@@ -158,7 +159,9 @@ describe('POST /conversations/:id/messages', () => {
         usage: {
           prompt_tokens: 10,
           completion_tokens: 20,
-          completion_tokens_details: { reasoning_tokens: reasoningTokens },
+          ...(reasoningTokens === null
+            ? {}
+            : { completion_tokens_details: { reasoning_tokens: reasoningTokens } }),
           cost: 0.0000003,
         },
       },
@@ -190,17 +193,71 @@ describe('POST /conversations/:id/messages', () => {
     expect((await readWallet(db, ctx.uid)).franchiseMicropoints).toBe(1_000_000 - 300);
   });
 
-  it('raciocínio em advanced é permitido: sem aviso', async () => {
+  const ALL_TIERS = ['basic', 'standard', 'advanced', 'premium'] as const;
+
+  /** Envia pela rota com um modelo da faixa e devolve o aviso e o ledger. */
+  async function sendInTier(tier: (typeof ALL_TIERS)[number], reasoningTokens: number | null) {
     const warn = vi.spyOn(logger, 'warn').mockImplementation(() => undefined);
     const ctx = await setup({
-      plan: { ...TEST_PLAN, tiers: ['basic', 'advanced'] },
-      model: testModel({ tier: 'advanced' }),
+      plan: { ...TEST_PLAN, tiers: [...ALL_TIERS] },
+      model: testModel({ tier }),
     });
+    const requestId = randomUUID();
+    const response = await send(
+      chatApp(db, { fetch: fakeOpenRouter(reasoningUsage(reasoningTokens)).fetch }),
+      ctx,
+      'Olá',
+      requestId,
+    );
+    expect(response.status).toBe(200);
+    const warned = warn.mock.calls.filter(
+      ([event]) => event === 'openrouter.reasoning_in_low_tier',
+    );
+    const usage = await db.doc(`users/${ctx.uid}/ledger/${requestId}_usage`).get();
+    return { warned, requestId, usage };
+  }
 
-    await send(chatApp(db, { fetch: fakeOpenRouter(reasoningUsage(15)).fetch }), ctx);
+  it.each(['basic', 'standard'] as const)(
+    'raciocínio em %s pela rota: registra o aviso com modelo e faixa',
+    async (tier) => {
+      const { warned, requestId, usage } = await sendInTier(tier, 15);
 
-    expect(warn).not.toHaveBeenCalledWith('openrouter.reasoning_in_low_tier', expect.anything());
-  });
+      expect(warned).toEqual([
+        [
+          'openrouter.reasoning_in_low_tier',
+          {
+            requestId,
+            model: 'vendor/basic-model',
+            servedModel: 'served/model',
+            tier,
+            reasoningTokens: 15,
+          },
+        ],
+      ]);
+      expect(usage.get('reasoningTokens')).toBe(15);
+    },
+  );
+
+  it.each(['advanced', 'premium'] as const)(
+    'raciocínio em %s pela rota é permitido: sem aviso',
+    async (tier) => {
+      const { warned, usage } = await sendInTier(tier, 15);
+
+      expect(warned).toEqual([]);
+      expect(usage.get('reasoningTokens')).toBe(15);
+    },
+  );
+
+  it.each(ALL_TIERS)(
+    'reasoning_tokens ausente em %s: sem aviso e ledger com null, nunca 0',
+    async (tier) => {
+      const { warned, usage } = await sendInTier(tier, null);
+
+      expect(warned).toEqual([]);
+      expect(usage.exists).toBe(true);
+      expect(usage.get('reasoningTokens')).toBeNull();
+    },
+  );
 
   it('sem tokens de raciocínio em basic: sem aviso', async () => {
     const warn = vi.spyOn(logger, 'warn').mockImplementation(() => undefined);
