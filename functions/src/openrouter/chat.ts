@@ -95,6 +95,8 @@ export interface ChatUsage {
   costNanoUsd: number;
   tokensIn: number | null;
   tokensOut: number | null;
+  /** `usage.completion_tokens_details.reasoning_tokens`; `null` se não veio. */
+  reasoningTokens: number | null;
 }
 
 /** Um chunk do stream, já normalizado. */
@@ -117,7 +119,12 @@ interface RawChunk {
   model?: unknown;
   error?: unknown;
   choices?: { delta?: { content?: unknown }; finish_reason?: unknown }[];
-  usage?: { prompt_tokens?: unknown; completion_tokens?: unknown; cost?: unknown };
+  usage?: {
+    prompt_tokens?: unknown;
+    completion_tokens?: unknown;
+    completion_tokens_details?: { reasoning_tokens?: unknown } | null;
+    cost?: unknown;
+  };
 }
 
 function stringOrNull(value: unknown): string | null {
@@ -139,6 +146,7 @@ function toUsage(raw: RawChunk['usage']): ChatUsage | null {
     costNanoUsd,
     tokensIn: countOrNull(raw.prompt_tokens),
     tokensOut: countOrNull(raw.completion_tokens),
+    reasoningTokens: countOrNull(raw.completion_tokens_details?.reasoning_tokens),
   };
 }
 
