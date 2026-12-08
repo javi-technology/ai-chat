@@ -1,0 +1,136 @@
+name: Deploy
+
+# Só manual (Actions > Deploy > Run workflow). Nenhum push, pull_request ou
+# schedule dispara o deploy; o environment `production` ainda exige a
+# aprovação de um revisor antes de o job começar.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Um deploy por vez; um segundo disparo espera o atual terminar.
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+env:
+  FIREBASE_PROJECT: aichat-a7bbe
+
+jobs:
+  deploy:
+    name: Deploy no aichat-a7bbe
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+
+      # O emulador do Firestore, usado nos testes das Functions, exige Java.
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      # firebase-tools vem do package-lock.json (devDependency), com versão fixa.
+      - name: Instalar dependências
+        run: npm ci
+
+      - name: Formatação
+        run: npm run format:check
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Tipos
+        run: npm run typecheck
+
+      - name: Testes
+        run: npm test
+
+      - name: Build
+        run: npm run build
+
+      # Grava o JSON da service account num arquivo temporário do runner e
+      # exporta GOOGLE_APPLICATION_CREDENTIALS. Vem depois das verificações
+      # para a credencial existir só durante o deploy.
+      - name: Autenticar no Google Cloud
+        uses: google-github-actions/auth@v3
+        with:
+          credentials_json: ${{ secrets.FIREBASE_AICHAT_SA_KEY }}
+
+      # gcloud usa a credencial exportada acima; serve só para gerar o token
+      # de acesso da espera dos índices, que nunca é impresso.
+      - uses: google-github-actions/setup-gcloud@v3
+
+      # Ordem da issue #48: regras e índices, depois a API, por último o site
+      # que aponta para ela. `--non-interactive` não apaga índices que não
+      # estão no firestore.indexes.json.
+      - name: Deploy das regras e índices do Firestore
+        run: >-
+          npx --no-install firebase deploy
+          --project "$FIREBASE_PROJECT" --non-interactive
+          --only firestore:rules,firestore:indexes
+
+      # O deploy só pede a criação; a construção é assíncrona. Consulta a API
+      # do Firestore Admin a cada 15 s até os índices ficarem READY e os TTLs
+      # ACTIVE; falha com a lista do que faltou após 20 min ou em NEEDS_REPAIR.
+      - name: Aguardar índices e TTL do Firestore
+        timeout-minutes: 25
+        env:
+          INDEX_WAIT_TIMEOUT_SECONDS: '1200'
+          INDEX_WAIT_INTERVAL_SECONDS: '15'
+        run: node functions/scripts/wait-firestore-indexes.ts firestore.indexes.json
+
+      - name: Deploy das Functions
+        run: >-
+          npx --no-install firebase deploy
+          --project "$FIREBASE_PROJECT" --non-interactive
+          --only functions:ai-chat
+
+      # Checkpoint antes do site: a API responde e rejeita quem não está
+      # autenticado (401 UNAUTHENTICATED). Não envia nem imprime credencial.
+      - name: Validar a API publicada
+        timeout-minutes: 5
+        run: |
+          url="https://us-central1-${FIREBASE_PROJECT}.cloudfunctions.net/chatApi/catalog"
+          for attempt in 1 2 3 4 5 6; do
+            status=$(curl -sS -o response.json -w '%{http_code}' "$url" || true)
+            if [ "$status" = "401" ] && grep -q '"UNAUTHENTICATED"' response.json; then
+              echo "API respondeu 401 UNAUTHENTICATED, como esperado."
+              rm -f response.json
+              exit 0
+            fi
+            echo "Tentativa ${attempt}: HTTP ${status}; nova tentativa em 20 s."
+            sleep 20
+          done
+          rm -f response.json
+          echo "::error::A API não respondeu como esperado em ${url}."
+          exit 1
+
+      - name: Deploy do Hosting
+        run: >-
+          npx --no-install firebase deploy
+          --project "$FIREBASE_PROJECT" --non-interactive
+          --only hosting:ai-chat-javi
+
+      # A action apaga a credencial no seu passo final, mas confirmamos aqui,
+      # também em falha ou cancelamento. Só nomes de arquivo, nunca conteúdo.
+      - name: Remover a credencial do runner
+        if: always()
+        run: |
+          if [ -n "${GOOGLE_APPLICATION_CREDENTIALS:-}" ]; then
+            rm -f -- "$GOOGLE_APPLICATION_CREDENTIALS"
+          fi
+          find "$GITHUB_WORKSPACE" "${RUNNER_TEMP:-/tmp}" -maxdepth 1 -name 'gha-creds-*.json' -delete
+          if [ -n "$(find "$GITHUB_WORKSPACE" "${RUNNER_TEMP:-/tmp}" -maxdepth 1 -name 'gha-creds-*.json')" ]; then
+            echo "::error::Arquivo de credencial ainda presente no runner."
+            exit 1
+          fi
+          echo "Nenhum arquivo de credencial no runner."
