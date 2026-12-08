@@ -144,6 +144,7 @@ describe('POST /conversations/:id/messages', () => {
       stream: true,
       max_tokens: TEST_PLAN.maxTokens,
       provider: { zdr: true, data_collection: 'deny' },
+      reasoning: { enabled: false },
     });
   });
 

@@ -21,8 +21,25 @@ describe('chatCompletionBody', () => {
       stream: true,
       max_tokens: 512,
       provider: { zdr: true, data_collection: 'deny' },
+      reasoning: { enabled: false },
     });
   });
+
+  it.each(['basic', 'standard'] as const)(
+    'desliga o raciocínio na faixa %s (bloco 1), sem usar exclude',
+    (tier) => {
+      const body = chatCompletionBody({ model: 'm', tier, maxTokens: 10, messages: [] });
+      expect(body.reasoning).toEqual({ enabled: false });
+    },
+  );
+
+  it.each(['advanced', 'premium'] as const)(
+    'não envia reasoning na faixa %s: vale o padrão do modelo',
+    (tier) => {
+      const body = chatCompletionBody({ model: 'm', tier, maxTokens: 10, messages: [] });
+      expect(body).not.toHaveProperty('reasoning');
+    },
+  );
 
   it('nas faixas caras prefere os provedores que cancelam no abort', () => {
     const body = chatCompletionBody({

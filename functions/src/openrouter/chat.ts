@@ -7,7 +7,7 @@ import {
   serviceUnavailableError,
   type HttpError,
 } from '../errors';
-import { providerPreference, type Tier } from './provider';
+import { providerPreference, reasoningPreference, type Tier } from './provider';
 
 const CHAT_URL = 'https://openrouter.ai/api/v1/chat/completions';
 
@@ -29,7 +29,8 @@ export interface ChatCompletionInput {
  * Corpo do `chat/completions`. ZDR e `data_collection: "deny"` em toda
  * requisição (bloco 4); nas faixas caras, `provider.order` com os provedores
  * que cancelam no abort (bloco 1). Os slugs foram conferidos contra
- * `GET /api/v1/providers` em 2026-12-03 (inclusive `xai`).
+ * `GET /api/v1/providers` em 2026-12-03 (inclusive `xai`). Em Básico e
+ * Padrão o raciocínio vai desligado (bloco 1).
  */
 export function chatCompletionBody({ model, tier, maxTokens, messages }: ChatCompletionInput) {
   return {
@@ -38,6 +39,7 @@ export function chatCompletionBody({ model, tier, maxTokens, messages }: ChatCom
     stream: true,
     max_tokens: maxTokens,
     provider: { zdr: true, data_collection: 'deny', ...providerPreference(tier) },
+    ...reasoningPreference(tier),
   };
 }
 

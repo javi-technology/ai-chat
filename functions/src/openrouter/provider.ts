@@ -31,3 +31,12 @@ export function providerPreference(tier: Tier): ProviderPreference | undefined {
   if (!EXPENSIVE_TIERS.includes(tier)) return undefined;
   return { order: [...CANCELLING_PROVIDERS], allow_fallbacks: true };
 }
+
+/**
+ * Raciocínio só em Avançado e Premium (bloco 1). Nas faixas baratas, desliga
+ * de fato com `enabled: false`; `exclude: true` só esconderia o texto, que
+ * continuaria sendo gerado e cobrado. Nas caras vale o padrão do modelo.
+ */
+export function reasoningPreference(tier: Tier): { reasoning?: { enabled: false } } {
+  return EXPENSIVE_TIERS.includes(tier) ? {} : { reasoning: { enabled: false } };
+}
