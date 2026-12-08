@@ -38,5 +38,10 @@ export function providerPreference(tier: Tier): ProviderPreference | undefined {
  * continuaria sendo gerado e cobrado. Nas caras vale o padrão do modelo.
  */
 export function reasoningPreference(tier: Tier): { reasoning?: { enabled: false } } {
-  return EXPENSIVE_TIERS.includes(tier) ? {} : { reasoning: { enabled: false } };
+  return allowsReasoning(tier) ? {} : { reasoning: { enabled: false } };
+}
+
+/** Faixas em que o raciocínio é permitido (bloco 1). */
+export function allowsReasoning(tier: Tier): boolean {
+  return EXPENSIVE_TIERS.includes(tier);
 }

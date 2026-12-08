@@ -148,6 +148,69 @@ describe('POST /conversations/:id/messages', () => {
     });
   });
 
+  function reasoningUsage(reasoningTokens: number) {
+    return [
+      contentChunk('Oi'),
+      {
+        id: 'gen-test',
+        model: 'served/model',
+        choices: [],
+        usage: {
+          prompt_tokens: 10,
+          completion_tokens: 20,
+          completion_tokens_details: { reasoning_tokens: reasoningTokens },
+          cost: 0.0000003,
+        },
+      },
+      '[DONE]',
+    ];
+  }
+
+  it('raciocínio em basic: avisa, grava os tokens e cobra o consumo real', async () => {
+    const warn = vi.spyOn(logger, 'warn').mockImplementation(() => undefined);
+    const ctx = await setup();
+    const requestId = randomUUID();
+
+    await send(
+      chatApp(db, { fetch: fakeOpenRouter(reasoningUsage(15)).fetch }),
+      ctx,
+      'Olá',
+      requestId,
+    );
+
+    expect(warn).toHaveBeenCalledWith('openrouter.reasoning_in_low_tier', {
+      requestId,
+      model: 'vendor/basic-model',
+      servedModel: 'served/model',
+      tier: 'basic',
+      reasoningTokens: 15,
+    });
+    const usage = await db.doc(`users/${ctx.uid}/ledger/${requestId}_usage`).get();
+    expect(usage.get('reasoningTokens')).toBe(15);
+    expect((await readWallet(db, ctx.uid)).franchiseMicropoints).toBe(1_000_000 - 300);
+  });
+
+  it('raciocínio em advanced é permitido: sem aviso', async () => {
+    const warn = vi.spyOn(logger, 'warn').mockImplementation(() => undefined);
+    const ctx = await setup({
+      plan: { ...TEST_PLAN, tiers: ['basic', 'advanced'] },
+      model: testModel({ tier: 'advanced' }),
+    });
+
+    await send(chatApp(db, { fetch: fakeOpenRouter(reasoningUsage(15)).fetch }), ctx);
+
+    expect(warn).not.toHaveBeenCalledWith('openrouter.reasoning_in_low_tier', expect.anything());
+  });
+
+  it('sem tokens de raciocínio em basic: sem aviso', async () => {
+    const warn = vi.spyOn(logger, 'warn').mockImplementation(() => undefined);
+    const ctx = await setup();
+
+    await send(chatApp(db, { fetch: fakeOpenRouter(reasoningUsage(0)).fetch }), ctx);
+
+    expect(warn).not.toHaveBeenCalledWith('openrouter.reasoning_in_low_tier', expect.anything());
+  });
+
   it('resposta vazia por raciocínio: estorna o consumo e avisa no done', async () => {
     const ctx = await setup();
     const openRouter = fakeOpenRouter([
