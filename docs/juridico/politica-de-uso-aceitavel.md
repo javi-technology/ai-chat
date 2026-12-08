@@ -2,9 +2,11 @@
 
 Versão v1, data 2026-12-08
 
-Versão de trabalho: `rascunho-2026-12-04-a`. Sem vigência ou versão publicada.
-Revisão jurídica ainda não registrada, a cargo de Vinicius/advogado indicado,
-com registro por Vinicius. Consulte [fontes e pendências](README.md).
+Vinicius revisou e aprovou esta versão como proprietário do produto.
+A análise profissional por advogado fica para melhoria posterior; essa aprovação
+não constitui parecer de advogado nem certificação de adequação jurídica.
+A publicação operacional não é declarada por este documento.
+Consulte [fontes e pendências](README.md).
 
 ## 1. Conta e responsabilidade no uso
 
@@ -24,15 +26,16 @@ envios. Atingi-lo não prova, por si só, que houve automação.
 **Respostas de IA podem errar.** Você responde pelo conteúdo que envia e pelo
 uso que faz do conteúdo gerado. Verifique respostas antes de utilizá-las ou
 compartilhá-las, respeite direitos de terceiros e não utilize o serviço para
-práticas ilícitas. O alcance jurídico dessa responsabilidade será revisado
-com os [termos de uso](termos-de-uso.md), sem dispensa genérica das
-responsabilidades do serviço.
+práticas ilícitas. O alcance jurídico dessa responsabilidade fica para análise
+profissional posterior com os [termos de uso](termos-de-uso.md), sem dispensa
+genérica das responsabilidades do serviço.
 
 ## 2. Conteúdo e moderação
 
 É proibido usar o serviço para produzir ou disseminar material de abuso sexual
 infantil (CSAM). A decisão do bloco 6 prevê bloqueio sempre e procedimento de
-segurança/obrigação legal, cuja redação e aplicação à conta exigem revisão jurídica.
+segurança/obrigação legal, cuja redação e aplicação à conta ficam para análise
+profissional posterior.
 
 A moderação escolhida é a da OpenRouter e dos provedores, sem classificador
 próprio de conteúdo aprovado. Ela pode recusar solicitações; a cobertura varia
@@ -69,11 +72,12 @@ restrito, registrado e auditado. Consulte a
 [política de privacidade](politica-de-privacidade.md) para separar histórico
 do app, processamento externo, retenção de segurança e ledger/evidências.
 
-## 4. Condições para publicação
+## 4. Aprovação e melhorias posteriores
 
 A proibição de automação e revenda é decisão vigente do produto; a redação
-contratual final, sanções, contestação e procedimento de CSAM precisam de revisão
-jurídica. Este rascunho não modifica esses procedimentos nem autoriza punições
-novas. A vinculação desta política ao aceite dos termos e seu versionamento
-final continuam pendentes na #12. A aprovação jurídica será registrada por
-Vinicius, nunca presumida a partir deste documento ou de revisão técnica.
+contratual, sanções, contestação e procedimento de CSAM ficam para análise
+profissional posterior. Esta versão não modifica esses procedimentos nem
+autoriza punições novas. A vinculação desta política ao aceite dos termos e seu versionamento
+operacional continuam pendentes na #12. A aprovação desta versão por Vinicius
+é a revisão do proprietário; não constitui análise profissional por advogado,
+que fica para melhoria posterior.

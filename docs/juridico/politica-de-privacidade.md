@@ -2,9 +2,11 @@
 
 Versão v1, data 2026-12-08
 
-Versão de trabalho: `rascunho-2026-12-04-a`. Sem vigência ou versão publicada.
-Revisão jurídica por Vinicius/advogado indicado, ainda não registrada;
-Vinicius registrará quem revisou e quando. Veja [fontes e pendências](README.md).
+Vinicius revisou e aprovou esta versão como proprietário do produto.
+A análise profissional por advogado fica para melhoria posterior; essa aprovação
+não constitui parecer de advogado nem certificação de adequação jurídica.
+A publicação operacional não é declarada por este documento.
+Veja [fontes e pendências](README.md).
 
 ## 1. Responsável e contato
 
@@ -29,8 +31,8 @@ respostas parciais não vazias (bloco 1). Não envie dados de terceiros sem
 autorização ou fundamento adequado e evite inserir dados sensíveis sem
 necessidade. Esse cuidado não substitui a definição das bases legais do serviço.
 
-**Pendente de revisão jurídica:** bases legais por operação, incluindo conteúdo,
-dados sensíveis, telefone/SMS, segurança, ledger e aceite; papéis contratuais
+**Para análise profissional posterior:** bases legais por operação, incluindo
+conteúdo, dados sensíveis, telefone/SMS, segurança, ledger e aceite; papéis contratuais
 dos destinatários; necessidade e minimização dos dados. As hipóteses discutidas
 no bloco 4 não são apresentadas como conclusões jurídicas.
 
@@ -38,7 +40,8 @@ Há infraestrutura nos EUA: Firestore em `nam5` e Functions em `us-central1`,
 conforme o ADR. A decisão de usar gateway e provedores também prevê
 processamento internacional. **Pendente:** inventário efetivo de destinatários
 e países, contratos/DPA e mecanismos de transferência internacional, a validar
-por Vinicius/advogado indicado. Não se presume adequação jurídica dos contratos.
+por Vinicius, com análise profissional posterior. Não se presume adequação
+jurídica dos contratos.
 
 ## 3. Não treino, processamento e segurança de terceiros
 
@@ -58,20 +61,20 @@ A política de produto seleciona endpoints ZDR (sem armazenamento rotineiro),
 com retenção de segurança permitida, sem treino: até 30 dias, com exceção de
 prompts sinalizados pelo Google até 90 dias. Exclui endpoints que exijam
 `aws_review` e modelos `:free`. Esses são os critérios registrados internamente,
-não uma garantia contratual verificada por este rascunho; não fixam o prazo
+não uma garantia contratual verificada por este documento; não fixam o prazo
 da exceção de CSAM, que requer validação específica.
 
 A lista inicial do bloco 4 inclui Azure, Amazon Bedrock, Google Vertex,
 DeepInfra e Together; os demais candidatos dependem da conferência do DPA.
 Não é uma lista de operadores efetivamente contratados. A decisão exige revisão
 mensal das políticas e remoção de endpoints incompatíveis. A configuração
-efetiva, a lista final e a redação das ressalvas precisam ser conferidas antes
-de publicar. O armazenamento do histórico no app é separado dessas políticas
-dos provedores.
+efetiva e a lista final precisam ser conferidas antes da publicação operacional.
+A redação das ressalvas fica para análise profissional posterior.
+O armazenamento do histórico no app é separado dessas políticas dos provedores.
 
 ## 4. Retenção e exclusão por conjunto de dados
 
-| Camada                                              | Decisão ou comportamento identificado                                                                                | Validação pendente antes da publicação                                                                                             |
+| Camada                                              | Decisão ou comportamento identificado                                                                                | Validações pendentes                                                                                                               |
 | --------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
 | Histórico no app                                    | Armazenamento das conversas no app; exclusão de conversa sem lixeira                                                 | Validar redação final de retenção, sem prometer exclusão automática por inatividade                                                |
 | Perfil, carteira, conversas e mensagens na exclusão | Bloco 4 e código: exclusão em cascata dos dados do ai-chat; pode haver impedimento temporário ou falha parcial (§ 5) | Validar redação final e evidências de conclusão; não prometer eliminação simultânea de todas as camadas                            |
@@ -85,9 +88,9 @@ dos provedores.
 
 O compromisso de não treino não elimina a retenção descrita acima. Registros
 de acesso por 6 meses e logs técnicos por 30 dias são conjuntos distintos,
-conforme a decisão de Vinicius para estes rascunhos. Não há prazo de ledger
-ou evidências preenchido por suposição. A redação final de retenção e das
-exceções depende de revisão jurídica.
+conforme a decisão de Vinicius para estes textos. Não há prazo de ledger
+ou evidências preenchido por suposição. A redação de retenção e das exceções
+fica para análise profissional posterior.
 
 ## 5. Acesso, exclusão e atendimento
 
@@ -108,7 +111,9 @@ No recadastro atual há novo aceite e não retorna o histórico nem a recarga;
 a franquia do mesmo período não é concedida novamente. Os lançamentos anteriores
 ficam ocultos ao cliente pelo marco da nova conta, o que não equivale a apagá-los.
 
-**Pendências jurídicas adicionais:** idade mínima e tratamento de dados de
-menores, critérios de confirmação de identidade, incidentes e alcance dos
+**Temas adicionais para análise profissional posterior:** idade mínima e
+tratamento de dados de menores, critérios de confirmação de identidade, incidentes e alcance dos
 direitos do titular. Identificação do controlador, bases legais, transferências
-e retenção final devem ser resolvidas antes de publicar esta política.
+e retenção final continuam pendentes de definição ou validação; a aprovação
+desta versão pelo proprietário não preenche essas lacunas nem equivale a
+análise profissional.
