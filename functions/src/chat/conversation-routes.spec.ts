@@ -95,6 +95,14 @@ describe('DELETE /conversations/:id', () => {
 });
 
 describe('GET /catalog', () => {
+  // O passo "Validar a API publicada" do deploy (#48) depende desta resposta.
+  it('sem token responde 401 UNAUTHENTICATED', async () => {
+    const response = await request(chatApp(db)).get('/catalog');
+
+    expect(response.status).toBe(401);
+    expect(codeOf(response)).toBe('UNAUTHENTICATED');
+  });
+
   it('lista as faixas com o custo indicativo e libera só as do plano', async () => {
     const basic = await seedChat(db);
     const premium = `model-premium-${basic}`;

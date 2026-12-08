@@ -65,6 +65,10 @@ jobs:
         with:
           credentials_json: ${{ secrets.FIREBASE_AICHAT_SA_KEY }}
 
+      # gcloud usa a credencial exportada acima; serve só para gerar o token
+      # de acesso da espera dos índices, que nunca é impresso.
+      - uses: google-github-actions/setup-gcloud@v3
+
       # Ordem da issue #48: regras e índices, depois a API, por último o site
       # que aponta para ela. `--non-interactive` não apaga índices que não
       # estão no firestore.indexes.json.
@@ -74,11 +78,41 @@ jobs:
           --project "$FIREBASE_PROJECT" --non-interactive
           --only firestore:rules,firestore:indexes
 
+      # O deploy só pede a criação; a construção é assíncrona. Consulta a API
+      # do Firestore Admin a cada 15 s até os índices ficarem READY e os TTLs
+      # ACTIVE; falha com a lista do que faltou após 20 min ou em NEEDS_REPAIR.
+      - name: Aguardar índices e TTL do Firestore
+        timeout-minutes: 25
+        env:
+          INDEX_WAIT_TIMEOUT_SECONDS: '1200'
+          INDEX_WAIT_INTERVAL_SECONDS: '15'
+        run: node functions/scripts/wait-firestore-indexes.ts firestore.indexes.json
+
       - name: Deploy das Functions
         run: >-
           npx --no-install firebase deploy
           --project "$FIREBASE_PROJECT" --non-interactive
           --only functions:ai-chat
+
+      # Checkpoint antes do site: a API responde e rejeita quem não está
+      # autenticado (401 UNAUTHENTICATED). Não envia nem imprime credencial.
+      - name: Validar a API publicada
+        timeout-minutes: 5
+        run: |
+          url="https://us-central1-${FIREBASE_PROJECT}.cloudfunctions.net/chatApi/catalog"
+          for attempt in 1 2 3 4 5 6; do
+            status=$(curl -sS -o response.json -w '%{http_code}' "$url" || true)
+            if [ "$status" = "401" ] && grep -q '"UNAUTHENTICATED"' response.json; then
+              echo "API respondeu 401 UNAUTHENTICATED, como esperado."
+              rm -f response.json
+              exit 0
+            fi
+            echo "Tentativa ${attempt}: HTTP ${status}; nova tentativa em 20 s."
+            sleep 20
+          done
+          rm -f response.json
+          echo "::error::A API não respondeu como esperado em ${url}."
+          exit 1
 
       - name: Deploy do Hosting
         run: >-

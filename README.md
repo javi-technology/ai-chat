@@ -141,8 +141,15 @@ PR ou agendamento o dispara.
      `firestore.indexes.json` são usados pelo código e precisam existir antes
      das Functions. Com `--non-interactive`, índices que não estão no arquivo
      não são apagados;
+   - espera dos índices: o deploy só pede a criação, e a construção é
+     assíncrona. `functions/scripts/wait-firestore-indexes.ts` consulta a API
+     do Firestore Admin a cada 15 s até todos os índices do arquivo ficarem
+     `READY` e os TTLs `ACTIVE`. Falha com a lista do que faltou após 20 min,
+     ou na hora em `NEEDS_REPAIR`. O token vem do `gcloud` e não é impresso;
    - `functions:ai-chat` (região `us-central1`, pelo `setGlobalOptions` do
      `functions/src/index.ts`);
+   - checkpoint da API: `GET /catalog` sem token precisa responder
+     `401 UNAUTHENTICATED` (até 6 tentativas, a cada 20 s);
    - `hosting:ai-chat-javi`, por último, porque o site aponta para a API.
 
 A Firebase CLI é a do `package-lock.json` (`npx --no-install firebase`), com
@@ -159,25 +166,48 @@ disparo espera o atual terminar.
 - **Segredos das Functions no Secret Manager** do `aichat-a7bbe`, declarados com
   `defineSecret`: `OPENROUTER_API_KEY` e `IP_HASH_SECRET`. Sem eles o deploy das
   Functions falha.
-- **Papéis IAM da service account de deploy** no projeto:
+- **Preparação única**, feita por um owner do projeto, fora do workflow (a
+  service account de deploy não tem permissão para isso):
+  - ativar as APIs usadas (Cloud Functions, Cloud Run, Cloud Build, Artifact
+    Registry, Cloud Scheduler, Secret Manager, Eventarc, Pub/Sub, Firebase
+    Hosting, Firebase Rules e Firestore); `serviceUsageConsumer` só confere;
+  - dar `roles/secretmanager.secretAccessor` à conta de runtime das Functions
+    (`<número-do-projeto>-compute@developer.gserviceaccount.com`) nos dois
+    segredos. Se faltar, a CLI tenta conceder e falha, porque a conta de deploy
+    só tem `secretmanager.viewer`;
+  - conceder os papéis dos agentes de serviço que a CLI pede no primeiro deploy
+    de Functions (`iam.serviceAccountTokenCreator` ao agente do Pub/Sub,
+    `run.invoker` e `eventarc.eventReceiver` à conta de runtime). Sem permissão
+    de ler o IAM do projeto, a CLI só avisa e mostra os comandos;
+  - criar a política de limpeza das imagens uma vez:
+    `npx firebase functions:artifacts:setpolicy --project aichat-a7bbe`. Sem
+    ela, o deploy `--non-interactive` publica as Functions e termina com erro.
+- **Papéis IAM da service account de deploy**, conferidos no código da
+  firebase-tools 15.38.0 (no projeto, salvo indicação):
 
-  | Papel                                     | Para quê                                                              |
-  | ----------------------------------------- | --------------------------------------------------------------------- |
-  | `roles/firebasehosting.admin`             | publicar o site `ai-chat-javi`                                        |
-  | `roles/firebaserules.admin`               | publicar as `firestore.rules`                                         |
-  | `roles/datastore.indexAdmin`              | criar índices e TTLs do Firestore                                     |
-  | `roles/cloudfunctions.admin`              | criar e atualizar as Functions e deixar a `chatApi` pública (invoker) |
-  | `roles/run.admin`                         | serviços do Cloud Run por trás das Functions 2ª geração               |
-  | `roles/iam.serviceAccountUser`            | agir como a conta de serviço de runtime das Functions                 |
-  | `roles/cloudscheduler.admin`              | jobs das funções `onSchedule`                                         |
-  | `roles/secretmanager.admin`               | a CLI confere os segredos e dá acesso a eles à conta de runtime       |
-  | `roles/artifactregistry.admin`            | política de limpeza das imagens das Functions (`gcf-artifacts`)       |
-  | `roles/serviceusage.serviceUsageConsumer` | a CLI confere se as APIs necessárias estão ativas                     |
-  | `roles/firebaseextensions.viewer`         | o deploy das Functions lista as extensões do projeto                  |
+  | Papel                                     | Para quê                                                                                                                |
+  | ----------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+  | `roles/firebasehosting.admin`             | criar versão e release do site `ai-chat-javi`; não há papel menor que publique                                          |
+  | `roles/firebaserules.admin`               | criar o ruleset e o release das `firestore.rules`                                                                       |
+  | `roles/datastore.indexAdmin`              | criar índices e TTLs e ler o estado deles na espera                                                                     |
+  | `roles/cloudfunctions.developer`          | criar e atualizar as funções e enviar o código                                                                          |
+  | `roles/run.developer`                     | a CLI lê os serviços do Cloud Run, ajusta concorrência/CPU e lê o IAM do invoker                                        |
+  | `roles/iam.serviceAccountUser`            | só na conta de runtime (`…-compute@developer.gserviceaccount.com`), não no projeto: publicar funções que rodam como ela |
+  | `roles/cloudscheduler.admin`              | criar e atualizar os jobs das duas `onSchedule`; não há papel predefinido menor que escreva jobs                        |
+  | `roles/secretmanager.viewer`              | conferir que `OPENROUTER_API_KEY` e `IP_HASH_SECRET` existem, fixar a versão e ler o IAM do segredo; não lê o valor     |
+  | `roles/artifactregistry.reader`           | só no repositório `gcf-artifacts` em `us-central1`: a CLI lê a política de limpeza                                      |
+  | `roles/serviceusage.serviceUsageConsumer` | a CLI confere se as APIs estão ativas (não ativa nada)                                                                  |
 
-  Alternativa mais ampla: `roles/firebase.admin` com
-  `roles/iam.serviceAccountUser`. Erro de permissão no primeiro deploy aponta o
-  papel que falta.
+  **Só no primeiro deploy das Functions**, enquanto a `chatApi` não existe: a
+  CLI recusa publicar função HTTPS nova sem
+  `cloudfunctions.functions.setIamPolicy` e precisa de
+  `run.services.setIamPolicy` para deixá-la pública. Nesse deploy, use
+  `roles/cloudfunctions.admin` no lugar de `cloudfunctions.developer` e
+  `roles/run.admin` no lugar de `run.developer`, e volte aos menores depois.
+
+  Não há alternativa ampla equivalente: `roles/firebase.admin` não cobre Cloud
+  Scheduler nem Secret Manager. Erro de permissão aponta o papel que falta;
+  ajuste e registre aqui.
 
 - **Documentos da operação** (seção acima), criados no banco antes de abrir o
   app ao público.
