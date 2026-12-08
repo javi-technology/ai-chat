@@ -15,6 +15,8 @@ export interface SettlementInput {
   /** Tokens nativos cobrados pelo provedor; `null` se a fonte não trouxe. */
   tokensIn: number | null;
   tokensOut: number | null;
+  /** `completion_tokens_details.reasoning_tokens`; ausente ou `null` sem dado. */
+  reasoningTokens?: number | null;
   finishReason: string | null;
   /** Algum texto (não raciocínio) chegou ao usuário. */
   deliveredText: boolean;
@@ -89,6 +91,7 @@ export async function settle(db: Firestore, input: SettlementInput): Promise<voi
       model: input.model,
       tokensIn: input.tokensIn,
       tokensOut: input.tokensOut,
+      reasoningTokens: input.reasoningTokens ?? null,
     };
     createLedgerEntry(tx, db, {
       ...base,

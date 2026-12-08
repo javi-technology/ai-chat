@@ -83,6 +83,18 @@ describe('settle', () => {
     expect(reservation.data()).toMatchObject({ status: 'settled', costNanoUsd: 400 });
   });
 
+  it('grava os tokens de raciocínio no consumo; sem dado fica null, nunca zero', async () => {
+    const withReasoning = await prepareReservation({ topUp: 1_000, reservation: 600 });
+    const withoutReasoning = await prepareReservation({ topUp: 1_000, reservation: 600 });
+
+    await settle(db, settlement(withReasoning, { reasoningTokens: 12 }));
+    await settle(db, settlement(withoutReasoning));
+
+    const ledger = (uid: string) => db.doc(`users/${uid}/ledger/req-1_usage`).get();
+    expect((await ledger(withReasoning)).get('reasoningTokens')).toBe(12);
+    expect((await ledger(withoutReasoning)).get('reasoningTokens')).toBeNull();
+  });
+
   it('usa o fator gravado na reserva, mesmo que o vigente mude antes do acerto', async () => {
     const uid = await prepareReservation({ topUp: 10_000, reservation: 600 });
     await seedConversionRate(db, 'rate-2000', 2000);

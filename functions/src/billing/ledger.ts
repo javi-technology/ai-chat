@@ -33,6 +33,8 @@ export interface LedgerEntry {
   model: string | null;
   tokensIn: number | null;
   tokensOut: number | null;
+  /** Tokens de raciocínio do consumo; `null` sem dado (nunca zero suposto). */
+  reasoningTokens?: number | null;
 }
 
 function ledgerEntryPath(uid: string, requestId: string, kind: LedgerEntryType): string {
