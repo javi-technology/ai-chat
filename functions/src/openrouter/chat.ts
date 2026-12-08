@@ -110,6 +110,11 @@ export interface ChatChunk {
   finishReason: string | null;
   /** `usage` com custo válido; `null` quando não veio ou veio sem custo. */
   usage: ChatUsage | null;
+  /**
+   * `reasoning_tokens` do `usage`, lido mesmo quando o custo falta (o aviso
+   * de raciocínio não depende do custo); `null` quando não veio.
+   */
+  reasoningTokens: number | null;
   /** Erro no meio do stream. */
   error: boolean;
 }
@@ -159,6 +164,7 @@ function toChunk(raw: RawChunk): ChatChunk {
     text: typeof content === 'string' ? content : '',
     finishReason: stringOrNull(choice?.finish_reason),
     usage: toUsage(raw.usage),
+    reasoningTokens: countOrNull(raw.usage?.completion_tokens_details?.reasoning_tokens),
     error: raw.error !== undefined,
   };
 }

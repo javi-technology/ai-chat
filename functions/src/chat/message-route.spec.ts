@@ -259,6 +259,41 @@ describe('POST /conversations/:id/messages', () => {
     },
   );
 
+  it('raciocínio em basic com usage sem custo: avisa e deixa pending_cost, sem débito', async () => {
+    const warn = vi.spyOn(logger, 'warn').mockImplementation(() => undefined);
+    const ctx = await setup();
+    const requestId = randomUUID();
+    const openRouter = fakeOpenRouter([
+      contentChunk('Oi'),
+      {
+        id: 'gen-test',
+        model: 'served/model',
+        choices: [],
+        usage: {
+          prompt_tokens: 10,
+          completion_tokens: 20,
+          completion_tokens_details: { reasoning_tokens: 15 },
+        },
+      },
+      '[DONE]',
+    ]);
+
+    await send(chatApp(db, { fetch: openRouter.fetch }), ctx, 'Olá', requestId);
+
+    expect(warn).toHaveBeenCalledWith('openrouter.usage_without_cost');
+    expect(warn).toHaveBeenCalledWith('openrouter.reasoning_in_low_tier', {
+      requestId,
+      model: 'vendor/basic-model',
+      servedModel: 'served/model',
+      tier: 'basic',
+      reasoningTokens: 15,
+    });
+    const reservation = await db.doc(`reservations/${ctx.uid}_${requestId}`).get();
+    expect(reservation.get('status')).toBe('pending_cost');
+    expect((await db.doc(`users/${ctx.uid}/ledger/${requestId}_usage`).get()).exists).toBe(false);
+    expect((await readWallet(db, ctx.uid)).franchiseMicropoints).toBe(1_000_000);
+  });
+
   it('sem tokens de raciocínio em basic: sem aviso', async () => {
     const warn = vi.spyOn(logger, 'warn').mockImplementation(() => undefined);
     const ctx = await setup();

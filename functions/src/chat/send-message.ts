@@ -110,6 +110,8 @@ interface StreamOutcome {
   servedModel: string | null;
   finishReason: string | null;
   usage: ChatUsage | null;
+  /** Do `usage` bruto, independente do custo; `null` sem dado. */
+  reasoningTokens: number | null;
   failed: boolean;
   aborted: boolean;
 }
@@ -124,7 +126,7 @@ function warnReasoningInLowTier(
   model: { openrouterId: string; tier: Tier },
   outcome: StreamOutcome,
 ): void {
-  const reasoningTokens = outcome.usage?.reasoningTokens ?? null;
+  const { reasoningTokens } = outcome;
   if (reasoningTokens === null || reasoningTokens === 0 || allowsReasoning(model.tier)) return;
   logger.warn('openrouter.reasoning_in_low_tier', {
     requestId,
@@ -290,6 +292,7 @@ export function sendMessage({
       servedModel: null,
       finishReason: null,
       usage: null,
+      reasoningTokens: null,
       failed: false,
       aborted: false,
     };
@@ -303,6 +306,7 @@ export function sendMessage({
         outcome.servedModel = chunk.model ?? outcome.servedModel;
         outcome.finishReason = chunk.finishReason ?? outcome.finishReason;
         outcome.usage = chunk.usage ?? outcome.usage;
+        outcome.reasoningTokens = chunk.reasoningTokens ?? outcome.reasoningTokens;
         if (chunk.error) outcome.failed = true;
         if (chunk.text !== '') {
           outcome.text += chunk.text;
