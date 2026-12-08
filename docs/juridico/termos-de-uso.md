@@ -1,10 +1,12 @@
 # Termos de uso do ai-chat
 
-**RASCUNHO · NÃO PUBLICADO · PENDENTE DE REVISÃO JURÍDICA**
+Versão v1, data 2026-12-08
 
-Versão de trabalho: `rascunho-2026-12-04-a`. Sem vigência ou versão publicada.
-Revisão jurídica ainda não registrada; cabe a Vinicius/advogado indicado,
-com registro por Vinicius. Consulte as [pendências e fontes](README.md).
+Vinicius revisou e aprovou esta versão como proprietário do produto.
+A análise profissional por advogado fica para melhoria posterior; essa aprovação
+não constitui parecer de advogado nem certificação de adequação jurídica.
+A publicação operacional não é declarada por este documento.
+Consulte as [pendências e fontes](README.md).
 
 ## 1. Serviço e respostas de IA
 
@@ -17,10 +19,10 @@ exigir conhecimento especializado.
 Você é responsável pelo conteúdo que envia, por verificar o conteúdo gerado e
 pelo uso que faz dele, inclusive ao compartilhá-lo ou tomar decisões com base
 nas respostas. Essa responsabilidade não constitui aprovação automática de
-qualquer conteúdo nem dispensa a revisão jurídica das responsabilidades do
-serviço e dos direitos do consumidor.
+qualquer conteúdo nem dispensa a análise profissional posterior das
+responsabilidades do serviço e dos direitos do consumidor.
 
-Origem: bloco 9 e DOD da #12. **Pendente de revisão jurídica:** redação final
+Origem: bloco 9 e DOD da #12. **Para análise profissional posterior:** redação
 de responsabilidade, limites aplicáveis e direitos sobre entradas e saídas;
 não se declara cessão, exclusividade ou garantia de titularidade.
 
@@ -39,8 +41,9 @@ novos envios; os valores são configuráveis. A
 [política de uso aceitável](politica-de-uso-aceitavel.md) detalha essas regras.
 
 Origem: bloco 6. **Pendências:** idade mínima e representação de menores
-aguardam definição e revisão jurídica; a revisão de SMS, Identity Platform e
-premissas de Auth dedicado está na #37. Não se presume sua conclusão.
+aguardam definição, com análise profissional posterior; a revisão de SMS,
+Identity Platform e premissas de Auth dedicado está na #37. Não se presume
+sua conclusão.
 
 ## 3. Conversas e privacidade
 
@@ -53,7 +56,7 @@ provedores, sem treino. Não significa retenção zero, ausência de processamen
 por terceiros ou impossibilidade de revisão de conteúdo sinalizado.
 
 Origem: bloco 4. A aderência do roteamento e dos contratos precisa ser
-comprovada antes de publicar, conforme o checklist.
+comprovada antes da publicação operacional, conforme o checklist.
 
 ## 4. Consumo e condições comerciais
 
@@ -63,14 +66,14 @@ continuar gerando custo no provedor. A franquia não acumula entre períodos;
 a recarga não expira e é consumida depois da franquia. Essas regras de produto
 já constam dos blocos 1 e 2 e não definem, por si, as condições comerciais finais.
 
-**Pendente na #10 e de revisão jurídica:** gateway, meios de pagamento,
-assinaturas e recargas operacionais, falha de pagamento, carência,
-cancelamento, reembolso e informações fiscais. Este rascunho não fixa prazo,
+**Pendente na #10, com análise profissional posterior:** gateway, meios de
+pagamento, assinaturas e recargas operacionais, falha de pagamento, carência,
+cancelamento, reembolso e informações fiscais. Esta versão não fixa prazo,
 direito contratual, penalidade ou política de reembolso; não autoriza cobrança.
 O efeito financeiro da exclusão da conta, inclusive o zeramento de recarga
 previsto no bloco 4 e no código, deve ser confrontado com essas regras antes
-de publicar. Excluir dados não deve ser apresentado como fluxo de cancelamento
-de assinatura já implementado.
+da publicação operacional. Excluir dados não deve ser apresentado como fluxo
+de cancelamento de assinatura já implementado.
 
 ## 5. Histórico e exclusão
 
@@ -85,15 +88,16 @@ recadastro/chat enquanto pendentes. Não se promete eliminação instantânea de
 todos os registros. A identidade do Firebase Auth e suas sessões são preservadas
 pelo código atual; sua revisão para Auth dedicado está aberta na #37.
 
-## 6. Identificação, atendimento e versão final
+## 6. Identificação, atendimento e versão
 
-**Pendências explícitas antes da publicação:** identificação e endereço do
+**Pendências explícitas:** identificação e endereço do
 responsável pelo serviço; canal de atendimento e privacidade; tratamento de
 consumidores; foro e resolução de controvérsias; idade mínima; regras de
 alteração dos documentos e comunicação/reaceite das novas versões. Não há
 foro, contato ou identidade jurídica preenchidos por suposição.
 
 O cadastro atual registra versões de termos e privacidade e data de aceite.
-Esta versão de trabalho não deve alimentar esse registro. Publicação, vinculação
-da política de uso aceitável e aceite versionado dos textos finais continuam
-pendentes na #12, além da revisão jurídica registrada por Vinicius.
+A publicação operacional, a vinculação da política de uso aceitável e o aceite
+versionado continuam pendentes na #12. A aprovação desta versão por Vinicius
+não declara essas etapas concluídas; a análise profissional fica para melhoria
+posterior.
