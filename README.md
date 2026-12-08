@@ -124,7 +124,63 @@ PR e em push na `main`: formatação, lint, tipos, testes e build. A `main` tem
 branch protection: toda mudança entra por PR e o merge exige o check
 `Lint, testes e build` verde.
 
-Deploy ainda não está automatizado (ver ADR 0001, seção Deploy).
+## Deploy
+
+O deploy no projeto Firebase `aichat-a7bbe` é **só manual**, pelo workflow
+[`.github/workflows/deploy.yml`](.github/workflows/deploy.yml). Nenhum push,
+PR ou agendamento o dispara.
+
+1. **Actions > Deploy > Run workflow**, na branch `main` (o environment só
+   aceita branches protegidas).
+2. O job fica esperando no environment `production` até um revisor
+   (`viniciusks`) aprovar em **Review deployments**.
+3. Aprovado, o job roda `npm ci`, formatação, lint, tipos, testes e build, igual
+   ao CI, e então publica, nesta ordem:
+   - `firestore:rules,firestore:indexes` (banco `(default)`): os índices
+     compostos e os TTLs de `rateLimits`/`abuseSignals` do
+     `firestore.indexes.json` são usados pelo código e precisam existir antes
+     das Functions. Com `--non-interactive`, índices que não estão no arquivo
+     não são apagados;
+   - `functions:ai-chat` (região `us-central1`, pelo `setGlobalOptions` do
+     `functions/src/index.ts`);
+   - `hosting:ai-chat-javi`, por último, porque o site aponta para a API.
+
+A Firebase CLI é a do `package-lock.json` (`npx --no-install firebase`), com
+`--project aichat-a7bbe --non-interactive`. Um deploy por vez: um segundo
+disparo espera o atual terminar.
+
+### Antes do primeiro deploy
+
+- **Secret do repositório `FIREBASE_AICHAT_SA_KEY`**: o JSON da service account
+  de deploy do `aichat-a7bbe`. O workflow a entrega à
+  `google-github-actions/auth`, que grava a chave num arquivo temporário do
+  runner, exporta `GOOGLE_APPLICATION_CREDENTIALS` e apaga o arquivo no fim; um
+  passo final (`if: always()`) confere a remoção. A chave nunca é impressa.
+- **Segredos das Functions no Secret Manager** do `aichat-a7bbe`, declarados com
+  `defineSecret`: `OPENROUTER_API_KEY` e `IP_HASH_SECRET`. Sem eles o deploy das
+  Functions falha.
+- **Papéis IAM da service account de deploy** no projeto:
+
+  | Papel                                     | Para quê                                                              |
+  | ----------------------------------------- | --------------------------------------------------------------------- |
+  | `roles/firebasehosting.admin`             | publicar o site `ai-chat-javi`                                        |
+  | `roles/firebaserules.admin`               | publicar as `firestore.rules`                                         |
+  | `roles/datastore.indexAdmin`              | criar índices e TTLs do Firestore                                     |
+  | `roles/cloudfunctions.admin`              | criar e atualizar as Functions e deixar a `chatApi` pública (invoker) |
+  | `roles/run.admin`                         | serviços do Cloud Run por trás das Functions 2ª geração               |
+  | `roles/iam.serviceAccountUser`            | agir como a conta de serviço de runtime das Functions                 |
+  | `roles/cloudscheduler.admin`              | jobs das funções `onSchedule`                                         |
+  | `roles/secretmanager.admin`               | a CLI confere os segredos e dá acesso a eles à conta de runtime       |
+  | `roles/artifactregistry.admin`            | política de limpeza das imagens das Functions (`gcf-artifacts`)       |
+  | `roles/serviceusage.serviceUsageConsumer` | a CLI confere se as APIs necessárias estão ativas                     |
+  | `roles/firebaseextensions.viewer`         | o deploy das Functions lista as extensões do projeto                  |
+
+  Alternativa mais ampla: `roles/firebase.admin` com
+  `roles/iam.serviceAccountUser`. Erro de permissão no primeiro deploy aponta o
+  papel que falta.
+
+- **Documentos da operação** (seção acima), criados no banco antes de abrir o
+  app ao público.
 
 ## Contribuir
 

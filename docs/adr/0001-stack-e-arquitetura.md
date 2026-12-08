@@ -401,6 +401,12 @@ Functions e Hosting:
 - `firebase deploy --only hosting:ai-chat-javi,functions:ai-chat,firestore`
   pelo GitHub Actions em merge na `main`, com conta de serviço de deploy (sem
   chave no repositório; Workload Identity Federation).
+  **Na prática (#48):** o deploy de lançamento é manual
+  (`workflow_dispatch` com aprovação no environment `production`), com a chave
+  da conta de serviço na secret `FIREBASE_AICHAT_SA_KEY` (nunca no
+  repositório) e alvos `firestore:rules,firestore:indexes`, `functions:ai-chat`
+  e `hosting:ai-chat-javi`, nessa ordem. Deploy em merge e Workload Identity
+  Federation continuam como evolução (ver README, seção Deploy).
 - CI: lint, testes com emuladores e build.
 
 ### Custo estimado (plano Free, MVP)
