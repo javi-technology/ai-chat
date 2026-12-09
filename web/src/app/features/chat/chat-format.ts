@@ -57,6 +57,8 @@ export function chatErrorMessage(error: unknown, modelNames: ReadonlyMap<string,
     return insufficientBalanceText(error, modelNames);
   }
   if (error.code === 'MODEL_UNAVAILABLE') return MODEL_UNAVAILABLE;
+  // Recusa do bloqueio preventivo: a mensagem fixa da API vale também no stream.
+  if (error.code === 'REQUEST_REFUSED') return error.message;
   if (error.code === 'NETWORK_ERROR' || (error.status >= 400 && error.status < 500)) {
     return error.message;
   }

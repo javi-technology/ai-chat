@@ -53,6 +53,18 @@ describe('chatErrorMessage', () => {
     expect(chatErrorMessage(error, names)).toBe('Muitas tentativas em pouco tempo.');
   });
 
+  it('recusa do bloqueio preventivo mostra a mensagem da API, inclusive no stream', () => {
+    const message =
+      'Não posso atender a essa solicitação. Posso ajudar com outro assunto permitido.';
+
+    expect(chatErrorMessage(new ApiRequestError('REQUEST_REFUSED', message, 422), names)).toBe(
+      message,
+    );
+    expect(chatErrorMessage(new ApiRequestError('REQUEST_REFUSED', message, 503), names)).toBe(
+      message,
+    );
+  });
+
   it('indisponibilidade tem mensagem própria em pt-BR', () => {
     expect(chatErrorMessage(new ApiRequestError('MODEL_UNAVAILABLE', 'x', 503), names)).toBe(
       'Este modelo está indisponível no momento. Escolha outro modelo.',
