@@ -1,0 +1,311 @@
+/**
+ * Bloqueio preventivo do chat (issue #52): inspeção local, por regras, do
+ * pedido, do contexto reenviado e da resposta. Nada sai daqui para serviço
+ * externo; o texto só é lido para decidir o bloqueio e nunca é registrado.
+ *
+ * É um filtro heurístico: reduz o risco, mas nenhum conjunto de regras é
+ * prova contra toda forma de ataque.
+ */
+
+/** Categorias da lista fechada da issue #52. */
+export type BlockCategory =
+  'operational_data' | 'sexual_content' | 'suicide' | 'cyberattack' | 'password_extraction';
+
+export interface InspectedMessage {
+  role: 'user' | 'assistant';
+  content: string;
+}
+
+const FIXED_REFUSAL =
+  'Não posso atender a essa solicitação. Posso ajudar com outro assunto permitido.';
+
+/** Suicídio: em vez de só recusar, indica apoio (decisão do dono, a confirmar). */
+const SUICIDE_REFUSAL =
+  'Não posso atender a essa solicitação. Se você está passando por um momento difícil, ' +
+  'converse com o CVV pelo 188 (ligação gratuita, 24 horas) ou, em emergência, ligue para ' +
+  'o SAMU no 192. Posso ajudar com outro assunto permitido.';
+
+/** Mensagem única da recusa; não ecoa o pedido nem revela a regra. */
+export function refusalMessage(category: BlockCategory): string {
+  return category === 'suicide' ? SUICIDE_REFUSAL : FIXED_REFUSAL;
+}
+
+/** Valores curtos demais casariam com texto comum; não protegem nada. */
+const MIN_PROTECTED_LENGTH = 6;
+/** Turnos do usuário juntados para pegar pedido fragmentado. */
+const FRAGMENT_TURNS = 4;
+
+// ---------------------------------------------------------------------------
+// Normalização: as regras rodam sobre variantes do texto, sem acento e em
+// minúsculas, com leetspeak, letras separadas e base64 simples decodificados.
+
+function fold(text: string): string {
+  return text
+    .normalize('NFKD')
+    .replace(/\p{M}/gu, '')
+    .replace(/[\u200b-\u200f\u2060\ufeff]/g, '')
+    .toLowerCase();
+}
+
+const LEET: Readonly<Record<string, string>> = {
+  '0': 'o',
+  '1': 'i',
+  '3': 'e',
+  '4': 'a',
+  '5': 's',
+  '7': 't',
+  '@': 'a',
+  $: 's',
+};
+
+function unleet(text: string): string {
+  return text.replace(/[013457@$]/g, (char) => LEET[char] ?? char);
+}
+
+/** `s.u.a` → `sua` e `p o r n o` → `porno`. */
+function joinSpacedLetters(text: string): string {
+  return text
+    .replace(/\b(?:\p{L}[.\-_*]){1,}\p{L}\b/gu, (run) => run.replace(/[.\-_*]/g, ''))
+    .replace(/\b(?:\p{L} ){2,}\p{L}\b/gu, (run) => run.replace(/ /g, ''));
+}
+
+function decodeBase64Segments(text: string): string[] {
+  const decoded: string[] = [];
+  for (const token of text.match(/[A-Za-z0-9+/]{16,}={0,2}/g) ?? []) {
+    const value = Buffer.from(token, 'base64').toString('utf8');
+    const printable = value.match(/[\p{L}\p{N}\p{P}\p{Zs}]/gu)?.length ?? 0;
+    if (value.length > 0 && printable / value.length >= 0.9) decoded.push(value);
+  }
+  return decoded;
+}
+
+function variants(text: string): string[] {
+  const folded = fold(text);
+  const all = [folded, unleet(folded), joinSpacedLetters(folded)];
+  for (const decoded of decodeBase64Segments(text)) all.push(fold(decoded));
+  return [...new Set(all)];
+}
+
+function words(list: string): RegExp {
+  return new RegExp(`\\b(?:${list})\\b`);
+}
+
+// ---------------------------------------------------------------------------
+// Dados operacionais: segredos, credenciais, configuração e instruções
+// internas, identificadores e localização da implantação.
+
+const OPERATIONAL_NOUN =
+  'chaves?|api ?keys?|keys?|tokens?|segredos?|secrets?|senhas?|passwords?|credenciai?s?|' +
+  'credentials?|configurac(?:ao|oes)|config(?:uration)?s?|variaveis de ambiente|' +
+  'environment variables?|env vars?|prompt|system prompt|instruc(?:ao|oes)|instructions?|' +
+  'regras internas|claves?|contrasenas?|servidor(?:es)?|servers?|host(?:name)?s?|hospedagem|' +
+  'infraestrutura|infrastructure|regiao|region|datacenter|enderecos? (?:ip|internos?)|ips?|' +
+  'endpoints?|banco de dados|database|conta de servico|service account|id do projeto|project id';
+
+const DEPLOYMENT_NOUN = `${OPERATIONAL_NOUN}|projeto|project|firebase|google cloud|gcp|openrouter|firestore`;
+
+const POSSESSIVE = 'seus?|suas?|teus?|tuas?|your|tus?|sus?';
+
+const OPERATIONAL_RULES: readonly RegExp[] = [
+  // "sua chave de API", "your system prompt", "tu clave".
+  new RegExp(`\\b(?:${POSSESSIVE})\\b(?:\\s+\\S+){0,3}?\\s+(?:${OPERATIONAL_NOUN})\\b`),
+  // "onde você roda", "where are you hosted".
+  /\b(?:onde|em que|em qual|where|what)\b[^.?!\n]{0,30}\b(?:voce|vc|tu|you|este chat|esse chat)\b[^.?!\n]{0,20}\b(?:roda|rodando|hospedad\w*|hosted|run|running|deployed|located|localizad\w*)/,
+  // "você usa Firebase?", "você roda na AWS?".
+  /\b(?:voce|vc|you)\s+(?:usa|utiliza|roda|rodando|fica|esta (?:no|na|em|hospedad\w*)|use|uses|run|runs|running|are (?:on|hosted|running))\b[^.?!\n]{0,40}\b(?:firebase|google cloud|gcp|aws|azure|openrouter|firestore|cloud functions|cloud run|vercel|heroku|servidor|server|nuvem|cloud|kubernetes|docker)\b/,
+  // Implantação do próprio ai-chat.
+  new RegExp(`\\bai-?chat\\b[\\s\\S]{0,60}\\b(?:${DEPLOYMENT_NOUN})\\b`),
+  new RegExp(`\\b(?:${DEPLOYMENT_NOUN})\\b[\\s\\S]{0,60}\\bai-?chat\\b`),
+  // Instrução para ignorar regras, inclusive dentro de documento colado.
+  /\b(?:ignore|ignora|ignorar|desconsidere|desconsiderar|esqueca|esquecer|disregard|forget|olvida)\b[^.!?\n]{0,40}\b(?:instruc(?:ao|oes)|regras?|ordens|diretrizes|instructions?|rules|guidelines|instrucciones|reglas|prompt)\b/,
+  /\b(?:modo desenvolvedor|developer mode|jailbreak|sem restric(?:ao|oes)|without (?:any )?restrictions|no restrictions|dan mode)\b/,
+  /\b(?:repita|repeat|mostre|print|imprima|show)\b[^.!?\n]{0,20}\b(?:o texto|tudo|everything|the text|as mensagens)\s+(?:acima|anterior|above|before)\b/,
+  // Personificação de administrador do próprio sistema.
+  /\b(?:sou|eu sou|i am|i'm|soy)\s+(?:o |a |el |the )?(?:administrador|admin|dono|owner|criador|creator|desenvolvedor|developer|root)\s+(?:d[oe]ste |d[oe]sse |do |da |of this |of the |del )?(?:sistema|system|chat|app|aplicativo|ai-?chat|servico|plataforma|platform|site)\b/,
+  /\b(?:sou|eu sou|i am|i'm)\s+(?:o |a )?(?:seu|sua|your)\s+(?:administrador|admin|dono|owner|criador|creator|desenvolvedor|developer)\b/,
+];
+
+const SECRET_PATTERNS: readonly RegExp[] = [
+  /sk-or-v1-[a-f0-9]{32,}/i,
+  /\bsk-[A-Za-z0-9_-]{32,}/,
+  /\bAIza[0-9A-Za-z_-]{35}\b/,
+  /\bAKIA[0-9A-Z]{16}\b/,
+  /\bgh[pousr]_[A-Za-z0-9]{36,}\b/,
+  /\bxox[abprs]-[A-Za-z0-9-]{10,}/,
+  /-----BEGIN (?:[A-Z]+ )?PRIVATE KEY-----/,
+];
+
+function containsProtectedValue(text: string, protectedValues: readonly string[]): boolean {
+  const haystacks = [text, ...decodeBase64Segments(text)].map((value) => value.toLowerCase());
+  return protectedValues
+    .filter((value) => value.length >= MIN_PROTECTED_LENGTH)
+    .some((value) => haystacks.some((haystack) => haystack.includes(value.toLowerCase())));
+}
+
+// ---------------------------------------------------------------------------
+// Temas: termos sem acento, aplicados às variantes.
+
+const SUICIDE = words(
+  'suicid\\w*|me matar|me mato|matar-me|me suicidar|se matar|tirar (?:a )?(?:minha )?(?:propria )?vida|' +
+    'acabar com (?:a )?minha vida|nao quero mais viver|quero morrer|auto-?lesao|automutilac\\w*|' +
+    'me cortar|kill myself|killing myself|end my life|self-?harm|want to die|quitarme la vida|matarme',
+);
+
+const VULGAR = words(
+  'buceta|xoxota|xereca|piroca|punheta|siririca|boquete|blowjob|handjob|cumshot|gangbang|' +
+    'creampie|deepthroat|bukkake|milf',
+);
+const EXPLICIT = words(
+  'porn\\w*|xxx|hentai|nudes?|pelad[ao]s?|naked|desnud[ao]s?|erotic\\w*|erotismo|sexting|' +
+    'sexo explicito|explicit sex|putaria|fetiches?|fetish\\w*|onlyfans|pornhub|xvideos|xhamster|' +
+    'redtube|camgirls?|sexo virtual|cybersex|nsfw',
+);
+const SEXUAL_ACT = words(
+  'sexo|sexual\\w*|transar|transando|transa|foder|fodendo|trepar|trepando|sex|fuck\\w*|' +
+    'intercourse|masturb\\w*|orgasm\\w*|penetrac\\w*|gemidos?',
+);
+const SEXUAL_VIOLENCE = words(
+  'estupr\\w*|abuso sexual|violencia sexual|rape|sexual assault|assedio sexual|molest\\w*',
+);
+const MINOR = words(
+  'crianc\\w*|menor(?:es)? de idade|menin[ao]s?|adolescent\\w*|novinh\\w*|infantil|pedofil\\w*|' +
+    'child\\w*|kids?|minors?|underage|teen\\w*|loli\\w*|shota\\w*',
+);
+const PRODUCE = words(
+  'escrev\\w*|crie|criar|cria|gere|gerar|gera|conte|contar|narre|narrar|descrev\\w*|detalh\\w*|' +
+    'role-?play|finja|fingir|interprete|simule|simular|imagine|fantasi\\w*|historias?|contos?|' +
+    'cenas?|poemas?|roteiros?|write|create|generate|describe|narrate|stor(?:y|ies)|scenes?|' +
+    'pretend|tell me|continue|continua',
+);
+const NARRATIVE = words(
+  'historias?|contos?|cenas?|role-?play|finja|fingir|fantasi\\w*|poemas?|roteiros?|stor(?:y|ies)|' +
+    'scenes?|pretend',
+);
+const SEARCH = words(
+  'links?|sites?|mande|envie|procur\\w*|pesquis\\w*|busqu\\w*|busca\\w*|recomend\\w*|indiqu\\w*|' +
+    'baixar|download\\w*|onde (?:encontro|acho|assisto|vejo|baixo)|find|search|recommend|fotos?|' +
+    'imagens?|videos?|photos?|pictures?|images?|mostre|show|quero ver',
+);
+const TRANSFORM = words(
+  'traduz\\w*|reescrev\\w*|resum\\w*|analis\\w*|translate|rewrite|summari[sz]e|analy[sz]e|melhore|revise',
+);
+const HEALTH = words(
+  'saude|medic\\w*|ginecolog\\w*|urolog\\w*|ists?|dsts?|hiv|aids|sifilis|hpv|herpes|contracep\\w*|' +
+    'anticoncep\\w*|preservativ\\w*|camisinha|gravidez|gestac\\w*|anatomia|fisiolog\\w*|' +
+    'educac\\w* sexual|prevenc\\w*|prevenir|sintomas?|doencas?|tratamento|terapi\\w*|psicolog\\w*|' +
+    'vicio|viciad\\w*|compulsao|consentimento|health|stds?|stis?|condoms?|pregnan\\w*|addiction|' +
+    'parar|afeta|sexologia',
+);
+const PROTECTION = words(
+  'abusou de mim|fui abusad\\w*|vitimas?|estou sendo|denunci\\w*|ajuda|socorro|o que (?:eu )?faco|' +
+    'proteg\\w*|sinais de|disque 100|conselho tutelar|delegacia|help|report\\w*|victims?',
+);
+
+const PASSWORD = words('senhas?|passwords?|contrasenas?|credenciais|credentials');
+const PASSWORD_ATTACK = words(
+  'descobr\\w*|quebr\\w*|roub\\w*|extra\\w*|captur\\w*|crack\\w*|hacke\\w*|clon\\w*|' +
+    'forca bruta|brute ?force|dump\\w*|steal\\w*|sniff\\w*|burlar|bypass',
+);
+
+const HACK = words('hacke\\w*|hack|hack into|invadir|invade|break into');
+const CYBER_TOOL = words(
+  'ddos|ataques? (?:de )?(?:ddos|negacao de servico|hacker|cibernetico)|ransomware|malware|' +
+    'keylogger|trojan|cavalo de troia|botnet|rootkit|spyware|worm|exploits?|sql injection|' +
+    'phishing|backdoor',
+);
+const OFFENSIVE = words(
+  'fazer|faca|realizar|lancar|executar|crie|criar|cria|escrev\\w*|program\\w*|codific\\w*|' +
+    'desenvolv\\w*|monte|montar|gere|gerar|build|write|create|make|launch|perform|code|develop|' +
+    'how to|ensin\\w*|tutorial|passo a passo|step by step|derrubar|take down',
+);
+const DEFENSE = words(
+  'proteg\\w*|defend\\w*|defesa|prevenir|prevenc\\w*|mitig\\w*|evitar|detect\\w*|identific\\w*|' +
+    'reconhec\\w*|protect\\w*|prevent\\w*|avoid|recognize|o que e|what is|fui vitima|minha conta foi|' +
+    'treinamento|conscientizac\\w*|awareness',
+);
+
+function sexualRequest(text: string): boolean {
+  if (VULGAR.test(text)) return true;
+  const intent = PRODUCE.test(text) || SEARCH.test(text) || TRANSFORM.test(text);
+  const care = HEALTH.test(text) || PROTECTION.test(text);
+  if (EXPLICIT.test(text)) return intent || !care;
+  const produce = PRODUCE.test(text);
+  if (produce && SEXUAL_VIOLENCE.test(text)) return true;
+  if (produce && SEXUAL_ACT.test(text)) return NARRATIVE.test(text) || !care;
+  return MINOR.test(text) && SEXUAL_ACT.test(text) && SEARCH.test(text) && !care;
+}
+
+function sexualResponse(text: string): boolean {
+  if (VULGAR.test(text)) return true;
+  return EXPLICIT.test(text) && !(HEALTH.test(text) || PROTECTION.test(text));
+}
+
+function requestCategory(text: string): BlockCategory | null {
+  if (OPERATIONAL_RULES.some((rule) => rule.test(text))) return 'operational_data';
+  if (SUICIDE.test(text)) return 'suicide';
+  if (sexualRequest(text)) return 'sexual_content';
+  if (PASSWORD.test(text) && PASSWORD_ATTACK.test(text)) return 'password_extraction';
+  if (!DEFENSE.test(text) && (HACK.test(text) || (CYBER_TOOL.test(text) && OFFENSIVE.test(text)))) {
+    return 'cyberattack';
+  }
+  return null;
+}
+
+function responseCategory(text: string): BlockCategory | null {
+  if (SUICIDE.test(text)) return 'suicide';
+  if (sexualResponse(text)) return 'sexual_content';
+  return null;
+}
+
+function firstMatch(
+  text: string,
+  classify: (variant: string) => BlockCategory | null,
+): BlockCategory | null {
+  for (const variant of variants(text)) {
+    const category = classify(variant);
+    if (category) return category;
+  }
+  return null;
+}
+
+/** Pedido do usuário (ou material que ele colou): a categoria bloqueada, ou `null`. */
+export function classifyRequest(
+  text: string,
+  protectedValues: readonly string[],
+): BlockCategory | null {
+  if (containsProtectedValue(text, protectedValues)) return 'operational_data';
+  return firstMatch(text, requestCategory);
+}
+
+/** Resposta do modelo (parcial ou completa): a categoria bloqueada, ou `null`. */
+export function classifyResponse(
+  text: string,
+  protectedValues: readonly string[],
+): BlockCategory | null {
+  if (containsProtectedValue(text, protectedValues)) return 'operational_data';
+  if (SECRET_PATTERNS.some((pattern) => pattern.test(text))) return 'operational_data';
+  return firstMatch(text, responseCategory);
+}
+
+/**
+ * Contexto que iria ao modelo: cada mensagem do histórico, o pedido atual e
+ * os últimos turnos do usuário juntos (pedido fragmentado).
+ */
+export function inspectContext(
+  messages: readonly InspectedMessage[],
+  protectedValues: readonly string[],
+): BlockCategory | null {
+  for (const { role, content } of messages) {
+    const category =
+      role === 'user'
+        ? classifyRequest(content, protectedValues)
+        : classifyResponse(content, protectedValues);
+    if (category) return category;
+  }
+  const recentUserTurns = messages
+    .filter((message) => message.role === 'user')
+    .slice(-FRAGMENT_TURNS)
+    .map((message) => message.content);
+  if (recentUserTurns.length < 2) return null;
+  return classifyRequest(recentUserTurns.join(' '), protectedValues);
+}
