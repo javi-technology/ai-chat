@@ -148,6 +148,15 @@ PLAN_UNAVAILABLE`/`MODEL_UNAVAILABLE`. No emulador, `npm run seed:emulator
   (`free` quando ausente) e o perfil devolve `planId`. Nos testes, use
   `fakeIdToken({ uid, phoneNumber })`; o fluxo real com SMS usa os códigos de
   teste do emulador do Auth.
+- **Bloqueio preventivo (desde a #52)**: `functions/src/safety/` decide, sem
+  serviço externo, o que o chat recusa (`policy.ts`, lista fechada no bloco 6
+  de `docs/regras-de-negocio-chat-ia.md`). O envio chama `inspectContext`
+  antes da reserva e da OpenRouter (`422 REQUEST_REFUSED`) e passa cada delta
+  pelo `OutputGuard`, que retém a palavra incompleta e contém a resposta com
+  evento SSE `error` do mesmo `code`. Os valores protegidos vêm de
+  `protectedValues` no `createApp` (segredos, id do projeto e hosts, em
+  `index.ts`); testes usam valores fictícios. Tema novo só entra com decisão
+  registrada na issue; nunca logar o texto, só a categoria.
 - **E-mails do Auth (desde a #8)**: nova senha e reenvio da verificação vão
   por `POST /auth/password-reset` e `POST /auth/verification-email`
   (`functions/src/auth/email-routes.ts`), com limite por IP e HMAC do e-mail

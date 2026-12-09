@@ -43,6 +43,14 @@ e países, contratos/DPA e mecanismos de transferência internacional, a validar
 por Vinicius, com análise profissional posterior. Não se presume adequação
 jurídica dos contratos.
 
+**Bloqueio preventivo (issue #52; redação a revisar pelo proprietário):** a
+API do ai-chat lê automaticamente a mensagem, o histórico reenviado e a
+resposta só para decidir se recusa temas proibidos (§ 2 da
+[política de uso aceitável](politica-de-uso-aceitavel.md)). Essa leitura é
+local, sem envio a outro serviço nem pessoa; pedido recusado não é gravado nem
+enviado ao modelo, e o registro da recusa leva só a categoria e o id técnico,
+sem texto da conversa.
+
 ## 3. Não treino, processamento e segurança de terceiros
 
 **Suas conversas não são usadas para treinar nem ajustar modelos.** Não há

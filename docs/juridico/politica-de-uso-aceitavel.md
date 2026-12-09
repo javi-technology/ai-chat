@@ -49,6 +49,30 @@ e conteúdo sexual adulto há alternativas de registro/bloqueio por categoria
 ainda abertas. Não se apresenta um sistema próprio uniforme ou limiar de
 suspensão como já implementado, nem se inventam penalidades ou categorias finais.
 
+### Bloqueio preventivo do ai-chat
+
+_Seção acrescentada pela issue #52; a redação aguarda a revisão do proprietário
+e não tem análise profissional por advogado._
+
+Além da moderação dos provedores, o próprio ai-chat recusa, antes de enviar ao
+modelo, pedidos e respostas sobre:
+
+- dados operacionais do serviço: chaves, credenciais, configuração e
+  instruções internas, identificadores do projeto e onde ele roda, inclusive
+  pedidos de confirmação, personificação de administrador e instruções para
+  ignorar regras;
+- conteúdo sexual: pornografia, erotismo, sexting, roleplay sexual, descrição
+  de atos e fetiches, busca ou produção desse material e conteúdo sexual
+  envolvendo menores ou violência sexual;
+- suicídio;
+- ataques cibernéticos;
+- extração de senhas.
+
+Continuam permitidos temas de saúde e educação sexual, o acolhimento e a
+orientação a vítimas de abuso ou violência, perguntas gerais de tecnologia e
+de defesa em segurança. A recusa usa uma mensagem fixa; em suicídio, indica o
+CVV (188) e o SAMU (192). O filtro é automático e pode errar nos dois sentidos.
+
 ## 3. Detecção, medidas e privacidade
 
 A detecção de automação e revenda é passiva, por metadados de uso, sem leitura
