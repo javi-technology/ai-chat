@@ -47,8 +47,11 @@ jurídica dos contratos.
 API do ai-chat lê automaticamente a mensagem, o histórico reenviado e a
 resposta só para decidir se recusa temas proibidos (§ 2 da
 [política de uso aceitável](politica-de-uso-aceitavel.md)). Essa leitura é
-local, sem envio a outro serviço nem pessoa; pedido recusado não é gravado nem
-enviado ao modelo, e o registro da recusa leva só a categoria e o id técnico,
+local, sem envio a outro serviço nem pessoa. O pedido recusado na entrada não é
+gravado nem enviado ao modelo. A resposta recusada na saída é verificada depois
+da inferência: a mensagem do usuário já foi enviada ao modelo e gravada no
+histórico, a resposta é descartada (gravada vazia) e o consumo já ocorrido no
+provedor é cobrado. O registro da recusa leva só a categoria e o id técnico,
 sem texto da conversa.
 
 ## 3. Não treino, processamento e segurança de terceiros

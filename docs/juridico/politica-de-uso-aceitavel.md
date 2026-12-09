@@ -54,8 +54,8 @@ suspensão como já implementado, nem se inventam penalidades ou categorias fina
 _Seção acrescentada pela issue #52; a redação aguarda a revisão do proprietário
 e não tem análise profissional por advogado._
 
-Além da moderação dos provedores, o próprio ai-chat recusa, antes de enviar ao
-modelo, pedidos e respostas sobre:
+Além da moderação dos provedores, o próprio ai-chat recusa pedidos, antes de
+enviá-los ao modelo, e contém respostas do modelo, antes de entregá-las, sobre:
 
 - dados operacionais do serviço: chaves, credenciais, configuração e
   instruções internas, identificadores do projeto e onde ele roda, inclusive
