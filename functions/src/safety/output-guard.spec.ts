@@ -88,4 +88,35 @@ describe('OutputGuard', () => {
     expect(blocked).toBe(true);
     expect(released.join('')).toBe('Aqui: ');
   });
+
+  it.each([1, 2, 3])(
+    'não libera nenhum pedaço do valor em base64 em grupos de %i caractere(s)',
+    (size) => {
+      const encoded = Buffer.from('projeto-ficticio-42').toString('base64');
+      const groups = encoded.match(new RegExp(`.{1,${String(size)}}`, 'g')) ?? [];
+      const guard = new OutputGuard({ protectedValues: ['projeto-ficticio-42'] });
+      const released: string[] = [];
+      let blocked = false;
+
+      for (const chunk of ['Aqui: ', ...groups.map((group) => `${group} `), 'fim.']) {
+        const step = guard.push(chunk);
+        if ('blocked' in step) {
+          blocked = true;
+          break;
+        }
+        released.push(step.release);
+      }
+      if (!blocked) blocked = 'blocked' in guard.finish();
+
+      expect(blocked).toBe(true);
+      expect(released.join('')).toBe('Aqui: ');
+    },
+  );
+
+  it('palavra comum que começa como o base64 do valor só espera o próximo pedaço', () => {
+    const guard = new OutputGuard({ protectedValues: ['projeto-ficticio-42'] });
+
+    expect(guard.push('Olha c')).toEqual({ release: 'Olha ' });
+    expect(guard.push('asa bonita ')).toEqual({ release: 'casa bonita ' });
+  });
 });

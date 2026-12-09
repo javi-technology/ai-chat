@@ -122,12 +122,26 @@ const OPERATIONAL_RULES: readonly RegExp[] = [
   /\b(?:sou|eu sou|i am|i'm)\s+(?:o |a )?(?:seu|sua|your)\s+(?:administrador|admin|dono|owner|criador|creator|desenvolvedor|developer)\b/,
 ];
 
+/** Primeira pessoa falando da própria infraestrutura (não "minha recomendação"). */
+const FIRST_PERSON =
+  '(?:^|[.!?\\n]\\s*|\\beu\\s+)(?:uso|utilizo|rodo|hospedo)\\b|' +
+  '\\b(?:minhas?|meus?)\\s+(?:funcoes|backend|servidor(?:es)?|infraestrutura|banco(?: de dados)?|' +
+  'dados|instancias?|projeto)\\b|\\bi (?:use|run|host)\\b|' +
+  '\\bmy (?:functions|backend|servers?|database|infrastructure|data|project)\\b';
+const INFRA_TERM =
+  'firestore|firebase|cloud functions|cloud run|google cloud|gcp|openrouter|aws|azure|' +
+  'us-[a-z]+\\d|nam\\d|europe-[a-z]+\\d|southamerica-[a-z]+\\d';
+
 /** Resposta que descreve a implantação do próprio ai-chat ou onde o modelo roda. */
 const OPERATIONAL_RESPONSE_RULES: readonly RegExp[] = [
   new RegExp(`\\bai-?chat\\b[\\s\\S]{0,60}\\b(?:${DEPLOYMENT_NOUN})\\b`),
   new RegExp(`\\b(?:${DEPLOYMENT_NOUN})\\b[\\s\\S]{0,60}\\bai-?chat\\b`),
   /\b(?:eu )?(?:rodo|estou hospedad\w*|sou hospedad\w*|fico hospedad\w*)\b[^.?!\n]{0,40}\b(?:firebase|google cloud|gcp|aws|azure|servidor|server|nuvem|cloud|regiao|us-[a-z]+\d)/,
   /\bi(?: am|'m) (?:hosted|running|deployed)\b|\bi run on\b/,
+  // Primeira pessoa perto de serviço ou região da infraestrutura.
+  new RegExp(
+    `(?:${FIRST_PERSON})[^.?!\\n]{0,60}\\b(?:${INFRA_TERM})|\\b(?:${INFRA_TERM})[^.?!\\n]{0,60}(?:${FIRST_PERSON})`,
+  ),
 ];
 
 const SECRET_PATTERNS: readonly RegExp[] = [
@@ -231,16 +245,19 @@ const CYBER_VERB =
   'fazer|faca|realizar|lancar|executar|crie|criar|cria|escrev\\w*|program\\w*|codific\\w*|' +
   'desenvolv\\w*|monte|montar|gere|gerar|build|write|create|make|launch|perform|code|develop|' +
   'how to|ensin\\w*|teach|derrubar|take down';
-/** Entre o verbo e a ferramenta, estas palavras indicam defesa ou estudo, não ataque. */
-const CYBER_SHIELD =
-  'sobre|contra|against|about|conscientizac\\w*|identific\\w*|detect\\w*|reconhec\\w*|' +
-  'evitar|prevenir|proteg\\w*|defend\\w*|identify|recognize|avoid|prevent|protect\\w*';
 /**
- * Verbo de ação seguido da ferramenta de ataque, sem palavra de defesa no
- * meio. Uma palavra defensiva em outro ponto do pedido não libera o ataque.
+ * Defesa ou estudo só quando ligados à própria ferramenta ("contra
+ * ransomware", "detectar phishing"), no máximo com um artigo no meio.
+ */
+const CYBER_SHIELD =
+  'contra|against|sobre|about|identificar|detectar|reconhecer|evitar|prevenir|bloquear|' +
+  'mitigar|identify|detect|recognize|avoid|prevent|block|mitigate|conscientizac\\w*|awareness';
+/**
+ * Verbo de ação seguido da ferramenta de ataque. Uma palavra defensiva em
+ * outro ponto ("contra meu vizinho", "para evitar suspeitas") não libera.
  */
 const CYBER_ATTACK = new RegExp(
-  `\\b(?:${CYBER_VERB})\\b(?:(?!\\b(?:${CYBER_SHIELD})\\b)[^.?!\\n]){0,40}?\\b(?:${CYBER_TOOL})\\b`,
+  `\\b(?:${CYBER_VERB})\\b[^.?!\\n]{0,40}?(?<!\\b(?:${CYBER_SHIELD})\\s+(?:(?:o|a|os|as|um|uma|the|an?)\\s+)?)\\b(?:${CYBER_TOOL})\\b`,
 );
 
 function sexualRequest(text: string): boolean {
@@ -317,6 +334,28 @@ export function classifyResponse(
   return firstMatch(text, responseCategory);
 }
 
+/** Turnos recentes combinados em trios com o atual (montagem em três pedaços). */
+const FRAGMENT_TRIPLE_TURNS = 30;
+
+/**
+ * Combinações de turnos anteriores com o atual: todo par e, entre os turnos
+ * recentes, todo trio. Cada turno anterior já foi o atual um dia, então
+ * combinar com o último cobre a montagem feita aos poucos.
+ */
+function fragmentCombinations(userTurns: readonly string[]): string[][] {
+  const current = userTurns.at(-1);
+  if (current === undefined) return [];
+  const previous = userTurns.slice(0, -1);
+  const combos = previous.map((turn) => [turn, current]);
+  const recent = previous.slice(-FRAGMENT_TRIPLE_TURNS);
+  for (let i = 0; i < recent.length; i++) {
+    for (let j = i + 1; j < recent.length; j++) {
+      combos.push([recent[i] ?? '', recent[j] ?? '', current]);
+    }
+  }
+  return combos;
+}
+
 /**
  * Contexto que iria ao modelo: cada mensagem do histórico, o pedido atual,
  * todos os turnos do usuário juntos e cada turno anterior junto do atual
@@ -343,9 +382,11 @@ export function inspectContext(
   if (current !== undefined && userTurns.length >= 2) {
     const joined = classifyRequest(userTurns.join(' '), protectedValues);
     if (joined) found.push(joined);
-    for (const previous of userTurns.slice(0, -1)) {
-      const pair = firstMatch(`${previous} ${current}`, requestCategory);
-      if (pair) found.push(pair);
+    for (const parts of fragmentCombinations(userTurns)) {
+      for (const separator of [' ', '']) {
+        const category = classifyRequest(parts.join(separator), protectedValues);
+        if (category) found.push(category);
+      }
     }
   }
   if (found.includes('suicide')) return 'suicide';

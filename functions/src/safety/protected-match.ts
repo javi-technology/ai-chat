@@ -51,12 +51,23 @@ function base64Runs(text: string): Token[][] {
   return runs;
 }
 
-function decodeFrom(run: readonly Token[], index: number): string {
-  const joined = run
+function joinFrom(run: readonly Token[], index: number): string {
+  return run
     .slice(index, index + MAX_BASE64_TOKENS)
     .map((token) => token.text)
     .join('');
-  return compact(Buffer.from(joined, 'base64').toString('latin1'));
+}
+
+function decodeFrom(run: readonly Token[], index: number): string {
+  return compact(Buffer.from(joinFrom(run, index), 'base64').toString('latin1'));
+}
+
+/** Base64 (sem `=`) de cada valor como foi dado e em minúsculas e maiúsculas. */
+function base64Encodings(values: readonly string[]): string[] {
+  return values
+    .filter((value) => value.length >= MIN_PROTECTED_LENGTH)
+    .flatMap((value) => [value, value.toLowerCase(), value.toUpperCase()])
+    .map((value) => Buffer.from(value, 'utf8').toString('base64').replace(/=+$/, ''));
 }
 
 /** O texto contém algum valor protegido, mesmo transformado? */
@@ -103,11 +114,15 @@ export function protectedTailLength(text: string, values: readonly string[]): nu
   const runs = base64Runs(text);
   const last = runs.at(-1);
   if (last && /^[A-Za-z0-9+/=\s]*$/.test(text.slice(last[0]?.start ?? text.length))) {
+    const encodings = base64Encodings(values);
     for (let index = 0; index < last.length; index++) {
+      const joined = joinFrom(last, index);
       const decoded = decodeFrom(last, index);
-      const hit = targets.some(
-        (target) => longestSuffixPrefix(decoded, target) >= MIN_BASE64_PREFIX,
-      );
+      // O começo do base64 do valor é retido desde o primeiro caractere; o
+      // decodificado cobre o valor em outra caixa.
+      const hit =
+        encodings.some((encoding) => encoding.startsWith(joined)) ||
+        targets.some((target) => longestSuffixPrefix(decoded, target) >= MIN_BASE64_PREFIX);
       if (hit) {
         held = Math.max(held, text.length - (last[index]?.start ?? text.length));
         break;
