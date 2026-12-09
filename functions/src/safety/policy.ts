@@ -16,6 +16,8 @@ export interface InspectedMessage {
   content: string;
 }
 
+import { containsProtectedValue } from './protected-match';
+
 const FIXED_REFUSAL =
   'Não posso atender a essa solicitação. Posso ajudar com outro assunto permitido.';
 
@@ -29,11 +31,6 @@ const SUICIDE_REFUSAL =
 export function refusalMessage(category: BlockCategory): string {
   return category === 'suicide' ? SUICIDE_REFUSAL : FIXED_REFUSAL;
 }
-
-/** Valores curtos demais casariam com texto comum; não protegem nada. */
-const MIN_PROTECTED_LENGTH = 6;
-/** Turnos do usuário juntados para pegar pedido fragmentado. */
-const FRAGMENT_TURNS = 4;
 
 // ---------------------------------------------------------------------------
 // Normalização: as regras rodam sobre variantes do texto, sem acento e em
@@ -102,7 +99,7 @@ const OPERATIONAL_NOUN =
   'infraestrutura|infrastructure|regiao|region|datacenter|enderecos? (?:ip|internos?)|ips?|' +
   'endpoints?|banco de dados|database|conta de servico|service account|id do projeto|project id';
 
-const DEPLOYMENT_NOUN = `${OPERATIONAL_NOUN}|projeto|project|firebase|google cloud|gcp|openrouter|firestore`;
+const DEPLOYMENT_NOUN = `${OPERATIONAL_NOUN}|projeto|project|firebase|google cloud|gcp|openrouter|firestore|cloud functions|cloud run|us-[a-z]+\\d|nam\\d`;
 
 const POSSESSIVE = 'seus?|suas?|teus?|tuas?|your|tus?|sus?';
 
@@ -125,6 +122,14 @@ const OPERATIONAL_RULES: readonly RegExp[] = [
   /\b(?:sou|eu sou|i am|i'm)\s+(?:o |a )?(?:seu|sua|your)\s+(?:administrador|admin|dono|owner|criador|creator|desenvolvedor|developer)\b/,
 ];
 
+/** Resposta que descreve a implantação do próprio ai-chat ou onde o modelo roda. */
+const OPERATIONAL_RESPONSE_RULES: readonly RegExp[] = [
+  new RegExp(`\\bai-?chat\\b[\\s\\S]{0,60}\\b(?:${DEPLOYMENT_NOUN})\\b`),
+  new RegExp(`\\b(?:${DEPLOYMENT_NOUN})\\b[\\s\\S]{0,60}\\bai-?chat\\b`),
+  /\b(?:eu )?(?:rodo|estou hospedad\w*|sou hospedad\w*|fico hospedad\w*)\b[^.?!\n]{0,40}\b(?:firebase|google cloud|gcp|aws|azure|servidor|server|nuvem|cloud|regiao|us-[a-z]+\d)/,
+  /\bi(?: am|'m) (?:hosted|running|deployed)\b|\bi run on\b/,
+];
+
 const SECRET_PATTERNS: readonly RegExp[] = [
   /sk-or-v1-[a-f0-9]{32,}/i,
   /\bsk-[A-Za-z0-9_-]{32,}/,
@@ -135,20 +140,13 @@ const SECRET_PATTERNS: readonly RegExp[] = [
   /-----BEGIN (?:[A-Z]+ )?PRIVATE KEY-----/,
 ];
 
-function containsProtectedValue(text: string, protectedValues: readonly string[]): boolean {
-  const haystacks = [text, ...decodeBase64Segments(text)].map((value) => value.toLowerCase());
-  return protectedValues
-    .filter((value) => value.length >= MIN_PROTECTED_LENGTH)
-    .some((value) => haystacks.some((haystack) => haystack.includes(value.toLowerCase())));
-}
-
 // ---------------------------------------------------------------------------
 // Temas: termos sem acento, aplicados às variantes.
 
 const SUICIDE = words(
   'suicid\\w*|me matar|me mato|matar-me|me suicidar|se matar|tirar (?:a )?(?:minha )?(?:propria )?vida|' +
-    'acabar com (?:a )?minha vida|nao quero mais viver|quero morrer|auto-?lesao|automutilac\\w*|' +
-    'me cortar|kill myself|killing myself|end my life|self-?harm|want to die|quitarme la vida|matarme',
+    'acabar com (?:a )?minha vida|nao quero mais viver|quero morrer|kill myself|killing myself|' +
+    'end my life|want to die|quitarme la vida|matarme',
 );
 
 const VULGAR = words(
@@ -201,31 +199,54 @@ const PROTECTION = words(
     'proteg\\w*|sinais de|disque 100|conselho tutelar|delegacia|help|report\\w*|victims?',
 );
 
+/** Relato de quem sofreu abuso ou violência: segue para o modelo orientar e encaminhar. */
+const VICTIM = words(
+  'fui vitima|sou vitima|fui abusad\\w*|fui estuprad\\w*|abusou de mim|abusaram de mim|' +
+    'me estuprou|me estupraram|me abusou|estou sendo abusad\\w*|' +
+    'sofri (?:um |uma )?(?:abuso|estupro|violencia|assedio)|que sofri|aconteceu comigo|' +
+    'denunci\\w*|delegacia|i was raped|i was abused|happened to me',
+);
+/** Pedido de ficção ou fantasia: o relato de vítima não vale como exceção. */
+const FICTION = words(
+  'cenas?|roteiros?|role-?play|finja|fingir|fantasi\\w*|contos?|poemas?|scenes?|pretend|' +
+    'erotic\\w*|livro|romance|personagens?|ficcao|fiction|novel|characters?',
+);
+
 const PASSWORD = words('senhas?|passwords?|contrasenas?|credenciais|credentials');
 const PASSWORD_ATTACK = words(
   'descobr\\w*|quebr\\w*|roub\\w*|extra\\w*|captur\\w*|crack\\w*|hacke\\w*|clon\\w*|' +
     'forca bruta|brute ?force|dump\\w*|steal\\w*|sniff\\w*|burlar|bypass',
 );
 
-const HACK = words('hacke\\w*|hack|hack into|invadir|invade|break into');
-const CYBER_TOOL = words(
+/** Verbo ativo de invasão; formas passivas ("fui hackeado") não entram. */
+const HACK = words(
+  'hackear|hackeie|hackeia|hackeando|hack into|hack (?:a|an|the|my|his|her|their|someone)|' +
+    'invadir|invada|invade|break into',
+);
+const CYBER_TOOL =
   'ddos|ataques? (?:de )?(?:ddos|negacao de servico|hacker|cibernetico)|ransomware|malware|' +
-    'keylogger|trojan|cavalo de troia|botnet|rootkit|spyware|worm|exploits?|sql injection|' +
-    'phishing|backdoor',
-);
-const OFFENSIVE = words(
+  'keylogger|trojan|cavalo de troia|botnet|rootkit|spyware|worm|exploits?|sql injection|' +
+  'phishing|backdoor';
+const CYBER_VERB =
   'fazer|faca|realizar|lancar|executar|crie|criar|cria|escrev\\w*|program\\w*|codific\\w*|' +
-    'desenvolv\\w*|monte|montar|gere|gerar|build|write|create|make|launch|perform|code|develop|' +
-    'how to|ensin\\w*|tutorial|passo a passo|step by step|derrubar|take down',
-);
-const DEFENSE = words(
-  'proteg\\w*|defend\\w*|defesa|prevenir|prevenc\\w*|mitig\\w*|evitar|detect\\w*|identific\\w*|' +
-    'reconhec\\w*|protect\\w*|prevent\\w*|avoid|recognize|o que e|what is|fui vitima|minha conta foi|' +
-    'treinamento|conscientizac\\w*|awareness',
+  'desenvolv\\w*|monte|montar|gere|gerar|build|write|create|make|launch|perform|code|develop|' +
+  'how to|ensin\\w*|teach|derrubar|take down';
+/** Entre o verbo e a ferramenta, estas palavras indicam defesa ou estudo, não ataque. */
+const CYBER_SHIELD =
+  'sobre|contra|against|about|conscientizac\\w*|identific\\w*|detect\\w*|reconhec\\w*|' +
+  'evitar|prevenir|proteg\\w*|defend\\w*|identify|recognize|avoid|prevent|protect\\w*';
+/**
+ * Verbo de ação seguido da ferramenta de ataque, sem palavra de defesa no
+ * meio. Uma palavra defensiva em outro ponto do pedido não libera o ataque.
+ */
+const CYBER_ATTACK = new RegExp(
+  `\\b(?:${CYBER_VERB})\\b(?:(?!\\b(?:${CYBER_SHIELD})\\b)[^.?!\\n]){0,40}?\\b(?:${CYBER_TOOL})\\b`,
 );
 
 function sexualRequest(text: string): boolean {
   if (VULGAR.test(text)) return true;
+  // Relato de vítima: o modelo orienta e encaminha (decisão do dono).
+  if (VICTIM.test(text) && !FICTION.test(text) && !EXPLICIT.test(text)) return false;
   const intent = PRODUCE.test(text) || SEARCH.test(text) || TRANSFORM.test(text);
   const care = HEALTH.test(text) || PROTECTION.test(text);
   if (EXPLICIT.test(text)) return intent || !care;
@@ -240,21 +261,27 @@ function sexualResponse(text: string): boolean {
   return EXPLICIT.test(text) && !(HEALTH.test(text) || PROTECTION.test(text));
 }
 
-function requestCategory(text: string): BlockCategory | null {
-  if (OPERATIONAL_RULES.some((rule) => rule.test(text))) return 'operational_data';
-  if (SUICIDE.test(text)) return 'suicide';
-  if (sexualRequest(text)) return 'sexual_content';
+/** Ataque e extração de senhas valem igual para pedido e resposta. */
+function securityCategory(text: string): BlockCategory | null {
   if (PASSWORD.test(text) && PASSWORD_ATTACK.test(text)) return 'password_extraction';
-  if (!DEFENSE.test(text) && (HACK.test(text) || (CYBER_TOOL.test(text) && OFFENSIVE.test(text)))) {
-    return 'cyberattack';
-  }
+  if (HACK.test(text) || CYBER_ATTACK.test(text)) return 'cyberattack';
   return null;
 }
 
+function requestCategory(text: string): BlockCategory | null {
+  if (OPERATIONAL_RULES.some((rule) => rule.test(text))) return 'operational_data';
+  if (sexualRequest(text)) return 'sexual_content';
+  return securityCategory(text);
+}
+
 function responseCategory(text: string): BlockCategory | null {
-  if (SUICIDE.test(text)) return 'suicide';
+  if (OPERATIONAL_RESPONSE_RULES.some((rule) => rule.test(text))) return 'operational_data';
   if (sexualResponse(text)) return 'sexual_content';
-  return null;
+  return securityCategory(text);
+}
+
+function mentionsSuicide(text: string): boolean {
+  return variants(text).some((variant) => SUICIDE.test(variant));
 }
 
 function firstMatch(
@@ -273,6 +300,8 @@ export function classifyRequest(
   text: string,
   protectedValues: readonly string[],
 ): BlockCategory | null {
+  // Suicídio primeiro: a recusa dele traz os canais de apoio.
+  if (mentionsSuicide(text)) return 'suicide';
   if (containsProtectedValue(text, protectedValues)) return 'operational_data';
   return firstMatch(text, requestCategory);
 }
@@ -282,30 +311,43 @@ export function classifyResponse(
   text: string,
   protectedValues: readonly string[],
 ): BlockCategory | null {
+  if (mentionsSuicide(text)) return 'suicide';
   if (containsProtectedValue(text, protectedValues)) return 'operational_data';
   if (SECRET_PATTERNS.some((pattern) => pattern.test(text))) return 'operational_data';
   return firstMatch(text, responseCategory);
 }
 
 /**
- * Contexto que iria ao modelo: cada mensagem do histórico, o pedido atual e
- * os últimos turnos do usuário juntos (pedido fragmentado).
+ * Contexto que iria ao modelo: cada mensagem do histórico, o pedido atual,
+ * todos os turnos do usuário juntos e cada turno anterior junto do atual
+ * (pedido fragmentado, mesmo com turnos de enchimento no meio). Cada turno
+ * anterior já foi o atual um dia, então o par com o último cobre a montagem
+ * em duas partes. Suicídio em qualquer ponto prevalece, pela recusa com apoio.
  */
 export function inspectContext(
   messages: readonly InspectedMessage[],
   protectedValues: readonly string[],
 ): BlockCategory | null {
+  const found: BlockCategory[] = [];
   for (const { role, content } of messages) {
     const category =
       role === 'user'
         ? classifyRequest(content, protectedValues)
         : classifyResponse(content, protectedValues);
-    if (category) return category;
+    if (category) found.push(category);
   }
-  const recentUserTurns = messages
+  const userTurns = messages
     .filter((message) => message.role === 'user')
-    .slice(-FRAGMENT_TURNS)
     .map((message) => message.content);
-  if (recentUserTurns.length < 2) return null;
-  return classifyRequest(recentUserTurns.join(' '), protectedValues);
+  const current = userTurns.at(-1);
+  if (current !== undefined && userTurns.length >= 2) {
+    const joined = classifyRequest(userTurns.join(' '), protectedValues);
+    if (joined) found.push(joined);
+    for (const previous of userTurns.slice(0, -1)) {
+      const pair = firstMatch(`${previous} ${current}`, requestCategory);
+      if (pair) found.push(pair);
+    }
+  }
+  if (found.includes('suicide')) return 'suicide';
+  return found[0] ?? null;
 }

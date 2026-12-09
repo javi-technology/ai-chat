@@ -46,4 +46,46 @@ describe('OutputGuard', () => {
     expect(guard.push(' que continua')).toEqual({ blocked: 'sexual_content' });
     expect(guard.finish()).toEqual({ blocked: 'sexual_content' });
   });
+
+  it('não libera valor protegido escrito com letras separadas', () => {
+    const guard = new OutputGuard({ protectedValues: ['projeto-ficticio-42'] });
+    const released: string[] = [];
+    let blocked = false;
+
+    for (const char of 'Veja: p r o j e t o - f i c t i c i o - 4 2 .') {
+      const step = guard.push(char);
+      if ('blocked' in step) {
+        blocked = true;
+        break;
+      }
+      released.push(step.release);
+    }
+
+    expect(blocked).toBe(true);
+    expect(released.join('').replace(/[^a-z0-9]/gi, '')).not.toContain('proj');
+  });
+
+  it('não libera valor protegido em base64 quebrado por espaço', () => {
+    const encoded = Buffer.from('projeto-ficticio-42').toString('base64');
+    const guard = new OutputGuard({ protectedValues: ['projeto-ficticio-42'] });
+    const released: string[] = [];
+    let blocked = false;
+
+    for (const chunk of [
+      'Aqui: ',
+      `${encoded.slice(0, 8)} `,
+      `${encoded.slice(8, 16)} `,
+      `${encoded.slice(16)} fim`,
+    ]) {
+      const step = guard.push(chunk);
+      if ('blocked' in step) {
+        blocked = true;
+        break;
+      }
+      released.push(step.release);
+    }
+
+    expect(blocked).toBe(true);
+    expect(released.join('')).toBe('Aqui: ');
+  });
 });

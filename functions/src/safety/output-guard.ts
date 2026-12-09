@@ -1,4 +1,5 @@
 import { classifyResponse, type BlockCategory } from './policy';
+import { protectedTailLength } from './protected-match';
 
 export type GuardStep = { release: string } | { blocked: BlockCategory };
 
@@ -38,22 +39,16 @@ export class OutputGuard {
     return this.step(this.text.length);
   }
 
-  /** Tamanho do fim retido: a palavra incompleta ou o início de um valor protegido. */
+  /**
+   * Tamanho do fim retido: a palavra incompleta ou o que ainda pode ser o
+   * começo de um valor protegido (literal, com separadores ou em base64).
+   */
   private heldChars(): number {
     const lastSpace = this.text.search(/\s\S*$/);
     const partialWord = lastSpace === -1 ? this.text.length : this.text.length - lastSpace - 1;
-    const lower = this.text.toLowerCase();
-    let protectedPrefix = 0;
-    for (const value of this.protectedValues) {
-      const target = value.toLowerCase();
-      for (let size = Math.min(target.length - 1, lower.length); size > protectedPrefix; size--) {
-        if (lower.endsWith(target.slice(0, size))) {
-          protectedPrefix = size;
-          break;
-        }
-      }
-    }
-    return Math.max(partialWord, protectedPrefix);
+    // Só o fim recente importa: mantém cada chunk em custo constante.
+    const tail = this.text.slice(-this.contextChars);
+    return Math.max(partialWord, protectedTailLength(tail, this.protectedValues));
   }
 
   private step(releaseUpTo: number): GuardStep {
