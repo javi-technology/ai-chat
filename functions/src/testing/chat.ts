@@ -56,7 +56,15 @@ export const BROWSER_UA =
 
 export function chatApp(
   db: Firestore,
-  { fetch, now = () => new Date() }: { fetch?: typeof globalThis.fetch; now?: () => Date } = {},
+  {
+    fetch,
+    now = () => new Date(),
+    protectedValues,
+  }: {
+    fetch?: typeof globalThis.fetch;
+    now?: () => Date;
+    protectedValues?: () => readonly string[];
+  } = {},
 ) {
   return createApp({
     db,
@@ -67,5 +75,6 @@ export function chatApp(
     openrouterFetch:
       fetch ?? (() => Promise.reject(new Error('A OpenRouter real nunca é chamada nos testes.'))),
     now,
+    ...(protectedValues ? { protectedValues } : {}),
   });
 }

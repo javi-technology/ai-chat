@@ -29,6 +29,8 @@ import {
   messageTooLongError,
   modelNotInPlanError,
   modelUnavailableError,
+  requestRefusedError,
+  serviceUnavailableError,
 } from '../errors';
 import {
   chatCompletionBody,
@@ -38,6 +40,8 @@ import {
   type ChatUsage,
 } from '../openrouter/chat';
 import { allowsReasoning, type Tier } from '../openrouter/provider';
+import { OutputGuard } from '../safety/output-guard';
+import { inspectContext, refusalMessage, type BlockCategory } from '../safety/policy';
 import { effectiveContextTokens } from './catalog-response';
 import {
   appendUserMessage,
@@ -54,6 +58,8 @@ export interface SendMessageDeps {
   now: () => Date;
   openrouterApiKey: () => string;
   openrouterFetch?: typeof fetch;
+  /** Valores da implantação que o chat nunca reproduz nem confirma (issue #52). */
+  protectedValues?: () => readonly string[];
   /** Intervalo do comentário SSE de keep-alive durante silêncio (ADR: 15 s). */
   heartbeatMs?: number;
 }
@@ -100,6 +106,32 @@ async function alternativesFor(db: Firestore, plan: Plan, inputTokens: number) {
     }));
 }
 
+/**
+ * Bloqueio preventivo do contexto inteiro (pedido, histórico e turnos juntos)
+ * antes de reserva, gravação ou OpenRouter. Falha da proteção fecha o envio
+ * com erro genérico. O log leva só a categoria, nunca o texto.
+ */
+function inspectRequest(
+  requestId: string,
+  context: readonly ChatMessage[],
+  protectedValues: () => readonly string[],
+): readonly string[] {
+  let values: readonly string[];
+  let category: BlockCategory | null;
+  try {
+    values = protectedValues();
+    category = inspectContext(context, values);
+  } catch {
+    logger.error('safety.inspection_failed', { requestId });
+    throw serviceUnavailableError();
+  }
+  if (category) {
+    logger.info('safety.request_refused', { requestId, stage: 'input', category });
+    throw requestRefusedError(category);
+  }
+  return values;
+}
+
 function writeEvent(res: Response, event: StreamEvent): void {
   res.write(`data: ${JSON.stringify(event)}\n\n`);
 }
@@ -110,6 +142,8 @@ interface StreamOutcome {
   servedModel: string | null;
   finishReason: string | null;
   usage: ChatUsage | null;
+  /** Categoria que bloqueou a resposta na saída; `null` se liberada. */
+  refused: BlockCategory | null;
   /** Do `usage` bruto, independente do custo; `null` sem dado. */
   reasoningTokens: number | null;
   failed: boolean;
@@ -182,6 +216,7 @@ export function sendMessage({
   now,
   openrouterApiKey,
   openrouterFetch,
+  protectedValues = () => [],
   heartbeatMs = 15_000,
 }: SendMessageDeps): RequestHandler {
   return async (req, res) => {
@@ -209,6 +244,7 @@ export function sendMessage({
 
     const history = conversationId === null ? [] : await listMessages(db, conversationId);
     const context = toContext(history, body.content);
+    const values = inspectRequest(body.requestId, context, protectedValues);
     const inputTokens = estimateContextTokens(context.map((message) => message.content));
     checkContextLimit(inputTokens, effectiveContextTokens(plan, model));
 
@@ -292,6 +328,7 @@ export function sendMessage({
       servedModel: null,
       finishReason: null,
       usage: null,
+      refused: null,
       reasoningTokens: null,
       failed: false,
       aborted: false,
@@ -300,6 +337,8 @@ export function sendMessage({
     // o primeiro token; o custo só fecha depois dela. Falhar aqui não derruba a
     // resposta: sem o id na reserva, o fechamento ainda tem o `outcome`.
     let generationRecorded: Promise<void> = Promise.resolve();
+    // Cada trecho só chega ao usuário depois de verificado (issue #52).
+    const guard = new OutputGuard({ protectedValues: values });
     try {
       for await (const chunk of readChatStream(stream)) {
         const firstGenerationId = outcome.generationId === null ? chunk.generationId : null;
@@ -308,10 +347,6 @@ export function sendMessage({
         outcome.usage = chunk.usage ?? outcome.usage;
         outcome.reasoningTokens = chunk.reasoningTokens ?? outcome.reasoningTokens;
         if (chunk.error) outcome.failed = true;
-        if (chunk.text !== '') {
-          outcome.text += chunk.text;
-          writeEvent(res, { type: 'delta', text: chunk.text });
-        }
         if (firstGenerationId !== null) {
           outcome.generationId = firstGenerationId;
           generationRecorded = recordGenerationId(db, {
@@ -320,6 +355,15 @@ export function sendMessage({
           }).catch(() => {
             logger.error('chat.generation_id_not_recorded', { requestId: key.requestId });
           });
+        }
+        if (chunk.text !== '') {
+          outcome.text += chunk.text;
+          const step = guard.push(chunk.text);
+          if ('blocked' in step) {
+            outcome.refused = step.blocked;
+            break;
+          }
+          if (step.release !== '') writeEvent(res, { type: 'delta', text: step.release });
         }
       }
     } catch {
@@ -332,10 +376,28 @@ export function sendMessage({
     } finally {
       clearInterval(heartbeat);
     }
+    if (outcome.refused) {
+      // Sair do laço já cancela o corpo; o abort garante que a geração pare.
+      upstream.abort();
+    } else {
+      // O fim retido é verificado mesmo no abort: a parcial vai para o histórico.
+      const step = guard.finish();
+      if ('blocked' in step) outcome.refused = step.blocked;
+      else if (step.release !== '' && !outcome.aborted) {
+        writeEvent(res, { type: 'delta', text: step.release });
+      }
+    }
+    if (outcome.refused) {
+      logger.info('safety.request_refused', {
+        requestId: key.requestId,
+        stage: 'output',
+        category: outcome.refused,
+      });
+    }
 
     const status: StoredMessage['status'] = outcome.aborted
       ? 'interrupted'
-      : outcome.failed
+      : outcome.failed || outcome.refused
         ? 'error'
         : 'complete';
     // Dinheiro primeiro: se a gravação da resposta falhar, o custo já está
@@ -350,7 +412,8 @@ export function sendMessage({
         slots.conversationId,
         slots,
         {
-          content: outcome.text,
+          // Resposta contida não vai para o histórico nem volta ao contexto.
+          content: outcome.refused ? '' : outcome.text,
           status,
           requestId: body.requestId,
           modelId: model.id,
@@ -364,7 +427,13 @@ export function sendMessage({
     }
     if (outcome.aborted) return;
 
-    if (!saved) {
+    if (outcome.refused) {
+      writeEvent(res, {
+        type: 'error',
+        code: 'REQUEST_REFUSED',
+        message: refusalMessage(outcome.refused),
+      });
+    } else if (!saved) {
       writeEvent(res, {
         type: 'error',
         code: 'MESSAGE_NOT_SAVED',

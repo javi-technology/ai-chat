@@ -22,6 +22,11 @@ export interface AppDeps {
   /** `fetch` da OpenRouter; os testes passam uma OpenRouter simulada. */
   openrouterFetch?: typeof fetch;
   now?: () => Date;
+  /**
+   * Valores reais da implantação que o chat nunca reproduz nem confirma
+   * (segredos, id do projeto, hosts), lidos só na hora do envio.
+   */
+  protectedValues?: () => readonly string[];
   /** Origens liberadas no CORS (site `ai-chat-javi` do Hosting). */
   allowedOrigins?: readonly string[];
 }
@@ -35,6 +40,7 @@ export function createApp({
   openrouterApiKey,
   openrouterFetch,
   now = () => new Date(),
+  protectedValues = () => [],
   allowedOrigins = [],
 }: AppDeps): Express {
   const app = express();
@@ -57,6 +63,7 @@ export function createApp({
       now,
       ipHashSecret,
       openrouterApiKey,
+      protectedValues,
       ...(openrouterFetch ? { openrouterFetch } : {}),
     }),
   );

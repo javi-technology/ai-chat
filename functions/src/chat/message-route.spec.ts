@@ -491,7 +491,8 @@ describe('cancelamento pelo cliente', () => {
     let upstream: ReturnType<typeof controlledSse> | undefined;
     const fetch = vi.fn<typeof globalThis.fetch>((_url, init) => {
       upstream = controlledSse(init?.signal);
-      upstream.push(contentChunk('Começo', 'gen-abort'));
+      // A palavra incompleta fica retida pela verificação de saída (#52).
+      upstream.push(contentChunk('Começo ', 'gen-abort'));
       return Promise.resolve(upstream.response);
     });
     const server = chatApp(db, { fetch }).listen(0);
@@ -532,7 +533,7 @@ describe('cancelamento pelo cliente', () => {
         () => messages(ctx.conversationId),
         (list) => list.length === 2,
       );
-      expect(assistant).toMatchObject({ content: 'Começo', status: 'interrupted' });
+      expect(assistant).toMatchObject({ content: 'Começo ', status: 'interrupted' });
       expect((assistant?.['createdAt'] as Timestamp | undefined)?.toMillis()).toBeGreaterThan(0);
     } finally {
       server.close();

@@ -1,6 +1,7 @@
 import type { ErrorRequestHandler } from 'express';
 import { logger } from 'firebase-functions';
 import { MAX_MESSAGE_CHARS, type ApiError, type InsufficientBalanceError } from '@ai-chat/shared';
+import { refusalMessage, type BlockCategory } from './safety/policy';
 
 type Details = Readonly<Record<string, unknown>>;
 
@@ -218,6 +219,14 @@ export function contentBlockedError(): HttpError {
     'CONTENT_BLOCKED',
     'Sua mensagem foi bloqueada pela moderação do provedor. Reformule e tente de novo.',
   );
+}
+
+/**
+ * Bloqueio preventivo do ai-chat (issue #52): recusa fixa, sem ecoar o pedido
+ * nem revelar qual regra disparou.
+ */
+export function requestRefusedError(category: BlockCategory): HttpError {
+  return new HttpError(422, 'REQUEST_REFUSED', refusalMessage(category));
 }
 
 /** Falha que derruba o chat para todos (ex.: crédito da OpenRouter acabou). */

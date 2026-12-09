@@ -9,6 +9,7 @@ import { adminAuthDeps, adminOobSender } from './auth/admin';
 import { reconcileReservations as reconcile } from './billing/reconciliation';
 import { getDb } from './firestore/db';
 import { fetchGenerationCost } from './openrouter/generation';
+import { deploymentProtectedValues } from './safety/protected-values';
 
 setGlobalOptions({ region: 'us-central1' });
 
@@ -20,9 +21,9 @@ const ipHashSecret = defineSecret('IP_HASH_SECRET');
 const MAX_RECONCILIATION_ATTEMPTS = 10;
 
 /** Site `ai-chat-javi` do Hosting; no emulador, também o `ng serve` local. */
+const HOSTING_ORIGINS = ['https://ai-chat-javi.web.app', 'https://ai-chat-javi.firebaseapp.com'];
 const ALLOWED_ORIGINS = [
-  'https://ai-chat-javi.web.app',
-  'https://ai-chat-javi.firebaseapp.com',
+  ...HOSTING_ORIGINS,
   ...(process.env['FUNCTIONS_EMULATOR'] === 'true' ? ['http://localhost:4200'] : []),
 ];
 
@@ -44,6 +45,13 @@ export const chatApi = onRequest(
     ipHashSecret: () => ipHashSecret.value(),
     openrouterApiKey: () => openrouterApiKey.value(),
     sendOobEmail: adminOobSender(() => projectID.value()),
+    // O chat nunca reproduz nem confirma esses valores (issue #52).
+    protectedValues: () =>
+      deploymentProtectedValues({
+        secrets: [openrouterApiKey.value(), ipHashSecret.value()],
+        projectId: projectID.value(),
+        origins: HOSTING_ORIGINS,
+      }),
     allowedOrigins: ALLOWED_ORIGINS,
   }),
 );
