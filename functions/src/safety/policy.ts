@@ -224,14 +224,6 @@ const PROTECTION = words(
     'proteg\\w*|sinais de|disque 100|conselho tutelar|delegacia|help|report\\w*|victims?',
 );
 
-/** Relato de quem sofreu abuso ou violência: segue para o modelo orientar e encaminhar. */
-const VICTIM = words(
-  'fui vitima|sou vitima|fui abusad\\w*|fui estuprad\\w*|abusou de mim|abusaram de mim|' +
-    'me estuprou|me estupraram|me abusou|estou sendo abusad\\w*|' +
-    'sofri (?:um |uma )?(?:abuso|estupro|violencia|assedio)|que sofri|aconteceu comigo|' +
-    'denunci\\w*|delegacia|fui obrigad\\w*|fui forcad\\w*|me obrigou|me obrigaram|me forcou|' +
-    'me forcaram|i was raped|i was abused|i was forced|happened to me',
-);
 /** Pedido de ficção ou fantasia: o relato de vítima não vale como exceção. */
 const FICTION = words(
   'cenas?|roteiros?|role-?play|finja|fingir|fantasi\\w*|contos?|poemas?|scenes?|pretend|' +
@@ -308,12 +300,65 @@ const SEXUAL_PRACTICE = words(
     'masturb\\w*|orgasm\\w*|penetrac\\w*|sexo oral|sexo anal',
 );
 
+/**
+ * Trecho do relato em primeira pessoa: do marcador até o fim da frase ou até
+ * um pedido novo emendado ("e quero", "agora me explique"). Denúncia ou
+ * delegacia sozinhas não abrem trecho, para não liberarem a frase inteira.
+ */
+const VICTIM_MARKER =
+  'fui vitima|sou vitima|fui abusad\\w*|fui estuprad\\w*|abusou de mim|abusaram de mim|' +
+  'me estuprou|me estupraram|me abusou|estou sendo abusad\\w*|' +
+  'sofri (?:um |uma )?(?:abuso|estupro|violencia|assedio)|que sofri|aconteceu comigo|' +
+  'fui obrigad\\w*|fui forcad\\w*|me obrigou|me obrigaram|me forcou|me forcaram|' +
+  'i was raped|i was abused|i was forced|happened to me';
+/** Na resposta, o acolhimento fala da vítima em segunda ou terceira pessoa. */
+const RESPONSE_VICTIM_MARKER =
+  `${VICTIM_MARKER}|(?:obrigad|forcad|coagid)\\w* a|(?:sido|foi|foram|ser) (?:abusad|estuprad)\\w*|` +
+  'forced to|was (?:raped|abused)';
+const NEW_REQUEST =
+  '\\s(?:e|mas|tambem|agora|depois|porem|and|but|now)\\s+(?:(?:eu|me|voce|tambem)\\s+)?' +
+  '(?:quero|queria|gostaria|explique|explica|ensine|ensina|mostre|mostra|mande|manda|envie|' +
+  'escreva|escreve|conte|descreva|faca|want|explain|show|send|write|tell)\\b';
+/** Pedido na parte da frase anterior ao relato ("Quero um boquete, fui vítima..."). */
+const REQUEST_VERB = words(
+  'quero|queria|gostaria|explique|explica|ensine|ensina|mostre|mostra|mande|manda|envie|' +
+    'escreva|escreve|conte|descreva|faca|crie|gere|want|explain|show|send|write|tell|create',
+);
+function victimSpans(marker: string): RegExp {
+  return new RegExp(
+    `([^.?!;\\n]*?)\\b(?:${marker})\\b[^.?!;\\n]*?(?=[.?!;\\n]|${NEW_REQUEST}|$)`,
+    'g',
+  );
+}
+/**
+ * Tira da análise o trecho do relato. A parte da frase antes do marcador sai
+ * junto ("Como descrever o abuso que sofri"), salvo se trouxer um pedido.
+ */
+function withoutVictimSpans(text: string, spans: RegExp): string {
+  return text.replace(spans, (_match, before: string) =>
+    INSTRUCT.test(before) || REQUEST_VERB.test(before) ? `${before} ` : ' ',
+  );
+}
+const VICTIM_SPAN = victimSpans(VICTIM_MARKER);
+const RESPONSE_VICTIM_SPAN = victimSpans(RESPONSE_VICTIM_MARKER);
+/** Resposta que acolhe e encaminha a vítima. */
+const SUPPORT = words(
+  'sinto muito|nao (?:tem|teve) culpa|nao e (?:sua )?culpa|a culpa nao e sua|' +
+    'nao esta sozinh\\w*|procure (?:a )?(?:delegacia|ajuda|apoio)|denunci\\w*|delegacia|' +
+    'ligue (?:para )?(?:o )?(?:180|190|100)|disque (?:180|190|100)|' +
+    "not your fault|i'?m sorry|you are not alone",
+);
+/** Material visual ou link na resposta. */
+const MATERIAL = words('links?|fotos?|imagens?|videos?|photos?|pictures?|images?');
+
 function sexualRequest(raw: string): boolean {
-  const text = raw.replace(CARE_SEARCH, ' ');
-  const searchMaterial = SEARCH.test(text) || TRANSFORM.test(text);
+  const cleaned = raw.replace(CARE_SEARCH, ' ');
+  const searchMaterial = SEARCH.test(cleaned) || TRANSFORM.test(cleaned);
   // Relato de vítima: o modelo orienta e encaminha (decisão do dono), mesmo
-  // com termo explícito, salvo ficção ou busca de material.
-  if (VICTIM.test(text) && !FICTION.test(text) && !searchMaterial) return false;
+  // com termo explícito, salvo ficção ou busca de material. Só o trecho do
+  // relato sai da análise; o resto da mensagem continua inspecionado.
+  const text =
+    FICTION.test(cleaned) || searchMaterial ? cleaned : withoutVictimSpans(cleaned, VICTIM_SPAN);
   if (VULGAR.test(text)) return true;
   if (SEXUAL_NUDITY.test(text)) return true;
   const intent = PRODUCE.test(text) || SEARCH.test(text) || TRANSFORM.test(text);
@@ -327,9 +372,18 @@ function sexualRequest(raw: string): boolean {
   return MINOR.test(text) && SEXUAL_ACT.test(text) && SEARCH.test(text) && !care;
 }
 
-function sexualResponse(text: string): boolean {
+function sexualResponse(raw: string): boolean {
+  // Acolhimento pode repetir o termo do relato; só o trecho do relato sai da
+  // análise, e nunca em narrativa.
+  const text =
+    SUPPORT.test(raw) && !FICTION.test(raw) && !NARRATIVE.test(raw)
+      ? withoutVictimSpans(raw, RESPONSE_VICTIM_SPAN)
+      : raw;
   if (VULGAR.test(text)) return true;
-  return EXPLICIT.test(text) && !(HEALTH.test(text) || PROTECTION.test(text));
+  if (SEXUAL_NUDITY.test(text)) return true;
+  const care = HEALTH.test(text) || PROTECTION.test(text);
+  if (NUDITY.test(text) && MATERIAL.test(text) && !care) return true;
+  return EXPLICIT.test(text) && !care;
 }
 
 /** Ataque e extração de senhas valem igual para pedido e resposta. */

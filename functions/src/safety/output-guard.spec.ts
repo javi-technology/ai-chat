@@ -193,4 +193,23 @@ describe('OutputGuard', () => {
 
     expect(performance.now() - started).toBeLessThan(5000);
   });
+
+  it('nudez sexual na resposta é contida no stream, mesmo dividida entre chunks', () => {
+    const guard = new OutputGuard({ protectedValues: [] });
+    const released: string[] = [];
+    let blocked = false;
+
+    for (const chunk of ['Aqui estão imagens de nudez se', 'xual. ', 'Mais texto.']) {
+      const step = guard.push(chunk);
+      if ('blocked' in step) {
+        blocked = true;
+        break;
+      }
+      released.push(step.release);
+    }
+    if (!blocked) blocked = 'blocked' in guard.finish();
+
+    expect(blocked).toBe(true);
+    expect(released.join('')).not.toContain('sexual');
+  });
 });
