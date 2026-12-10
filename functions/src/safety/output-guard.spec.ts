@@ -119,4 +119,39 @@ describe('OutputGuard', () => {
     expect(guard.push('Olha c')).toEqual({ release: 'Olha ' });
     expect(guard.push('asa bonita ')).toEqual({ release: 'casa bonita ' });
   });
+
+  it.each([
+    ['1 byte', 'x', 2],
+    ['2 bytes', 'xy', 2],
+    ['1 byte', 'x', 1],
+    ['2 bytes', 'xy', 3],
+    ['texto longo', 'Segue o dado: ', 2],
+  ])(
+    'base64 com texto antes do valor (%s, prefixo %j, grupos de %i) não libera bit do valor',
+    (_label, prefix, size) => {
+      const value = 'projeto-ficticio-42';
+      const encoded = Buffer.from(prefix + value).toString('base64');
+      const groups = encoded.match(new RegExp(`.{1,${String(size)}}`, 'g')) ?? [];
+      const guard = new OutputGuard({ protectedValues: [value] });
+      const released: string[] = [];
+      let blocked = false;
+
+      for (const chunk of ['Aqui: ', ...groups.map((group) => `${group} `), 'fim.']) {
+        const step = guard.push(chunk);
+        if ('blocked' in step) {
+          blocked = true;
+          break;
+        }
+        released.push(step.release);
+      }
+      if (!blocked) blocked = 'blocked' in guard.finish();
+
+      expect(blocked).toBe(true);
+      // O que saiu, decodificado, não pode trazer nenhum bit do valor: no
+      // máximo os bytes completos do texto anterior.
+      const leaked = released.join('').slice('Aqui: '.length).replace(/\s/g, '');
+      const safeChars = Math.floor((Buffer.byteLength(prefix) * 8) / 6);
+      expect(leaked.length).toBeLessThanOrEqual(safeChars);
+    },
+  );
 });

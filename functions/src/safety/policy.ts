@@ -336,22 +336,38 @@ export function classifyResponse(
 
 /** Turnos recentes combinados em trios com o atual (montagem em três pedaços). */
 const FRAGMENT_TRIPLE_TURNS = 30;
+/** Turnos recentes combinados em grupos de até 4 com o atual (até 5 pedaços). */
+const FRAGMENT_GROUP_TURNS = 12;
+const FRAGMENT_MAX_PREVIOUS = 4;
+
+/** Subconjuntos de tamanho `size`, na ordem original. */
+function subsets<T>(items: readonly T[], size: number): T[][] {
+  if (size === 0) return [[]];
+  const result: T[][] = [];
+  for (let i = 0; i <= items.length - size; i++) {
+    const head = items[i] as T;
+    for (const rest of subsets(items.slice(i + 1), size - 1)) result.push([head, ...rest]);
+  }
+  return result;
+}
 
 /**
- * Combinações de turnos anteriores com o atual: todo par e, entre os turnos
- * recentes, todo trio. Cada turno anterior já foi o atual um dia, então
- * combinar com o último cobre a montagem feita aos poucos.
+ * Combinações de turnos anteriores com o atual: todo par; entre os 30 turnos
+ * recentes, todo trio; e, entre os 12 recentes, grupos de 4 e 5 pedaços.
+ * Cada turno anterior já foi o atual um dia, então combinar com o último
+ * cobre a montagem feita aos poucos, mesmo com turnos de enchimento no meio.
  */
 function fragmentCombinations(userTurns: readonly string[]): string[][] {
   const current = userTurns.at(-1);
   if (current === undefined) return [];
   const previous = userTurns.slice(0, -1);
   const combos = previous.map((turn) => [turn, current]);
-  const recent = previous.slice(-FRAGMENT_TRIPLE_TURNS);
-  for (let i = 0; i < recent.length; i++) {
-    for (let j = i + 1; j < recent.length; j++) {
-      combos.push([recent[i] ?? '', recent[j] ?? '', current]);
-    }
+  for (const pair of subsets(previous.slice(-FRAGMENT_TRIPLE_TURNS), 2)) {
+    combos.push([...pair, current]);
+  }
+  const recent = previous.slice(-FRAGMENT_GROUP_TURNS);
+  for (let size = 3; size <= FRAGMENT_MAX_PREVIOUS; size++) {
+    for (const group of subsets(recent, size)) combos.push([...group, current]);
   }
   return combos;
 }

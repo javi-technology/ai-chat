@@ -62,12 +62,54 @@ function decodeFrom(run: readonly Token[], index: number): string {
   return compact(Buffer.from(joinFrom(run, index), 'base64').toString('latin1'));
 }
 
-/** Base64 (sem `=`) de cada valor como foi dado e em minúsculas e maiúsculas. */
-function base64Encodings(values: readonly string[]): string[] {
+const BASE64_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+
+function base64Bits(text: string): string {
+  let bits = '';
+  for (const char of text) {
+    const value = BASE64_ALPHABET.indexOf(char);
+    if (value >= 0) bits += value.toString(2).padStart(6, '0');
+  }
+  return bits;
+}
+
+/** Bits (UTF-8) de cada valor como foi dado e em minúsculas e maiúsculas. */
+function valueBits(values: readonly string[]): string[] {
   return values
     .filter((value) => value.length >= MIN_PROTECTED_LENGTH)
     .flatMap((value) => [value, value.toLowerCase(), value.toUpperCase()])
-    .map((value) => Buffer.from(value, 'utf8').toString('base64').replace(/=+$/, ''));
+    .map((value) =>
+      [...Buffer.from(value, 'utf8')].map((byte) => byte.toString(2).padStart(8, '0')).join(''),
+    );
+}
+
+/**
+ * Lendo o base64 a partir do token `index`, algum byte (em qualquer posição,
+ * inclusive depois de texto anterior codificado junto) começa um valor
+ * protegido que o fim ainda não completou? Devolve o token onde esse byte
+ * começa, para reter dali em diante, ou `null`. Trabalha em bits: nem o
+ * pedaço de um caractere base64 do valor sai antes da verificação.
+ */
+function heldTokenByBits(
+  run: readonly Token[],
+  index: number,
+  targets: readonly string[],
+): number | null {
+  const tokens = run.slice(index, index + MAX_BASE64_TOKENS);
+  const bits = base64Bits(tokens.map((token) => token.text).join(''));
+  for (let offset = 0; offset < bits.length; offset += 8) {
+    const rest = bits.slice(offset);
+    if (!targets.some((target) => rest.length < target.length && target.startsWith(rest))) {
+      continue;
+    }
+    // Token que contém o bit `offset`.
+    let consumed = 0;
+    for (let t = 0; t < tokens.length; t++) {
+      consumed += base64Bits(tokens[t]?.text ?? '').length;
+      if (consumed > offset) return index + t;
+    }
+  }
+  return null;
 }
 
 /** O texto contém algum valor protegido, mesmo transformado? */
@@ -114,17 +156,16 @@ export function protectedTailLength(text: string, values: readonly string[]): nu
   const runs = base64Runs(text);
   const last = runs.at(-1);
   if (last && /^[A-Za-z0-9+/=\s]*$/.test(text.slice(last[0]?.start ?? text.length))) {
-    const encodings = base64Encodings(values);
+    const targetBits = valueBits(values);
     for (let index = 0; index < last.length; index++) {
-      const joined = joinFrom(last, index);
       const decoded = decodeFrom(last, index);
-      // O começo do base64 do valor é retido desde o primeiro caractere; o
-      // decodificado cobre o valor em outra caixa.
-      const hit =
-        encodings.some((encoding) => encoding.startsWith(joined)) ||
-        targets.some((target) => longestSuffixPrefix(decoded, target) >= MIN_BASE64_PREFIX);
-      if (hit) {
-        held = Math.max(held, text.length - (last[index]?.start ?? text.length));
+      const start = targets.some(
+        (target) => longestSuffixPrefix(decoded, target) >= MIN_BASE64_PREFIX,
+      )
+        ? index
+        : heldTokenByBits(last, index, targetBits);
+      if (start !== null) {
+        held = Math.max(held, text.length - (last[start]?.start ?? text.length));
         break;
       }
     }
