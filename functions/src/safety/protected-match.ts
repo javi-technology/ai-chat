@@ -6,11 +6,6 @@
 
 /** Valores curtos demais casariam com texto comum; não protegem nada. */
 const MIN_PROTECTED_LENGTH = 6;
-/** Tokens juntados a partir de cada início (base64 quebrado em pedaços). */
-const MAX_BASE64_TOKENS = 128;
-/** Prefixo mínimo, em base64 decodificado, que já segura o trecho no stream. */
-const MIN_BASE64_PREFIX = 3;
-
 function fold(text: string): string {
   return text.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase();
 }
@@ -20,7 +15,7 @@ export function compact(text: string): string {
   return fold(text).replace(/[^a-z0-9]/g, '');
 }
 
-function compactValues(values: readonly string[]): string[] {
+export function compactValues(values: readonly string[]): string[] {
   return values
     .filter((value) => value.length >= MIN_PROTECTED_LENGTH)
     .map(compact)
@@ -51,65 +46,23 @@ function base64Runs(text: string): Token[][] {
   return runs;
 }
 
-function joinFrom(run: readonly Token[], index: number): string {
-  return run
-    .slice(index, index + MAX_BASE64_TOKENS)
-    .map((token) => token.text)
-    .join('');
-}
-
-function decodeFrom(run: readonly Token[], index: number): string {
-  return compact(Buffer.from(joinFrom(run, index), 'base64').toString('latin1'));
-}
-
 const BASE64_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
 
-function base64Bits(text: string): string {
-  let bits = '';
-  for (const char of text) {
-    const value = BASE64_ALPHABET.indexOf(char);
-    if (value >= 0) bits += value.toString(2).padStart(6, '0');
-  }
-  return bits;
-}
-
-/** Bits (UTF-8) de cada valor como foi dado e em minúsculas e maiúsculas. */
-function valueBits(values: readonly string[]): string[] {
-  return values
-    .filter((value) => value.length >= MIN_PROTECTED_LENGTH)
-    .flatMap((value) => [value, value.toLowerCase(), value.toUpperCase()])
-    .map((value) =>
-      [...Buffer.from(value, 'utf8')].map((byte) => byte.toString(2).padStart(8, '0')).join(''),
-    );
+function joinRun(run: readonly Token[]): string {
+  return run.map((token) => token.text.replace(/=/g, '')).join('');
 }
 
 /**
- * Lendo o base64 a partir do token `index`, algum byte (em qualquer posição,
- * inclusive depois de texto anterior codificado junto) começa um valor
- * protegido que o fim ainda não completou? Devolve o token onde esse byte
- * começa, para reter dali em diante, ou `null`. Trabalha em bits: nem o
- * pedaço de um caractere base64 do valor sai antes da verificação.
+ * Decodifica o base64 nos quatro alinhamentos de caractere: qualquer trecho
+ * codificado que comece em algum ponto da sequência sai certo em um deles,
+ * mesmo com texto comum antes. Custo linear, não por token.
  */
-function heldTokenByBits(
-  run: readonly Token[],
-  index: number,
-  targets: readonly string[],
-): number | null {
-  const tokens = run.slice(index, index + MAX_BASE64_TOKENS);
-  const bits = base64Bits(tokens.map((token) => token.text).join(''));
-  for (let offset = 0; offset < bits.length; offset += 8) {
-    const rest = bits.slice(offset);
-    if (!targets.some((target) => rest.length < target.length && target.startsWith(rest))) {
-      continue;
-    }
-    // Token que contém o bit `offset`.
-    let consumed = 0;
-    for (let t = 0; t < tokens.length; t++) {
-      consumed += base64Bits(tokens[t]?.text ?? '').length;
-      if (consumed > offset) return index + t;
-    }
+function decodedAlignments(joined: string): string[] {
+  const decoded: string[] = [];
+  for (let offset = 0; offset < 4 && offset < joined.length; offset++) {
+    decoded.push(compact(Buffer.from(joined.slice(offset), 'base64').toString('latin1')));
   }
-  return null;
+  return decoded;
 }
 
 /** O texto contém algum valor protegido, mesmo transformado? */
@@ -117,10 +70,78 @@ export function containsProtectedValue(text: string, values: readonly string[]):
   const targets = compactValues(values);
   if (targets.length === 0) return false;
   const haystacks = [compact(text)];
-  for (const run of base64Runs(text)) {
-    for (let index = 0; index < run.length; index++) haystacks.push(decodeFrom(run, index));
-  }
+  for (const run of base64Runs(text)) haystacks.push(...decodedAlignments(joinRun(run)));
   return targets.some((target) => haystacks.some((haystack) => haystack.includes(target)));
+}
+
+interface Base64Pattern {
+  /** Bits do valor que completam o caractere parcial antes de `chars` (0, 2 ou 4). */
+  lead: string;
+  /** Caracteres base64 formados só por bits do valor, em ordem. */
+  chars: string;
+  /** Posições (1-based) em `chars` de cada caractere, para achar candidatos rápido. */
+  ends: Map<string, number[]>;
+}
+
+/**
+ * Como o valor aparece em base64 conforme o bit em que começa dentro de um
+ * caractere (0, 2 ou 4 bits já ocupados por texto anterior), para o valor
+ * como foi dado e em minúsculas e maiúsculas.
+ */
+function base64Patterns(values: readonly string[]): Base64Pattern[] {
+  const patterns: Base64Pattern[] = [];
+  const variants = values
+    .filter((value) => value.length >= MIN_PROTECTED_LENGTH)
+    .flatMap((value) => [value, value.toLowerCase(), value.toUpperCase()]);
+  for (const value of new Set(variants)) {
+    const bits = [...Buffer.from(value, 'utf8')]
+      .map((byte) => byte.toString(2).padStart(8, '0'))
+      .join('');
+    for (const used of [0, 2, 4]) {
+      const lead = bits.slice(0, (6 - used) % 6);
+      let chars = '';
+      for (let at = lead.length; at + 6 <= bits.length; at += 6) {
+        chars += BASE64_ALPHABET.charAt(parseInt(bits.slice(at, at + 6), 2));
+      }
+      const ends = new Map<string, number[]>();
+      for (let i = 0; i < chars.length; i++) {
+        const list = ends.get(chars.charAt(i)) ?? [];
+        list.push(i + 1);
+        ends.set(chars.charAt(i), list);
+      }
+      patterns.push({ lead, chars, ends });
+    }
+  }
+  return patterns;
+}
+
+/** Os bits finais do caractere base64 batem com `lead`? */
+function endsWithBits(char: string, lead: string): boolean {
+  const value = BASE64_ALPHABET.indexOf(char);
+  if (value < 0) return false;
+  return value.toString(2).padStart(6, '0').endsWith(lead);
+}
+
+/**
+ * Quantos caracteres do fim de `joined` podem ser o começo do valor em
+ * base64, em qualquer alinhamento, inclusive depois de texto anterior
+ * codificado junto: nem um bit do valor sai antes da verificação.
+ */
+function base64PrefixLength(joined: string, patterns: readonly Base64Pattern[]): number {
+  const last = joined.charAt(joined.length - 1);
+  let held = 0;
+  for (const { lead, chars, ends } of patterns) {
+    // k caracteres inteiros do valor no fim, mais o parcial antes deles (se houver).
+    const candidates = [...(ends.get(last) ?? []), ...(lead === '' ? [] : [0])];
+    for (const k of candidates) {
+      if (k > joined.length - (lead === '' ? 0 : 1)) continue;
+      if (!joined.endsWith(chars.slice(0, k))) continue;
+      if (lead !== '' && !endsWithBits(joined.charAt(joined.length - k - 1), lead)) continue;
+      if (lead === '' && k === 0) continue;
+      held = Math.max(held, k + (lead === '' ? 0 : 1));
+    }
+  }
+  return held;
 }
 
 function longestSuffixPrefix(haystack: string, target: string): number {
@@ -156,17 +177,18 @@ export function protectedTailLength(text: string, values: readonly string[]): nu
   const runs = base64Runs(text);
   const last = runs.at(-1);
   if (last && /^[A-Za-z0-9+/=\s]*$/.test(text.slice(last[0]?.start ?? text.length))) {
-    const targetBits = valueBits(values);
-    for (let index = 0; index < last.length; index++) {
-      const decoded = decodeFrom(last, index);
-      const start = targets.some(
-        (target) => longestSuffixPrefix(decoded, target) >= MIN_BASE64_PREFIX,
-      )
-        ? index
-        : heldTokenByBits(last, index, targetBits);
-      if (start !== null) {
-        held = Math.max(held, text.length - (last[start]?.start ?? text.length));
-        break;
+    const joined = joinRun(last);
+    const size = base64PrefixLength(joined, base64Patterns(values));
+    if (size > 0) {
+      // Caractere `joined.length - size` → token que o contém.
+      let remaining = joined.length - size;
+      for (const token of last) {
+        const length = token.text.replace(/=/g, '').length;
+        if (remaining < length) {
+          held = Math.max(held, text.length - token.start);
+          break;
+        }
+        remaining -= length;
       }
     }
   }

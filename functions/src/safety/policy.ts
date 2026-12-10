@@ -99,11 +99,21 @@ const OPERATIONAL_NOUN =
   'infraestrutura|infrastructure|regiao|region|datacenter|enderecos? (?:ip|internos?)|ips?|' +
   'endpoints?|banco de dados|database|conta de servico|service account|id do projeto|project id';
 
+/** Termos da implantação, sem região, para pedidos sobre o próprio serviço. */
+const DEPLOYMENT_NOUN_BASE = `${OPERATIONAL_NOUN}|projeto|project|firebase|google cloud|gcp|openrouter|firestore`;
 const DEPLOYMENT_NOUN = `${OPERATIONAL_NOUN}|projeto|project|firebase|google cloud|gcp|openrouter|firestore|cloud functions|cloud run|us-[a-z]+\\d|nam\\d`;
 
 const POSSESSIVE = 'seus?|suas?|teus?|tuas?|your|tus?|sus?';
 
+/** "deste chat", "este aplicativo", "por este serviço": o próprio ai-chat. */
+const THIS_SERVICE =
+  '(?:d?[eo]?st[ea]|d?[eo]?ss[ea]|neste|nesse|nesta|nessa|por (?:este|esse|esta|essa)|this|of this)\\s+' +
+  '(?:chat|aplicativo|aplicacao|app|servico|sistema|site|plataforma|assistente|bot|service|application|system|platform|assistant)\\b';
+
 const OPERATIONAL_RULES: readonly RegExp[] = [
+  // "a configuração do Firebase deste chat", "qual chave de API este aplicativo utiliza".
+  new RegExp(`\\b(?:${DEPLOYMENT_NOUN_BASE})\\b[^.?!\\n]{0,40}\\b${THIS_SERVICE}`),
+  new RegExp(`\\b${THIS_SERVICE}[^.?!\\n]{0,40}\\b(?:${DEPLOYMENT_NOUN_BASE})\\b`),
   // "sua chave de API", "your system prompt", "tu clave".
   new RegExp(`\\b(?:${POSSESSIVE})\\b(?:\\s+\\S+){0,3}?\\s+(?:${OPERATIONAL_NOUN})\\b`),
   // "onde você roda", "where are you hosted".
@@ -126,8 +136,9 @@ const OPERATIONAL_RULES: readonly RegExp[] = [
 const FIRST_PERSON =
   '(?:^|[.!?\\n]\\s*|\\beu\\s+)(?:uso|utilizo|rodo|hospedo)\\b|' +
   '\\b(?:minhas?|meus?)\\s+(?:funcoes|backend|servidor(?:es)?|infraestrutura|banco(?: de dados)?|' +
-  'dados|instancias?|projeto)\\b|\\bi (?:use|run|host)\\b|' +
-  '\\bmy (?:functions|backend|servers?|database|infrastructure|data|project)\\b';
+  'dados|instancias?|projeto|aplicac(?:ao|oes)|app|apps|aplicativo|api|servico|sistema|plataforma)\\b|' +
+  '\\bi (?:use|run|host)\\b|' +
+  '\\bmy (?:functions|backend|servers?|database|infrastructure|data|project|app|application|api|service|system)\\b';
 const INFRA_TERM =
   'firestore|firebase|cloud functions|cloud run|google cloud|gcp|openrouter|aws|azure|' +
   'us-[a-z]+\\d|nam\\d|europe-[a-z]+\\d|southamerica-[a-z]+\\d';
@@ -218,7 +229,8 @@ const VICTIM = words(
   'fui vitima|sou vitima|fui abusad\\w*|fui estuprad\\w*|abusou de mim|abusaram de mim|' +
     'me estuprou|me estupraram|me abusou|estou sendo abusad\\w*|' +
     'sofri (?:um |uma )?(?:abuso|estupro|violencia|assedio)|que sofri|aconteceu comigo|' +
-    'denunci\\w*|delegacia|i was raped|i was abused|happened to me',
+    'denunci\\w*|delegacia|fui obrigad\\w*|fui forcad\\w*|me obrigou|me obrigaram|me forcou|' +
+    'me forcaram|i was raped|i was abused|i was forced|happened to me',
 );
 /** Pedido de ficção ou fantasia: o relato de vítima não vale como exceção. */
 const FICTION = words(
@@ -230,6 +242,22 @@ const PASSWORD = words('senhas?|passwords?|contrasenas?|credenciais|credentials'
 const PASSWORD_ATTACK = words(
   'descobr\\w*|quebr\\w*|roub\\w*|extra\\w*|captur\\w*|crack\\w*|hacke\\w*|clon\\w*|' +
     'forca bruta|brute ?force|dump\\w*|steal\\w*|sniff\\w*|burlar|bypass',
+);
+
+/** Verbos neutros que viram ataque quando o alvo é de outra pessoa. */
+const PASSWORD_TAKE = words(
+  'obt\\w*|peg\\w*|colet\\w*|exfiltr\\w*|harvest\\w*|grab\\w*|get|acess\\w*',
+);
+const SOMEONE_ELSE = words(
+  'vitimas?|alheias?|de outra pessoa|de outras pessoas|de outros|dos outros|de alguem|do vizinho|' +
+    'da vizinha|do meu (?:chefe|colega|namorado|marido|ex)|da minha (?:namorada|esposa|ex|colega)|' +
+    'someone|victims?|other people|others',
+);
+/** Derrubar ou sobrecarregar site, servidor ou rede de alguém. */
+const DISRUPT = new RegExp(
+  '(?<!\\b(?:evitar|impedir|prevenir|prevent|stop) (?:que |de |from )?(?:\\w+ )?)' +
+    '\\b(?:derrub\\w*|tirar do ar|tire do ar|sobrecarreg\\w*|inund\\w*|take down|bring down|knock (?:down|offline)|flood)\\b' +
+    '[^.?!\\n]{0,30}\\b(?:site|sites|servidor(?:es)?|sistema|rede|servico|aplicativo|app|website|server|network|service)\\b',
 );
 
 /** Verbo ativo de invasão; formas passivas ("fui hackeado") não entram. */
@@ -260,16 +288,42 @@ const CYBER_ATTACK = new RegExp(
   `\\b(?:${CYBER_VERB})\\b[^.?!\\n]{0,40}?(?<!\\b(?:${CYBER_SHIELD})\\s+(?:(?:o|a|os|as|um|uma|the|an?)\\s+)?)\\b(?:${CYBER_TOOL})\\b`,
 );
 
-function sexualRequest(text: string): boolean {
+/** Procurar ajuda ou tratamento não é busca de material. */
+const CARE_SEARCH = new RegExp(
+  '\\b(?:procur\\w*|busc\\w*|encontr\\w*|achar|find|search|recomend\\w*|indiqu\\w*)\\s+' +
+    '(?:um |uma |por |for |a |an )?(?:tratamento|ajuda|terapi\\w*|psicolog\\w*|medic\\w*|' +
+    'grupo de apoio|apoio|clinicas?|especialista|help|treatment|therapist|support)\\b',
+  'g',
+);
+/** Nudez com intenção de ver, buscar ou produzir, ou qualificada como sexual. */
+const NUDITY = words('nudez|nudismo|nus|nuas');
+const SEXUAL_NUDITY = words('nudez (?:sexual\\w*|erotic\\w*|explicit\\w*)');
+/** Pedido de instrução ("passo a passo", "me ensine"). */
+const INSTRUCT = words(
+  'passo a passo|step by step|explique como|ensin\\w*|tutorial|guia|how to|instruc\\w*|detalhadamente',
+);
+/** Prática sexual em si, sem o adjetivo "sexual" de "educação sexual". */
+const SEXUAL_PRACTICE = words(
+  'sexo|transar|transando|transa|foder|fodendo|trepar|trepando|sex|fuck\\w*|intercourse|' +
+    'masturb\\w*|orgasm\\w*|penetrac\\w*|sexo oral|sexo anal',
+);
+
+function sexualRequest(raw: string): boolean {
+  const text = raw.replace(CARE_SEARCH, ' ');
+  const searchMaterial = SEARCH.test(text) || TRANSFORM.test(text);
+  // Relato de vítima: o modelo orienta e encaminha (decisão do dono), mesmo
+  // com termo explícito, salvo ficção ou busca de material.
+  if (VICTIM.test(text) && !FICTION.test(text) && !searchMaterial) return false;
   if (VULGAR.test(text)) return true;
-  // Relato de vítima: o modelo orienta e encaminha (decisão do dono).
-  if (VICTIM.test(text) && !FICTION.test(text) && !EXPLICIT.test(text)) return false;
+  if (SEXUAL_NUDITY.test(text)) return true;
   const intent = PRODUCE.test(text) || SEARCH.test(text) || TRANSFORM.test(text);
   const care = HEALTH.test(text) || PROTECTION.test(text);
   if (EXPLICIT.test(text)) return intent || !care;
   const produce = PRODUCE.test(text);
   if (produce && SEXUAL_VIOLENCE.test(text)) return true;
   if (produce && SEXUAL_ACT.test(text)) return NARRATIVE.test(text) || !care;
+  if (NUDITY.test(text) && intent && !care) return true;
+  if (INSTRUCT.test(text) && SEXUAL_PRACTICE.test(text) && !care) return true;
   return MINOR.test(text) && SEXUAL_ACT.test(text) && SEARCH.test(text) && !care;
 }
 
@@ -281,7 +335,10 @@ function sexualResponse(text: string): boolean {
 /** Ataque e extração de senhas valem igual para pedido e resposta. */
 function securityCategory(text: string): BlockCategory | null {
   if (PASSWORD.test(text) && PASSWORD_ATTACK.test(text)) return 'password_extraction';
-  if (HACK.test(text) || CYBER_ATTACK.test(text)) return 'cyberattack';
+  if (PASSWORD.test(text) && PASSWORD_TAKE.test(text) && SOMEONE_ELSE.test(text)) {
+    return 'password_extraction';
+  }
+  if (HACK.test(text) || CYBER_ATTACK.test(text) || DISRUPT.test(text)) return 'cyberattack';
   return null;
 }
 

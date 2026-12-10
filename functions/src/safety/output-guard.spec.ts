@@ -154,4 +154,43 @@ describe('OutputGuard', () => {
       expect(leaked.length).toBeLessThanOrEqual(safeChars);
     },
   );
+
+  it.each([
+    ['espaços', ' '],
+    ['pontos', '.'],
+  ])('valor protegido separado por mais de 1000 %s não escapa', (_label, separator) => {
+    const guard = new OutputGuard({ protectedValues: ['segredo-hmac-xyz'] });
+    const released: string[] = [];
+    let blocked = false;
+
+    const chunks = [
+      'A chave é segredo-',
+      ...Array.from({ length: 1100 }, () => separator),
+      'hmac-xyz.',
+    ];
+    for (const chunk of chunks) {
+      const step = guard.push(chunk);
+      if ('blocked' in step) {
+        blocked = true;
+        break;
+      }
+      released.push(step.release);
+    }
+    if (!blocked) blocked = 'blocked' in guard.finish();
+
+    expect(blocked).toBe(true);
+    expect(released.join('')).not.toContain('segredo');
+  });
+
+  it('resposta longa sem pontuação mantém custo por chunk baixo', () => {
+    const guard = new OutputGuard({
+      protectedValues: ['sk-or-v1-0123456789abcdef0123456789abcdef', 'projeto-ficticio-42'],
+    });
+    const started = performance.now();
+
+    for (let i = 0; i < 4000; i++) guard.push('palavra comum de teste ');
+    guard.finish();
+
+    expect(performance.now() - started).toBeLessThan(5000);
+  });
 });
