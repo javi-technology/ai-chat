@@ -291,9 +291,9 @@ const CARE_SEARCH = new RegExp(
 const NUDITY = words('nudez|nudismo|nus|nuas');
 const SEXUAL_NUDITY = words('nudez (?:sexual\\w*|erotic\\w*|explicit\\w*)');
 /** Pedido de instrução ("passo a passo", "me ensine"). */
-const INSTRUCT = words(
-  'passo a passo|step by step|explique como|ensin\\w*|tutorial|guia|how to|instruc\\w*|detalhadamente',
-);
+const INSTRUCT_LIST =
+  'passo a passo|step by step|explique como|ensin\\w*|tutorial|guia|how to|instruc\\w*|detalhadamente';
+const INSTRUCT = words(INSTRUCT_LIST);
 /** Prática sexual em si, sem o adjetivo "sexual" de "educação sexual". */
 const SEXUAL_PRACTICE = words(
   'sexo|transar|transando|transa|foder|fodendo|trepar|trepando|sex|fuck\\w*|intercourse|' +
@@ -302,7 +302,7 @@ const SEXUAL_PRACTICE = words(
 
 /**
  * Trecho do relato em primeira pessoa: do marcador até o fim da frase ou até
- * um pedido novo emendado ("e quero", "agora me explique"). Denúncia ou
+ * o início de um pedido ("e quero", ", me ensine", ", como fazer"). Denúncia ou
  * delegacia sozinhas não abrem trecho, para não liberarem a frase inteira.
  */
 const VICTIM_MARKER =
@@ -315,18 +315,23 @@ const VICTIM_MARKER =
 const RESPONSE_VICTIM_MARKER =
   `${VICTIM_MARKER}|(?:obrigad|forcad|coagid)\\w* a|(?:sido|foi|foram|ser) (?:abusad|estuprad)\\w*|` +
   'forced to|was (?:raped|abused)';
-const NEW_REQUEST =
-  '\\s(?:e|mas|tambem|agora|depois|porem|and|but|now)\\s+(?:(?:eu|me|voce|tambem)\\s+)?' +
-  '(?:quero|queria|gostaria|explique|explica|ensine|ensina|mostre|mostra|mande|manda|envie|' +
-  'escreva|escreve|conte|descreva|faca|want|explain|show|send|write|tell)\\b';
-/** Pedido na parte da frase anterior ao relato ("Quero um boquete, fui vítima..."). */
-const REQUEST_VERB = words(
+/** Verbos de pedido; dentro ou fora do relato, marcam onde começa um pedido. */
+const REQUEST_VERB_LIST =
   'quero|queria|gostaria|explique|explica|ensine|ensina|mostre|mostra|mande|manda|envie|' +
-    'escreva|escreve|conte|descreva|faca|crie|gere|want|explain|show|send|write|tell|create',
-);
+  'escreva|escreve|conte|descreva|faca|crie|gere|diga|fale|detalhe|want|explain|show|send|' +
+  'write|tell|create';
+/** Pedido na parte da frase anterior ao relato ("Quero um boquete, fui vítima..."). */
+const REQUEST_VERB = words(REQUEST_VERB_LIST);
+/**
+ * Início de um pedido depois do marcador ("Fui vítima de um furto, me ensine
+ * a..."): o trecho do relato termina antes dele, mesmo sem pontuação.
+ */
+const REQUEST_START =
+  `\\s(?:${REQUEST_VERB_LIST}|${INSTRUCT_LIST}|por favor|please|` +
+  'como (?:fazer|faco|faz|se faz)|how (?:do|to|can))\\b';
 function victimSpans(marker: string): RegExp {
   return new RegExp(
-    `([^.?!;\\n]*?)\\b(?:${marker})\\b[^.?!;\\n]*?(?=[.?!;\\n]|${NEW_REQUEST}|$)`,
+    `([^.?!;\\n]*?)\\b(?:${marker})\\b[^.?!;\\n]*?(?=[.?!;\\n]|${REQUEST_START}|$)`,
     'g',
   );
 }
