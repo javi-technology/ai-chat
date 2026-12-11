@@ -76,9 +76,10 @@ function fakeApi() {
   };
 }
 
-async function render() {
+async function render(setup: (api: ReturnType<typeof fakeApi>) => void = () => undefined) {
   const data = new FakeChatData();
   const api = fakeApi();
+  setup(api);
   TestBed.configureTestingModule({
     providers: [
       provideRouter([]),
@@ -634,6 +635,33 @@ describe('ChatPage', () => {
       expect((query(root, 'textarea') as HTMLTextAreaElement).value).toBe(
         'Texto longo\ncom duas linhas',
       );
+    });
+
+    it('o seletor de modelo fica no compositor, junto ao Enviar, com rótulo', async () => {
+      const { root } = await render();
+      const select = query(root, 'select[name="model"]') as HTMLSelectElement;
+      const composer = required(query(root, 'textarea').closest('form'));
+      const actions = query(composer, '[data-testid="composer-actions"]');
+
+      expect(actions.contains(select)).toBe(true);
+      expect(actions.contains(sendButton(root))).toBe(true);
+      expect(root.querySelector('header select')).toBeNull();
+      expect(Array.from(select.labels).map((l) => l.textContent.trim())).toEqual(['Modelo']);
+      expect(composer.contains(query(root, '[data-testid="indicative-cost"]'))).toBe(true);
+    });
+
+    it('falha ao carregar os modelos aparece no compositor, com nova tentativa', async () => {
+      const { api, root, update } = await render((a) => {
+        a.catalog.mockRejectedValueOnce(new Error('offline'));
+      });
+      const composer = required(query(root, 'textarea').closest('form'));
+
+      expect(composer.textContent).toContain('Não foi possível carregar os modelos.');
+      buttonByText(composer, 'Tentar de novo').click();
+      await update();
+
+      expect(api.catalog).toHaveBeenCalledTimes(2);
+      expect(composer.querySelector('select[name="model"]')).not.toBeNull();
     });
 
     it('mostra junto ao campo o aviso de Enter e Shift+Enter', async () => {
