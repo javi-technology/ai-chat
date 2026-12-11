@@ -583,6 +583,37 @@ describe('ChatPage', () => {
       expect(api.sendMessage).not.toHaveBeenCalled();
     });
 
+    it('Enter com keyCode 229 (IME no Safari) não envia', async () => {
+      const { api, root, update } = await render();
+      typeDraft(root, 'かな');
+      await update();
+
+      // O Safari só sinaliza o IME pelo `keyCode` legado.
+      // eslint-disable-next-line @typescript-eslint/no-deprecated
+      const prevented = pressKey(root, { key: 'Enter', keyCode: 229 });
+      await update();
+
+      expect(prevented).toBe(false);
+      expect(api.sendMessage).not.toHaveBeenCalled();
+    });
+
+    it('Enter entre compositionstart e compositionend não envia; depois envia', async () => {
+      const { api, root, update } = await render();
+      typeDraft(root, 'かな');
+      await update();
+      const box = query(root, 'textarea');
+
+      box.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }));
+      expect(pressKey(root, { key: 'Enter' })).toBe(false);
+      await update();
+      expect(api.sendMessage).not.toHaveBeenCalled();
+
+      box.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true }));
+      pressKey(root, { key: 'Enter' });
+      await update();
+      expect(api.sendMessage).toHaveBeenCalledTimes(1);
+    });
+
     it('Enter com o campo vazio ou só com espaços não envia', async () => {
       const { api, root, update } = await render();
       pressKey(root, { key: 'Enter' });

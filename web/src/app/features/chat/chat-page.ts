@@ -300,9 +300,23 @@ export class ChatPage {
     log.scrollTop = log.scrollHeight;
   }
 
-  /** Enter envia; Shift+Enter e a composição do IME seguem o padrão do campo. */
+  /** Entre `compositionstart` e `compositionend`: o IME está montando o texto. */
+  private composing = false;
+
+  protected setComposing(composing: boolean): void {
+    this.composing = composing;
+  }
+
+  /**
+   * Enter envia; Shift+Enter e a composição do IME seguem o padrão do campo.
+   * No Safari, o Enter que confirma o IME chega com `isComposing` falso e
+   * `keyCode` 229, por isso os três sinais contam como composição.
+   */
   protected onDraftKeydown(event: KeyboardEvent): void {
-    if (event.key !== 'Enter' || event.shiftKey || event.isComposing) return;
+    if (event.key !== 'Enter' || event.shiftKey) return;
+    // `keyCode` é legado, mas é o único sinal do IME no Safari.
+    // eslint-disable-next-line @typescript-eslint/no-deprecated
+    if (event.isComposing || this.composing || event.keyCode === 229) return;
     event.preventDefault();
     void this.send();
   }

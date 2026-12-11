@@ -252,6 +252,8 @@
               aria-describedby="draft-hint"
               [formControl]="draft"
               (keydown)="onDraftKeydown($event)"
+              (compositionstart)="setComposing(true)"
+              (compositionend)="setComposing(false)"
             ></textarea>
             <div data-testid="composer-actions" class="flex flex-wrap items-center gap-2 p-2">
               @if (catalogFailed()) {
