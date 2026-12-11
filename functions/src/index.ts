@@ -9,20 +9,27 @@ import { adminAuthDeps, adminOobSender } from './auth/admin';
 import { reconcileReservations as reconcile } from './billing/reconciliation';
 import { getDb } from './firestore/db';
 import { fetchGenerationCost } from './openrouter/generation';
+import { deploymentProtectedValues } from './safety/deployment-values';
 
 setGlobalOptions({ region: 'us-central1' });
 
 const openrouterApiKey = defineSecret('OPENROUTER_API_KEY');
 /** Segredo do HMAC do IP nos contadores de rate limit (bloco 6). */
 const ipHashSecret = defineSecret('IP_HASH_SECRET');
+/**
+ * Chave dedicada do classificador de segurança (#57), com limite diário de
+ * US$ 10 configurado na OpenRouter. Nunca a chave sem limite do spike.
+ */
+const safetyApiKey = defineSecret('OPENROUTER_SAFETY_API_KEY');
 
 /** Tentativas (uma por minuto) sem custo no `/generation` antes do alerta. */
 const MAX_RECONCILIATION_ATTEMPTS = 10;
 
 /** Site `ai-chat-javi` do Hosting; no emulador, também o `ng serve` local. */
+const HOSTING_ORIGINS = ['https://ai-chat-javi.web.app', 'https://ai-chat-javi.firebaseapp.com'];
+
 const ALLOWED_ORIGINS = [
-  'https://ai-chat-javi.web.app',
-  'https://ai-chat-javi.firebaseapp.com',
+  ...HOSTING_ORIGINS,
   ...(process.env['FUNCTIONS_EMULATOR'] === 'true' ? ['http://localhost:4200'] : []),
 ];
 
@@ -32,7 +39,7 @@ const ALLOWED_ORIGINS = [
  */
 export const chatApi = onRequest(
   {
-    secrets: [ipHashSecret, openrouterApiKey],
+    secrets: [ipHashSecret, openrouterApiKey, safetyApiKey],
     timeoutSeconds: 900,
     concurrency: 80,
     cpu: 1,
@@ -43,6 +50,15 @@ export const chatApi = onRequest(
     ...adminAuthDeps(getAuth()),
     ipHashSecret: () => ipHashSecret.value(),
     openrouterApiKey: () => openrouterApiKey.value(),
+    safetyApiKey: () => safetyApiKey.value(),
+    protectedValues: () =>
+      deploymentProtectedValues({
+        openrouterApiKey: openrouterApiKey.value(),
+        safetyApiKey: safetyApiKey.value(),
+        ipHashSecret: ipHashSecret.value(),
+        projectId: projectID.value(),
+        hosts: HOSTING_ORIGINS.map((origin) => new URL(origin).host),
+      }),
     sendOobEmail: adminOobSender(() => projectID.value()),
     allowedOrigins: ALLOWED_ORIGINS,
   }),

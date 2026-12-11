@@ -12,7 +12,8 @@ import { providerPreference, reasoningPreference, type Tier } from './provider';
 const CHAT_URL = 'https://openrouter.ai/api/v1/chat/completions';
 
 export interface ChatMessage {
-  role: 'user' | 'assistant';
+  /** `system` só para a política de segurança (#57), nunca texto do usuário. */
+  role: 'system' | 'user' | 'assistant';
   content: string;
 }
 

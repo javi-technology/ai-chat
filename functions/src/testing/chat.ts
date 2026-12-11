@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import type { Firestore } from 'firebase-admin/firestore';
-import type { PlanId } from '@ai-chat/shared';
+import { estimateContextTokens, type PlanId } from '@ai-chat/shared';
 import { createApp } from '../app';
+import { GENERATOR_POLICY } from '../safety/policy';
 import { fakeIdToken, fakeVerifyIdToken } from './auth';
 import { seedConversionRate, testUid } from './firestore';
 
@@ -24,6 +25,14 @@ export function testModel(overrides: Record<string, unknown> = {}) {
     completionNanoUsdPerMTokens: 2_000_000,
     ...overrides,
   };
+}
+
+/**
+ * Custo do provedor (USD) em que o usuário paga `chargedNanoUsd`: o resto é a
+ * política de sistema, absorvida pelo produto (#57), no preço do `testModel`.
+ */
+export function userCostUsd(chargedNanoUsd: number): number {
+  return (estimateContextTokens([GENERATOR_POLICY]) + chargedNanoUsd) / 1e9;
 }
 
 /**
@@ -56,7 +65,19 @@ export const BROWSER_UA =
 
 export function chatApp(
   db: Firestore,
-  { fetch, now = () => new Date() }: { fetch?: typeof globalThis.fetch; now?: () => Date } = {},
+  {
+    fetch,
+    safetyFetch,
+    safetyApiKey = 'sk-safety-test',
+    protectedValues = [],
+    now = () => new Date(),
+  }: {
+    fetch?: typeof globalThis.fetch;
+    safetyFetch?: typeof globalThis.fetch;
+    safetyApiKey?: string;
+    protectedValues?: readonly string[];
+    now?: () => Date;
+  } = {},
 ) {
   return createApp({
     db,
@@ -66,6 +87,12 @@ export function chatApp(
     openrouterApiKey: () => 'sk-test',
     openrouterFetch:
       fetch ?? (() => Promise.reject(new Error('A OpenRouter real nunca é chamada nos testes.'))),
+    safetyApiKey: () => safetyApiKey,
+    // Sem classificador simulado, a chamada falha (fechada): o real nunca é chamado.
+    safetyFetch:
+      safetyFetch ??
+      (() => Promise.reject(new Error('O classificador real nunca é chamado nos testes.'))),
+    protectedValues: () => protectedValues,
     now,
   });
 }

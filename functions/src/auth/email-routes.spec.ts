@@ -17,6 +17,7 @@ function deps(overrides: Partial<AppDeps> = {}): AppDeps {
     now: () => NOW,
     sendOobEmail: vi.fn(() => Promise.resolve()),
     openrouterApiKey: () => 'sk-test',
+    safetyApiKey: () => 'sk-safety-test',
     ...overrides,
   };
 }

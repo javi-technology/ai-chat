@@ -38,6 +38,9 @@ import {
   type ChatUsage,
 } from '../openrouter/chat';
 import { allowsReasoning, type Tier } from '../openrouter/provider';
+import { checkInputUnitLimit } from '../safety/context-limit';
+import { inspectInput, inspectOutput, type SafetyDeps } from '../safety/guard';
+import { GENERATOR_POLICY } from '../safety/policy';
 import { effectiveContextTokens } from './catalog-response';
 import {
   appendUserMessage,
@@ -49,7 +52,7 @@ import {
 } from './conversations';
 import { ensureAllowance, ensureFreeQuota } from './allowance';
 
-export interface SendMessageDeps {
+export interface SendMessageDeps extends SafetyDeps {
   db: Firestore;
   now: () => Date;
   openrouterApiKey: () => string;
@@ -76,7 +79,10 @@ function parseBody(body: unknown): SendMessageRequest {
   return parsed.data;
 }
 
-function toContext(history: readonly StoredMessage[], content: string): ChatMessage[] {
+function toContext(
+  history: readonly StoredMessage[],
+  content: string,
+): (ChatMessage & { role: 'user' | 'assistant' })[] {
   return [
     ...history
       .filter((message) => message.content !== '')
@@ -172,10 +178,12 @@ async function closeCost(
 }
 
 /**
- * `POST /conversations/:id/messages`: reserva o pior caso, chama a
- * OpenRouter e repassa a resposta em SSE (`start`, `delta`, `done`,
- * `error`). Erro antes do stream libera a reserva e responde JSON; o
- * fechamento da conexão pelo cliente aborta a OpenRouter.
+ * `POST /conversations/:id/messages`: verifica a entrada (#57), reserva o
+ * pior caso, chama a OpenRouter com a política no prompt de sistema, retém a
+ * resposta inteira, verifica a saída e só então a entrega em SSE (`start`,
+ * um `delta` com a resposta inteira e `done`; ou `error`). Erro antes do
+ * stream libera a reserva e responde JSON; o fechamento da conexão pelo
+ * cliente aborta a OpenRouter e a classificação em andamento.
  */
 export function sendMessage({
   db,
@@ -183,7 +191,9 @@ export function sendMessage({
   openrouterApiKey,
   openrouterFetch,
   heartbeatMs = 15_000,
+  ...safety
 }: SendMessageDeps): RequestHandler {
+  const safetyDeps: SafetyDeps = { db, now, ...safety };
   return async (req, res) => {
     // Escuta o fechamento desde o início: o cliente pode desconectar ou
     // cancelar ainda durante a reserva (fechou antes de terminarmos).
@@ -209,8 +219,14 @@ export function sendMessage({
 
     const history = conversationId === null ? [] : await listMessages(db, conversationId);
     const context = toContext(history, body.content);
+    // Decisão do dono (#57): a política de sistema vai ao gerador e conta no
+    // limite de contexto, mas o custo dela é do produto, fora da reserva e do
+    // débito do usuário.
     const inputTokens = estimateContextTokens(context.map((message) => message.content));
-    checkContextLimit(inputTokens, effectiveContextTokens(plan, model));
+    const policyTokens = estimateContextTokens([GENERATOR_POLICY]);
+    checkContextLimit(inputTokens + policyTokens, effectiveContextTokens(plan, model));
+    // Limite de 32 mil tokens da unidade avaliada, para toda mensagem (#57).
+    checkInputUnitLimit(context, plan.maxTokens);
 
     await ensureAllowance(db, uid, planId, plan, now());
     const freeQuota = await ensureFreeQuota(db, {
@@ -221,6 +237,12 @@ export function sendMessage({
       inputTokens,
       now: now(),
     });
+    const stageRequest = { uid, planId, requestId: body.requestId, turns: context };
+    // Entrada verificada antes de reservar ou gerar: recusa e falha não
+    // reservam nem debitam a geração.
+    const input = await inspectInput(safetyDeps, { ...stageRequest, signal: upstream.signal });
+    if (input === 'aborted' || clientGone()) return;
+
     const key = { uid, requestId: body.requestId };
     await reserve(db, {
       ...(freeQuota ? { freeQuota } : {}),
@@ -228,6 +250,11 @@ export function sendMessage({
       worstCaseNanoUsd: worstCaseNanoUsd({
         inputTokens,
         maxTokens: plan.maxTokens,
+        models: [modelPrice(model)],
+      }),
+      absorbedNanoUsd: worstCaseNanoUsd({
+        inputTokens: policyTokens,
+        maxTokens: 0,
         models: [modelPrice(model)],
       }),
       alternatives: () => alternativesFor(db, plan, inputTokens),
@@ -247,7 +274,7 @@ export function sendMessage({
           model: model.openrouterId,
           tier: model.tier,
           maxTokens: plan.maxTokens,
-          messages: context,
+          messages: [{ role: 'system', content: GENERATOR_POLICY }, ...context],
         }),
         {
           apiKey: openrouterApiKey(),
@@ -284,7 +311,11 @@ export function sendMessage({
       userMessageId: slots.userMessageId,
       assistantMessageId: slots.assistantMessageId,
     });
+    // Mantém a conexão viva durante a geração retida e a verificação da saída.
     const heartbeat = setInterval(() => res.write(': keep-alive\n\n'), heartbeatMs);
+    res.on('close', () => {
+      clearInterval(heartbeat);
+    });
 
     const outcome: StreamOutcome = {
       text: '',
@@ -308,10 +339,8 @@ export function sendMessage({
         outcome.usage = chunk.usage ?? outcome.usage;
         outcome.reasoningTokens = chunk.reasoningTokens ?? outcome.reasoningTokens;
         if (chunk.error) outcome.failed = true;
-        if (chunk.text !== '') {
-          outcome.text += chunk.text;
-          writeEvent(res, { type: 'delta', text: chunk.text });
-        }
+        // Retida: nada vai ao cliente antes da verificação da resposta inteira.
+        outcome.text += chunk.text;
         if (firstGenerationId !== null) {
           outcome.generationId = firstGenerationId;
           generationRecorded = recordGenerationId(db, {
@@ -329,28 +358,39 @@ export function sendMessage({
         // O stream quebrou do nosso lado: não deixa a OpenRouter seguir gerando.
         upstream.abort();
       }
-    } finally {
-      clearInterval(heartbeat);
     }
 
-    const status: StoredMessage['status'] = outcome.aborted
-      ? 'interrupted'
-      : outcome.failed
-        ? 'error'
-        : 'complete';
-    // Dinheiro primeiro: se a gravação da resposta falhar, o custo já está
-    // acertado (ou pendente com o generationId), nunca liberado de graça.
+    // Dinheiro primeiro: se a verificação ou a gravação da resposta falhar, o
+    // custo já está acertado (ou pendente com o generationId), nunca liberado
+    // de graça.
     await generationRecorded;
     warnReasoningInLowTier(key.requestId, model, outcome);
     await closeCost(db, key, outcome);
+
+    const decision =
+      outcome.aborted || outcome.failed
+        ? null
+        : await inspectOutput(
+            safetyDeps,
+            { ...stageRequest, signal: upstream.signal },
+            outcome.text,
+          );
+    const aborted = outcome.aborted || decision?.kind === 'aborted';
+    const deliver = decision?.kind === 'deliver';
+    const status: StoredMessage['status'] = aborted
+      ? 'interrupted'
+      : deliver
+        ? 'complete'
+        : 'error';
     let saved = true;
     try {
+      // Só a resposta aprovada entra no histórico; retida ou interrompida, nada.
       await saveAssistantMessage(
         db,
         slots.conversationId,
         slots,
         {
-          content: outcome.text,
+          content: deliver ? outcome.text : '',
           status,
           requestId: body.requestId,
           modelId: model.id,
@@ -362,7 +402,8 @@ export function sendMessage({
       saved = false;
       logger.error('chat.assistant_message_not_saved', { requestId: body.requestId });
     }
-    if (outcome.aborted) return;
+    clearInterval(heartbeat);
+    if (aborted) return;
 
     if (!saved) {
       writeEvent(res, {
@@ -370,10 +411,14 @@ export function sendMessage({
         code: 'MESSAGE_NOT_SAVED',
         message: 'A resposta não pôde ser salva no histórico. Tente de novo.',
       });
-    } else if (outcome.failed) {
+    } else if (decision?.kind === 'withhold') {
+      const { code, message } = decision.error;
+      writeEvent(res, { type: 'error', code, message });
+    } else if (!deliver) {
       const { code, message } = modelUnavailableError();
       writeEvent(res, { type: 'error', code, message });
     } else {
+      if (outcome.text !== '') writeEvent(res, { type: 'delta', text: outcome.text });
       writeEvent(res, {
         type: 'done',
         emptyResponse: outcome.finishReason === 'length' && outcome.text === '',

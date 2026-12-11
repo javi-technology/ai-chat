@@ -13,10 +13,11 @@ describe('chatApi', () => {
     expect(chatApi.__endpoint.region).toEqual(['us-central1']);
   });
 
-  it('recebe o segredo do HMAC do IP e a chave da OpenRouter', () => {
+  it('recebe o segredo do HMAC do IP, a chave da OpenRouter e a chave dedicada do classificador', () => {
     expect(chatApi.__endpoint.secretEnvironmentVariables).toEqual([
       expect.objectContaining({ key: 'IP_HASH_SECRET' }),
       expect.objectContaining({ key: 'OPENROUTER_API_KEY' }),
+      expect.objectContaining({ key: 'OPENROUTER_SAFETY_API_KEY' }),
     ]);
   });
 

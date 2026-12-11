@@ -1,6 +1,7 @@
 import request from 'supertest';
 import { catalogResponseSchema } from '@ai-chat/shared';
-import { BROWSER_UA, chatApp, chatUser, seedChat, testModel } from '../testing/chat';
+import { safetyContextTokens } from '../safety/context-limit';
+import { BROWSER_UA, chatApp, chatUser, seedChat, TEST_PLAN, testModel } from '../testing/chat';
 import { testDb } from '../testing/firestore';
 
 const db = testDb();
@@ -130,6 +131,19 @@ describe('GET /catalog', () => {
       contextTokens: 1000,
     });
     expect(catalog.tiers[3]?.models.map((m) => m.id)).toContain(premium);
+  });
+
+  it('contexto efetivo respeita o limite de 32 mil tokens da verificação (#57)', async () => {
+    const modelId = await seedChat(db, {
+      plan: { ...TEST_PLAN, contextTokens: 64_000, maxTokens: 8192 },
+    });
+    const { auth } = await chatUser(db);
+
+    const response = await request(chatApp(db)).get('/catalog').set('Authorization', auth);
+
+    const catalog = catalogResponseSchema.parse(response.body);
+    const model = catalog.tiers[0]?.models.find((m) => m.id === modelId);
+    expect(model?.contextTokens).toBe(safetyContextTokens(8192));
   });
 
   it('credita a franquia do período antes de responder (saldo correto na tela)', async () => {

@@ -21,6 +21,12 @@ export interface AppDeps {
   openrouterApiKey: () => string;
   /** `fetch` da OpenRouter; os testes passam uma OpenRouter simulada. */
   openrouterFetch?: typeof fetch;
+  /** Chave dedicada do classificador (`OPENROUTER_SAFETY_API_KEY`), com limite no provedor. */
+  safetyApiKey: () => string;
+  /** `fetch` do classificador; os testes passam um classificador simulado. */
+  safetyFetch?: typeof fetch;
+  /** Valores operacionais reais para o comparador local; nunca saem do servidor. */
+  protectedValues?: () => readonly string[];
   now?: () => Date;
   /** Origens liberadas no CORS (site `ai-chat-javi` do Hosting). */
   allowedOrigins?: readonly string[];
@@ -34,6 +40,9 @@ export function createApp({
   sendOobEmail,
   openrouterApiKey,
   openrouterFetch,
+  safetyApiKey,
+  safetyFetch,
+  protectedValues = () => [],
   now = () => new Date(),
   allowedOrigins = [],
 }: AppDeps): Express {
@@ -58,6 +67,9 @@ export function createApp({
       ipHashSecret,
       openrouterApiKey,
       ...(openrouterFetch ? { openrouterFetch } : {}),
+      safetyApiKey,
+      ...(safetyFetch ? { safetyFetch } : {}),
+      protectedValues,
     }),
   );
 

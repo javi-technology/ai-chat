@@ -99,6 +99,7 @@ function app() {
       ...adminAuthDeps(auth),
       ipHashSecret: () => randomUUID(),
       openrouterApiKey: () => 'sk-test',
+      safetyApiKey: () => 'sk-safety-test',
       sendOobEmail: adminOobSender(() => PROJECT_ID),
     }),
   );

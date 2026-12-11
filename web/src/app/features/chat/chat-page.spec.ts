@@ -291,6 +291,49 @@ describe('ChatPage', () => {
       );
     });
 
+    it('recusa da verificação no stream mostra a mensagem da API (#57)', async () => {
+      const { api, root, update } = await render();
+      const refusal =
+        'Não posso atender a essa solicitação. Posso ajudar com outro assunto permitido.';
+      api.sendMessage.mockImplementation((_id, _request, onEvent) => {
+        onEvent({
+          type: 'start',
+          conversationId: 'c1',
+          userMessageId: 'u',
+          assistantMessageId: 'a',
+        });
+        onEvent({ type: 'error', code: 'REQUEST_REFUSED', message: refusal });
+        return Promise.resolve();
+      });
+
+      typeDraft(root, 'Oi');
+      await update();
+      sendButton(root).click();
+      await update();
+
+      expect(query(root, '[role="alert"]').textContent).toContain(refusal);
+    });
+
+    it('enquanto a resposta é gerada e verificada, avisa a espera sem prometer streaming', async () => {
+      const { api, root, update } = await render();
+      api.sendMessage.mockImplementation((_id, _request, onEvent) => {
+        onEvent({
+          type: 'start',
+          conversationId: 'c1',
+          userMessageId: 'u',
+          assistantMessageId: 'a',
+        });
+        return new Promise(() => undefined);
+      });
+
+      typeDraft(root, 'Oi');
+      await update();
+      sendButton(root).click();
+      await update();
+
+      expect(root.textContent).toContain('Gerando e verificando a resposta…');
+    });
+
     it('resposta vazia avisa que o consumo foi estornado', async () => {
       const { api, root, update } = await render();
       api.sendMessage.mockImplementation((_id, _request, onEvent) => {
@@ -420,6 +463,23 @@ describe('ChatPage', () => {
       expect(data.messages).toHaveBeenCalledWith('c1');
       expect(root.textContent).toContain('Olá');
       expect(root.textContent).toContain('Resposta interrompida');
+    });
+
+    it('resposta com erro (inclusive retida na verificação) aparece como não entregue', async () => {
+      const { data, root, update } = await render();
+      data.conversations$.next(LIST);
+      await update();
+
+      buttonByText(root, 'Receitas').click();
+      await update();
+      required(data.messages$.get('c1')).next([
+        { id: 'm1', role: 'user', content: 'Oi', status: 'complete' },
+        { id: 'm2', role: 'assistant', content: '', status: 'error' },
+      ]);
+      await update();
+
+      expect(root.textContent).toContain('Resposta não entregue.');
+      expect(root.textContent).not.toContain('falhou no meio');
     });
 
     it('renomeia a conversa', async () => {

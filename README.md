@@ -67,7 +67,9 @@ testes automatizados nunca chamam a OpenRouter.
 
 O SMS da verificação do celular (plano Free) não sai do emulador: o código
 aparece no log do emulador do Auth. O `functions/.secret.local` também precisa
-de `IP_HASH_SECRET` (qualquer valor aleatório longo), usado no rate limit.
+de `IP_HASH_SECRET` (qualquer valor aleatório longo), usado no rate limit, e de
+`OPENROUTER_SAFETY_API_KEY`; mensagem marcada pelo gatilho de segurança chama o
+classificador com ela (use uma chave de desenvolvimento com limite baixo).
 
 Segredos nunca vão para arquivo versionado. Para o emulador, crie
 `functions/.secret.local` a partir do [`.env.example`](.env.example) (o arquivo
@@ -86,12 +88,16 @@ padrão `(default)` do projeto `aichat-a7bbe`, a rota correspondente falha fecha
 | `plans/{free,plus,pro}` | `maxTokens`, `contextTokens` (inteiros > 0), `allowanceNanoUsd` (inteiro ≥ 0, franquia diária no Free e mensal nos pagos), `tiers` (faixas liberadas: `basic`, `standard`, `advanced`, `premium`) | `503 PLAN_UNAVAILABLE` no catálogo e no envio                             |
 | `models/{id}`           | `openrouterId` (slug da OpenRouter), `name`, `tier`, `contextTokens`, `promptNanoUsdPerMTokens` e `completionNanoUsdPerMTokens` (nano-USD por milhão de tokens), opcionais `overrides` e `hidden` | o modelo some do catálogo; pedido direto responde `503 MODEL_UNAVAILABLE` |
 | `config/rateLimits`     | opcional (bloco 6)                                                                                                                                                                                | vale o padrão do código                                                   |
+| `config/safety`         | `promptNanoUsdPerMTokens` e `completionNanoUsdPerMTokens` (preço do classificador `gpt-oss-safeguard-20b`), `providerKeyDailyLimitUsd` (limite configurado na chave dedicada, até 10)             | mensagem suspeita falha com `503 SAFETY_UNAVAILABLE`; as demais seguem    |
 
 Os valores de `plans/*` (`max_tokens`, contexto e franquia) ainda estão
 pendentes no bloco 3; o id do documento em `models/` não aceita `/`, por isso o
 slug fica em `openrouterId`. Até existir a `sincronizarModelos`, o catálogo é
-mantido à mão. Os segredos `OPENROUTER_API_KEY` e `IP_HASH_SECRET` ficam no
-Secret Manager.
+mantido à mão. Os segredos `OPENROUTER_API_KEY`, `OPENROUTER_SAFETY_API_KEY`
+e `IP_HASH_SECRET` ficam no Secret Manager. A `OPENROUTER_SAFETY_API_KEY` é uma
+chave da OpenRouter **só do classificador**, com limite de crédito de US$ 10 por
+dia configurado no provedor (ver [guardrails](docs/guardrails-seguranca.md)).
+Nunca use a chave sem limite de desenvolvimento em produção.
 
 ## Testar
 
@@ -164,8 +170,9 @@ disparo espera o atual terminar.
   runner, exporta `GOOGLE_APPLICATION_CREDENTIALS` e apaga o arquivo no fim; um
   passo final (`if: always()`) confere a remoção. A chave nunca é impressa.
 - **Segredos das Functions no Secret Manager** do `aichat-a7bbe`, declarados com
-  `defineSecret`: `OPENROUTER_API_KEY` e `IP_HASH_SECRET`. Sem eles o deploy das
-  Functions falha.
+  `defineSecret`: `OPENROUTER_API_KEY`, `OPENROUTER_SAFETY_API_KEY` (chave
+  dedicada do classificador, com limite de US$ 10/dia na OpenRouter) e
+  `IP_HASH_SECRET`. Sem eles o deploy das Functions falha.
 - **Preparação única**, feita por um owner do projeto, fora do workflow (a
   service account de deploy não tem permissão para isso):
   - ativar as APIs usadas (Cloud Functions, Cloud Run, Cloud Build, Artifact

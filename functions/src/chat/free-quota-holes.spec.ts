@@ -1,7 +1,15 @@
 import { randomUUID } from 'node:crypto';
 import request from 'supertest';
 import { readWallet } from '../billing/credits';
-import { BROWSER_UA, chatApp, chatUser, seedChat, TEST_PLAN, testModel } from '../testing/chat';
+import {
+  BROWSER_UA,
+  chatApp,
+  chatUser,
+  seedChat,
+  TEST_PLAN,
+  testModel,
+  userCostUsd,
+} from '../testing/chat';
 import { testDb } from '../testing/firestore';
 import { contentChunk, sseResponse, usageChunk } from '../testing/openrouter';
 
@@ -115,7 +123,7 @@ describe('a cota do Free nunca paga modelo de fora do Free', () => {
         await breakIt();
         const fetch = vi
           .fn<typeof globalThis.fetch>()
-          .mockResolvedValue(sseResponse([contentChunk('Oi'), ...usageChunk(0.00000015)]));
+          .mockResolvedValue(sseResponse([contentChunk('Oi'), ...usageChunk(userCostUsd(150))]));
 
         const response = await send(ctx.auth, ctx.plusModelId, DAY_1, fetch);
 

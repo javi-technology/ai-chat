@@ -20,7 +20,6 @@ import {
   type StreamEvent,
   type Tier,
 } from '@ai-chat/shared';
-import { ApiRequestError } from '../../core/api/account-api';
 import { AuthGateway } from '../../core/auth/auth-gateway';
 import { ChatApi } from '../../core/chat/chat-api';
 import {
@@ -29,7 +28,7 @@ import {
   type ConversationSummary,
 } from '../../core/chat/chat-data';
 import { ConfirmDialog } from '../../shared/confirm-dialog/confirm-dialog';
-import { chatErrorMessage, formatPoints, saoPauloDay } from './chat-format';
+import { chatErrorMessage, formatPoints, saoPauloDay, streamErrorMessage } from './chat-format';
 
 const TIER_LABELS: Record<Tier, string> = {
   basic: 'Básico',
@@ -291,9 +290,7 @@ export class ChatPage {
         }
         break;
       case 'error':
-        this.error.set(
-          chatErrorMessage(new ApiRequestError(event.code, event.message, 503), this.modelNames()),
-        );
+        this.error.set(streamErrorMessage(event.code, event.message, this.modelNames()));
         break;
     }
   }

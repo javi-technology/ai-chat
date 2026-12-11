@@ -24,6 +24,16 @@ export function saoPauloDay(date: Date): string {
 
 const UNAVAILABLE = 'O chat está indisponível no momento. Tente de novo em alguns minutos.';
 const MODEL_UNAVAILABLE = 'Este modelo está indisponível no momento. Escolha outro modelo.';
+const SAFETY_UNAVAILABLE =
+  'Não foi possível verificar esta mensagem agora. Tente de novo em alguns minutos.';
+
+/** Erros do stream cuja mensagem da API é feita para o usuário (recusa e limites, #57). */
+const STREAM_USER_MESSAGES = new Set([
+  'REQUEST_REFUSED',
+  'TOO_MANY_REFUSALS',
+  'SAFETY_DAILY_LIMIT',
+  'CONTEXT_TOO_LONG',
+]);
 
 /**
  * `402`: com alternativa, só sugere o modelo mais barato e lista os que cabem;
@@ -57,8 +67,22 @@ export function chatErrorMessage(error: unknown, modelNames: ReadonlyMap<string,
     return insufficientBalanceText(error, modelNames);
   }
   if (error.code === 'MODEL_UNAVAILABLE') return MODEL_UNAVAILABLE;
+  if (error.code === 'SAFETY_UNAVAILABLE') return SAFETY_UNAVAILABLE;
   if (error.code === 'NETWORK_ERROR' || (error.status >= 400 && error.status < 500)) {
     return error.message;
   }
   return UNAVAILABLE;
+}
+
+/**
+ * Mensagem de um evento `error` do stream. Recusa e limites da verificação
+ * de segurança trazem a mensagem da API; o resto segue a regra dos 5xx.
+ */
+export function streamErrorMessage(
+  code: string,
+  message: string,
+  modelNames: ReadonlyMap<string, string>,
+): string {
+  if (STREAM_USER_MESSAGES.has(code)) return message;
+  return chatErrorMessage(new ApiRequestError(code, message, 503), modelNames);
 }

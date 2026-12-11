@@ -148,6 +148,15 @@ PLAN_UNAVAILABLE`/`MODEL_UNAVAILABLE`. No emulador, `npm run seed:emulator
   (`free` quando ausente) e o perfil devolve `planId`. Nos testes, use
   `fakeIdToken({ uid, phoneNumber })`; o fluxo real com SMS usa os códigos de
   teste do emulador do Auth.
+- **Guardrails (desde a #57)**: `functions/src/safety/` (ver
+  `docs/guardrails-seguranca.md`). O envio verifica a entrada antes de reservar
+  (`inspectInput`) e a resposta inteira antes de entregar (`inspectOutput`); o
+  SSE só manda `start`, um `delta` com a resposta aprovada e `done`. O
+  classificador só roda quando o gatilho marca a etapa; nos testes ele é sempre
+  simulado (`functions/src/testing/safety.ts`, `safetyFetch` no `createApp`) e
+  o `chatApp` sem simulação falha fechado. O custo do classificador fica em
+  `safetyBudget`/`safetyCalls`, nunca na carteira ou no ledger. O limite de
+  32 mil tokens fica só em `safety/context-limit.ts`.
 - **E-mails do Auth (desde a #8)**: nova senha e reenvio da verificação vão
   por `POST /auth/password-reset` e `POST /auth/verification-email`
   (`functions/src/auth/email-routes.ts`), com limite por IP e HMAC do e-mail

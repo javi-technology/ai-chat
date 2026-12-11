@@ -11,6 +11,7 @@ const deps: AppDeps = {
   ipHashSecret: () => 'segredo-de-teste',
   sendOobEmail: () => Promise.resolve(),
   openrouterApiKey: () => 'sk-test',
+  safetyApiKey: () => 'sk-safety-test',
 };
 
 describe('createApp', () => {

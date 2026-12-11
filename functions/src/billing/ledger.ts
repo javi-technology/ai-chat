@@ -26,6 +26,8 @@ export interface LedgerEntry {
   freeQuotaMicropoints?: number;
   /** Custo real em nano-USD; `null` quando o lançamento não vem de custo. */
   costNanoUsd: number | null;
+  /** Parte do custo real absorvida pelo produto (#57); ausente quando zero. */
+  absorbedNanoUsd?: number;
   /** `null` quando não há conversão de custo (`account_closure`). */
   conversionRateId: string | null;
   pointsPerUsd: number | null;

@@ -5,7 +5,16 @@ import { logger } from 'firebase-functions';
 import request from 'supertest';
 import { MAX_MESSAGE_CHARS, streamEventSchema, type StreamEvent } from '@ai-chat/shared';
 import { readWallet } from '../billing/credits';
-import { BROWSER_UA, chatApp, chatUser, seedChat, TEST_PLAN, testModel } from '../testing/chat';
+import { GENERATOR_POLICY } from '../safety/policy';
+import {
+  BROWSER_UA,
+  chatApp,
+  chatUser,
+  seedChat,
+  TEST_PLAN,
+  testModel,
+  userCostUsd,
+} from '../testing/chat';
 import { testDb } from '../testing/firestore';
 import {
   contentChunk,
@@ -79,7 +88,7 @@ describe('POST /conversations/:id/messages', () => {
     const openRouter = fakeOpenRouter([
       contentChunk('Oi, '),
       contentChunk('tudo bem?'),
-      ...usageChunk(0.00000015),
+      ...usageChunk(userCostUsd(150)),
     ]);
     const requestId = randomUUID();
 
@@ -126,7 +135,7 @@ describe('POST /conversations/:id/messages', () => {
     expect(usage.get('model')).toBe('served/model');
   });
 
-  it('chama a OpenRouter com o histórico, o slug, o max_tokens do plano e ZDR', async () => {
+  it('chama a OpenRouter com a política no sistema, o histórico, o slug, o max_tokens do plano e ZDR', async () => {
     const ctx = await setup();
     const first = fakeOpenRouter([contentChunk('Resposta 1'), ...usageChunk(0.0000001)]);
     await send(chatApp(db, { fetch: first.fetch }), ctx, 'Pergunta 1');
@@ -137,6 +146,7 @@ describe('POST /conversations/:id/messages', () => {
     expect(second.bodies[0]).toEqual({
       model: 'vendor/basic-model',
       messages: [
+        { role: 'system', content: GENERATOR_POLICY },
         { role: 'user', content: 'Pergunta 1' },
         { role: 'assistant', content: 'Resposta 1' },
         { role: 'user', content: 'Pergunta 2' },
@@ -162,7 +172,7 @@ describe('POST /conversations/:id/messages', () => {
           ...(reasoningTokens === null
             ? {}
             : { completion_tokens_details: { reasoning_tokens: reasoningTokens } }),
-          cost: 0.0000003,
+          cost: userCostUsd(300),
         },
       },
       '[DONE]',
@@ -333,7 +343,7 @@ describe('POST /conversations/:id/messages', () => {
     });
   });
 
-  it('erro no meio do stream: evento de erro, resposta parcial e custo para a reconciliação', async () => {
+  it('erro no meio do stream: evento de erro, nada parcial entregue ou salvo e custo para a reconciliação', async () => {
     vi.spyOn(logger, 'warn').mockImplementation(() => undefined);
     const ctx = await setup();
     const openRouter = fakeOpenRouter([
@@ -354,8 +364,9 @@ describe('POST /conversations/:id/messages', () => {
       code: 'MODEL_UNAVAILABLE',
       message: 'Este modelo está indisponível no momento. Escolha outro modelo.',
     });
+    expect(response.text).not.toContain('Parcial');
     expect((await messages(ctx.conversationId))[1]).toMatchObject({
-      content: 'Parcial',
+      content: '',
       status: 'error',
     });
     expect((await db.doc(`reservations/${ctx.uid}_${requestId}`).get()).get('status')).toBe(
@@ -486,7 +497,7 @@ describe('cancelamento pelo cliente', () => {
     throw new Error('Tempo esgotado esperando o servidor.');
   }
 
-  it('aborta a OpenRouter, grava a parcial como interrompida e deixa o custo pendente', async () => {
+  it('aborta a OpenRouter, não entrega nem grava a parcial e deixa o custo pendente', async () => {
     const ctx = await setup();
     let upstream: ReturnType<typeof controlledSse> | undefined;
     const fetch = vi.fn<typeof globalThis.fetch>((_url, init) => {
@@ -515,11 +526,13 @@ describe('cancelamento pelo cliente', () => {
       );
       const reader = (response.body as ReadableStream<Uint8Array>).getReader();
       let received = '';
-      while (!received.includes('Começo')) {
+      // A resposta fica retida até a verificação (#57): o cliente só vê o `start`.
+      while (!received.includes('"type":"start"')) {
         const { value, done } = await reader.read();
-        if (done) throw new Error(`Stream terminou sem o primeiro delta: ${received}`);
+        if (done) throw new Error(`Stream terminou sem o start: ${received}`);
         received += new TextDecoder().decode(value);
       }
+      expect(received).not.toContain('Começo');
       client.abort();
 
       const reservation = await waitFor(
@@ -532,7 +545,7 @@ describe('cancelamento pelo cliente', () => {
         () => messages(ctx.conversationId),
         (list) => list.length === 2,
       );
-      expect(assistant).toMatchObject({ content: 'Começo', status: 'interrupted' });
+      expect(assistant).toMatchObject({ content: '', status: 'interrupted' });
       expect((assistant?.['createdAt'] as Timestamp | undefined)?.toMillis()).toBeGreaterThan(0);
     } finally {
       server.close();
