@@ -899,14 +899,22 @@ describe('ChatPage', () => {
       // O jsdom não mede layout: o teste fixa a estrutura que garante o
       // comportamento, e a captura em 360x740 no Chromium confere o resultado.
       const nav = query(root, 'nav[aria-label="Conversas"]');
-      const aside = required(nav.closest('aside'));
-      // Painel sobreposto ao chat, com altura limitada e rolagem própria.
-      expect(nav.classList).toContain('absolute');
-      expect(aside.classList).toContain('relative');
-      expect(nav.classList).toContain('max-h-[40dvh]');
-      expect(nav.classList).toContain('overflow-y-auto');
-      // Fora do celular a lista volta ao fluxo da coluna lateral.
-      expect(nav.classList).toContain('md:static');
+      const panel = required(nav.closest('aside'));
+      const main = query(root, 'main');
+      // No celular, marca, Minha conta, Novo chat e lista formam um painel
+      // sobreposto, abaixo do cabeçalho, com altura limitada e rolagem própria.
+      expect(panel.classList).toContain('absolute');
+      expect(panel.classList).toContain('top-12');
+      expect(panel.classList).toContain('max-h-[40dvh]');
+      expect(panel.classList).toContain('overflow-y-auto');
+      expect(panel.contains(buttonByText(root, 'Novo chat'))).toBe(true);
+      // Fora do celular o painel volta a ser a coluna lateral.
+      expect(panel.classList).toContain('md:static');
+      // O botão Conversas fica no cabeçalho do chat, de altura fixa, que é a
+      // única barra acima das mensagens no celular.
+      const header = query(main, 'header');
+      expect(header.classList).toContain('h-12');
+      expect(header.contains(buttonByText(root, 'Conversas'))).toBe(true);
       // Campo com teto menor no celular, para o seletor e o Enviar caberem.
       const box = query(root, 'textarea');
       expect(box.classList).toContain('max-h-[25dvh]');
@@ -957,7 +965,7 @@ describe('ChatPage', () => {
       expect(toggle.getAttribute('aria-expanded')).toBe('true');
     });
 
-    it('com pouca altura, os avisos encolhem e rolam; erro e formulário não', async () => {
+    it('a coluna do chat tem só cabeçalho, log e formulário; os avisos rolam com o log', async () => {
       const { api, data, root, update } = await render();
       api.sendMessage.mockRejectedValue(new TypeError('Failed to fetch'));
       data.freeQuotaDay$.next(todayInSaoPaulo());
@@ -975,24 +983,99 @@ describe('ChatPage', () => {
       await update();
 
       // O jsdom não mede layout: o teste fixa a estrutura, e as medidas em
-      // 360x420, 740x360 e 360x740 com avisos ficam no PR.
-      const quota = query(root, '[data-testid="free-quota"]');
-      const notices = required(query(root, '[data-testid="long-conversation"]').parentElement);
-      const alert = query(root, '[role="alert"]');
-      const form = required(query(root, 'textarea').closest('form'));
+      // 360x420, 740x360 e 360x740 ficam no PR.
+      const main = query(root, 'main');
       const log = query(root, '[aria-label="Mensagens"]');
-      for (const region of [quota, notices]) {
-        expect(region.classList).toContain('min-h-0');
-        expect(region.classList).toContain('overflow-y-auto');
-        expect(region.classList).not.toContain('shrink-0');
-      }
-      // O erro é o que o usuário precisa ver: fica fora da região que encolhe.
-      expect(notices.contains(alert)).toBe(false);
-      expect(alert.closest('.shrink-0')).not.toBeNull();
-      expect(notices.contains(form)).toBe(false);
+      const form = required(query(root, 'textarea').closest('form'));
+      // Cota e conversa longa não disputam altura com o log: rolam dentro dele.
+      expect(log.contains(query(root, '[data-testid="free-quota"]'))).toBe(true);
+      expect(log.contains(query(root, '[data-testid="long-conversation"]'))).toBe(true);
+      // Só o log é flexível; cabeçalho e formulário (com o aviso do teclado)
+      // não encolhem.
+      expect(Array.from(main.children)).toEqual([query(main, 'header'), log, form]);
+      expect(log.classList).toContain('min-h-0');
+      expect(log.classList).toContain('flex-1');
       expect(form.classList).toContain('shrink-0');
-      // O log divide o espaço com os avisos em vez de sumir.
-      expect(log.classList).toContain('basis-24');
+      expect(form.contains(query(root, '#draft-hint'))).toBe(true);
+      // A recusa (a do CVV ocupa várias linhas) fica inteira no fim do log, em
+      // vez de tirar altura fixa do log acima do campo.
+      const alert = query(root, '[role="alert"]');
+      expect(log.contains(alert)).toBe(true);
+      expect(form.contains(alert)).toBe(false);
+    });
+
+    it('o estorno de resposta vazia também aparece dentro do log', async () => {
+      const { api, root, update } = await render();
+      api.sendMessage.mockImplementation((_id, _request, onEvent) => {
+        onEvent({
+          type: 'start',
+          conversationId: 'c1',
+          userMessageId: 'u',
+          assistantMessageId: 'a',
+        });
+        onEvent({ type: 'done', emptyResponse: true });
+        return Promise.resolve();
+      });
+      typeDraft(root, 'Oi');
+      await update();
+      pressKey(root, { key: 'Enter' });
+      await update();
+
+      const notice = query(root, '[role="status"]');
+      expect(notice.textContent).toContain('o consumo foi estornado');
+      expect(query(root, '[aria-label="Mensagens"]').contains(notice)).toBe(true);
+    });
+
+    it('um erro novo leva o log ao fim, mesmo com o usuário lendo acima', async () => {
+      const { api, root, update } = await render();
+      let fail!: (error: Error) => void;
+      api.sendMessage.mockImplementation(
+        () =>
+          new Promise((_resolve, reject) => {
+            fail = reject;
+          }),
+      );
+      const log = query(root, '[aria-label="Mensagens"]');
+      Object.defineProperty(log, 'clientHeight', { configurable: true, value: 100 });
+      let height = 500;
+      Object.defineProperty(log, 'scrollHeight', { configurable: true, get: () => height });
+      typeDraft(root, 'Oi');
+      await update();
+      pressKey(root, { key: 'Enter' });
+      await update();
+      log.scrollTop = 0;
+      log.dispatchEvent(new Event('scroll'));
+
+      height = 800;
+      fail(new TypeError('Failed to fetch'));
+      await update();
+
+      expect(log.scrollTop).toBe(800);
+    });
+
+    it('um erro novo fecha a lista de conversas no celular (B3)', async () => {
+      const { api, root, update } = await render();
+      let fail!: (error: Error) => void;
+      api.sendMessage.mockImplementation(
+        () =>
+          new Promise((_resolve, reject) => {
+            fail = reject;
+          }),
+      );
+      typeDraft(root, 'Oi');
+      await update();
+      pressKey(root, { key: 'Enter' });
+      await update();
+      const toggle = buttonByText(root, 'Conversas');
+      toggle.click();
+      await update();
+      expect(toggle.getAttribute('aria-expanded')).toBe('true');
+
+      fail(new TypeError('Failed to fetch'));
+      await update();
+
+      expect(query(root, '[role="alert"]')).toBeTruthy();
+      expect(toggle.getAttribute('aria-expanded')).toBe('false');
     });
 
     it('mostra junto ao campo o aviso de Enter e Shift+Enter', async () => {

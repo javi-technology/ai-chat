@@ -1,6 +1,9 @@
-<div class="flex h-dvh flex-col overflow-hidden bg-canvas text-text md:flex-row">
+<div class="relative flex h-dvh flex-col overflow-hidden bg-canvas text-text md:flex-row">
+  <!-- No celular, painel sobreposto abaixo do cabeçalho; no md, coluna lateral. -->
   <aside
-    class="relative flex shrink-0 flex-col gap-3 border-b border-border-subtle bg-surface p-3 md:w-72 md:border-r md:border-b-0 md:p-4"
+    class="absolute inset-x-0 top-12 z-20 max-h-[40dvh] flex-col gap-3 overflow-y-auto border-b border-border-subtle bg-surface p-3 shadow-lg md:static md:z-auto md:flex md:max-h-none md:w-72 md:shrink-0 md:overflow-visible md:border-r md:border-b-0 md:p-4 md:shadow-none"
+    [class.hidden]="!conversationsOpen()"
+    [class.flex]="conversationsOpen()"
   >
     <div class="flex items-center justify-between gap-2">
       <h1 class="text-lg font-semibold tracking-tight">ai-chat</h1>
@@ -11,7 +14,7 @@
         Minha conta
       </a>
     </div>
-    <div class="flex gap-2">
+    <div class="flex">
       <button
         #newChatButton
         type="button"
@@ -21,24 +24,12 @@
       >
         Novo chat
       </button>
-      <button
-        type="button"
-        class="rounded-lg border border-border bg-surface px-3 py-2 text-sm hover:bg-surface-raised md:hidden"
-        #conversationsToggle
-        aria-controls="conversation-list"
-        [attr.aria-expanded]="conversationsOpen()"
-        (click)="toggleConversations()"
-      >
-        Conversas
-      </button>
     </div>
 
     <nav
       id="conversation-list"
       aria-label="Conversas"
-      class="absolute inset-x-0 top-full z-20 max-h-[40dvh] min-h-0 flex-col gap-0.5 overflow-y-auto border-b border-border-subtle bg-surface p-2 shadow-lg md:static md:z-auto md:flex md:max-h-none md:flex-1 md:border-b-0 md:p-0 md:shadow-none"
-      [class.hidden]="!conversationsOpen()"
-      [class.flex]="conversationsOpen()"
+      class="flex min-h-0 flex-col gap-0.5 md:flex-1 md:overflow-y-auto"
     >
       @if (conversationsFailed()) {
         <p class="px-2 text-sm text-danger">Não foi possível carregar as conversas.</p>
@@ -111,8 +102,19 @@
 
   <main class="flex min-h-0 min-w-0 flex-1 flex-col bg-surface">
     <header
-      class="flex shrink-0 items-center gap-3 border-b border-border-subtle bg-surface px-4 py-2.5"
+      class="flex h-12 shrink-0 items-center gap-2 border-b border-border-subtle bg-surface px-3 sm:gap-3 sm:px-4"
     >
+      <button
+        type="button"
+        class="rounded-lg border border-border bg-surface px-2.5 py-1 text-sm hover:bg-surface-raised md:hidden"
+        #conversationsToggle
+        aria-controls="conversation-list"
+        [attr.aria-expanded]="conversationsOpen()"
+        (click)="toggleConversations()"
+      >
+        Conversas
+      </button>
+
       <h2 class="min-w-0 flex-1 truncate text-sm font-medium">{{ activeTitle() }}</h2>
       <span
         data-testid="balance"
@@ -140,27 +142,27 @@
       </span>
     </header>
 
-    @if (onFreeQuota()) {
-      <p
-        data-testid="free-quota"
-        role="status"
-        class="min-h-0 overflow-y-auto border-b border-border-subtle bg-surface-raised px-4 py-2 text-sm text-text-muted"
-      >
-        Seu saldo do plano acabou. Você está usando a cota diária do Free, que só paga modelos do
-        Free e renova todo dia.
-      </p>
-    }
-
     <section
       #messagesLog
       role="log"
       aria-label="Mensagens"
       aria-live="polite"
       tabindex="0"
-      class="min-h-0 grow basis-24 overflow-y-auto overscroll-contain border-b border-border-subtle bg-canvas focus-visible:-outline-offset-2"
+      class="min-h-0 flex-1 overflow-y-auto overscroll-contain border-b border-border-subtle bg-canvas focus-visible:-outline-offset-2"
       (scroll)="onMessagesScroll()"
     >
       <div class="mx-auto flex w-full max-w-3xl flex-col gap-5 px-4 py-6">
+        <!-- Avisos rolam com as mensagens: não disputam altura com o log. -->
+        @if (onFreeQuota()) {
+          <p
+            data-testid="free-quota"
+            role="status"
+            class="rounded-lg border border-border-subtle bg-surface-raised px-3 py-2 text-sm text-text-muted"
+          >
+            Seu saldo do plano acabou. Você está usando a cota diária do Free, que só paga modelos
+            do Free e renova todo dia.
+          </p>
+        }
         @if (activeId() === null && !pending()) {
           <div data-testid="empty-chat" class="flex flex-col items-center gap-1 py-16 text-center">
             <p class="text-xl font-semibold tracking-tight">Como posso ajudar?</p>
@@ -207,14 +209,6 @@
             </article>
           }
         }
-      </div>
-    </section>
-
-    @if (longConversation() || notice()) {
-      <!-- Avisos encolhem e rolam por dentro quando falta altura; o erro e o formulário não. -->
-      <div
-        class="mx-auto flex min-h-0 w-full max-w-3xl flex-col gap-2 overflow-y-auto px-3 pt-3 sm:px-4"
-      >
         @if (longConversation()) {
           <div
             data-testid="long-conversation"
@@ -238,21 +232,21 @@
         @if (notice(); as message) {
           <p role="status" class="px-1 text-sm text-text-muted">{{ message }}</p>
         }
+        @if (error(); as message) {
+          <p
+            role="alert"
+            class="rounded-lg border border-danger/30 bg-danger-soft px-3 py-2 text-sm text-danger"
+          >
+            {{ message }}
+          </p>
+        }
       </div>
-    }
+    </section>
 
     <form
       class="mx-auto flex w-full max-w-3xl shrink-0 flex-col gap-1.5 px-3 py-3 sm:px-4"
       (submit)="$event.preventDefault(); send()"
     >
-      @if (error(); as message) {
-        <p
-          role="alert"
-          class="rounded-lg border border-danger/30 bg-danger-soft px-3 py-2 text-sm text-danger"
-        >
-          {{ message }}
-        </p>
-      }
       <div
         class="flex flex-col rounded-xl border border-border bg-surface shadow-sm focus-within:border-focus focus-within:outline-2 focus-within:outline-focus"
       >

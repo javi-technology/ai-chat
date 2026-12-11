@@ -3,6 +3,7 @@ import {
   afterRenderEffect,
   Component,
   computed,
+  effect,
   ElementRef,
   inject,
   Injector,
@@ -150,9 +151,17 @@ export class ChatPage {
   );
 
   constructor() {
+    // Um erro novo fecha a lista no celular (o painel não pode cobrir o
+    // alerta) e leva o log ao fim, onde o alerta aparece inteiro.
+    effect(() => {
+      if (this.error() === null) return;
+      this.conversationsOpen.set(false);
+      this.following = true;
+    });
     afterRenderEffect(() => {
       this.messages();
       this.pending();
+      this.error();
       if (this.following) this.scrollToEnd();
     });
     // Cresce com o texto em qualquer navegador (o `field-sizing` não existe no
