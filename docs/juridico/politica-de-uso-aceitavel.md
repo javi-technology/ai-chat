@@ -1,12 +1,17 @@
 # Política de uso aceitável do ai-chat
 
-Versão v1, data 2026-12-08
+Versão v2, data 2026-12-11
 
-Vinicius revisou e aprovou esta versão como proprietário do produto.
+Vinicius revisou e aprovou a v1 como proprietário do produto e decidiu
+publicar a v2 com os pontos ainda não confirmados marcados como pendentes.
 A análise profissional por advogado fica para melhoria posterior; essa aprovação
 não constitui parecer de advogado nem certificação de adequação jurídica.
 A publicação operacional não é declarada por este documento.
 Consulte [fontes e pendências](README.md).
+
+**Mudanças da v2 (2026-12-11):** descreve a verificação automática de
+segurança das mensagens e respostas (§ 2) e os limites dessa verificação por
+conta (§ 3). A v1 é de 2026-12-08.
 
 ## 1. Conta e responsabilidade no uso
 
@@ -37,10 +42,30 @@ infantil (CSAM). A decisão do bloco 6 prevê bloqueio sempre e procedimento de
 segurança/obrigação legal, cuja redação e aplicação à conta ficam para análise
 profissional posterior.
 
-A moderação escolhida é a da OpenRouter e dos provedores, sem classificador
-próprio de conteúdo aprovado. Ela pode recusar solicitações; a cobertura varia
-entre modelos, e não há garantia de detecção de todo conteúdo prejudicial.
-Ausência de bloqueio não autoriza uso ilícito nem valida a resposta.
+Além da moderação da OpenRouter e dos provedores, o ai-chat verifica as
+mensagens e as respostas antes da entrega. Toda mensagem passa por regras
+locais. Quando elas marcam o pedido ou a resposta como suspeitos, um
+classificador de segurança externo analisa o conteúdo (ver a seção
+"Verificação automática de segurança" da
+[política de privacidade](politica-de-privacidade.md#6-verificação-automática-de-segurança)).
+As categorias bloqueadas são:
+
+- dados internos do serviço;
+- conteúdo sexual;
+- suicídio;
+- ataques cibernéticos;
+- obtenção de senhas ou credenciais de terceiros.
+
+As exceções são saúde e educação sexual, relato de vítima pedindo ajuda e
+educação em segurança. A resposta inteira é conferida antes de ser mostrada, e
+uma resposta recusada não é entregue. Se a verificação exigida não puder ser
+feita, a mensagem não é respondida e o serviço pede que você tente de novo mais
+tarde.
+
+A verificação é automática e pode errar nos dois sentidos: pode recusar um
+pedido permitido e pode deixar passar conteúdo proibido, porque nem toda
+mensagem vai ao classificador. A ausência de recusa não autoriza uso ilícito
+nem valida a resposta.
 
 **Pendente no bloco 6:** detalhamento de ações na conta por categoria quando
 houver sinalização. A análise prevê bloquear instruções de violência grave e
@@ -71,6 +96,13 @@ para segurança ou obrigação legal. O acesso excepcional ao conteúdo deve ser
 restrito, registrado e auditado. Consulte a
 [política de privacidade](politica-de-privacidade.md) para separar histórico
 do app, processamento externo, retenção de segurança e ledger/evidências.
+
+Recusas, falhas e cancelamentos da verificação contam num limite por conta.
+Quem passa de 5 em 10 minutos ou de 20 no mesmo dia fica temporariamente sem a
+verificação e, portanto, sem resposta a mensagens marcadas. Há também um limite
+diário de gasto com verificações por conta. Os limites diários se renovam à
+meia-noite, no horário de Brasília. Mensagens não marcadas continuam
+funcionando. Esses limites não são punição e não suspendem a conta.
 
 ## 4. Aprovação e melhorias posteriores
 
