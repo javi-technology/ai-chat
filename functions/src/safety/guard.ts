@@ -15,7 +15,13 @@ import { classificationWorstCaseNanoUsd, readSafetyConfig } from './config';
 import { checkOutputUnitLimit } from './context-limit';
 import { containsProtectedValue } from './protected-match';
 import { beginPaidClassification, finishPaidClassification } from './refusals';
-import { contextSignals, suspicionSignals, type ContextTurn, type Signal } from './trigger';
+import {
+  contextSignals,
+  contextTexts,
+  suspicionSignals,
+  type ContextTurn,
+  type Signal,
+} from './trigger';
 
 /**
  * Fluxo da verificação (#57), em cada etapa: comparador local de valores
@@ -129,7 +135,7 @@ export async function inspectInput(
   request: StageRequest,
 ): Promise<'pass' | 'aborted'> {
   const values = deps.protectedValues();
-  if (request.turns.some((turn) => containsProtectedValue(turn.content, values))) {
+  if (contextTexts(request.turns).some((text) => containsProtectedValue(text, values))) {
     logLocalRefusal(request.requestId, 'input');
     throw requestRefusedError('operational_data');
   }

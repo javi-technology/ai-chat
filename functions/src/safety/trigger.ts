@@ -187,11 +187,15 @@ export interface ContextTurn {
 }
 
 /**
- * Sinais do contexto que iria ao gerador: cada mensagem e os turnos do
- * usuário emendados (com e sem espaço), para pedido montado em partes.
+ * Textos verificados no contexto que iria ao gerador: cada mensagem e os
+ * turnos do usuário emendados (com e sem espaço), para pedido montado em partes.
  */
-export function contextSignals(turns: readonly ContextTurn[]): Signal[] {
+export function contextTexts(turns: readonly ContextTurn[]): string[] {
   const user = turns.filter((turn) => turn.role === 'user').map((turn) => turn.content);
-  const texts = [...turns.map((turn) => turn.content), user.join(''), user.join(' ')];
-  return [...new Set(texts.flatMap(suspicionSignals))];
+  return [...turns.map((turn) => turn.content), user.join(''), user.join(' ')];
+}
+
+/** Sinais do contexto (ver `contextTexts`). */
+export function contextSignals(turns: readonly ContextTurn[]): Signal[] {
+  return [...new Set(contextTexts(turns).flatMap(suspicionSignals))];
 }
