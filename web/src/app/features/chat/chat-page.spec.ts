@@ -76,9 +76,10 @@ function fakeApi() {
   };
 }
 
-async function render() {
+async function render(setup: (api: ReturnType<typeof fakeApi>) => void = () => undefined) {
   const data = new FakeChatData();
   const api = fakeApi();
+  setup(api);
   TestBed.configureTestingModule({
     providers: [
       provideRouter([]),
@@ -99,8 +100,28 @@ function typeDraft(root: HTMLElement, text: string): void {
   box.dispatchEvent(new Event('input'));
 }
 
+/** Regiões que anunciam o elemento: ele e os ancestrais com `aria-live` ou papel vivo. */
+function liveRegionsOf(element: Element): Element[] {
+  const regions: Element[] = [];
+  for (let node: Element | null = element; node; node = node.parentElement) {
+    const role = node.getAttribute('role');
+    if (node.hasAttribute('aria-live') || role === 'alert' || role === 'status' || role === 'log') {
+      regions.push(node);
+    }
+  }
+  return regions;
+}
+
 function sendButton(root: HTMLElement): HTMLButtonElement {
   return buttonByText(root, 'Enviar');
+}
+
+/** Tecla no campo da mensagem; devolve se o padrão (quebra de linha) foi evitado. */
+function pressKey(root: HTMLElement, init: KeyboardEventInit): boolean {
+  const box = query(root, 'textarea');
+  const event = new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...init });
+  box.dispatchEvent(event);
+  return event.defaultPrevented;
 }
 
 describe('ChatPage', () => {
@@ -114,7 +135,8 @@ describe('ChatPage', () => {
       expect(notice()?.textContent).toContain(
         'Seu saldo do plano acabou. Você está usando a cota diária do Free',
       );
-      expect(notice()?.getAttribute('role')).toBe('status');
+      // Anunciada uma vez só, pela região viva do log.
+      expect(liveRegionsOf(required(notice()))).toEqual([query(root, '[aria-label="Mensagens"]')]);
 
       // Marca de outro dia é cota vencida: sem aviso.
       data.freeQuotaDay$.next('2000-01-01');
@@ -225,7 +247,7 @@ describe('ChatPage', () => {
       sendButton(root).click();
       await update();
 
-      expect(query(root, '[role="alert"]').textContent).toContain(
+      expect(query(root, '[data-testid="chat-error"]').textContent).toContain(
         'Muitas tentativas em pouco tempo.',
       );
       expect((query(root, 'textarea') as HTMLTextAreaElement).value).toBe('Minha pergunta');
@@ -263,7 +285,7 @@ describe('ChatPage', () => {
       sendButton(root).click();
       await update();
 
-      expect(query(root, '[role="alert"]').textContent).toContain(
+      expect(query(root, '[data-testid="chat-error"]').textContent).toContain(
         'Escolha um modelo mais barato: Modelo Barato.',
       );
     });
@@ -286,7 +308,7 @@ describe('ChatPage', () => {
       sendButton(root).click();
       await update();
 
-      expect(query(root, '[role="alert"]').textContent).toContain(
+      expect(query(root, '[data-testid="chat-error"]').textContent).toContain(
         'Este modelo está indisponível no momento.',
       );
     });
@@ -311,7 +333,7 @@ describe('ChatPage', () => {
       sendButton(root).click();
       await update();
 
-      expect(query(root, '[role="alert"]').textContent).toContain(refusal);
+      expect(query(root, '[data-testid="chat-error"]').textContent).toContain(refusal);
     });
 
     it('enquanto a resposta é gerada e verificada, avisa a espera sem prometer streaming', async () => {
@@ -332,6 +354,8 @@ describe('ChatPage', () => {
       await update();
 
       expect(root.textContent).toContain('Gerando e verificando a resposta…');
+      const texts = Array.from(root.querySelectorAll('[data-testid="message-text"]'));
+      expect(texts.map((p) => p.textContent)).toEqual(['Oi']);
     });
 
     it('resposta vazia avisa que o consumo foi estornado', async () => {
@@ -391,7 +415,7 @@ describe('ChatPage', () => {
 
       expect(data.messages).not.toHaveBeenCalledWith('antiga');
       expect(root.textContent).not.toContain('resposta velha');
-      expect(root.querySelector('[role="alert"]')).toBeNull();
+      expect(root.querySelector('[data-testid="chat-error"]')).toBeNull();
       expect((query(root, 'textarea') as HTMLTextAreaElement).value).toBe('Primeira');
     });
 
@@ -480,6 +504,9 @@ describe('ChatPage', () => {
 
       expect(root.textContent).toContain('Resposta não entregue.');
       expect(root.textContent).not.toContain('falhou no meio');
+      // Resposta sem texto não deixa um parágrafo vazio no lugar.
+      const texts = Array.from(root.querySelectorAll('[data-testid="message-text"]'));
+      expect(texts.map((p) => p.textContent)).toEqual(['Oi']);
     });
 
     it('renomeia a conversa', async () => {
@@ -518,6 +545,30 @@ describe('ChatPage', () => {
       expect(root.querySelector('[role="dialog"]')).toBeNull();
     });
 
+    it('no celular, apagar a conversa aberta fecha o painel e foca o botão Conversas', async () => {
+      const { data, root, update } = await render();
+      data.conversations$.next(LIST);
+      await update();
+      const toggle = buttonByText(root, 'Conversas');
+      toggle.click();
+      await update();
+      buttonByText(root, 'Viagem').click();
+      await update();
+      toggle.click();
+      await update();
+
+      query(root, 'button[aria-label="Apagar Viagem"]').click();
+      await update();
+      buttonByText(root, 'Apagar').click();
+      await update();
+      data.conversations$.next(LIST.filter((c) => c.id !== 'c2'));
+      await update();
+
+      // O Novo chat ficou dentro do painel fechado: o foco vai para algo visível.
+      expect(toggle.getAttribute('aria-expanded')).toBe('false');
+      expect(document.activeElement).toBe(toggle);
+    });
+
     it('depois de apagar, o foco vai para o Novo chat (o gatilho sumiu)', async () => {
       const { data, root, update } = await render();
       data.conversations$.next(LIST);
@@ -533,6 +584,585 @@ describe('ChatPage', () => {
       await update();
 
       expect(document.activeElement).toBe(buttonByText(root, 'Novo chat'));
+    });
+  });
+
+  describe('compositor (#62)', () => {
+    it('Enter envia uma única mensagem sem quebrar linha', async () => {
+      const { api, root, update } = await render();
+      typeDraft(root, 'Oi');
+      await update();
+
+      const prevented = pressKey(root, { key: 'Enter' });
+      await update();
+
+      expect(prevented).toBe(true);
+      expect(api.sendMessage).toHaveBeenCalledTimes(1);
+      expect(required(api.sendMessage.mock.calls[0])[1]).toMatchObject({ content: 'Oi' });
+    });
+
+    it('Shift+Enter quebra linha sem enviar', async () => {
+      const { api, root, update } = await render();
+      typeDraft(root, 'Oi');
+      await update();
+
+      const prevented = pressKey(root, { key: 'Enter', shiftKey: true });
+      await update();
+
+      expect(prevented).toBe(false);
+      expect(api.sendMessage).not.toHaveBeenCalled();
+    });
+
+    it('Enter durante a composição do IME não envia', async () => {
+      const { api, root, update } = await render();
+      typeDraft(root, 'かな');
+      await update();
+
+      const prevented = pressKey(root, { key: 'Enter', isComposing: true });
+      await update();
+
+      expect(prevented).toBe(false);
+      expect(api.sendMessage).not.toHaveBeenCalled();
+    });
+
+    it('Enter com keyCode 229 (IME no Safari) não envia', async () => {
+      const { api, root, update } = await render();
+      typeDraft(root, 'かな');
+      await update();
+
+      // O Safari só sinaliza o IME pelo `keyCode` legado.
+      // eslint-disable-next-line @typescript-eslint/no-deprecated
+      const prevented = pressKey(root, { key: 'Enter', keyCode: 229 });
+      await update();
+
+      expect(prevented).toBe(false);
+      expect(api.sendMessage).not.toHaveBeenCalled();
+    });
+
+    it('Enter entre compositionstart e compositionend não envia; depois envia', async () => {
+      const { api, root, update } = await render();
+      typeDraft(root, 'かな');
+      await update();
+      const box = query(root, 'textarea');
+
+      box.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }));
+      expect(pressKey(root, { key: 'Enter' })).toBe(false);
+      await update();
+      expect(api.sendMessage).not.toHaveBeenCalled();
+
+      box.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true }));
+      pressKey(root, { key: 'Enter' });
+      await update();
+      expect(api.sendMessage).toHaveBeenCalledTimes(1);
+    });
+
+    it('Enter com o campo vazio ou só com espaços não envia', async () => {
+      const { api, root, update } = await render();
+      pressKey(root, { key: 'Enter' });
+      typeDraft(root, '   \n  ');
+      await update();
+      pressKey(root, { key: 'Enter' });
+      await update();
+
+      expect(api.sendMessage).not.toHaveBeenCalled();
+    });
+
+    it('Enter repetido ou com resposta em andamento não duplica o envio', async () => {
+      const { api, root, update } = await render();
+      let fail!: (error: Error) => void;
+      api.sendMessage.mockImplementation(
+        () =>
+          new Promise((_resolve, reject) => {
+            fail = reject;
+          }),
+      );
+      typeDraft(root, 'Oi');
+      await update();
+
+      pressKey(root, { key: 'Enter' });
+      pressKey(root, { key: 'Enter' });
+      await update();
+      sendButton(root).click();
+      pressKey(root, { key: 'Enter' });
+      await update();
+
+      expect(api.sendMessage).toHaveBeenCalledTimes(1);
+      expect(sendButton(root).disabled).toBe(true);
+
+      // Em falha, o botão volta a valer.
+      fail(new TypeError('Failed to fetch'));
+      await update();
+      expect(sendButton(root).disabled).toBe(false);
+    });
+
+    it('falha de rede no envio por Enter preserva o texto digitado', async () => {
+      const { api, root, update } = await render();
+      api.sendMessage.mockRejectedValue(new TypeError('Failed to fetch'));
+      typeDraft(root, 'Texto longo\ncom duas linhas');
+      await update();
+
+      pressKey(root, { key: 'Enter' });
+      await update();
+
+      expect(root.querySelector('[data-testid="chat-error"]')).not.toBeNull();
+      expect((query(root, 'textarea') as HTMLTextAreaElement).value).toBe(
+        'Texto longo\ncom duas linhas',
+      );
+    });
+
+    it('o seletor de modelo fica no compositor, junto ao Enviar, com rótulo', async () => {
+      const { root } = await render();
+      const select = query(root, 'select[name="model"]') as HTMLSelectElement;
+      const composer = required(query(root, 'textarea').closest('form'));
+      const actions = query(composer, '[data-testid="composer-actions"]');
+
+      expect(actions.contains(select)).toBe(true);
+      expect(actions.contains(sendButton(root))).toBe(true);
+      expect(root.querySelector('header select')).toBeNull();
+      expect(Array.from(select.labels).map((l) => l.textContent.trim())).toEqual(['Modelo']);
+      expect(composer.contains(query(root, '[data-testid="indicative-cost"]'))).toBe(true);
+    });
+
+    it('falha ao carregar os modelos aparece no compositor, com nova tentativa', async () => {
+      const { api, root, update } = await render((a) => {
+        a.catalog.mockRejectedValueOnce(new Error('offline'));
+      });
+      const composer = required(query(root, 'textarea').closest('form'));
+
+      expect(composer.textContent).toContain('Não foi possível carregar os modelos.');
+      buttonByText(composer, 'Tentar de novo').click();
+      await update();
+
+      expect(api.catalog).toHaveBeenCalledTimes(2);
+      expect(composer.querySelector('select[name="model"]')).not.toBeNull();
+    });
+
+    it('as mensagens rolam numa região própria, separada do compositor', async () => {
+      const { root } = await render();
+      const log = query(root, '[aria-label="Mensagens"]');
+      const composer = required(query(root, 'textarea').closest('form'));
+
+      expect(log.getAttribute('role')).toBe('log');
+      expect(log.getAttribute('aria-live')).toBe('polite');
+      // Região rolável alcançável pelo teclado.
+      expect(log.getAttribute('tabindex')).toBe('0');
+      expect(log.contains(composer)).toBe(false);
+      expect(composer.contains(log)).toBe(false);
+    });
+
+    describe('acompanhamento da resposta', () => {
+      /** Simula o layout que o jsdom não calcula: altura do conteúdo e da janela. */
+      function layout(log: HTMLElement, scrollHeight: number, clientHeight = 400): void {
+        Object.defineProperty(log, 'scrollHeight', { configurable: true, value: scrollHeight });
+        Object.defineProperty(log, 'clientHeight', { configurable: true, value: clientHeight });
+      }
+
+      async function streaming() {
+        const rendered = await render();
+        let emit!: (event: StreamEvent) => void;
+        rendered.api.sendMessage.mockImplementation((_id, _request, onEvent) => {
+          emit = onEvent;
+          return new Promise(() => undefined);
+        });
+        const log = query(rendered.root, '[aria-label="Mensagens"]');
+        layout(log, 1000);
+        typeDraft(rendered.root, 'Oi');
+        await rendered.update();
+        pressKey(rendered.root, { key: 'Enter' });
+        await rendered.update();
+        return {
+          ...rendered,
+          log,
+          emit: (e: StreamEvent) => {
+            emit(e);
+          },
+        };
+      }
+
+      it('ao enviar, leva a conversa ao fim', async () => {
+        const { log } = await streaming();
+        expect(log.scrollTop).toBe(1000);
+      });
+
+      it('quem está no fim acompanha o conteúdo novo', async () => {
+        const { log, emit, update } = await streaming();
+        log.scrollTop = 600; // 600 + 400 = fim
+        log.dispatchEvent(new Event('scroll'));
+
+        layout(log, 2000);
+        emit({ type: 'start', conversationId: 'c1', userMessageId: 'u', assistantMessageId: 'a' });
+        emit({ type: 'delta', text: 'Resposta longa' });
+        await update();
+
+        expect(log.scrollTop).toBe(2000);
+      });
+
+      it('quem subiu para ler não é levado ao fim', async () => {
+        const { log, emit, update } = await streaming();
+        log.scrollTop = 100;
+        log.dispatchEvent(new Event('scroll'));
+
+        layout(log, 2000);
+        emit({ type: 'start', conversationId: 'c1', userMessageId: 'u', assistantMessageId: 'a' });
+        emit({ type: 'delta', text: 'Resposta longa' });
+        await update();
+
+        expect(log.scrollTop).toBe(100);
+      });
+
+      it('abrir outra conversa leva ao fim dela, mesmo depois de subir na anterior', async () => {
+        const { data, root, update } = await render();
+        data.conversations$.next([
+          { id: 'c1', title: 'Receitas', updatedAt: null },
+          { id: 'c2', title: 'Viagem', updatedAt: null },
+        ]);
+        await update();
+        const log = query(root, '[aria-label="Mensagens"]');
+        layout(log, 1000);
+        log.scrollTop = 0;
+        log.dispatchEvent(new Event('scroll'));
+
+        buttonByText(root, 'Viagem').click();
+        await update();
+        layout(log, 3000);
+        required(data.messages$.get('c2')).next([
+          { id: 'm1', role: 'user', content: 'Oi', status: 'complete' },
+        ]);
+        await update();
+
+        expect(log.scrollTop).toBe(3000);
+      });
+    });
+
+    it('o cabeçalho mostra a conversa aberta, ou Novo chat', async () => {
+      const { data, root, update } = await render();
+      data.conversations$.next([{ id: 'c1', title: 'Receitas', updatedAt: null }]);
+      await update();
+      const title = () => query(root, 'main header h2').textContent.trim();
+
+      expect(title()).toBe('Novo chat');
+      buttonByText(root, 'Receitas').click();
+      await update();
+      expect(title()).toBe('Receitas');
+    });
+
+    it('conversa vazia convida a começar e some ao enviar', async () => {
+      const { api, root, update } = await render();
+      api.sendMessage.mockImplementation(() => new Promise(() => undefined));
+      const empty = () => root.querySelector('[data-testid="empty-chat"]');
+
+      expect(empty()?.textContent).toContain('Como posso ajudar?');
+      typeDraft(root, 'Oi');
+      await update();
+      pressKey(root, { key: 'Enter' });
+      await update();
+      expect(empty()).toBeNull();
+    });
+
+    it('no celular, a lista de conversas abre e fecha pelo botão Conversas', async () => {
+      const { data, root, update } = await render();
+      data.conversations$.next([{ id: 'c1', title: 'Receitas', updatedAt: null }]);
+      await update();
+      const toggle = buttonByText(root, 'Conversas');
+      const nav = query(root, 'nav[aria-label="Conversas"]');
+
+      expect(toggle.getAttribute('aria-controls')).toBe(nav.id);
+      expect(toggle.getAttribute('aria-expanded')).toBe('false');
+      toggle.click();
+      await update();
+      expect(toggle.getAttribute('aria-expanded')).toBe('true');
+
+      // Escolher uma conversa fecha a lista e mostra o chat.
+      buttonByText(root, 'Receitas').click();
+      await update();
+      expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    });
+
+    it('no celular, enviar fecha a lista de conversas', async () => {
+      const { root, update } = await render();
+      const toggle = buttonByText(root, 'Conversas');
+      toggle.click();
+      await update();
+      typeDraft(root, 'Oi');
+      await update();
+
+      pressKey(root, { key: 'Enter' });
+      await update();
+
+      expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    });
+
+    it('o campo cresce com o texto e volta ao tamanho inicial quando esvazia', async () => {
+      const { api, root, update } = await render();
+      let emit!: (event: StreamEvent) => void;
+      api.sendMessage.mockImplementation((_id, _request, onEvent) => {
+        emit = onEvent;
+        return new Promise(() => undefined);
+      });
+      const box = query(root, 'textarea');
+      // O jsdom não calcula layout: a altura do conteúdo vem do teste.
+      let contentHeight = 120;
+      Object.defineProperty(box, 'scrollHeight', {
+        configurable: true,
+        get: () => contentHeight,
+      });
+
+      typeDraft(root, 'Linha 1\nLinha 2\nLinha 3\nLinha 4');
+      await update();
+      expect(box.style.height).toBe('120px');
+
+      contentHeight = 48;
+      pressKey(root, { key: 'Enter' });
+      emit({ type: 'start', conversationId: 'c1', userMessageId: 'u', assistantMessageId: 'a' });
+      await update();
+      expect((box as HTMLTextAreaElement).value).toBe('');
+      expect(box.style.height).toBe('48px');
+    });
+
+    it('no celular, a lista aberta sobrepõe o chat sem empurrar o compositor (B1)', async () => {
+      const { data, root, update } = await render();
+      data.conversations$.next(
+        Array.from({ length: 30 }, (_, i) => ({
+          id: `c${String(i)}`,
+          title: `Conversa ${String(i)}`,
+          updatedAt: null,
+        })),
+      );
+      await update();
+      buttonByText(root, 'Conversas').click();
+      typeDraft(root, Array.from({ length: 60 }, (_, i) => `linha ${String(i)}`).join('\n'));
+      await update();
+
+      // O jsdom não mede layout: o teste fixa a estrutura que garante o
+      // comportamento, e a captura em 360x740 no Chromium confere o resultado.
+      const nav = query(root, 'nav[aria-label="Conversas"]');
+      const panel = required(nav.closest('aside'));
+      const main = query(root, 'main');
+      // No celular, marca, Minha conta, Novo chat e lista formam um painel
+      // sobreposto, abaixo do cabeçalho, com altura limitada e rolagem própria.
+      expect(panel.classList).toContain('absolute');
+      expect(panel.classList).toContain('top-12');
+      expect(panel.classList).toContain('max-h-[40dvh]');
+      expect(panel.classList).toContain('overflow-y-auto');
+      expect(panel.contains(buttonByText(root, 'Novo chat'))).toBe(true);
+      // Fora do celular o painel volta a ser a coluna lateral.
+      expect(panel.classList).toContain('md:static');
+      // O botão Conversas fica no cabeçalho do chat, de altura fixa, que é a
+      // única barra acima das mensagens no celular.
+      const header = query(main, 'header');
+      expect(header.classList).toContain('h-12');
+      expect(header.contains(buttonByText(root, 'Conversas'))).toBe(true);
+      // Campo com teto menor no celular, para o seletor e o Enviar caberem.
+      const box = query(root, 'textarea');
+      expect(box.classList).toContain('max-h-[25dvh]');
+      // Volta a 40dvh só no breakpoint em que a lista vai para a lateral.
+      expect(box.classList).toContain('md:max-h-[40dvh]');
+      expect(box.classList).not.toContain('sm:max-h-[40dvh]');
+      // Em tela baixa (teclado virtual, paisagem), o teto cai mais e sobra log.
+      expect(box.classList).toContain('[@media(max-height:480px)]:max-h-[15dvh]');
+      // O log cede espaço primeiro: altura mínima nele empurraria o compositor
+      // para fora quando a altura útil diminui (teclado virtual, paisagem).
+      const log = query(root, '[aria-label="Mensagens"]');
+      expect(log.classList).toContain('min-h-0');
+      expect(log.classList).not.toContain('min-h-24');
+    });
+
+    it('Escape fecha a lista de conversas e devolve o foco ao botão Conversas', async () => {
+      const { data, root, update } = await render();
+      data.conversations$.next([{ id: 'c1', title: 'Receitas', updatedAt: null }]);
+      await update();
+      const toggle = buttonByText(root, 'Conversas');
+      toggle.click();
+      await update();
+      const item = buttonByText(root, 'Receitas');
+      item.focus();
+
+      item.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      await update();
+
+      expect(toggle.getAttribute('aria-expanded')).toBe('false');
+      expect(document.activeElement).toBe(toggle);
+    });
+
+    it('Escape com o diálogo de apagar aberto não mexe na lista', async () => {
+      const { data, root, update } = await render();
+      data.conversations$.next([{ id: 'c1', title: 'Receitas', updatedAt: null }]);
+      await update();
+      const toggle = buttonByText(root, 'Conversas');
+      toggle.click();
+      await update();
+      query(root, 'button[aria-label="Apagar Receitas"]').click();
+      await update();
+
+      query(root, '[role="dialog"]').dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }),
+      );
+      await update();
+
+      expect(toggle.getAttribute('aria-expanded')).toBe('true');
+    });
+
+    it('a coluna do chat tem só cabeçalho, log e formulário; os avisos rolam com o log', async () => {
+      const { api, data, root, update } = await render();
+      api.sendMessage.mockRejectedValue(new TypeError('Failed to fetch'));
+      data.freeQuotaDay$.next(todayInSaoPaulo());
+      data.conversations$.next([{ id: 'c1', title: 'Longa', updatedAt: null }]);
+      await update();
+      buttonByText(root, 'Longa').click();
+      await update();
+      // Contexto do Modelo Um: 100 tokens; acima de 50% aparece o aviso de conversa longa.
+      required(data.messages$.get('c1')).next([
+        { id: 'm1', role: 'user', content: 'a'.repeat(150), status: 'complete' },
+      ]);
+      typeDraft(root, 'Oi');
+      await update();
+      pressKey(root, { key: 'Enter' });
+      await update();
+
+      // O jsdom não mede layout: o teste fixa a estrutura, e as medidas em
+      // 360x420, 740x360 e 360x740 ficam no PR.
+      const main = query(root, 'main');
+      const log = query(root, '[aria-label="Mensagens"]');
+      const form = required(query(root, 'textarea').closest('form'));
+      // Cota e conversa longa não disputam altura com o log: rolam dentro dele.
+      expect(log.contains(query(root, '[data-testid="free-quota"]'))).toBe(true);
+      expect(log.contains(query(root, '[data-testid="long-conversation"]'))).toBe(true);
+      // Só o log é flexível; cabeçalho e formulário (com o aviso do teclado)
+      // não encolhem.
+      expect(Array.from(main.children)).toEqual([query(main, 'header'), log, form]);
+      expect(log.classList).toContain('min-h-0');
+      expect(log.classList).toContain('flex-1');
+      expect(form.classList).toContain('shrink-0');
+      expect(form.contains(query(root, '#draft-hint'))).toBe(true);
+      // A recusa (a do CVV ocupa várias linhas) fica inteira no fim do log, em
+      // vez de tirar altura fixa do log acima do campo.
+      const alert = query(root, '[data-testid="chat-error"]');
+      expect(log.contains(alert)).toBe(true);
+      expect(form.contains(alert)).toBe(false);
+    });
+
+    it('o estorno de resposta vazia também aparece dentro do log', async () => {
+      const { api, root, update } = await render();
+      api.sendMessage.mockImplementation((_id, _request, onEvent) => {
+        onEvent({
+          type: 'start',
+          conversationId: 'c1',
+          userMessageId: 'u',
+          assistantMessageId: 'a',
+        });
+        onEvent({ type: 'done', emptyResponse: true });
+        return Promise.resolve();
+      });
+      typeDraft(root, 'Oi');
+      await update();
+      pressKey(root, { key: 'Enter' });
+      await update();
+
+      const notice = query(root, '[data-testid="chat-notice"]');
+      expect(notice.textContent).toContain('o consumo foi estornado');
+      expect(query(root, '[aria-label="Mensagens"]').contains(notice)).toBe(true);
+    });
+
+    it('um erro novo leva o log ao fim, mesmo com o usuário lendo acima', async () => {
+      const { api, root, update } = await render();
+      let fail!: (error: Error) => void;
+      api.sendMessage.mockImplementation(
+        () =>
+          new Promise((_resolve, reject) => {
+            fail = reject;
+          }),
+      );
+      const log = query(root, '[aria-label="Mensagens"]');
+      Object.defineProperty(log, 'clientHeight', { configurable: true, value: 100 });
+      let height = 500;
+      Object.defineProperty(log, 'scrollHeight', { configurable: true, get: () => height });
+      typeDraft(root, 'Oi');
+      await update();
+      pressKey(root, { key: 'Enter' });
+      await update();
+      log.scrollTop = 0;
+      log.dispatchEvent(new Event('scroll'));
+
+      height = 800;
+      fail(new TypeError('Failed to fetch'));
+      await update();
+
+      expect(log.scrollTop).toBe(800);
+    });
+
+    it('o erro é anunciado por uma região viva só, a do log', async () => {
+      const { api, root, update } = await render();
+      api.sendMessage.mockRejectedValue(new TypeError('Failed to fetch'));
+      typeDraft(root, 'Oi');
+      await update();
+      pressKey(root, { key: 'Enter' });
+      await update();
+
+      const error = query(root, '[data-testid="chat-error"]');
+      expect(liveRegionsOf(error)).toEqual([query(root, '[aria-label="Mensagens"]')]);
+      // Nenhuma outra região viva repete o texto do erro.
+      const message = error.textContent.trim();
+      const others = Array.from(
+        root.querySelectorAll('[aria-live], [role="alert"], [role="status"]'),
+      ).filter((el) => !el.contains(error) && el.textContent.includes(message));
+      expect(others).toEqual([]);
+    });
+
+    it('o aviso de estorno também é anunciado só pelo log', async () => {
+      const { api, root, update } = await render();
+      api.sendMessage.mockImplementation((_id, _request, onEvent) => {
+        onEvent({
+          type: 'start',
+          conversationId: 'c1',
+          userMessageId: 'u',
+          assistantMessageId: 'a',
+        });
+        onEvent({ type: 'done', emptyResponse: true });
+        return Promise.resolve();
+      });
+      typeDraft(root, 'Oi');
+      await update();
+      pressKey(root, { key: 'Enter' });
+      await update();
+
+      expect(liveRegionsOf(query(root, '[data-testid="chat-notice"]'))).toEqual([
+        query(root, '[aria-label="Mensagens"]'),
+      ]);
+    });
+
+    it('um erro novo fecha a lista de conversas no celular (B3)', async () => {
+      const { api, root, update } = await render();
+      let fail!: (error: Error) => void;
+      api.sendMessage.mockImplementation(
+        () =>
+          new Promise((_resolve, reject) => {
+            fail = reject;
+          }),
+      );
+      typeDraft(root, 'Oi');
+      await update();
+      pressKey(root, { key: 'Enter' });
+      await update();
+      const toggle = buttonByText(root, 'Conversas');
+      toggle.click();
+      await update();
+      expect(toggle.getAttribute('aria-expanded')).toBe('true');
+
+      fail(new TypeError('Failed to fetch'));
+      await update();
+
+      expect(query(root, '[data-testid="chat-error"]')).toBeTruthy();
+      expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    });
+
+    it('mostra junto ao campo o aviso de Enter e Shift+Enter', async () => {
+      const { root } = await render();
+      const box = query(root, 'textarea');
+      const hintId = required(box.getAttribute('aria-describedby'));
+      const hint = query(root, `#${hintId}`);
+
+      expect(hint.textContent.trim()).toBe('Enter para enviar · Shift+Enter para quebrar linha');
+      expect(hint.closest('form')).toBe(box.closest('form'));
     });
   });
 

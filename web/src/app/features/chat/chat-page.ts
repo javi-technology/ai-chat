@@ -1,7 +1,9 @@
 import {
   afterNextRender,
+  afterRenderEffect,
   Component,
   computed,
+  effect,
   ElementRef,
   inject,
   Injector,
@@ -30,6 +32,9 @@ import {
 import { ConfirmDialog } from '../../shared/confirm-dialog/confirm-dialog';
 import { chatErrorMessage, formatPoints, saoPauloDay, streamErrorMessage } from './chat-format';
 
+/** Folga, em pixels, para considerar que o usuário está no fim da conversa. */
+const FOLLOW_THRESHOLD_PX = 48;
+
 const TIER_LABELS: Record<Tier, string> = {
   basic: 'Básico',
   standard: 'Padrão',
@@ -57,6 +62,7 @@ interface PendingReply {
   selector: 'app-chat',
   imports: [ConfirmDialog, ReactiveFormsModule, RouterLink],
   templateUrl: './chat-page.html',
+  host: { '(keydown.escape)': 'closeConversations()' },
 })
 export class ChatPage {
   private readonly api = inject(ChatApi);
@@ -74,6 +80,8 @@ export class ChatPage {
   protected readonly conversations = signal<ConversationSummary[] | null>(null);
   protected readonly conversationsFailed = signal(false);
   protected readonly activeId = signal<string | null>(null);
+  /** Lista de conversas aberta no celular (no desktop ela fica sempre à vista). */
+  protected readonly conversationsOpen = signal(false);
   protected readonly messages = signal<ChatMessageView[]>([]);
   protected readonly balance = signal<BalanceView>({ kind: 'loading' });
   /** O assinante zerou e está na cota diária do Free (bloco 2). */
@@ -92,6 +100,12 @@ export class ChatPage {
   private readonly newChatButton =
     viewChild.required<ElementRef<HTMLButtonElement>>('newChatButton');
   private readonly injector = inject(Injector);
+  private readonly messagesLog = viewChild.required<ElementRef<HTMLElement>>('messagesLog');
+  private readonly conversationsToggle =
+    viewChild.required<ElementRef<HTMLButtonElement>>('conversationsToggle');
+  private readonly draftBox = viewChild.required<ElementRef<HTMLTextAreaElement>>('draftBox');
+  /** Acompanha o fim da conversa; para quando o usuário sobe para ler. */
+  private following = true;
   protected readonly deleteTarget = signal<ConversationSummary | null>(null);
   protected readonly deleting = signal(false);
 
@@ -102,6 +116,11 @@ export class ChatPage {
       if (model) return model;
     }
     return null;
+  });
+
+  protected readonly activeTitle = computed(() => {
+    const id = this.activeId();
+    return this.conversations()?.find((c) => c.id === id)?.title ?? 'Novo chat';
   });
 
   protected readonly showPendingUser = computed(() => {
@@ -132,6 +151,29 @@ export class ChatPage {
   );
 
   constructor() {
+    // Um erro novo fecha a lista no celular (o painel não pode cobrir o
+    // alerta) e leva o log ao fim, onde o alerta aparece inteiro.
+    effect(() => {
+      if (this.error() === null) return;
+      this.conversationsOpen.set(false);
+      this.following = true;
+    });
+    afterRenderEffect(() => {
+      this.messages();
+      this.pending();
+      this.error();
+      if (this.following) this.scrollToEnd();
+    });
+    // Cresce com o texto em qualquer navegador (o `field-sizing` não existe no
+    // Firefox); o `max-height` do CSS limita e o campo passa a rolar por dentro.
+    this.draft.valueChanges.pipe(takeUntilDestroyed()).subscribe(() => {
+      afterNextRender(
+        () => {
+          this.fitDraft();
+        },
+        { injector: this.injector },
+      );
+    });
     this.modelId.valueChanges.pipe(takeUntilDestroyed()).subscribe((id) => {
       this.selectedModelId.set(id);
     });
@@ -202,6 +244,8 @@ export class ChatPage {
 
   protected openConversation(id: string): void {
     if (this.sending()) return;
+    this.conversationsOpen.set(false);
+    this.following = true;
     this.pending.set(null);
     this.error.set(null);
     this.notice.set(null);
@@ -210,10 +254,23 @@ export class ChatPage {
 
   protected newChat(): void {
     if (this.sending()) return;
+    this.conversationsOpen.set(false);
     this.pending.set(null);
     this.error.set(null);
     this.notice.set(null);
     this.activeId.set(null);
+  }
+
+  protected toggleConversations(): void {
+    this.conversationsOpen.update((open) => !open);
+  }
+
+  /** Escape fecha a lista no celular e devolve o foco a quem a abriu. */
+  protected closeConversations(): void {
+    // Com o diálogo de apagar aberto, o Escape é dele.
+    if (!this.conversationsOpen() || this.deleteTarget() !== null) return;
+    this.conversationsOpen.set(false);
+    this.conversationsToggle().nativeElement.focus();
   }
 
   protected canSend(): boolean {
@@ -228,6 +285,8 @@ export class ChatPage {
     if (!this.canSend()) return;
     const content = this.draft.value.trim();
     const modelId = this.selectedModelId();
+    this.following = true;
+    this.conversationsOpen.set(false);
     this.sending.set(true);
     this.error.set(null);
     this.notice.set(null);
@@ -261,6 +320,43 @@ export class ChatPage {
       this.controller = null;
       this.sending.set(false);
     }
+  }
+
+  protected onMessagesScroll(): void {
+    const log = this.messagesLog().nativeElement;
+    this.following = log.scrollHeight - log.scrollTop - log.clientHeight <= FOLLOW_THRESHOLD_PX;
+  }
+
+  private fitDraft(): void {
+    const box = this.draftBox().nativeElement;
+    box.style.height = 'auto';
+    box.style.height = `${String(box.scrollHeight)}px`;
+  }
+
+  private scrollToEnd(): void {
+    const log = this.messagesLog().nativeElement;
+    log.scrollTop = log.scrollHeight;
+  }
+
+  /** Entre `compositionstart` e `compositionend`: o IME está montando o texto. */
+  private composing = false;
+
+  protected setComposing(composing: boolean): void {
+    this.composing = composing;
+  }
+
+  /**
+   * Enter envia; Shift+Enter e a composição do IME seguem o padrão do campo.
+   * No Safari, o Enter que confirma o IME chega com `isComposing` falso e
+   * `keyCode` 229, por isso os três sinais contam como composição.
+   */
+  protected onDraftKeydown(event: KeyboardEvent): void {
+    if (event.key !== 'Enter' || event.shiftKey) return;
+    // `keyCode` é legado, mas é o único sinal do IME no Safari.
+    // eslint-disable-next-line @typescript-eslint/no-deprecated
+    if (event.isComposing || this.composing || event.keyCode === 229) return;
+    event.preventDefault();
+    void this.send();
   }
 
   protected stop(): void {
@@ -336,13 +432,18 @@ export class ChatPage {
     this.deleting.set(true);
     try {
       await this.api.deleteConversation(target.id);
+      const panelWasOpen = this.conversationsOpen();
       if (this.activeId() === target.id) this.newChat();
       this.deleteTarget.set(null);
       // O botão que abriu o diálogo some com a conversa: o foco vai para um
-      // alvo estável em vez de cair no body.
+      // alvo estável e visível em vez de cair no body. No celular, apagar a
+      // conversa aberta fecha o painel (e o Novo chat junto): vai para o
+      // botão Conversas, no cabeçalho.
+      const closedPanel = panelWasOpen && !this.conversationsOpen();
       afterNextRender(
         () => {
-          this.newChatButton().nativeElement.focus();
+          const focusTarget = closedPanel ? this.conversationsToggle() : this.newChatButton();
+          focusTarget.nativeElement.focus();
         },
         { injector: this.injector },
       );
