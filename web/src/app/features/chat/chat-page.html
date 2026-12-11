@@ -224,8 +224,13 @@
         rows="3"
         class="flex-1 rounded-md border border-border bg-surface p-2"
         placeholder="Escreva sua mensagem"
+        aria-describedby="draft-hint"
         [formControl]="draft"
+        (keydown)="onDraftKeydown($event)"
       ></textarea>
+      <p id="draft-hint" class="text-xs text-text-muted">
+        Enter para enviar · Shift+Enter para quebrar linha
+      </p>
       @if (sending()) {
         <button type="button" class="rounded-md border border-border px-4 py-2" (click)="stop()">
           Parar

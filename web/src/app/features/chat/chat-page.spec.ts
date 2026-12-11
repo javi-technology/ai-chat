@@ -103,6 +103,14 @@ function sendButton(root: HTMLElement): HTMLButtonElement {
   return buttonByText(root, 'Enviar');
 }
 
+/** Tecla no campo da mensagem; devolve se o padrão (quebra de linha) foi evitado. */
+function pressKey(root: HTMLElement, init: KeyboardEventInit): boolean {
+  const box = query(root, 'textarea');
+  const event = new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...init });
+  box.dispatchEvent(event);
+  return event.defaultPrevented;
+}
+
 describe('ChatPage', () => {
   describe('saldo e modelos', () => {
     it('avisa quando o assinante está usando a cota diária do Free', async () => {
@@ -533,6 +541,109 @@ describe('ChatPage', () => {
       await update();
 
       expect(document.activeElement).toBe(buttonByText(root, 'Novo chat'));
+    });
+  });
+
+  describe('compositor (#62)', () => {
+    it('Enter envia uma única mensagem sem quebrar linha', async () => {
+      const { api, root, update } = await render();
+      typeDraft(root, 'Oi');
+      await update();
+
+      const prevented = pressKey(root, { key: 'Enter' });
+      await update();
+
+      expect(prevented).toBe(true);
+      expect(api.sendMessage).toHaveBeenCalledTimes(1);
+      expect(required(api.sendMessage.mock.calls[0])[1]).toMatchObject({ content: 'Oi' });
+    });
+
+    it('Shift+Enter quebra linha sem enviar', async () => {
+      const { api, root, update } = await render();
+      typeDraft(root, 'Oi');
+      await update();
+
+      const prevented = pressKey(root, { key: 'Enter', shiftKey: true });
+      await update();
+
+      expect(prevented).toBe(false);
+      expect(api.sendMessage).not.toHaveBeenCalled();
+    });
+
+    it('Enter durante a composição do IME não envia', async () => {
+      const { api, root, update } = await render();
+      typeDraft(root, 'かな');
+      await update();
+
+      const prevented = pressKey(root, { key: 'Enter', isComposing: true });
+      await update();
+
+      expect(prevented).toBe(false);
+      expect(api.sendMessage).not.toHaveBeenCalled();
+    });
+
+    it('Enter com o campo vazio ou só com espaços não envia', async () => {
+      const { api, root, update } = await render();
+      pressKey(root, { key: 'Enter' });
+      typeDraft(root, '   \n  ');
+      await update();
+      pressKey(root, { key: 'Enter' });
+      await update();
+
+      expect(api.sendMessage).not.toHaveBeenCalled();
+    });
+
+    it('Enter repetido ou com resposta em andamento não duplica o envio', async () => {
+      const { api, root, update } = await render();
+      let fail!: (error: Error) => void;
+      api.sendMessage.mockImplementation(
+        () =>
+          new Promise((_resolve, reject) => {
+            fail = reject;
+          }),
+      );
+      typeDraft(root, 'Oi');
+      await update();
+
+      pressKey(root, { key: 'Enter' });
+      pressKey(root, { key: 'Enter' });
+      await update();
+      sendButton(root).click();
+      pressKey(root, { key: 'Enter' });
+      await update();
+
+      expect(api.sendMessage).toHaveBeenCalledTimes(1);
+      expect(sendButton(root).disabled).toBe(true);
+
+      // Em falha, o botão volta a valer.
+      fail(new TypeError('Failed to fetch'));
+      await update();
+      expect(sendButton(root).disabled).toBe(false);
+    });
+
+    it('falha de rede no envio por Enter preserva o texto digitado', async () => {
+      const { api, root, update } = await render();
+      api.sendMessage.mockRejectedValue(new TypeError('Failed to fetch'));
+      typeDraft(root, 'Texto longo\ncom duas linhas');
+      await update();
+
+      pressKey(root, { key: 'Enter' });
+      await update();
+
+      expect(root.querySelector('[role="alert"]')).not.toBeNull();
+      expect((query(root, 'textarea') as HTMLTextAreaElement).value).toBe(
+        'Texto longo\ncom duas linhas',
+      );
+    });
+
+    it('mostra junto ao campo o aviso de Enter e Shift+Enter', async () => {
+      const { root } = await render();
+      const box = query(root, 'textarea');
+      const hintId = required(box.getAttribute('aria-describedby'));
+      const hint = query(root, `#${hintId}`);
+
+      expect(hint.textContent.trim()).toBe('Enter para enviar · Shift+Enter para quebrar linha');
+      expect(hint.closest('form')).toBe(box.closest('form'));
     });
   });
 

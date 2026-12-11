@@ -263,6 +263,13 @@ export class ChatPage {
     }
   }
 
+  /** Enter envia; Shift+Enter e a composição do IME seguem o padrão do campo. */
+  protected onDraftKeydown(event: KeyboardEvent): void {
+    if (event.key !== 'Enter' || event.shiftKey || event.isComposing) return;
+    event.preventDefault();
+    void this.send();
+  }
+
   protected stop(): void {
     this.controller?.abort();
   }
