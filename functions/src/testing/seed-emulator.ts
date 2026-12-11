@@ -10,6 +10,13 @@ const DOCUMENTS: Readonly<Record<string, Record<string, unknown>>> = {
   // Fator decidido no bloco 1 (#7).
   'conversionRates/dev': { pointsPerUsd: 2857 },
   'config/legal': { termsVersion: 'dev', privacyVersion: 'dev' },
+  // Classificador de segurança (#57): preço do gpt-oss-safeguard-20b no Bedrock
+  // (spike #56) e o limite diário da chave dedicada decidido pelo dono.
+  'config/safety': {
+    promptNanoUsdPerMTokens: 70_000_000,
+    completionNanoUsdPerMTokens: 200_000_000,
+    providerKeyDailyLimitUsd: 10,
+  },
   // Free: 30 pontos por dia (ceil(10.500.525 × 2857 / 1000) = 30.000.000 micropontos).
   'plans/free': {
     maxTokens: 1024,
