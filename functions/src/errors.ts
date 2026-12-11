@@ -1,6 +1,7 @@
 import type { ErrorRequestHandler } from 'express';
 import { logger } from 'firebase-functions';
 import { MAX_MESSAGE_CHARS, type ApiError, type InsufficientBalanceError } from '@ai-chat/shared';
+import { refusalMessage, type BlockCategory } from './safety/policy';
 
 type Details = Readonly<Record<string, unknown>>;
 
@@ -226,6 +227,47 @@ export function serviceUnavailableError(): HttpError {
     503,
     'SERVICE_UNAVAILABLE',
     'O serviço de IA está indisponível no momento. Tente de novo em alguns minutos.',
+  );
+}
+
+/**
+ * Pedido ou resposta recusados pela verificação de segurança (#52, #57). A
+ * mensagem é a recusa fixa (ou a de apoio, em suicídio); a categoria não vai
+ * ao cliente.
+ */
+export function requestRefusedError(category: BlockCategory): HttpError {
+  return new HttpError(422, 'REQUEST_REFUSED', refusalMessage(category));
+}
+
+/** Contador de recusas e falhas da verificação cheio (5 em 10 min ou 20 no dia). */
+export function tooManyRefusalsError(retryAfterSeconds: number): HttpError {
+  return new HttpError(
+    429,
+    'TOO_MANY_REFUSALS',
+    'Muitas mensagens recusadas em pouco tempo. Aguarde um pouco e tente de novo.',
+    { retryAfterSeconds },
+  );
+}
+
+/** Teto diário de verificação de segurança do usuário atingido; vira à meia-noite de Brasília. */
+export function safetyDailyLimitError(retryAfterSeconds: number): HttpError {
+  return new HttpError(
+    429,
+    'SAFETY_DAILY_LIMIT',
+    'Você atingiu o limite diário de verificações de segurança. Tente de novo amanhã.',
+    { retryAfterSeconds },
+  );
+}
+
+/**
+ * Verificação exigida pelo gatilho indisponível (falha, timeout, resposta
+ * inválida, configuração ausente ou teto global): falha fechada, sem gerar.
+ */
+export function safetyUnavailableError(): HttpError {
+  return new HttpError(
+    503,
+    'SAFETY_UNAVAILABLE',
+    'Não foi possível verificar esta mensagem agora. Tente de novo em alguns minutos.',
   );
 }
 

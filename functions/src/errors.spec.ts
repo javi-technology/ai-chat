@@ -1,7 +1,15 @@
 import express from 'express';
 import request from 'supertest';
 import { apiErrorSchema, insufficientBalanceErrorSchema } from '@ai-chat/shared';
-import { HttpError, insufficientBalanceError, errorHandler } from './errors';
+import {
+  HttpError,
+  insufficientBalanceError,
+  errorHandler,
+  requestRefusedError,
+  safetyDailyLimitError,
+  safetyUnavailableError,
+  tooManyRefusalsError,
+} from './errors';
 
 function appThatThrows(error: unknown) {
   const app = express();
@@ -59,5 +67,35 @@ describe('errorHandler', () => {
       code: 'INTERNAL_ERROR',
       message: 'Erro interno. Tente novamente.',
     });
+  });
+});
+
+describe('erros da verificação de segurança (#57)', () => {
+  it('recusa com 422 REQUEST_REFUSED e a mensagem fixa, sem categoria nem pedido', () => {
+    const error = requestRefusedError('sexual_content');
+    expect([error.status, error.code, error.message]).toEqual([
+      422,
+      'REQUEST_REFUSED',
+      'Não posso atender a essa solicitação. Posso ajudar com outro assunto permitido.',
+    ]);
+    expect(error.details).toEqual({});
+    expect(requestRefusedError('suicide').message).toContain('CVV pelo 188');
+  });
+
+  it('contador de recusas cheio: 429 TOO_MANY_REFUSALS com espera', () => {
+    const error = tooManyRefusalsError(600);
+    expect([error.status, error.code]).toEqual([429, 'TOO_MANY_REFUSALS']);
+    expect(error.details).toEqual({ retryAfterSeconds: 600 });
+  });
+
+  it('teto diário do usuário: 429 SAFETY_DAILY_LIMIT até o reset', () => {
+    const error = safetyDailyLimitError(3600);
+    expect([error.status, error.code]).toEqual([429, 'SAFETY_DAILY_LIMIT']);
+    expect(error.details).toEqual({ retryAfterSeconds: 3600 });
+  });
+
+  it('classificação indisponível ou teto global: 503 SAFETY_UNAVAILABLE', () => {
+    const error = safetyUnavailableError();
+    expect([error.status, error.code]).toEqual([503, 'SAFETY_UNAVAILABLE']);
   });
 });
