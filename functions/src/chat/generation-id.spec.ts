@@ -44,7 +44,7 @@ afterEach(() => {
 });
 
 describe('gravação do generationId durante o stream', () => {
-  it('não atrasa o primeiro token, e o custo só fecha depois de gravar', async () => {
+  it('não atrasa a leitura do stream, e o custo só fecha depois de gravar', async () => {
     const ctx = await setup();
     let finishRecord: () => void = () => undefined;
     record.impl = () =>
@@ -75,7 +75,8 @@ describe('gravação do generationId durante o stream', () => {
       const decoder = new TextDecoder();
       let text = '';
       const deadline = Date.now() + 2000;
-      while (!text.includes('"type":"delta"')) {
+      // A resposta é retida até a verificação (#57): só o `start` sai antes.
+      while (!text.includes('"type":"start"')) {
         const timeout = new Promise<'timeout'>((resolve) =>
           setTimeout(
             () => {
@@ -89,7 +90,8 @@ describe('gravação do generationId durante o stream', () => {
         text += decoder.decode(next.value, { stream: true });
       }
 
-      expect(text).toContain('"type":"delta"');
+      expect(text).toContain('"type":"start"');
+      expect(text).not.toContain('"type":"delta"');
       expect(text).not.toContain('"type":"done"');
       expect((await db.doc(`reservations/${ctx.uid}_${requestId}`).get()).get('status')).toBe(
         'open',
@@ -101,7 +103,10 @@ describe('gravação do generationId durante o stream', () => {
         if (next.done) break;
         text += decoder.decode(next.value, { stream: true });
       }
-      expect(parseEvents(text).at(-1)).toEqual({ type: 'done', emptyResponse: false });
+      expect(parseEvents(text).slice(-2)).toEqual([
+        { type: 'delta', text: 'Oi' },
+        { type: 'done', emptyResponse: false },
+      ]);
       expect((await db.doc(`reservations/${ctx.uid}_${requestId}`).get()).get('status')).toBe(
         'settled',
       );

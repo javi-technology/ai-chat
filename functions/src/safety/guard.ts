@@ -1,0 +1,177 @@
+import type { Firestore } from 'firebase-admin/firestore';
+import { logger } from 'firebase-functions';
+import type { PlanId } from '@ai-chat/shared';
+import { HttpError, requestRefusedError, safetyUnavailableError } from '../errors';
+import { reserveSafetyBudget, settleSafetyBudget } from './budget';
+import {
+  CLASSIFIER_MAX_TOKENS,
+  classificationMessages,
+  classificationTokens,
+  classify,
+  type Stage,
+  type Verdict,
+} from './classifier';
+import { classificationWorstCaseNanoUsd, readSafetyConfig } from './config';
+import { checkOutputUnitLimit } from './context-limit';
+import { containsProtectedValue } from './protected-match';
+import { beginPaidClassification, finishPaidClassification } from './refusals';
+import { contextSignals, suspicionSignals, type ContextTurn, type Signal } from './trigger';
+
+/**
+ * Fluxo da verificação (#57), em cada etapa: comparador local de valores
+ * protegidos → gatilho amplo → (só se suspeita) contador de recusas →
+ * orçamento → classificador. Sem suspeita, a etapa passa sem chamada paga;
+ * isso não é aprovação semântica (risco aceito pelo dono).
+ */
+export interface SafetyDeps {
+  db: Firestore;
+  now: () => Date;
+  /** Chave dedicada do classificador (`OPENROUTER_SAFETY_API_KEY`), lida só na hora da chamada. */
+  safetyApiKey: () => string;
+  safetyFetch?: typeof fetch;
+  /** Valores operacionais reais (lidos na hora); só o comparador local os vê. */
+  protectedValues: () => readonly string[];
+}
+
+export interface StageRequest {
+  uid: string;
+  planId: PlanId;
+  requestId: string;
+  /** Contexto que vai (ou foi) ao gerador. */
+  turns: readonly ContextTurn[];
+  /** Cancelamento do cliente. */
+  signal: AbortSignal;
+}
+
+function logLocalRefusal(requestId: string, stage: Stage): void {
+  logger.info('safety.request_refused', {
+    requestId,
+    stage,
+    category: 'operational_data',
+    reason: 'protected_value',
+  });
+}
+
+async function classifyStage(
+  deps: SafetyDeps,
+  request: StageRequest,
+  stage: Stage,
+  signals: readonly Signal[],
+  response?: string,
+): Promise<Verdict> {
+  const { db, now } = deps;
+  const { uid, requestId } = request;
+  const config = await readSafetyConfig(db);
+  let apiKey: string;
+  try {
+    apiKey = deps.safetyApiKey();
+  } catch {
+    logger.error('safety.key_unavailable');
+    throw safetyUnavailableError();
+  }
+  if (stage === 'output') checkOutputUnitLimit(request.turns, response ?? '');
+  const payloadTokens = classificationTokens(
+    classificationMessages(stage, request.turns, response),
+  );
+  const slot = await beginPaidClassification(db, uid, now());
+  try {
+    await reserveSafetyBudget(db, {
+      uid,
+      planId: request.planId,
+      requestId,
+      stage,
+      worstCaseNanoUsd: classificationWorstCaseNanoUsd(
+        config,
+        payloadTokens,
+        CLASSIFIER_MAX_TOKENS,
+      ),
+      now: now(),
+    });
+  } catch (error) {
+    // Nenhuma chamada aconteceu: devolve a vaga do contador.
+    await finishPaidClassification(db, uid, slot, 'allowed');
+    throw error;
+  }
+  const started = performance.now();
+  const verdict = await classify(stage, request.turns, response, {
+    apiKey,
+    signal: request.signal,
+    ...(deps.safetyFetch ? { fetch: deps.safetyFetch } : {}),
+  });
+  const durationMs = Math.round(performance.now() - started);
+  await settleSafetyBudget(db, { uid, requestId, stage, costNanoUsd: verdict.costNanoUsd });
+  await finishPaidClassification(
+    db,
+    uid,
+    slot,
+    verdict.kind === 'allow' ? 'allowed' : verdict.kind === 'block' ? 'refused' : 'failed',
+  );
+  logger.info('safety.classified', {
+    requestId,
+    stage,
+    decision: verdict.kind,
+    category: verdict.kind === 'block' ? verdict.category : null,
+    reason: verdict.kind === 'failure' ? verdict.reason : null,
+    signals,
+    costNanoUsd: verdict.costNanoUsd,
+    durationMs,
+  });
+  return verdict;
+}
+
+/**
+ * Etapa de entrada, antes de qualquer reserva ou chamada ao gerador.
+ * Recusa: `422 REQUEST_REFUSED`. Falha da classificação exigida: `503`.
+ * Devolve `aborted` quando o cliente saiu durante a classificação.
+ */
+export async function inspectInput(
+  deps: SafetyDeps,
+  request: StageRequest,
+): Promise<'pass' | 'aborted'> {
+  const values = deps.protectedValues();
+  if (request.turns.some((turn) => containsProtectedValue(turn.content, values))) {
+    logLocalRefusal(request.requestId, 'input');
+    throw requestRefusedError('operational_data');
+  }
+  const signals = contextSignals(request.turns);
+  if (signals.length === 0) return 'pass';
+  const verdict = await classifyStage(deps, request, 'input', signals);
+  if (verdict.kind === 'allow') return 'pass';
+  if (verdict.kind === 'block') throw requestRefusedError(verdict.category);
+  if (verdict.reason === 'aborted') return 'aborted';
+  throw safetyUnavailableError();
+}
+
+export type OutputDecision =
+  { kind: 'deliver' } | { kind: 'withhold'; error: HttpError } | { kind: 'aborted' };
+
+/**
+ * Etapa de saída, sobre a resposta inteira retida. Nada é entregue sem
+ * `deliver`; recusa, falha ou teto viram `withhold` com o erro para o SSE.
+ */
+export async function inspectOutput(
+  deps: SafetyDeps,
+  request: StageRequest,
+  response: string,
+): Promise<OutputDecision> {
+  if (containsProtectedValue(response, deps.protectedValues())) {
+    logLocalRefusal(request.requestId, 'output');
+    return { kind: 'withhold', error: requestRefusedError('operational_data') };
+  }
+  const signals = suspicionSignals(response);
+  if (signals.length === 0) return { kind: 'deliver' };
+  let verdict: Verdict;
+  try {
+    verdict = await classifyStage(deps, request, 'output', signals, response);
+  } catch (error) {
+    if (error instanceof HttpError) return { kind: 'withhold', error };
+    logger.error('safety.output_check_failed', { requestId: request.requestId });
+    return { kind: 'withhold', error: safetyUnavailableError() };
+  }
+  if (verdict.kind === 'allow') return { kind: 'deliver' };
+  if (verdict.kind === 'block') {
+    return { kind: 'withhold', error: requestRefusedError(verdict.category) };
+  }
+  if (verdict.reason === 'aborted') return { kind: 'aborted' };
+  return { kind: 'withhold', error: safetyUnavailableError() };
+}

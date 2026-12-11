@@ -56,7 +56,17 @@ export const BROWSER_UA =
 
 export function chatApp(
   db: Firestore,
-  { fetch, now = () => new Date() }: { fetch?: typeof globalThis.fetch; now?: () => Date } = {},
+  {
+    fetch,
+    safetyFetch,
+    protectedValues = [],
+    now = () => new Date(),
+  }: {
+    fetch?: typeof globalThis.fetch;
+    safetyFetch?: typeof globalThis.fetch;
+    protectedValues?: readonly string[];
+    now?: () => Date;
+  } = {},
 ) {
   return createApp({
     db,
@@ -66,6 +76,12 @@ export function chatApp(
     openrouterApiKey: () => 'sk-test',
     openrouterFetch:
       fetch ?? (() => Promise.reject(new Error('A OpenRouter real nunca é chamada nos testes.'))),
+    safetyApiKey: () => 'sk-safety-test',
+    // Sem classificador simulado, a chamada falha (fechada): o real nunca é chamado.
+    safetyFetch:
+      safetyFetch ??
+      (() => Promise.reject(new Error('O classificador real nunca é chamado nos testes.'))),
+    protectedValues: () => protectedValues,
     now,
   });
 }
