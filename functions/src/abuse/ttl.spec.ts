@@ -12,9 +12,12 @@ const config = JSON.parse(
 ) as { fieldOverrides: FieldOverride[] };
 
 describe('TTL dos contadores de abuso', () => {
-  it.each(['rateLimits', 'abuseSignals'])('apaga %s pelo expiresAt', (collectionGroup) => {
-    expect(config.fieldOverrides).toContainEqual(
-      expect.objectContaining({ collectionGroup, fieldPath: 'expiresAt', ttl: true }),
-    );
-  });
+  it.each(['rateLimits', 'abuseSignals', 'safetyBudget', 'safetyCalls', 'safetyRefusals'])(
+    'apaga %s pelo expiresAt',
+    (collectionGroup) => {
+      expect(config.fieldOverrides).toContainEqual(
+        expect.objectContaining({ collectionGroup, fieldPath: 'expiresAt', ttl: true }),
+      );
+    },
+  );
 });
