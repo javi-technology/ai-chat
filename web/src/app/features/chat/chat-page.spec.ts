@@ -882,6 +882,39 @@ describe('ChatPage', () => {
       expect(box.style.height).toBe('48px');
     });
 
+    it('no celular, a lista aberta sobrepõe o chat sem empurrar o compositor (B1)', async () => {
+      const { data, root, update } = await render();
+      data.conversations$.next(
+        Array.from({ length: 30 }, (_, i) => ({
+          id: `c${String(i)}`,
+          title: `Conversa ${String(i)}`,
+          updatedAt: null,
+        })),
+      );
+      await update();
+      buttonByText(root, 'Conversas').click();
+      typeDraft(root, Array.from({ length: 60 }, (_, i) => `linha ${String(i)}`).join('\n'));
+      await update();
+
+      // O jsdom não mede layout: o teste fixa a estrutura que garante o
+      // comportamento, e a captura em 360x740 no Chromium confere o resultado.
+      const nav = query(root, 'nav[aria-label="Conversas"]');
+      const aside = required(nav.closest('aside'));
+      // Painel sobreposto ao chat, com altura limitada e rolagem própria.
+      expect(nav.classList).toContain('absolute');
+      expect(aside.classList).toContain('relative');
+      expect(nav.classList).toContain('max-h-[40dvh]');
+      expect(nav.classList).toContain('overflow-y-auto');
+      // Fora do celular a lista volta ao fluxo da coluna lateral.
+      expect(nav.classList).toContain('md:static');
+      // Campo com teto menor no celular, para o seletor e o Enviar caberem.
+      const box = query(root, 'textarea');
+      expect(box.classList).toContain('max-h-[25dvh]');
+      expect(box.classList).toContain('sm:max-h-[40dvh]');
+      // O log mantém uma altura mínima utilizável.
+      expect(query(root, '[aria-label="Mensagens"]').classList).toContain('min-h-24');
+    });
+
     it('mostra junto ao campo o aviso de Enter e Shift+Enter', async () => {
       const { root } = await render();
       const box = query(root, 'textarea');

@@ -1,6 +1,6 @@
 <div class="flex h-dvh flex-col overflow-hidden bg-canvas text-text md:flex-row">
   <aside
-    class="flex shrink-0 flex-col gap-3 border-b border-border-subtle bg-surface p-3 md:w-72 md:border-r md:border-b-0 md:p-4"
+    class="relative flex shrink-0 flex-col gap-3 border-b border-border-subtle bg-surface p-3 md:w-72 md:border-r md:border-b-0 md:p-4"
   >
     <div class="flex items-center justify-between gap-2">
       <h1 class="text-lg font-semibold tracking-tight">ai-chat</h1>
@@ -35,7 +35,7 @@
     <nav
       id="conversation-list"
       aria-label="Conversas"
-      class="max-h-[45dvh] min-h-0 flex-col gap-0.5 overflow-y-auto md:flex md:max-h-none md:flex-1"
+      class="absolute inset-x-0 top-full z-20 max-h-[40dvh] min-h-0 flex-col gap-0.5 overflow-y-auto border-b border-border-subtle bg-surface p-2 shadow-lg md:static md:z-auto md:flex md:max-h-none md:flex-1 md:border-b-0 md:p-0 md:shadow-none"
       [class.hidden]="!conversationsOpen()"
       [class.flex]="conversationsOpen()"
     >
@@ -156,7 +156,7 @@
       aria-label="Mensagens"
       aria-live="polite"
       tabindex="0"
-      class="min-h-0 flex-1 overflow-y-auto overscroll-contain focus-visible:-outline-offset-2"
+      class="min-h-24 flex-1 overflow-y-auto overscroll-contain focus-visible:-outline-offset-2"
       (scroll)="onMessagesScroll()"
     >
       <div class="mx-auto flex w-full max-w-3xl flex-col gap-5 px-4 py-6">
@@ -252,7 +252,7 @@
               name="draft"
               aria-label="Mensagem"
               rows="1"
-              class="max-h-[40dvh] min-h-12 resize-none overflow-y-auto bg-transparent px-3.5 pt-3 pb-1 leading-relaxed placeholder:text-text-muted focus-visible:outline-none"
+              class="max-h-[25dvh] min-h-12 resize-none overflow-y-auto bg-transparent px-3.5 pt-3 pb-1 leading-relaxed placeholder:text-text-muted focus-visible:outline-none sm:max-h-[40dvh]"
               placeholder="Escreva sua mensagem"
               aria-describedby="draft-hint"
               [formControl]="draft"
