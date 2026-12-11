@@ -152,11 +152,13 @@
       (scroll)="onMessagesScroll()"
     >
       <div class="mx-auto flex w-full max-w-3xl flex-col gap-5 px-4 py-6">
-        <!-- Avisos rolam com as mensagens: não disputam altura com o log. -->
+        <!--
+          Avisos rolam com as mensagens: não disputam altura com o log. Sem papel
+          vivo próprio: o log (aria-live) é a única região que os anuncia.
+        -->
         @if (onFreeQuota()) {
           <p
             data-testid="free-quota"
-            role="status"
             class="rounded-lg border border-border-subtle bg-surface-raised px-3 py-2 text-sm text-text-muted"
           >
             Seu saldo do plano acabou. Você está usando a cota diária do Free, que só paga modelos
@@ -230,11 +232,11 @@
         }
 
         @if (notice(); as message) {
-          <p role="status" class="px-1 text-sm text-text-muted">{{ message }}</p>
+          <p data-testid="chat-notice" class="px-1 text-sm text-text-muted">{{ message }}</p>
         }
         @if (error(); as message) {
           <p
-            role="alert"
+            data-testid="chat-error"
             class="rounded-lg border border-danger/30 bg-danger-soft px-3 py-2 text-sm text-danger"
           >
             {{ message }}

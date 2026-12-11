@@ -432,13 +432,18 @@ export class ChatPage {
     this.deleting.set(true);
     try {
       await this.api.deleteConversation(target.id);
+      const panelWasOpen = this.conversationsOpen();
       if (this.activeId() === target.id) this.newChat();
       this.deleteTarget.set(null);
       // O botão que abriu o diálogo some com a conversa: o foco vai para um
-      // alvo estável em vez de cair no body.
+      // alvo estável e visível em vez de cair no body. No celular, apagar a
+      // conversa aberta fecha o painel (e o Novo chat junto): vai para o
+      // botão Conversas, no cabeçalho.
+      const closedPanel = panelWasOpen && !this.conversationsOpen();
       afterNextRender(
         () => {
-          this.newChatButton().nativeElement.focus();
+          const focusTarget = closedPanel ? this.conversationsToggle() : this.newChatButton();
+          focusTarget.nativeElement.focus();
         },
         { injector: this.injector },
       );

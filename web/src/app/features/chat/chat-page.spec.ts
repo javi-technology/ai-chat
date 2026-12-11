@@ -100,6 +100,18 @@ function typeDraft(root: HTMLElement, text: string): void {
   box.dispatchEvent(new Event('input'));
 }
 
+/** Regiões que anunciam o elemento: ele e os ancestrais com `aria-live` ou papel vivo. */
+function liveRegionsOf(element: Element): Element[] {
+  const regions: Element[] = [];
+  for (let node: Element | null = element; node; node = node.parentElement) {
+    const role = node.getAttribute('role');
+    if (node.hasAttribute('aria-live') || role === 'alert' || role === 'status' || role === 'log') {
+      regions.push(node);
+    }
+  }
+  return regions;
+}
+
 function sendButton(root: HTMLElement): HTMLButtonElement {
   return buttonByText(root, 'Enviar');
 }
@@ -123,7 +135,8 @@ describe('ChatPage', () => {
       expect(notice()?.textContent).toContain(
         'Seu saldo do plano acabou. Você está usando a cota diária do Free',
       );
-      expect(notice()?.getAttribute('role')).toBe('status');
+      // Anunciada uma vez só, pela região viva do log.
+      expect(liveRegionsOf(required(notice()))).toEqual([query(root, '[aria-label="Mensagens"]')]);
 
       // Marca de outro dia é cota vencida: sem aviso.
       data.freeQuotaDay$.next('2000-01-01');
@@ -234,7 +247,7 @@ describe('ChatPage', () => {
       sendButton(root).click();
       await update();
 
-      expect(query(root, '[role="alert"]').textContent).toContain(
+      expect(query(root, '[data-testid="chat-error"]').textContent).toContain(
         'Muitas tentativas em pouco tempo.',
       );
       expect((query(root, 'textarea') as HTMLTextAreaElement).value).toBe('Minha pergunta');
@@ -272,7 +285,7 @@ describe('ChatPage', () => {
       sendButton(root).click();
       await update();
 
-      expect(query(root, '[role="alert"]').textContent).toContain(
+      expect(query(root, '[data-testid="chat-error"]').textContent).toContain(
         'Escolha um modelo mais barato: Modelo Barato.',
       );
     });
@@ -295,7 +308,7 @@ describe('ChatPage', () => {
       sendButton(root).click();
       await update();
 
-      expect(query(root, '[role="alert"]').textContent).toContain(
+      expect(query(root, '[data-testid="chat-error"]').textContent).toContain(
         'Este modelo está indisponível no momento.',
       );
     });
@@ -320,7 +333,7 @@ describe('ChatPage', () => {
       sendButton(root).click();
       await update();
 
-      expect(query(root, '[role="alert"]').textContent).toContain(refusal);
+      expect(query(root, '[data-testid="chat-error"]').textContent).toContain(refusal);
     });
 
     it('enquanto a resposta é gerada e verificada, avisa a espera sem prometer streaming', async () => {
@@ -402,7 +415,7 @@ describe('ChatPage', () => {
 
       expect(data.messages).not.toHaveBeenCalledWith('antiga');
       expect(root.textContent).not.toContain('resposta velha');
-      expect(root.querySelector('[role="alert"]')).toBeNull();
+      expect(root.querySelector('[data-testid="chat-error"]')).toBeNull();
       expect((query(root, 'textarea') as HTMLTextAreaElement).value).toBe('Primeira');
     });
 
@@ -530,6 +543,30 @@ describe('ChatPage', () => {
       expect(api.deleteConversation).toHaveBeenCalledWith('c2');
       expect(confirmSpy).not.toHaveBeenCalled();
       expect(root.querySelector('[role="dialog"]')).toBeNull();
+    });
+
+    it('no celular, apagar a conversa aberta fecha o painel e foca o botão Conversas', async () => {
+      const { data, root, update } = await render();
+      data.conversations$.next(LIST);
+      await update();
+      const toggle = buttonByText(root, 'Conversas');
+      toggle.click();
+      await update();
+      buttonByText(root, 'Viagem').click();
+      await update();
+      toggle.click();
+      await update();
+
+      query(root, 'button[aria-label="Apagar Viagem"]').click();
+      await update();
+      buttonByText(root, 'Apagar').click();
+      await update();
+      data.conversations$.next(LIST.filter((c) => c.id !== 'c2'));
+      await update();
+
+      // O Novo chat ficou dentro do painel fechado: o foco vai para algo visível.
+      expect(toggle.getAttribute('aria-expanded')).toBe('false');
+      expect(document.activeElement).toBe(toggle);
     });
 
     it('depois de apagar, o foco vai para o Novo chat (o gatilho sumiu)', async () => {
@@ -667,7 +704,7 @@ describe('ChatPage', () => {
       pressKey(root, { key: 'Enter' });
       await update();
 
-      expect(root.querySelector('[role="alert"]')).not.toBeNull();
+      expect(root.querySelector('[data-testid="chat-error"]')).not.toBeNull();
       expect((query(root, 'textarea') as HTMLTextAreaElement).value).toBe(
         'Texto longo\ncom duas linhas',
       );
@@ -999,7 +1036,7 @@ describe('ChatPage', () => {
       expect(form.contains(query(root, '#draft-hint'))).toBe(true);
       // A recusa (a do CVV ocupa várias linhas) fica inteira no fim do log, em
       // vez de tirar altura fixa do log acima do campo.
-      const alert = query(root, '[role="alert"]');
+      const alert = query(root, '[data-testid="chat-error"]');
       expect(log.contains(alert)).toBe(true);
       expect(form.contains(alert)).toBe(false);
     });
@@ -1021,7 +1058,7 @@ describe('ChatPage', () => {
       pressKey(root, { key: 'Enter' });
       await update();
 
-      const notice = query(root, '[role="status"]');
+      const notice = query(root, '[data-testid="chat-notice"]');
       expect(notice.textContent).toContain('o consumo foi estornado');
       expect(query(root, '[aria-label="Mensagens"]').contains(notice)).toBe(true);
     });
@@ -1053,6 +1090,46 @@ describe('ChatPage', () => {
       expect(log.scrollTop).toBe(800);
     });
 
+    it('o erro é anunciado por uma região viva só, a do log', async () => {
+      const { api, root, update } = await render();
+      api.sendMessage.mockRejectedValue(new TypeError('Failed to fetch'));
+      typeDraft(root, 'Oi');
+      await update();
+      pressKey(root, { key: 'Enter' });
+      await update();
+
+      const error = query(root, '[data-testid="chat-error"]');
+      expect(liveRegionsOf(error)).toEqual([query(root, '[aria-label="Mensagens"]')]);
+      // Nenhuma outra região viva repete o texto do erro.
+      const message = error.textContent.trim();
+      const others = Array.from(
+        root.querySelectorAll('[aria-live], [role="alert"], [role="status"]'),
+      ).filter((el) => !el.contains(error) && el.textContent.includes(message));
+      expect(others).toEqual([]);
+    });
+
+    it('o aviso de estorno também é anunciado só pelo log', async () => {
+      const { api, root, update } = await render();
+      api.sendMessage.mockImplementation((_id, _request, onEvent) => {
+        onEvent({
+          type: 'start',
+          conversationId: 'c1',
+          userMessageId: 'u',
+          assistantMessageId: 'a',
+        });
+        onEvent({ type: 'done', emptyResponse: true });
+        return Promise.resolve();
+      });
+      typeDraft(root, 'Oi');
+      await update();
+      pressKey(root, { key: 'Enter' });
+      await update();
+
+      expect(liveRegionsOf(query(root, '[data-testid="chat-notice"]'))).toEqual([
+        query(root, '[aria-label="Mensagens"]'),
+      ]);
+    });
+
     it('um erro novo fecha a lista de conversas no celular (B3)', async () => {
       const { api, root, update } = await render();
       let fail!: (error: Error) => void;
@@ -1074,7 +1151,7 @@ describe('ChatPage', () => {
       fail(new TypeError('Failed to fetch'));
       await update();
 
-      expect(query(root, '[role="alert"]')).toBeTruthy();
+      expect(query(root, '[data-testid="chat-error"]')).toBeTruthy();
       expect(toggle.getAttribute('aria-expanded')).toBe('false');
     });
 
