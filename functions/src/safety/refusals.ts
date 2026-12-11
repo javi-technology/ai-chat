@@ -58,7 +58,9 @@ export async function beginPaidClassification(
       recent: [...recent, time].slice(-SHORT_LIMIT),
       day: day.key,
       dayCount: dayCount + 1,
-      expiresAt: Timestamp.fromDate(day.resetsAt),
+      // O TTL não pode apagar o documento antes do fim do dia nem da janela
+      // móvel da vaga mais recente.
+      expiresAt: Timestamp.fromMillis(Math.max(day.resetsAt.getTime(), time + SHORT_WINDOW_MS)),
     });
     return { at: time, day: day.key };
   });

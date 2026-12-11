@@ -1,3 +1,4 @@
+import type { Timestamp } from 'firebase-admin/firestore';
 import { HttpError } from '../errors';
 import { testDb, testUid } from '../testing/firestore';
 import { beginPaidClassification, finishPaidClassification } from './refusals';
@@ -60,6 +61,18 @@ describe('contador de recusas e falhas antes da classificação paga', () => {
     const error = await errorOf(beginPaidClassification(db, uid, new Date(exit - 1)));
     expect(error.details).toEqual({ retryAfterSeconds: 1 });
     await expect(beginPaidClassification(db, uid, new Date(exit))).resolves.toBeDefined();
+  });
+
+  it('expiresAt cobre a janela móvel da vaga mais recente e a meia-noite de Brasília (QA-03)', async () => {
+    const uid = testUid();
+    // 23:59:59 em Brasília: o dia vira às 03:00:00Z, a janela vai até 03:09:59Z.
+    const late = new Date('2026-12-12T02:59:59Z');
+    for (let i = 0; i < 5; i += 1) await refuse(uid, late);
+
+    const expiresAt = (await db.doc(`safetyRefusals/${uid}`).get()).get('expiresAt') as Timestamp;
+
+    expect(expiresAt.toMillis()).toBeGreaterThanOrEqual(late.getTime() + 10 * 60_000);
+    expect(expiresAt.toMillis()).toBeGreaterThanOrEqual(Date.parse('2026-12-12T03:00:00Z'));
   });
 
   it('guarda no máximo 5 horários no documento', async () => {
