@@ -841,6 +841,20 @@ describe('ChatPage', () => {
       expect(toggle.getAttribute('aria-expanded')).toBe('false');
     });
 
+    it('no celular, enviar fecha a lista de conversas', async () => {
+      const { root, update } = await render();
+      const toggle = buttonByText(root, 'Conversas');
+      toggle.click();
+      await update();
+      typeDraft(root, 'Oi');
+      await update();
+
+      pressKey(root, { key: 'Enter' });
+      await update();
+
+      expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    });
+
     it('mostra junto ao campo o aviso de Enter e Shift+Enter', async () => {
       const { root } = await render();
       const box = query(root, 'textarea');

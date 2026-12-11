@@ -255,6 +255,7 @@ export class ChatPage {
     const content = this.draft.value.trim();
     const modelId = this.selectedModelId();
     this.following = true;
+    this.conversationsOpen.set(false);
     this.sending.set(true);
     this.error.set(null);
     this.notice.set(null);
