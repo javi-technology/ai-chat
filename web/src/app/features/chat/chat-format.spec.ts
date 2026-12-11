@@ -1,5 +1,5 @@
 import { ApiRequestError } from '../../core/api/account-api';
-import { chatErrorMessage, formatPoints } from './chat-format';
+import { chatErrorMessage, formatPoints, streamErrorMessage } from './chat-format';
 
 describe('formatPoints', () => {
   it('mostra pontos com até duas casas em pt-BR', () => {
@@ -61,6 +61,35 @@ describe('chatErrorMessage', () => {
       'O chat está indisponível no momento. Tente de novo em alguns minutos.',
     );
     expect(chatErrorMessage(new Error('?'), names)).toBe(
+      'O chat está indisponível no momento. Tente de novo em alguns minutos.',
+    );
+  });
+});
+
+describe('verificação de segurança (#57)', () => {
+  const names = new Map<string, string>();
+  const refusal = 'Não posso atender a essa solicitação. Posso ajudar com outro assunto permitido.';
+
+  it.each(['REQUEST_REFUSED', 'TOO_MANY_REFUSALS', 'SAFETY_DAILY_LIMIT', 'CONTEXT_TOO_LONG'])(
+    'erro %s no stream mostra a mensagem da API',
+    (code) => {
+      expect(streamErrorMessage(code, refusal, names)).toBe(refusal);
+    },
+  );
+
+  it('verificação indisponível tem mensagem própria, no stream e antes dele', () => {
+    const text = 'Não foi possível verificar esta mensagem agora. Tente de novo em alguns minutos.';
+    expect(streamErrorMessage('SAFETY_UNAVAILABLE', 'genérica', names)).toBe(text);
+    expect(
+      chatErrorMessage(new ApiRequestError('SAFETY_UNAVAILABLE', 'genérica', 503), names),
+    ).toBe(text);
+  });
+
+  it('demais erros do stream seguem a regra dos 5xx', () => {
+    expect(streamErrorMessage('MODEL_UNAVAILABLE', 'x', names)).toBe(
+      'Este modelo está indisponível no momento. Escolha outro modelo.',
+    );
+    expect(streamErrorMessage('INTERNAL', 'detalhe interno', names)).toBe(
       'O chat está indisponível no momento. Tente de novo em alguns minutos.',
     );
   });

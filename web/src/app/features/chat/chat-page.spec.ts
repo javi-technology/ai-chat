@@ -291,6 +291,49 @@ describe('ChatPage', () => {
       );
     });
 
+    it('recusa da verificação no stream mostra a mensagem da API (#57)', async () => {
+      const { api, root, update } = await render();
+      const refusal =
+        'Não posso atender a essa solicitação. Posso ajudar com outro assunto permitido.';
+      api.sendMessage.mockImplementation((_id, _request, onEvent) => {
+        onEvent({
+          type: 'start',
+          conversationId: 'c1',
+          userMessageId: 'u',
+          assistantMessageId: 'a',
+        });
+        onEvent({ type: 'error', code: 'REQUEST_REFUSED', message: refusal });
+        return Promise.resolve();
+      });
+
+      typeDraft(root, 'Oi');
+      await update();
+      sendButton(root).click();
+      await update();
+
+      expect(query(root, '[role="alert"]').textContent).toContain(refusal);
+    });
+
+    it('enquanto a resposta é gerada e verificada, avisa a espera sem prometer streaming', async () => {
+      const { api, root, update } = await render();
+      api.sendMessage.mockImplementation((_id, _request, onEvent) => {
+        onEvent({
+          type: 'start',
+          conversationId: 'c1',
+          userMessageId: 'u',
+          assistantMessageId: 'a',
+        });
+        return new Promise(() => undefined);
+      });
+
+      typeDraft(root, 'Oi');
+      await update();
+      sendButton(root).click();
+      await update();
+
+      expect(root.textContent).toContain('Gerando e verificando a resposta…');
+    });
+
     it('resposta vazia avisa que o consumo foi estornado', async () => {
       const { api, root, update } = await render();
       api.sendMessage.mockImplementation((_id, _request, onEvent) => {
