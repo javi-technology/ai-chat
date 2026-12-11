@@ -1,0 +1,58 @@
+import { logger } from 'firebase-functions';
+import { HttpError } from '../errors';
+import { testDb } from '../testing/firestore';
+import { classificationWorstCaseNanoUsd, readSafetyConfig } from './config';
+
+const db = testDb();
+
+const VALID_SAFETY_CONFIG = {
+  promptNanoUsdPerMTokens: 70_000_000,
+  completionNanoUsdPerMTokens: 200_000_000,
+  providerKeyDailyLimitUsd: 10,
+};
+
+afterEach(async () => {
+  vi.restoreAllMocks();
+  await db.doc('config/safety').delete();
+});
+
+describe('readSafetyConfig', () => {
+  it('lê o preço do classificador e o limite registrado da chave dedicada', async () => {
+    await db.doc('config/safety').set(VALID_SAFETY_CONFIG);
+    expect(await readSafetyConfig(db)).toEqual(VALID_SAFETY_CONFIG);
+  });
+
+  it.each([
+    ['ausente', null],
+    ['sem preço', { providerKeyDailyLimitUsd: 10 }],
+    ['sem o limite da chave', { promptNanoUsdPerMTokens: 1, completionNanoUsdPerMTokens: 1 }],
+    [
+      'limite da chave acima do teto global',
+      { ...VALID_SAFETY_CONFIG, providerKeyDailyLimitUsd: 11 },
+    ],
+    ['preço negativo', { ...VALID_SAFETY_CONFIG, promptNanoUsdPerMTokens: -1 }],
+  ])('%s: 503 SAFETY_UNAVAILABLE, sem chamada paga', async (_name, data) => {
+    const error = vi.spyOn(logger, 'error').mockImplementation(() => undefined);
+    if (data) await db.doc('config/safety').set(data);
+
+    const caught = await readSafetyConfig(db).catch((e: unknown) => e);
+
+    expect(caught).toBeInstanceOf(HttpError);
+    expect((caught as HttpError).code).toBe('SAFETY_UNAVAILABLE');
+    expect(error).toHaveBeenCalledWith('safety.config_unavailable');
+  });
+});
+
+describe('classificationWorstCaseNanoUsd', () => {
+  it('payload real mais o teto de saída, arredondado para cima', () => {
+    // 32.000 × 0,07 + 1.024 × 0,20 µUSD = 2.240 + 204,8 → 2.444.800 nUSD.
+    expect(classificationWorstCaseNanoUsd(VALID_SAFETY_CONFIG, 32_000, 1024)).toBe(2_444_800);
+    expect(
+      classificationWorstCaseNanoUsd(
+        { ...VALID_SAFETY_CONFIG, promptNanoUsdPerMTokens: 1, completionNanoUsdPerMTokens: 0 },
+        1,
+        0,
+      ),
+    ).toBe(1);
+  });
+});
