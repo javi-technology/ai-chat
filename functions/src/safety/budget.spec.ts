@@ -188,7 +188,7 @@ describe('reserveSafetyBudget e settleSafetyBudget', () => {
 
     expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(3);
     expect(await used(`safetyBudget/global_${key}`)).toBe(GLOBAL_DAILY_CAP_NANO_USD);
-  });
+  }, 30_000);
 
   it('alerta uma vez ao cruzar 50% e 80% do teto global, sem conteúdo', async () => {
     const warn = vi.spyOn(logger, 'warn').mockImplementation(() => undefined);

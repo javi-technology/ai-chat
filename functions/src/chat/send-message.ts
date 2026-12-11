@@ -219,11 +219,12 @@ export function sendMessage({
 
     const history = conversationId === null ? [] : await listMessages(db, conversationId);
     const context = toContext(history, body.content);
-    const inputTokens = estimateContextTokens([
-      GENERATOR_POLICY,
-      ...context.map((message) => message.content),
-    ]);
-    checkContextLimit(inputTokens, effectiveContextTokens(plan, model));
+    // Decisão do dono (#57): a política de sistema vai ao gerador e conta no
+    // limite de contexto, mas o custo dela é do produto, fora da reserva e do
+    // débito do usuário.
+    const inputTokens = estimateContextTokens(context.map((message) => message.content));
+    const policyTokens = estimateContextTokens([GENERATOR_POLICY]);
+    checkContextLimit(inputTokens + policyTokens, effectiveContextTokens(plan, model));
     // Limite de 32 mil tokens da unidade avaliada, para toda mensagem (#57).
     checkInputUnitLimit(context, plan.maxTokens);
 
@@ -249,6 +250,11 @@ export function sendMessage({
       worstCaseNanoUsd: worstCaseNanoUsd({
         inputTokens,
         maxTokens: plan.maxTokens,
+        models: [modelPrice(model)],
+      }),
+      absorbedNanoUsd: worstCaseNanoUsd({
+        inputTokens: policyTokens,
+        maxTokens: 0,
         models: [modelPrice(model)],
       }),
       alternatives: () => alternativesFor(db, plan, inputTokens),

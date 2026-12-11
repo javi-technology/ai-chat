@@ -21,6 +21,11 @@ export interface Reservation {
   requestId: string;
   heldMicropoints: number;
   worstCaseNanoUsd: number;
+  /**
+   * Custo absorvido pelo produto (tokens da política de sistema, #57): fora
+   * do bloqueio e descontado do débito no acerto. Ausente quando zero.
+   */
+  absorbedNanoUsd?: number;
   conversionRateId: string;
   pointsPerUsd: number;
   status: ReservationStatus;
@@ -65,8 +70,10 @@ export interface Alternative {
 export interface ReservationInput {
   uid: string;
   requestId: string;
-  /** Pior caso do pedido (ver `worstCaseNanoUsd`). */
+  /** Pior caso do pedido cobrado do usuário (ver `worstCaseNanoUsd`). */
   worstCaseNanoUsd: number;
+  /** Custo que o produto absorve; não entra no bloqueio (ver `Reservation`). */
+  absorbedNanoUsd?: number;
   /**
    * Modelos liberados no plano, para sugerir os que o saldo cobre. Como
    * função, só é chamada no caminho do `402` (fora da transação).
@@ -182,6 +189,7 @@ async function reserveInTransaction(db: Firestore, input: ReservationInput): Pro
       requestId,
       heldMicropoints: worstCase,
       worstCaseNanoUsd: input.worstCaseNanoUsd,
+      ...(input.absorbedNanoUsd ? { absorbedNanoUsd: input.absorbedNanoUsd } : {}),
       ...rate,
       status: 'open',
       generationId: null,

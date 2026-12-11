@@ -3,7 +3,7 @@ import { logger } from 'firebase-functions';
 import request from 'supertest';
 import { streamEventSchema, type StreamEvent } from '@ai-chat/shared';
 import { readWallet } from '../billing/credits';
-import { BROWSER_UA, chatApp, chatUser, seedChat } from '../testing/chat';
+import { BROWSER_UA, chatApp, chatUser, seedChat, userCostUsd } from '../testing/chat';
 import { testDb } from '../testing/firestore';
 import { contentChunk, sseResponse, usageChunk } from '../testing/openrouter';
 
@@ -38,7 +38,7 @@ describe('falha ao gravar a resposta', () => {
     await conversation.set({ uid, title: 'Teste', messageCount: 0 });
     const fetch = vi
       .fn<typeof globalThis.fetch>()
-      .mockResolvedValue(sseResponse([contentChunk('Oi'), ...usageChunk(0.00000015)]));
+      .mockResolvedValue(sseResponse([contentChunk('Oi'), ...usageChunk(userCostUsd(150))]));
     const requestId = randomUUID();
 
     const response = await request(chatApp(db, { fetch }))

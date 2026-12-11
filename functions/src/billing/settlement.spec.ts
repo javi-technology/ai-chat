@@ -15,12 +15,15 @@ interface Scenario {
   allowance?: number;
   topUp?: number;
   reservation: number;
+  /** Parte do custo absorvida pelo produto (política do sistema, #57). */
+  absorbed?: number;
 }
 
 async function prepareReservation({
   allowance = 0,
   topUp = 0,
   reservation,
+  absorbed,
 }: Scenario): Promise<string> {
   const uid = testUid();
   if (allowance > 0) {
@@ -33,6 +36,7 @@ async function prepareReservation({
     uid,
     requestId: 'req-1',
     worstCaseNanoUsd: reservation,
+    ...(absorbed === undefined ? {} : { absorbedNanoUsd: absorbed }),
     alternatives: [],
     now: NOW,
   });
@@ -54,6 +58,34 @@ function settlement(uid: string, extra: Partial<SettlementInput> = {}): Settleme
 }
 
 describe('settle', () => {
+  it('desconta do débito a parte absorvida pelo produto (política do sistema, #57)', async () => {
+    const uid = await prepareReservation({ topUp: 1_000, reservation: 600, absorbed: 150 });
+
+    await settle(db, settlement(uid, { costNanoUsd: 400 }));
+
+    expect(await readWallet(db, uid)).toEqual({
+      franchiseMicropoints: 0,
+      topupMicropoints: 750,
+      heldMicropoints: 0,
+    });
+    const usage = await db.doc(`users/${uid}/ledger/req-1_usage`).get();
+    expect(usage.data()).toMatchObject({
+      amountMicropoints: -250,
+      costNanoUsd: 400,
+      absorbedNanoUsd: 150,
+    });
+  });
+
+  it('parte absorvida maior que o custo real: o usuário não paga nada', async () => {
+    const uid = await prepareReservation({ topUp: 1_000, reservation: 600, absorbed: 500 });
+
+    await settle(db, settlement(uid, { costNanoUsd: 400 }));
+
+    expect((await readWallet(db, uid)).topupMicropoints).toBe(1_000);
+    const usage = await db.doc(`users/${uid}/ledger/req-1_usage`).get();
+    expect(usage.data()).toMatchObject({ amountMicropoints: 0, absorbedNanoUsd: 400 });
+  });
+
   it('debita o custo real, devolve a diferença da reserva e grava o consumo', async () => {
     const uid = await prepareReservation({ topUp: 1_000, reservation: 600 });
 

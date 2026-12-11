@@ -6,7 +6,15 @@ import request from 'supertest';
 import { MAX_MESSAGE_CHARS, streamEventSchema, type StreamEvent } from '@ai-chat/shared';
 import { readWallet } from '../billing/credits';
 import { GENERATOR_POLICY } from '../safety/policy';
-import { BROWSER_UA, chatApp, chatUser, seedChat, TEST_PLAN, testModel } from '../testing/chat';
+import {
+  BROWSER_UA,
+  chatApp,
+  chatUser,
+  seedChat,
+  TEST_PLAN,
+  testModel,
+  userCostUsd,
+} from '../testing/chat';
 import { testDb } from '../testing/firestore';
 import {
   contentChunk,
@@ -80,7 +88,7 @@ describe('POST /conversations/:id/messages', () => {
     const openRouter = fakeOpenRouter([
       contentChunk('Oi, '),
       contentChunk('tudo bem?'),
-      ...usageChunk(0.00000015),
+      ...usageChunk(userCostUsd(150)),
     ]);
     const requestId = randomUUID();
 
@@ -164,7 +172,7 @@ describe('POST /conversations/:id/messages', () => {
           ...(reasoningTokens === null
             ? {}
             : { completion_tokens_details: { reasoning_tokens: reasoningTokens } }),
-          cost: 0.0000003,
+          cost: userCostUsd(300),
         },
       },
       '[DONE]',

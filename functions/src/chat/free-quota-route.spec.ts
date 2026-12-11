@@ -2,7 +2,15 @@ import { randomUUID } from 'node:crypto';
 import request from 'supertest';
 import { streamEventSchema, type StreamEvent } from '@ai-chat/shared';
 import { readWallet } from '../billing/credits';
-import { BROWSER_UA, chatApp, chatUser, seedChat, TEST_PLAN, testModel } from '../testing/chat';
+import {
+  BROWSER_UA,
+  chatApp,
+  chatUser,
+  seedChat,
+  TEST_PLAN,
+  testModel,
+  userCostUsd,
+} from '../testing/chat';
 import { testDb } from '../testing/firestore';
 import { contentChunk, sseResponse, usageChunk } from '../testing/openrouter';
 
@@ -47,7 +55,7 @@ describe('cota diária do Free para o assinante que zerou (bloco 2)', () => {
     const ctx = await plusSubscriber(0);
     const fetch = vi
       .fn<typeof globalThis.fetch>()
-      .mockResolvedValue(sseResponse([contentChunk('Oi'), ...usageChunk(0.00000015)]));
+      .mockResolvedValue(sseResponse([contentChunk('Oi'), ...usageChunk(userCostUsd(150))]));
 
     const response = await send(ctx.auth, ctx.freeModelId, fetch);
 
@@ -84,7 +92,7 @@ describe('cota diária do Free para o assinante que zerou (bloco 2)', () => {
     const ctx = await plusSubscriber(50_000_000);
     const fetch = vi
       .fn<typeof globalThis.fetch>()
-      .mockResolvedValue(sseResponse([contentChunk('Oi'), ...usageChunk(0.00000015)]));
+      .mockResolvedValue(sseResponse([contentChunk('Oi'), ...usageChunk(userCostUsd(150))]));
 
     const response = await send(ctx.auth, ctx.plusModelId, fetch);
 

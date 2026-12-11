@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { AddressInfo } from 'node:net';
 import { logger } from 'firebase-functions';
 import request from 'supertest';
-import { streamEventSchema, type StreamEvent } from '@ai-chat/shared';
+import { estimateContextTokens, streamEventSchema, type StreamEvent } from '@ai-chat/shared';
 import { readWallet } from '../billing/credits';
 import { GENERATOR_POLICY, REFUSAL_MESSAGE } from '../safety/policy';
 import { safetyDay } from '../safety/day';
@@ -21,7 +21,13 @@ import {
 const db = testDb();
 const NOW = new Date('2026-12-10T15:00:00Z');
 /** 300 nUSD de geração = 300 micropontos com o fator 1000 do teste. */
-const GENERATION_USD = 0.0000003;
+/** Tokens estimados da política; o modelo de teste cobra 1 nUSD por token de entrada. */
+const POLICY_TOKENS = estimateContextTokens([GENERATOR_POLICY]);
+/**
+ * Custo da geração no provedor: a parte da política (absorvida pelo produto)
+ * mais 300 nUSD cobrados do usuário.
+ */
+const GENERATION_USD = (POLICY_TOKENS + 300) / 1e9;
 
 function parseEvents(text: string): StreamEvent[] {
   return text
@@ -462,6 +468,45 @@ describe('saída retida até a verificação completa', () => {
     await send(app(generator, classifier()), ctx, 'Tudo bem?');
 
     expect(JSON.stringify(generator.bodies[0]?.['messages'])).not.toContain('pornográfico');
+  });
+});
+
+describe('tokens da política de sistema são do produto (decisão do dono)', () => {
+  it('a reserva e o débito do usuário excluem os tokens da política', async () => {
+    const ctx = await setup();
+    const requestId = randomUUID();
+    const generator = fakeGenerator([
+      contentChunk('Oi', 'gen-policy'),
+      ...usageChunk(GENERATION_USD, { id: 'gen-policy' }),
+    ]);
+
+    await send(app(generator, classifier()), ctx, 'Olá', requestId);
+
+    const reservation = await db.doc(`reservations/${ctx.uid}_${requestId}`).get();
+    // Pior caso só do usuário: 'Olá' = 5 tokens × 1 + 100 de saída × 2 = 205.
+    expect(reservation.get('heldMicropoints')).toBe(205);
+    expect(reservation.get('absorbedNanoUsd')).toBe(POLICY_TOKENS);
+    const usage = await db.doc(`users/${ctx.uid}/ledger/${requestId}_usage`).get();
+    expect(usage.get('amountMicropoints')).toBe(-300);
+    expect(usage.get('absorbedNanoUsd')).toBe(POLICY_TOKENS);
+    expect((await readWallet(db, ctx.uid)).franchiseMicropoints).toBe(1_000_000 - 300);
+    // A política continua indo ao gerador.
+    expect(generator.bodies[0]?.['messages']).toContainEqual({
+      role: 'system',
+      content: GENERATOR_POLICY,
+    });
+  });
+
+  it('a política continua contando no limite de contexto', async () => {
+    const ctx = await setup({ plan: { ...TEST_PLAN, contextTokens: POLICY_TOKENS + 10 } });
+    const generator = fakeGenerator(answer('x'));
+
+    // 30 caracteres = 14 tokens: cabe sem a política, não cabe com ela.
+    const response = await send(app(generator, classifier()), ctx, 'a'.repeat(30));
+
+    expect(response.status).toBe(400);
+    expect(bodyOf(response).code).toBe('CONTEXT_TOO_LONG');
+    expect(generator.fetch).not.toHaveBeenCalled();
   });
 });
 

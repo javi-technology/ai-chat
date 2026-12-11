@@ -77,7 +77,10 @@ export async function settle(db: Firestore, input: SettlementInput): Promise<voi
       return;
     }
 
-    const micropoints = nanoUsdToMicropoints(costNanoUsd, reservation.pointsPerUsd);
+    // Parte absorvida pelo produto (política do sistema, #57): o ledger guarda
+    // o custo real e a parte absorvida; o usuário paga só o resto, com piso zero.
+    const absorbed = Math.min(reservation.absorbedNanoUsd ?? 0, costNanoUsd);
+    const micropoints = nanoUsdToMicropoints(costNanoUsd - absorbed, reservation.pointsPerUsd);
     const debit = splitDebit(wallet, micropoints, reservation.freeQuotaAllowed === true);
     const base: Omit<
       LedgerEntry,
@@ -92,6 +95,7 @@ export async function settle(db: Firestore, input: SettlementInput): Promise<voi
       tokensIn: input.tokensIn,
       tokensOut: input.tokensOut,
       reasoningTokens: input.reasoningTokens ?? null,
+      ...(absorbed > 0 ? { absorbedNanoUsd: absorbed } : {}),
     };
     createLedgerEntry(tx, db, {
       ...base,
