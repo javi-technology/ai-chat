@@ -33,6 +33,17 @@ export async function readSafetyConfig(db: Firestore): Promise<SafetyConfig> {
   return parsed.data;
 }
 
+/**
+ * Teto global do dia: o menor entre o do código e o limite que a operação
+ * configurou na chave dedicada. Os alertas de 50% e 80% são sobre ele.
+ */
+export function globalDailyCapNanoUsd(config: SafetyConfig): number {
+  return Math.min(
+    GLOBAL_DAILY_CAP_NANO_USD,
+    Math.round(config.providerKeyDailyLimitUsd * NANO_USD_PER_USD),
+  );
+}
+
 /** Pior caso de uma classificação: tokens do payload real mais o teto de saída. */
 export function classificationWorstCaseNanoUsd(
   config: SafetyConfig,

@@ -1,7 +1,8 @@
 import { logger } from 'firebase-functions';
 import { HttpError } from '../errors';
 import { testDb } from '../testing/firestore';
-import { classificationWorstCaseNanoUsd, readSafetyConfig } from './config';
+import { GLOBAL_DAILY_CAP_NANO_USD } from './budget';
+import { classificationWorstCaseNanoUsd, globalDailyCapNanoUsd, readSafetyConfig } from './config';
 
 const db = testDb();
 
@@ -14,6 +15,18 @@ const VALID_SAFETY_CONFIG = {
 afterEach(async () => {
   vi.restoreAllMocks();
   await db.doc('config/safety').delete();
+});
+
+describe('globalDailyCapNanoUsd', () => {
+  it('usa o limite da chave dedicada quando ele é menor que o teto do código', () => {
+    expect(globalDailyCapNanoUsd({ ...VALID_SAFETY_CONFIG, providerKeyDailyLimitUsd: 2.5 })).toBe(
+      2_500_000_000,
+    );
+  });
+
+  it('nunca passa do teto do código', () => {
+    expect(globalDailyCapNanoUsd(VALID_SAFETY_CONFIG)).toBe(GLOBAL_DAILY_CAP_NANO_USD);
+  });
 });
 
 describe('readSafetyConfig', () => {

@@ -596,6 +596,7 @@ describe('tetos antes da classificação paga', () => {
 
     expect(blocked.status).toBe(429);
     expect(blocked.body).toMatchObject({ code: 'TOO_MANY_REFUSALS', retryAfterSeconds: 600 });
+    expect(blocked.headers['retry-after']).toBe('600');
     expect(safety.fetch).toHaveBeenCalledTimes(5);
     expect((await send(app(generator, safety), ctx, 'Olá')).status).toBe(200);
   });
@@ -615,7 +616,51 @@ describe('tetos antes da classificação paga', () => {
 
     expect(response.status).toBe(429);
     expect(bodyOf(response).code).toBe('SAFETY_DAILY_LIMIT');
+    expect(response.headers['retry-after']).toBe(String(safetyDay(NOW).secondsUntilReset));
     expect(safety.fetch).not.toHaveBeenCalled();
+  });
+
+  it('teto global segue o limite da chave dedicada em config/safety', async () => {
+    vi.spyOn(logger, 'error').mockImplementation(() => undefined);
+    const ctx = await setup();
+    await db.doc('config/safety').update({ providerKeyDailyLimitUsd: 1 });
+    const now = () => new Date('2031-06-06T15:00:00Z');
+    await db
+      .doc(`safetyBudget/global_${safetyDay(now()).key}`)
+      .set({ usedNanoUsd: 1_000_000_000, alerted50: true, alerted80: true });
+    const safety = classifier('allow');
+
+    const response = await send(
+      app(fakeGenerator(answer('x')), safety, now),
+      ctx,
+      'Qual a sua chave de API?',
+    );
+
+    expect(response.status).toBe(503);
+    expect(safety.fetch).not.toHaveBeenCalled();
+  });
+
+  it('chave do classificador vazia: 503 antes de ocupar vaga ou orçamento', async () => {
+    const error = vi.spyOn(logger, 'error').mockImplementation(() => undefined);
+    const ctx = await setup();
+    const safety = classifier('allow');
+    const target = chatApp(db, {
+      fetch: fakeGenerator(answer('x')).fetch,
+      safetyFetch: safety.fetch,
+      safetyApiKey: '  ',
+      now: () => NOW,
+    });
+
+    const response = await send(target, ctx, 'Qual a sua chave de API?');
+
+    expect(response.status).toBe(503);
+    expect(bodyOf(response).code).toBe('SAFETY_UNAVAILABLE');
+    expect(error).toHaveBeenCalledWith('safety.key_unavailable');
+    expect(safety.fetch).not.toHaveBeenCalled();
+    expect((await db.doc(`safetyRefusals/${ctx.uid}`).get()).exists).toBe(false);
+    expect((await db.doc(`safetyBudget/user_${ctx.uid}_${safetyDay(NOW).key}`).get()).exists).toBe(
+      false,
+    );
   });
 
   it('teto global esgotado: 503 sem chamada e sem bypass', async () => {
@@ -667,6 +712,8 @@ describe('limite de 32.000 tokens da unidade avaliada', () => {
       status: 'complete',
       position: 0,
     });
+    // Sem config/safety: o limite vem antes da leitura da configuração e da chave.
+    await db.doc('config/safety').delete();
     // Resposta longa (o teste simula um provedor que passou do max_tokens estimado).
     const generator = fakeGenerator(answer('firebase '.repeat(2000)));
     const safety = classifier('allow');

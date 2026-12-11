@@ -11,7 +11,7 @@ import {
   type Stage,
   type Verdict,
 } from './classifier';
-import { classificationWorstCaseNanoUsd, readSafetyConfig } from './config';
+import { classificationWorstCaseNanoUsd, globalDailyCapNanoUsd, readSafetyConfig } from './config';
 import { checkOutputUnitLimit } from './context-limit';
 import { containsProtectedValue } from './protected-match';
 import { beginPaidClassification, finishPaidClassification } from './refusals';
@@ -67,15 +67,21 @@ async function classifyStage(
 ): Promise<Verdict> {
   const { db, now } = deps;
   const { uid, requestId } = request;
-  const config = await readSafetyConfig(db);
+  // Ordem: limite da unidade, chave e configuração antes de ocupar vaga do
+  // contador ou orçamento; nenhuma dessas falhas consome nada.
+  if (stage === 'output') checkOutputUnitLimit(request.turns, response ?? '');
   let apiKey: string;
   try {
     apiKey = deps.safetyApiKey();
   } catch {
+    apiKey = '';
+  }
+  // `defineSecret` sem valor devolve string vazia: falha fechada já aqui.
+  if (apiKey.trim() === '') {
     logger.error('safety.key_unavailable');
     throw safetyUnavailableError();
   }
-  if (stage === 'output') checkOutputUnitLimit(request.turns, response ?? '');
+  const config = await readSafetyConfig(db);
   const payloadTokens = classificationTokens(
     classificationMessages(stage, request.turns, response),
   );
@@ -91,6 +97,7 @@ async function classifyStage(
         payloadTokens,
         CLASSIFIER_MAX_TOKENS,
       ),
+      globalCapNanoUsd: globalDailyCapNanoUsd(config),
       now: now(),
     });
   } catch (error) {

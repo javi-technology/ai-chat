@@ -30,6 +30,7 @@ function input(uid: string, now: Date, worstCaseNanoUsd: number, overrides = {})
     requestId: randomUUID(),
     stage: 'input' as const,
     worstCaseNanoUsd,
+    globalCapNanoUsd: GLOBAL_DAILY_CAP_NANO_USD,
     now,
     ...overrides,
   };
@@ -189,6 +190,22 @@ describe('reserveSafetyBudget e settleSafetyBudget', () => {
     expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(3);
     expect(await used(`safetyBudget/global_${key}`)).toBe(GLOBAL_DAILY_CAP_NANO_USD);
   }, 30_000);
+
+  it('teto global menor (limite da chave): recusa e alerta sobre ele', async () => {
+    const warn = vi.spyOn(logger, 'warn').mockImplementation(() => undefined);
+    vi.spyOn(logger, 'error').mockImplementation(() => undefined);
+    const { now, key } = isolatedDay();
+    const cap = { globalCapNanoUsd: 100_000_000, planId: 'pro' as const };
+
+    await reserveSafetyBudget(db, input(testUid(), now, 50_000_000, cap));
+    expect(warn).toHaveBeenCalledWith('safety.global_budget_alert', {
+      day: key,
+      thresholdPercent: 50,
+    });
+    const error = await errorOf(reserveSafetyBudget(db, input(testUid(), now, 60_000_000, cap)));
+    expect(error.status).toBe(503);
+    expect(await used(`safetyBudget/global_${key}`)).toBe(50_000_000);
+  });
 
   it('alerta uma vez ao cruzar 50% e 80% do teto global, sem conteúdo', async () => {
     const warn = vi.spyOn(logger, 'warn').mockImplementation(() => undefined);

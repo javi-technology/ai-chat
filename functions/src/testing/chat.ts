@@ -68,11 +68,13 @@ export function chatApp(
   {
     fetch,
     safetyFetch,
+    safetyApiKey = 'sk-safety-test',
     protectedValues = [],
     now = () => new Date(),
   }: {
     fetch?: typeof globalThis.fetch;
     safetyFetch?: typeof globalThis.fetch;
+    safetyApiKey?: string;
     protectedValues?: readonly string[];
     now?: () => Date;
   } = {},
@@ -85,7 +87,7 @@ export function chatApp(
     openrouterApiKey: () => 'sk-test',
     openrouterFetch:
       fetch ?? (() => Promise.reject(new Error('A OpenRouter real nunca é chamada nos testes.'))),
-    safetyApiKey: () => 'sk-safety-test',
+    safetyApiKey: () => safetyApiKey,
     // Sem classificador simulado, a chamada falha (fechada): o real nunca é chamado.
     safetyFetch:
       safetyFetch ??

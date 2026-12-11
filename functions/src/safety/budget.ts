@@ -41,6 +41,8 @@ export interface SafetyReservationInput extends SafetyCallKey {
   planId: PlanId;
   /** Pior caso da chamada: payload real mais o teto de saída, ao preço configurado. */
   worstCaseNanoUsd: number;
+  /** Teto global do dia (ver `globalDailyCapNanoUsd`), nunca acima de `GLOBAL_DAILY_CAP_NANO_USD`. */
+  globalCapNanoUsd: number;
   now: Date;
 }
 
@@ -87,7 +89,8 @@ export async function reserveSafetyBudget(
       }
       const globalUsed = (globalDoc.get('usedNanoUsd') as number | undefined) ?? 0;
       const globalAfter = globalUsed + input.worstCaseNanoUsd;
-      if (globalAfter > GLOBAL_DAILY_CAP_NANO_USD) throw new GlobalExhausted();
+      const globalCap = Math.min(input.globalCapNanoUsd, GLOBAL_DAILY_CAP_NANO_USD);
+      if (globalAfter > globalCap) throw new GlobalExhausted();
 
       const globalUpdate: Record<string, unknown> = {
         day: day.key,
@@ -95,7 +98,7 @@ export async function reserveSafetyBudget(
         expiresAt,
       };
       for (const threshold of ALERT_THRESHOLDS) {
-        const crossed = globalAfter * 100 >= GLOBAL_DAILY_CAP_NANO_USD * threshold;
+        const crossed = globalAfter * 100 >= globalCap * threshold;
         if (crossed && globalDoc.get(`alerted${String(threshold)}`) !== true) {
           globalUpdate[`alerted${String(threshold)}`] = true;
           alerts.push(threshold);

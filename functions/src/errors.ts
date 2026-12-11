@@ -291,6 +291,10 @@ export const errorHandler: ErrorRequestHandler = (caught: unknown, req, res, _ne
       res.status(error.status).json(body);
       return;
     }
+    const retryAfter = error.details['retryAfterSeconds'];
+    if (error.status === 429 && typeof retryAfter === 'number' && !res.get('Retry-After')) {
+      res.set('Retry-After', String(retryAfter));
+    }
     res.status(error.status).json({ ...error.details, code: error.code, message: error.message });
     return;
   }
