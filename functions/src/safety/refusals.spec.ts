@@ -3,7 +3,8 @@ import { testDb, testUid } from '../testing/firestore';
 import { beginPaidClassification, finishPaidClassification } from './refusals';
 
 const db = testDb();
-// 12:01 em Brasília; a janela de 10 min começa às 15:00 UTC.
+// 12:01 em Brasília. A janela de 10 minutos é móvel: conta as vagas dos
+// últimos 10 minutos a partir de cada tentativa.
 const NOW = new Date('2026-12-10T15:01:00Z');
 
 function at(minutes: number): Date {
@@ -26,15 +27,48 @@ async function errorOf(promise: Promise<unknown>): Promise<HttpError> {
 }
 
 describe('contador de recusas e falhas antes da classificação paga', () => {
-  it('5 recusas em 10 minutos: 429 TOO_MANY_REFUSALS até o fim da janela', async () => {
+  it('5 recusas em 10 minutos: 429 TOO_MANY_REFUSALS até a mais antiga sair da janela', async () => {
     const uid = testUid();
-    for (let i = 0; i < 5; i += 1) await refuse(uid, NOW);
+    await refuse(uid, NOW);
+    for (let i = 0; i < 4; i += 1) await refuse(uid, at(3));
 
-    const error = await errorOf(beginPaidClassification(db, uid, NOW));
+    const error = await errorOf(beginPaidClassification(db, uid, at(4)));
 
     expect(error.status).toBe(429);
     expect(error.code).toBe('TOO_MANY_REFUSALS');
-    expect(error.details).toEqual({ retryAfterSeconds: 9 * 60 });
+    // A mais antiga (NOW) sai da janela em NOW + 10 min: faltam 6 minutos.
+    expect(error.details).toEqual({ retryAfterSeconds: 6 * 60 });
+  });
+
+  it('janela móvel: 5 recusas às 15:09:59 e mais 5 às 15:10:00 não passam (QA-02)', async () => {
+    const uid = testUid();
+    const before = new Date('2026-12-10T15:09:59Z');
+    const after = new Date('2026-12-10T15:10:00Z');
+    for (let i = 0; i < 5; i += 1) await refuse(uid, before);
+
+    const error = await errorOf(beginPaidClassification(db, uid, after));
+
+    expect(error.code).toBe('TOO_MANY_REFUSALS');
+    expect(error.details).toEqual({ retryAfterSeconds: 599 });
+  });
+
+  it('virada exata: a vaga sai da janela 10 minutos depois, nem 1 ms antes', async () => {
+    const uid = testUid();
+    for (let i = 0; i < 5; i += 1) await refuse(uid, NOW);
+    const exit = NOW.getTime() + 10 * 60_000;
+
+    const error = await errorOf(beginPaidClassification(db, uid, new Date(exit - 1)));
+    expect(error.details).toEqual({ retryAfterSeconds: 1 });
+    await expect(beginPaidClassification(db, uid, new Date(exit))).resolves.toBeDefined();
+  });
+
+  it('guarda no máximo 5 horários no documento', async () => {
+    const uid = testUid();
+    for (let i = 0; i < 5; i += 1) await refuse(uid, at(i * 3));
+
+    const recent = (await db.doc(`safetyRefusals/${uid}`).get()).get('recent') as number[];
+    expect(recent.length).toBeLessThanOrEqual(5);
+    expect(Math.min(...recent)).toBe(at(3).getTime());
   });
 
   it('falha técnica conta como recusa', async () => {
@@ -55,11 +89,11 @@ describe('contador de recusas e falhas antes da classificação paga', () => {
     await expect(beginPaidClassification(db, uid, NOW)).resolves.toBeDefined();
   });
 
-  it('libera quando a janela de 10 minutos expira', async () => {
+  it('libera quando a mais antiga completa 10 minutos', async () => {
     const uid = testUid();
     for (let i = 0; i < 5; i += 1) await refuse(uid, NOW);
-    await expect(beginPaidClassification(db, uid, at(8))).rejects.toThrow(HttpError);
-    await expect(beginPaidClassification(db, uid, at(9))).resolves.toBeDefined();
+    await expect(beginPaidClassification(db, uid, at(9))).rejects.toThrow(HttpError);
+    await expect(beginPaidClassification(db, uid, at(10))).resolves.toBeDefined();
   });
 
   it('20 no dia de Brasília: 429 até a meia-noite, mesmo com a janela curta livre', async () => {
@@ -89,13 +123,35 @@ describe('contador de recusas e falhas antes da classificação paga', () => {
     expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(5);
   }, 30_000);
 
-  it('aprovação depois da virada da janela não desconta da janela nova', async () => {
+  it('aprovação devolve a própria vaga', async () => {
     const uid = testUid();
-    const slot = await beginPaidClassification(db, uid, at(8));
-    for (let i = 0; i < 5; i += 1) await refuse(uid, at(9));
+    const slot = await beginPaidClassification(db, uid, NOW);
+    for (let i = 0; i < 4; i += 1) await refuse(uid, at(1));
+    await expect(beginPaidClassification(db, uid, at(1))).rejects.toThrow(HttpError);
 
     await finishPaidClassification(db, uid, slot, 'allowed');
 
-    await expect(beginPaidClassification(db, uid, at(9))).rejects.toThrow(HttpError);
+    await expect(beginPaidClassification(db, uid, at(1))).resolves.toBeDefined();
   });
+
+  it('aprovação de vaga que já saiu da janela não libera as novas', async () => {
+    const uid = testUid();
+    const slot = await beginPaidClassification(db, uid, NOW);
+    for (let i = 0; i < 5; i += 1) await refuse(uid, at(10));
+
+    await finishPaidClassification(db, uid, slot, 'allowed');
+
+    await expect(beginPaidClassification(db, uid, at(10))).rejects.toThrow(HttpError);
+  });
+
+  it('simultâneas na janela móvel com vagas antigas: só completam até 5', async () => {
+    const uid = testUid();
+    for (let i = 0; i < 3; i += 1) await refuse(uid, NOW);
+
+    const results = await Promise.allSettled(
+      Array.from({ length: 6 }, () => beginPaidClassification(db, uid, at(9))),
+    );
+
+    expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(2);
+  }, 30_000);
 });

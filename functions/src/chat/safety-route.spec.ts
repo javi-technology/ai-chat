@@ -782,7 +782,8 @@ describe('cancelamento', () => {
         .catch(() => undefined);
       await vi.waitFor(async () => {
         const counter = await db.doc(`safetyRefusals/${ctx.uid}`).get();
-        expect(counter.get('shortCount')).toBe(1);
+        expect(counter.get('recent')).toHaveLength(1);
+        expect(counter.get('dayCount')).toBe(1);
       });
       expect(generator.fetch).not.toHaveBeenCalled();
       expect(await reservationCount(ctx.uid)).toBe(0);
