@@ -175,13 +175,11 @@ describe('reserveSafetyBudget e settleSafetyBudget', () => {
 
   it('reservas simultâneas não passam do teto global', async () => {
     const { now, key } = isolatedDay();
-    await db
-      .doc(`safetyBudget/global_${key}`)
-      .set({
-        usedNanoUsd: GLOBAL_DAILY_CAP_NANO_USD - 30_000_000,
-        alerted50: true,
-        alerted80: true,
-      });
+    await db.doc(`safetyBudget/global_${key}`).set({
+      usedNanoUsd: GLOBAL_DAILY_CAP_NANO_USD - 30_000_000,
+      alerted50: true,
+      alerted80: true,
+    });
     vi.spyOn(logger, 'error').mockImplementation(() => undefined);
 
     const results = await Promise.allSettled(
