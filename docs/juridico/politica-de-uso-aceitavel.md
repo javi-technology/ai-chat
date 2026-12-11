@@ -98,8 +98,8 @@ restrito, registrado e auditado. Consulte a
 do app, processamento externo, retenção de segurança e ledger/evidências.
 
 Recusas, falhas e cancelamentos da verificação contam num limite por conta.
-Quem passa de 5 em 10 minutos ou de 20 no mesmo dia fica temporariamente sem a
-verificação e, portanto, sem resposta a mensagens marcadas. Há também um limite
+Ao atingir 5 em 10 minutos ou 20 no mesmo dia, novas verificações ficam
+temporariamente bloqueadas e, portanto, mensagens marcadas ficam sem resposta. Há também um limite
 diário de gasto com verificações por conta. Os limites diários se renovam à
 meia-noite, no horário de Brasília. Mensagens não marcadas continuam
 funcionando. Esses limites não são punição e não suspendem a conta.
