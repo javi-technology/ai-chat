@@ -12,7 +12,7 @@
   --color-border-subtle: #e4e4e7;
   --color-primary: #1d4ed8;
   --color-primary-hover: #1e40af;
-  --color-primary-soft: #eff6ff;
+  --color-primary-soft: #e0ebff;
   --color-on-primary: #ffffff;
   --color-focus: #2563eb;
   --color-danger: #b91c1c;
@@ -49,8 +49,11 @@ body {
   color: var(--color-text);
 }
 
-/* Foco visível e consistente para quem navega pelo teclado. */
-:focus-visible {
-  outline: 2px solid var(--color-focus);
-  outline-offset: 2px;
+/* Foco visível e consistente para quem navega pelo teclado. Na camada base,
+   para que um utilitário do componente possa trocar o indicador. */
+@layer base {
+  :focus-visible {
+    outline: 2px solid var(--color-focus);
+    outline-offset: 2px;
+  }
 }
