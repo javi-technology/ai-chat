@@ -185,6 +185,18 @@ describe('classify', () => {
       expect(verdict).toEqual({ kind: 'failure', reason: 'aborted', costNanoUsd: null });
     });
 
+    it.each([['null'], ['"texto"'], ['42'], ['[]']])(
+      'HTTP 200 com corpo JSON que não é objeto (%s) vira falha inválida, sem custo',
+      async (body) => {
+        const fetch = vi.fn(() => Promise.resolve(new Response(body, { status: 200 })));
+        expect(await classify('input', TURNS, undefined, options(fetch))).toEqual({
+          kind: 'failure',
+          reason: 'invalid',
+          costNanoUsd: null,
+        });
+      },
+    );
+
     it('corpo que não é JSON vira falha', async () => {
       const fetch = vi.fn(() => Promise.resolve(new Response('<html>', { status: 200 })));
       expect(await classify('input', TURNS, undefined, options(fetch))).toEqual({

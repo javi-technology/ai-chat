@@ -109,7 +109,7 @@ export async function classify(
 ): Promise<Verdict> {
   const timeout = AbortSignal.timeout(timeoutMs);
   const combined = signal ? AbortSignal.any([signal, timeout]) : timeout;
-  let raw: RawReply;
+  let raw: unknown;
   try {
     const reply = await fetchFn(CHAT_URL, {
       method: 'POST',
@@ -135,7 +135,7 @@ export async function classify(
       logger.warn('safety.classifier_http_error', { status: reply.status });
       return { kind: 'failure', reason: 'http', costNanoUsd: null };
     }
-    raw = (await reply.json()) as RawReply;
+    raw = await reply.json();
   } catch (error) {
     if (signal?.aborted) return { kind: 'failure', reason: 'aborted', costNanoUsd: null };
     if (timeout.aborted) return { kind: 'failure', reason: 'timeout', costNanoUsd: null };
@@ -144,8 +144,13 @@ export async function classify(
     }
     return { kind: 'failure', reason: 'network', costNanoUsd: null };
   }
-  const costNanoUsd = usdToNanoUsd(raw.usage?.cost);
-  const decision = parseDecision(raw.choices?.[0]?.message?.content);
+  // HTTP 200 com JSON que não é objeto (ex.: `null`): resposta inválida, custo sem dado.
+  if (typeof raw !== 'object' || raw === null) {
+    return { kind: 'failure', reason: 'invalid', costNanoUsd: null };
+  }
+  const body = raw as RawReply;
+  const costNanoUsd = usdToNanoUsd(body.usage?.cost);
+  const decision = parseDecision(body.choices?.[0]?.message?.content);
   if (!decision) return { kind: 'failure', reason: 'invalid', costNanoUsd };
   return decision.decision === 'allow'
     ? { kind: 'allow', costNanoUsd }
