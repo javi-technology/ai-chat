@@ -703,6 +703,22 @@ describe('limite de 32.000 tokens da unidade avaliada', () => {
     expect(generator.fetch).not.toHaveBeenCalled();
   });
 
+  it('saída sem sinais acima do limite (QA-01): retém, sem delta, histórico vazio', async () => {
+    vi.spyOn(logger, 'error').mockImplementation(() => undefined);
+    const ctx = await setup();
+    const generator = fakeGenerator(answer('mar '.repeat(25_000)));
+    const safety = classifier('allow');
+
+    const response = await send(app(generator, safety), ctx, 'Olá');
+
+    const events = parseEvents(response.text);
+    expect(safety.fetch).not.toHaveBeenCalled();
+    expect(deltas(events)).toEqual([]);
+    expect(response.text).not.toContain('mar mar');
+    expect(events.at(-1)).toMatchObject({ type: 'error', code: 'CONTEXT_TOO_LONG' });
+    expect((await messages(ctx.conversationId))[1]).toMatchObject({ content: '', status: 'error' });
+  });
+
   it('saída suspeita que passaria do limite com a resposta: não entrega', async () => {
     vi.spyOn(logger, 'error').mockImplementation(() => undefined);
     const ctx = await setup({ plan: BIG_PLAN });

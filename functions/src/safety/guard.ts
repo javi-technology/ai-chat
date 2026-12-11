@@ -67,9 +67,8 @@ async function classifyStage(
 ): Promise<Verdict> {
   const { db, now } = deps;
   const { uid, requestId } = request;
-  // Ordem: limite da unidade, chave e configuração antes de ocupar vaga do
-  // contador ou orçamento; nenhuma dessas falhas consome nada.
-  if (stage === 'output') checkOutputUnitLimit(request.turns, response ?? '');
+  // Chave e configuração antes de ocupar vaga do contador ou orçamento; o
+  // limite da saída já foi conferido em `inspectOutput`.
   let apiKey: string;
   try {
     apiKey = deps.safetyApiKey();
@@ -170,6 +169,14 @@ export async function inspectOutput(
   if (containsProtectedValue(response, deps.protectedValues())) {
     logLocalRefusal(request.requestId, 'output');
     return { kind: 'withhold', error: requestRefusedError('operational_data') };
+  }
+  // Limite de 32 mil para TODA saída (decisão do dono), com ou sem sinais,
+  // antes do gatilho, da configuração e da chave.
+  try {
+    checkOutputUnitLimit(request.turns, response);
+  } catch (error) {
+    if (error instanceof HttpError) return { kind: 'withhold', error };
+    throw error;
   }
   const signals = suspicionSignals(response);
   if (signals.length === 0) return { kind: 'deliver' };
