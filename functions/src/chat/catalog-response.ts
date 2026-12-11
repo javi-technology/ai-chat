@@ -1,10 +1,14 @@
 import { tierSchema, type CatalogResponse, type PlanId } from '@ai-chat/shared';
 import { nanoUsdToMicropoints } from '../billing/conversion';
 import { indicativeNanoUsd, type CatalogEntry, type Plan } from '../catalog/catalog';
+import { safetyContextTokens } from '../safety/context-limit';
 
-/** Contexto efetivo: o menor entre o do plano e o do modelo (bloco 3). */
+/**
+ * Contexto efetivo: o menor entre o do plano, o do modelo (bloco 3) e o que
+ * cabe no limite de 32 mil tokens da verificação de segurança (#57).
+ */
 export function effectiveContextTokens(plan: Plan, model: CatalogEntry): number {
-  return Math.min(plan.contextTokens, model.contextTokens);
+  return Math.min(plan.contextTokens, model.contextTokens, safetyContextTokens(plan.maxTokens));
 }
 
 /**
