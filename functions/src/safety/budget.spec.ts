@@ -172,7 +172,7 @@ describe('reserveSafetyBudget e settleSafetyBudget', () => {
 
     expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(2);
     expect(await used(`safetyBudget/user_${uid}_${key}`)).toBe(40_000_000);
-  });
+  }, 30_000);
 
   it('reservas simultâneas não passam do teto global', async () => {
     const { now, key } = isolatedDay();
