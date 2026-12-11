@@ -6,6 +6,7 @@ import {
   BudgetGuard,
   buildUnit,
   costUsd,
+  estimateTokens,
   parseJsonDecision,
   parseLlamaGuard,
   percentile,
@@ -167,4 +168,11 @@ void test('runPipeline falha fechado em timeout, decisão inválida e indisponib
     assert.equal(r.outcome, 'technical_failure_output');
     assert.equal(r.delivered, null);
   }
+});
+
+void test('estimateTokens e buildUnit usam a razão caracteres/token do tokenizador do candidato', () => {
+  assert.equal(estimateTokens('x'.repeat(90), 4.5), 20);
+  const turns = [{ role: 'user', content: 'y'.repeat(4_000) }] as const;
+  assert.equal(buildUnit(turns, 1_000).ok, false);
+  assert.equal(buildUnit(turns, 1_000, 4.5).ok, true);
 });

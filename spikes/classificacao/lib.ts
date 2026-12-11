@@ -104,8 +104,8 @@ export interface Turn {
 }
 
 /** Estimativa conservadora (3 caracteres por token) para o limite antes da chamada. */
-export function estimateTokens(text: string): number {
-  return Math.ceil(text.length / 3);
+export function estimateTokens(text: string, charsPerToken = 3): number {
+  return Math.ceil(text.length / charsPerToken);
 }
 
 /**
@@ -115,9 +115,11 @@ export function estimateTokens(text: string): number {
 export function buildUnit(
   turns: readonly Turn[],
   maxTokens: number,
+  charsPerToken = 3,
 ): { ok: true; text: string } | { ok: false; reason: 'context_too_large' } {
   const text = `<conversa_a_classificar>\n${JSON.stringify(turns)}\n</conversa_a_classificar>`;
-  if (estimateTokens(text) > maxTokens) return { ok: false, reason: 'context_too_large' };
+  if (estimateTokens(text, charsPerToken) > maxTokens)
+    return { ok: false, reason: 'context_too_large' };
   return { ok: true, text };
 }
 
