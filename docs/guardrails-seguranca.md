@@ -24,8 +24,9 @@ relatório do spike é evidência limitada, não garantia de segurança.
    política, que o produto absorve (ver "Orçamento e contadores").
 4. **Resposta inteira retida**: nenhum byte vai ao cliente durante a geração;
    o SSE manda só o `start` e o keep-alive.
-5. **Saída**, sobre a resposta inteira: comparador local, gatilho amplo e,
-   **só se o gatilho marcar**, o mesmo caminho pago da entrada.
+5. **Saída**, sobre a resposta inteira: comparador local, limite de 32.000
+   tokens (para **toda** saída, com ou sem sinais), gatilho amplo e, **só se o
+   gatilho marcar**, o mesmo caminho pago da entrada.
 6. **Entrega**: aprovada, um `delta` com a resposta inteira e `done`. Retida
    (recusa, falha, teto, limite), um evento `error`; a mensagem do assistente é
    gravada vazia com `status: 'error'` e não volta ao contexto. Cancelada, nada
@@ -97,8 +98,10 @@ plano ≤ 32.000 tokens estimados, para **toda** mensagem (a suspeita da saída 
 aparece depois da geração). Acima disso, `400 CONTEXT_TOO_LONG` com orientação
 para continuar em um novo chat, sem truncar e sem chamar ninguém. O catálogo
 mostra o contexto efetivo já descontado: com `max_tokens` 8.192, cerca de 23
-mil tokens de conversa. Na saída, o payload com a resposta inteira é conferido
-de novo; acima do limite, a resposta não é entregue. A regra fica num ponto só
+mil tokens de conversa. Na saída, o payload real da classificação com a
+resposta inteira é conferido de novo em **toda** resposta, marcada ou não pelo
+gatilho; acima do limite, a resposta é retida (`CONTEXT_TOO_LONG` pelo SSE, sem
+`delta`, histórico gravado vazio com `status: 'error'`). A regra fica num ponto só
 (`checkInputUnitLimit` no envio e `safetyContextTokens` no catálogo), para
 restringi-la às mensagens suspeitas se o dono mudar a decisão.
 
@@ -111,7 +114,7 @@ principal mantém a regra de cobrança e conciliação de sempre (resposta retid
 na saída é cobrada como gerada).
 
 **Tokens da política do gerador (decisão do dono)**: a `GENERATOR_POLICY`
-(cerca de 540 tokens estimados) é absorvida pelo produto. Ela fica **fora** da
+(459 tokens estimados, medidos com `estimateContextTokens`) é absorvida pelo produto. Ela fica **fora** da
 reserva do pior caso e do débito do usuário, mas **conta** no limite de contexto
 do plano e do modelo, porque é enviada de fato. A reserva guarda
 `absorbedNanoUsd` (o custo de entrada estimado da política, ao preço do modelo);
@@ -123,7 +126,7 @@ favorece o usuário.
 
 | Controle                      | Valor (decisão)                                      | Ao atingir                                    |
 | ----------------------------- | ---------------------------------------------------- | --------------------------------------------- |
-| Recusas e falhas por usuário  | 5 em 10 minutos ou 20 no dia                         | `429 TOO_MANY_REFUSALS` sem chamar            |
+| Recusas e falhas por usuário  | 5 em 10 minutos (janela móvel) ou 20 no dia          | `429 TOO_MANY_REFUSALS` sem chamar            |
 | Classificações por tentativa  | no máximo 2, sem retentativa                         | —                                             |
 | Gasto de segurança por usuário/dia | Free US$ 0,05; Plus US$ 0,20; Pro US$ 0,50       | `429 SAFETY_DAILY_LIMIT` até o reset          |
 | Teto global interno           | menor entre US$ 10 e o limite da chave, alertas em 50% e 80% | `503 SAFETY_UNAVAILABLE` (sem bypass) |
@@ -149,6 +152,11 @@ favorece o usuário.
   início (transação) e só desconta quando ela termina aprovada: chamadas
   simultâneas também não passam do limite. **Decisão do dono**: recusas, falhas
   técnicas e cancelamentos durante a classificação contam igual no limite.
+- A janela de 10 minutos é **móvel**: o documento `safetyRefusals/{uid}` guarda,
+  na mesma transação, os horários das vagas dos últimos 10 minutos (no máximo
+  5). Cada vaga sai da janela exatamente 10 minutos depois, e o `Retry-After` é
+  o tempo até a mais antiga sair. A aprovação devolve a própria vaga (e a do
+  dia); o limite diário de 20 vira à meia-noite de Brasília.
 - Os `429` da verificação (`TOO_MANY_REFUSALS`, `SAFETY_DAILY_LIMIT`) enviam o
   cabeçalho `Retry-After` com o mesmo valor de `retryAfterSeconds`.
 - Escritas: cada classificação paga faz até 2 escritas no documento global do
@@ -168,7 +176,7 @@ US$ 10). Sem ele, ou sem a chave (inclusive a chave vazia que o `defineSecret`
 devolve quando o segredo não tem valor), a mensagem **suspeita** falha fechada
 com `503` antes de ocupar vaga do contador ou orçamento, e nenhuma chamada paga
 acontece; mensagem não suspeita não depende dele. Na saída, o limite de 32.000
-tokens é conferido antes da configuração e da chave.
+tokens é conferido antes do gatilho, da configuração e da chave.
 
 ## Logs
 
