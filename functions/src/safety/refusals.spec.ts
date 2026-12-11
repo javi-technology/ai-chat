@@ -75,6 +75,21 @@ describe('contador de recusas e falhas antes da classificação paga', () => {
     expect(expiresAt.toMillis()).toBeGreaterThanOrEqual(Date.parse('2026-12-12T03:00:00Z'));
   });
 
+  it('transação atrasada com horário mais antigo não recua o expiresAt (QA-03)', async () => {
+    const uid = testUid();
+    const older = new Date('2026-12-12T02:59:58Z');
+    const newer = new Date('2026-12-12T02:59:59Z');
+    // As quatro admissões de 02:59:59Z concluem antes da que começou às 02:59:58Z.
+    for (let i = 0; i < 4; i += 1) await refuse(uid, newer);
+    await refuse(uid, older);
+
+    const doc = await db.doc(`safetyRefusals/${uid}`).get();
+    const expiresAt = doc.get('expiresAt') as Timestamp;
+
+    expect(doc.get('recent')).toHaveLength(5);
+    expect(expiresAt.toMillis()).toBeGreaterThanOrEqual(newer.getTime() + 10 * 60_000);
+  });
+
   it('guarda no máximo 5 horários no documento', async () => {
     const uid = testUid();
     for (let i = 0; i < 5; i += 1) await refuse(uid, at(i * 3));

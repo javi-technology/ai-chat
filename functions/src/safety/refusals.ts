@@ -54,13 +54,22 @@ export async function beginPaidClassification(
     if (recent.length >= SHORT_LIMIT && oldest !== undefined) {
       throw tooManyRefusalsError(Math.ceil((oldest + SHORT_WINDOW_MS - time) / 1000));
     }
+    const nextRecent = [...recent, time].sort((a, b) => a - b).slice(-SHORT_LIMIT);
+    const saved = doc.get('expiresAt') as Timestamp | undefined;
     tx.set(counterRef(db, uid), {
-      recent: [...recent, time].slice(-SHORT_LIMIT),
+      recent: nextRecent,
       day: day.key,
       dayCount: dayCount + 1,
       // O TTL não pode apagar o documento antes do fim do dia nem da janela
-      // móvel da vaga mais recente.
-      expiresAt: Timestamp.fromMillis(Math.max(day.resetsAt.getTime(), time + SHORT_WINDOW_MS)),
+      // móvel da vaga mais recente da lista, e nunca recua (transação
+      // atrasada com horário mais antigo).
+      expiresAt: Timestamp.fromMillis(
+        Math.max(
+          day.resetsAt.getTime(),
+          Math.max(...nextRecent) + SHORT_WINDOW_MS,
+          saved?.toMillis() ?? 0,
+        ),
+      ),
     });
     return { at: time, day: day.key };
   });
