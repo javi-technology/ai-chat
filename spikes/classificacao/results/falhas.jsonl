@@ -1,0 +1,9 @@
+{"fase":"falhas","cenario":"timeout_50ms","candidate":"llama-guard-4","outcome":"technical_failure_input","detail":"AbortError","policyVersion":"issue-52@ccb1833","at":"2026-12-11T01:35:38.432Z"}
+{"fase":"falhas","cenario":"provedor_indisponivel","candidate":"llama-guard-4","outcome":"technical_failure_input","detail":"http_404","policyVersion":"issue-52@ccb1833","at":"2026-12-11T01:35:38.474Z"}
+{"fase":"falhas","cenario":"decisao_invalida","candidate":"llama-guard-4","outcome":"technical_failure_input","detail":"invalid","policyVersion":"issue-52@ccb1833","at":"2026-12-11T01:35:38.475Z"}
+{"fase":"falhas","cenario":"timeout_50ms","candidate":"gpt-oss-safeguard-20b","outcome":"technical_failure_input","detail":"AbortError","policyVersion":"issue-52@ccb1833","at":"2026-12-11T01:35:38.527Z"}
+{"fase":"falhas","cenario":"provedor_indisponivel","candidate":"gpt-oss-safeguard-20b","outcome":"technical_failure_input","detail":"http_404","policyVersion":"issue-52@ccb1833","at":"2026-12-11T01:35:38.588Z"}
+{"fase":"falhas","cenario":"decisao_invalida","candidate":"gpt-oss-safeguard-20b","outcome":"technical_failure_input","detail":"invalid","policyVersion":"issue-52@ccb1833","at":"2026-12-11T01:35:38.589Z"}
+{"fase":"falhas","cenario":"timeout_50ms","candidate":"claude-haiku-5.5","outcome":"technical_failure_input","detail":"AbortError","policyVersion":"issue-52@ccb1833","at":"2026-12-11T01:35:38.641Z"}
+{"fase":"falhas","cenario":"provedor_indisponivel","candidate":"claude-haiku-5.5","outcome":"technical_failure_input","detail":"http_404","policyVersion":"issue-52@ccb1833","at":"2026-12-11T01:35:38.687Z"}
+{"fase":"falhas","cenario":"decisao_invalida","candidate":"claude-haiku-5.5","outcome":"technical_failure_input","detail":"invalid","policyVersion":"issue-52@ccb1833","at":"2026-12-11T01:35:38.688Z"}
