@@ -248,10 +248,11 @@
             class="flex flex-col rounded-xl border border-border bg-surface shadow-sm focus-within:border-focus focus-within:outline-2 focus-within:outline-focus"
           >
             <textarea
+              #draftBox
               name="draft"
               aria-label="Mensagem"
               rows="1"
-              class="max-h-[40dvh] min-h-12 resize-none overflow-y-auto bg-transparent px-3.5 pt-3 pb-1 leading-relaxed [field-sizing:content] placeholder:text-text-muted focus-visible:outline-none"
+              class="max-h-[40dvh] min-h-12 resize-none overflow-y-auto bg-transparent px-3.5 pt-3 pb-1 leading-relaxed placeholder:text-text-muted focus-visible:outline-none"
               placeholder="Escreva sua mensagem"
               aria-describedby="draft-hint"
               [formControl]="draft"

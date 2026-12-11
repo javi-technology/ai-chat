@@ -855,6 +855,33 @@ describe('ChatPage', () => {
       expect(toggle.getAttribute('aria-expanded')).toBe('false');
     });
 
+    it('o campo cresce com o texto e volta ao tamanho inicial quando esvazia', async () => {
+      const { api, root, update } = await render();
+      let emit!: (event: StreamEvent) => void;
+      api.sendMessage.mockImplementation((_id, _request, onEvent) => {
+        emit = onEvent;
+        return new Promise(() => undefined);
+      });
+      const box = query(root, 'textarea');
+      // O jsdom não calcula layout: a altura do conteúdo vem do teste.
+      let contentHeight = 120;
+      Object.defineProperty(box, 'scrollHeight', {
+        configurable: true,
+        get: () => contentHeight,
+      });
+
+      typeDraft(root, 'Linha 1\nLinha 2\nLinha 3\nLinha 4');
+      await update();
+      expect(box.style.height).toBe('120px');
+
+      contentHeight = 48;
+      pressKey(root, { key: 'Enter' });
+      emit({ type: 'start', conversationId: 'c1', userMessageId: 'u', assistantMessageId: 'a' });
+      await update();
+      expect((box as HTMLTextAreaElement).value).toBe('');
+      expect(box.style.height).toBe('48px');
+    });
+
     it('mostra junto ao campo o aviso de Enter e Shift+Enter', async () => {
       const { root } = await render();
       const box = query(root, 'textarea');

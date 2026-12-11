@@ -99,6 +99,7 @@ export class ChatPage {
     viewChild.required<ElementRef<HTMLButtonElement>>('newChatButton');
   private readonly injector = inject(Injector);
   private readonly messagesLog = viewChild.required<ElementRef<HTMLElement>>('messagesLog');
+  private readonly draftBox = viewChild.required<ElementRef<HTMLTextAreaElement>>('draftBox');
   /** Acompanha o fim da conversa; para quando o usuário sobe para ler. */
   private following = true;
   protected readonly deleteTarget = signal<ConversationSummary | null>(null);
@@ -150,6 +151,16 @@ export class ChatPage {
       this.messages();
       this.pending();
       if (this.following) this.scrollToEnd();
+    });
+    // Cresce com o texto em qualquer navegador (o `field-sizing` não existe no
+    // Firefox); o `max-height` do CSS limita e o campo passa a rolar por dentro.
+    this.draft.valueChanges.pipe(takeUntilDestroyed()).subscribe(() => {
+      afterNextRender(
+        () => {
+          this.fitDraft();
+        },
+        { injector: this.injector },
+      );
     });
     this.modelId.valueChanges.pipe(takeUntilDestroyed()).subscribe((id) => {
       this.selectedModelId.set(id);
@@ -294,6 +305,12 @@ export class ChatPage {
   protected onMessagesScroll(): void {
     const log = this.messagesLog().nativeElement;
     this.following = log.scrollHeight - log.scrollTop - log.clientHeight <= FOLLOW_THRESHOLD_PX;
+  }
+
+  private fitDraft(): void {
+    const box = this.draftBox().nativeElement;
+    box.style.height = 'auto';
+    box.style.height = `${String(box.scrollHeight)}px`;
   }
 
   private scrollToEnd(): void {
