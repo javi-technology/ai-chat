@@ -664,6 +664,103 @@ describe('ChatPage', () => {
       expect(composer.querySelector('select[name="model"]')).not.toBeNull();
     });
 
+    it('as mensagens rolam numa região própria, separada do compositor', async () => {
+      const { root } = await render();
+      const log = query(root, '[aria-label="Mensagens"]');
+      const composer = required(query(root, 'textarea').closest('form'));
+
+      expect(log.getAttribute('role')).toBe('log');
+      expect(log.getAttribute('aria-live')).toBe('polite');
+      // Região rolável alcançável pelo teclado.
+      expect(log.getAttribute('tabindex')).toBe('0');
+      expect(log.contains(composer)).toBe(false);
+      expect(composer.contains(log)).toBe(false);
+    });
+
+    describe('acompanhamento da resposta', () => {
+      /** Simula o layout que o jsdom não calcula: altura do conteúdo e da janela. */
+      function layout(log: HTMLElement, scrollHeight: number, clientHeight = 400): void {
+        Object.defineProperty(log, 'scrollHeight', { configurable: true, value: scrollHeight });
+        Object.defineProperty(log, 'clientHeight', { configurable: true, value: clientHeight });
+      }
+
+      async function streaming() {
+        const rendered = await render();
+        let emit!: (event: StreamEvent) => void;
+        rendered.api.sendMessage.mockImplementation((_id, _request, onEvent) => {
+          emit = onEvent;
+          return new Promise(() => undefined);
+        });
+        const log = query(rendered.root, '[aria-label="Mensagens"]');
+        layout(log, 1000);
+        typeDraft(rendered.root, 'Oi');
+        await rendered.update();
+        pressKey(rendered.root, { key: 'Enter' });
+        await rendered.update();
+        return {
+          ...rendered,
+          log,
+          emit: (e: StreamEvent) => {
+            emit(e);
+          },
+        };
+      }
+
+      it('ao enviar, leva a conversa ao fim', async () => {
+        const { log } = await streaming();
+        expect(log.scrollTop).toBe(1000);
+      });
+
+      it('quem está no fim acompanha o conteúdo novo', async () => {
+        const { log, emit, update } = await streaming();
+        log.scrollTop = 600; // 600 + 400 = fim
+        log.dispatchEvent(new Event('scroll'));
+
+        layout(log, 2000);
+        emit({ type: 'start', conversationId: 'c1', userMessageId: 'u', assistantMessageId: 'a' });
+        emit({ type: 'delta', text: 'Resposta longa' });
+        await update();
+
+        expect(log.scrollTop).toBe(2000);
+      });
+
+      it('quem subiu para ler não é levado ao fim', async () => {
+        const { log, emit, update } = await streaming();
+        log.scrollTop = 100;
+        log.dispatchEvent(new Event('scroll'));
+
+        layout(log, 2000);
+        emit({ type: 'start', conversationId: 'c1', userMessageId: 'u', assistantMessageId: 'a' });
+        emit({ type: 'delta', text: 'Resposta longa' });
+        await update();
+
+        expect(log.scrollTop).toBe(100);
+      });
+
+      it('abrir outra conversa leva ao fim dela, mesmo depois de subir na anterior', async () => {
+        const { data, root, update } = await render();
+        data.conversations$.next([
+          { id: 'c1', title: 'Receitas', updatedAt: null },
+          { id: 'c2', title: 'Viagem', updatedAt: null },
+        ]);
+        await update();
+        const log = query(root, '[aria-label="Mensagens"]');
+        layout(log, 1000);
+        log.scrollTop = 0;
+        log.dispatchEvent(new Event('scroll'));
+
+        buttonByText(root, 'Viagem').click();
+        await update();
+        layout(log, 3000);
+        required(data.messages$.get('c2')).next([
+          { id: 'm1', role: 'user', content: 'Oi', status: 'complete' },
+        ]);
+        await update();
+
+        expect(log.scrollTop).toBe(3000);
+      });
+    });
+
     it('mostra junto ao campo o aviso de Enter e Shift+Enter', async () => {
       const { root } = await render();
       const box = query(root, 'textarea');

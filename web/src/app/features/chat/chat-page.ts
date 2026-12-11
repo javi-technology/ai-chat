@@ -1,5 +1,6 @@
 import {
   afterNextRender,
+  afterRenderEffect,
   Component,
   computed,
   ElementRef,
@@ -29,6 +30,9 @@ import {
 } from '../../core/chat/chat-data';
 import { ConfirmDialog } from '../../shared/confirm-dialog/confirm-dialog';
 import { chatErrorMessage, formatPoints, saoPauloDay, streamErrorMessage } from './chat-format';
+
+/** Folga, em pixels, para considerar que o usuário está no fim da conversa. */
+const FOLLOW_THRESHOLD_PX = 48;
 
 const TIER_LABELS: Record<Tier, string> = {
   basic: 'Básico',
@@ -92,6 +96,9 @@ export class ChatPage {
   private readonly newChatButton =
     viewChild.required<ElementRef<HTMLButtonElement>>('newChatButton');
   private readonly injector = inject(Injector);
+  private readonly messagesLog = viewChild.required<ElementRef<HTMLElement>>('messagesLog');
+  /** Acompanha o fim da conversa; para quando o usuário sobe para ler. */
+  private following = true;
   protected readonly deleteTarget = signal<ConversationSummary | null>(null);
   protected readonly deleting = signal(false);
 
@@ -132,6 +139,11 @@ export class ChatPage {
   );
 
   constructor() {
+    afterRenderEffect(() => {
+      this.messages();
+      this.pending();
+      if (this.following) this.scrollToEnd();
+    });
     this.modelId.valueChanges.pipe(takeUntilDestroyed()).subscribe((id) => {
       this.selectedModelId.set(id);
     });
@@ -202,6 +214,7 @@ export class ChatPage {
 
   protected openConversation(id: string): void {
     if (this.sending()) return;
+    this.following = true;
     this.pending.set(null);
     this.error.set(null);
     this.notice.set(null);
@@ -228,6 +241,7 @@ export class ChatPage {
     if (!this.canSend()) return;
     const content = this.draft.value.trim();
     const modelId = this.selectedModelId();
+    this.following = true;
     this.sending.set(true);
     this.error.set(null);
     this.notice.set(null);
@@ -261,6 +275,16 @@ export class ChatPage {
       this.controller = null;
       this.sending.set(false);
     }
+  }
+
+  protected onMessagesScroll(): void {
+    const log = this.messagesLog().nativeElement;
+    this.following = log.scrollHeight - log.scrollTop - log.clientHeight <= FOLLOW_THRESHOLD_PX;
+  }
+
+  private scrollToEnd(): void {
+    const log = this.messagesLog().nativeElement;
+    log.scrollTop = log.scrollHeight;
   }
 
   /** Enter envia; Shift+Enter e a composição do IME seguem o padrão do campo. */

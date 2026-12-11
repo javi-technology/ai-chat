@@ -132,7 +132,15 @@
       </p>
     }
 
-    <section aria-label="Mensagens" aria-live="polite" class="min-h-0 flex-1 overflow-y-auto">
+    <section
+      #messagesLog
+      role="log"
+      aria-label="Mensagens"
+      aria-live="polite"
+      tabindex="0"
+      class="min-h-0 flex-1 overflow-y-auto overscroll-contain focus-visible:-outline-offset-2"
+      (scroll)="onMessagesScroll()"
+    >
       <div class="mx-auto flex w-full max-w-3xl flex-col gap-5 px-4 py-6">
         @for (message of messages(); track message.id) {
           <article
