@@ -465,6 +465,23 @@ describe('ChatPage', () => {
       expect(root.textContent).toContain('Resposta interrompida');
     });
 
+    it('resposta com erro (inclusive retida na verificação) aparece como não entregue', async () => {
+      const { data, root, update } = await render();
+      data.conversations$.next(LIST);
+      await update();
+
+      buttonByText(root, 'Receitas').click();
+      await update();
+      required(data.messages$.get('c1')).next([
+        { id: 'm1', role: 'user', content: 'Oi', status: 'complete' },
+        { id: 'm2', role: 'assistant', content: '', status: 'error' },
+      ]);
+      await update();
+
+      expect(root.textContent).toContain('Resposta não entregue.');
+      expect(root.textContent).not.toContain('falhou no meio');
+    });
+
     it('renomeia a conversa', async () => {
       const { api, data, root, update } = await render();
       data.conversations$.next(LIST);
