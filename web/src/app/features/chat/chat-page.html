@@ -177,11 +177,13 @@
                 : 'px-1'
             "
           >
-            <p class="whitespace-pre-wrap">{{ message.content }}</p>
+            @if (message.content !== '') {
+              <p data-testid="message-text" class="whitespace-pre-wrap">{{ message.content }}</p>
+            }
             @if (message.status === 'interrupted') {
-              <p class="mt-2 text-xs text-text-muted">Resposta interrompida.</p>
+              <p class="mt-2 text-xs text-text-muted first:mt-0">Resposta interrompida.</p>
             } @else if (message.status === 'error') {
-              <p class="mt-2 text-xs text-danger">Resposta não entregue.</p>
+              <p class="mt-2 text-xs text-danger first:mt-0">Resposta não entregue.</p>
             }
           </article>
         }
@@ -190,12 +192,14 @@
             <article
               class="max-w-full min-w-0 self-end rounded-2xl rounded-br-md bg-primary-soft px-4 py-2.5 leading-relaxed [overflow-wrap:anywhere] sm:max-w-[85%]"
             >
-              <p class="whitespace-pre-wrap">{{ reply.userContent }}</p>
+              <p data-testid="message-text" class="whitespace-pre-wrap">{{ reply.userContent }}</p>
             </article>
           }
           @if (showPendingReply() && (reply.text !== '' || sending())) {
             <article class="max-w-full min-w-0 px-1 leading-relaxed [overflow-wrap:anywhere]">
-              <p class="whitespace-pre-wrap">{{ reply.text }}</p>
+              @if (reply.text !== '') {
+                <p data-testid="message-text" class="whitespace-pre-wrap">{{ reply.text }}</p>
+              }
               @if (sending() && reply.text === '') {
                 <span class="text-text-muted">Gerando e verificando a resposta…</span>
               }

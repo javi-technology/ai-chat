@@ -341,6 +341,8 @@ describe('ChatPage', () => {
       await update();
 
       expect(root.textContent).toContain('Gerando e verificando a resposta…');
+      const texts = Array.from(root.querySelectorAll('[data-testid="message-text"]'));
+      expect(texts.map((p) => p.textContent)).toEqual(['Oi']);
     });
 
     it('resposta vazia avisa que o consumo foi estornado', async () => {
@@ -489,6 +491,9 @@ describe('ChatPage', () => {
 
       expect(root.textContent).toContain('Resposta não entregue.');
       expect(root.textContent).not.toContain('falhou no meio');
+      // Resposta sem texto não deixa um parágrafo vazio no lugar.
+      const texts = Array.from(root.querySelectorAll('[data-testid="message-text"]'));
+      expect(texts.map((p) => p.textContent)).toEqual(['Oi']);
     });
 
     it('renomeia a conversa', async () => {
