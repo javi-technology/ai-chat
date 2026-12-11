@@ -28,21 +28,13 @@ export interface SafetyDay {
  * erra em até uma hora nesse dia).
  */
 export function safetyDay(now: Date): SafetyDay {
-  const parts = Object.fromEntries(
-    PARTS.formatToParts(now).map(({ type, value }) => [type, Number(value)]),
-  ) as Record<string, number>;
-  const pad = (n: number | undefined) => String(n).padStart(2, '0');
-  const key = `${parts['year']}-${pad(parts['month'])}-${pad(parts['day'])}`;
-  const localAsUtc = Date.UTC(
-    parts['year'] ?? 0,
-    (parts['month'] ?? 1) - 1,
-    parts['day'] ?? 1,
-    parts['hour'],
-    parts['minute'],
-    parts['second'],
-  );
+  const part = (type: Intl.DateTimeFormatPartTypes) =>
+    Number(PARTS.formatToParts(now).find((p) => p.type === type)?.value);
+  const [year, month, day] = [part('year'), part('month'), part('day')];
+  const key = `${String(year)}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+  const localAsUtc = Date.UTC(year, month - 1, day, part('hour'), part('minute'), part('second'));
   const offsetMs = localAsUtc - Math.floor(now.getTime() / 1000) * 1000;
-  const localMidnight = Date.UTC(parts['year'] ?? 0, (parts['month'] ?? 1) - 1, parts['day'] ?? 1);
+  const localMidnight = Date.UTC(year, month - 1, day);
   const resetsAt = new Date(localMidnight + DAY_MS - offsetMs);
   return {
     key,
