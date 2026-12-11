@@ -761,6 +761,50 @@ describe('ChatPage', () => {
       });
     });
 
+    it('o cabeçalho mostra a conversa aberta, ou Novo chat', async () => {
+      const { data, root, update } = await render();
+      data.conversations$.next([{ id: 'c1', title: 'Receitas', updatedAt: null }]);
+      await update();
+      const title = () => query(root, 'main header h2').textContent.trim();
+
+      expect(title()).toBe('Novo chat');
+      buttonByText(root, 'Receitas').click();
+      await update();
+      expect(title()).toBe('Receitas');
+    });
+
+    it('conversa vazia convida a começar e some ao enviar', async () => {
+      const { api, root, update } = await render();
+      api.sendMessage.mockImplementation(() => new Promise(() => undefined));
+      const empty = () => root.querySelector('[data-testid="empty-chat"]');
+
+      expect(empty()?.textContent).toContain('Como posso ajudar?');
+      typeDraft(root, 'Oi');
+      await update();
+      pressKey(root, { key: 'Enter' });
+      await update();
+      expect(empty()).toBeNull();
+    });
+
+    it('no celular, a lista de conversas abre e fecha pelo botão Conversas', async () => {
+      const { data, root, update } = await render();
+      data.conversations$.next([{ id: 'c1', title: 'Receitas', updatedAt: null }]);
+      await update();
+      const toggle = buttonByText(root, 'Conversas');
+      const nav = query(root, 'nav[aria-label="Conversas"]');
+
+      expect(toggle.getAttribute('aria-controls')).toBe(nav.id);
+      expect(toggle.getAttribute('aria-expanded')).toBe('false');
+      toggle.click();
+      await update();
+      expect(toggle.getAttribute('aria-expanded')).toBe('true');
+
+      // Escolher uma conversa fecha a lista e mostra o chat.
+      buttonByText(root, 'Receitas').click();
+      await update();
+      expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    });
+
     it('mostra junto ao campo o aviso de Enter e Shift+Enter', async () => {
       const { root } = await render();
       const box = query(root, 'textarea');

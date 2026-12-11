@@ -78,6 +78,8 @@ export class ChatPage {
   protected readonly conversations = signal<ConversationSummary[] | null>(null);
   protected readonly conversationsFailed = signal(false);
   protected readonly activeId = signal<string | null>(null);
+  /** Lista de conversas aberta no celular (no desktop ela fica sempre à vista). */
+  protected readonly conversationsOpen = signal(false);
   protected readonly messages = signal<ChatMessageView[]>([]);
   protected readonly balance = signal<BalanceView>({ kind: 'loading' });
   /** O assinante zerou e está na cota diária do Free (bloco 2). */
@@ -109,6 +111,11 @@ export class ChatPage {
       if (model) return model;
     }
     return null;
+  });
+
+  protected readonly activeTitle = computed(() => {
+    const id = this.activeId();
+    return this.conversations()?.find((c) => c.id === id)?.title ?? 'Novo chat';
   });
 
   protected readonly showPendingUser = computed(() => {
@@ -214,6 +221,7 @@ export class ChatPage {
 
   protected openConversation(id: string): void {
     if (this.sending()) return;
+    this.conversationsOpen.set(false);
     this.following = true;
     this.pending.set(null);
     this.error.set(null);
@@ -223,10 +231,15 @@ export class ChatPage {
 
   protected newChat(): void {
     if (this.sending()) return;
+    this.conversationsOpen.set(false);
     this.pending.set(null);
     this.error.set(null);
     this.notice.set(null);
     this.activeId.set(null);
+  }
+
+  protected toggleConversations(): void {
+    this.conversationsOpen.update((open) => !open);
   }
 
   protected canSend(): boolean {

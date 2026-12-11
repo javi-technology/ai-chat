@@ -11,17 +11,34 @@
         Minha conta
       </a>
     </div>
-    <button
-      #newChatButton
-      type="button"
-      class="rounded-lg border border-border bg-surface px-3 py-2 text-left text-sm font-medium hover:bg-surface-raised disabled:opacity-50"
-      [disabled]="sending()"
-      (click)="newChat()"
-    >
-      Novo chat
-    </button>
+    <div class="flex gap-2">
+      <button
+        #newChatButton
+        type="button"
+        class="flex-1 rounded-lg border border-border bg-surface px-3 py-2 text-left text-sm font-medium hover:bg-surface-raised disabled:opacity-50"
+        [disabled]="sending()"
+        (click)="newChat()"
+      >
+        Novo chat
+      </button>
+      <button
+        type="button"
+        class="rounded-lg border border-border bg-surface px-3 py-2 text-sm hover:bg-surface-raised md:hidden"
+        aria-controls="conversation-list"
+        [attr.aria-expanded]="conversationsOpen()"
+        (click)="toggleConversations()"
+      >
+        Conversas
+      </button>
+    </div>
 
-    <nav aria-label="Conversas" class="flex min-h-0 flex-col gap-0.5 md:flex-1 md:overflow-y-auto">
+    <nav
+      id="conversation-list"
+      aria-label="Conversas"
+      class="max-h-[45dvh] min-h-0 flex-col gap-0.5 overflow-y-auto md:flex md:max-h-none md:flex-1"
+      [class.hidden]="!conversationsOpen()"
+      [class.flex]="conversationsOpen()"
+    >
       @if (conversationsFailed()) {
         <p class="px-2 text-sm text-danger">Não foi possível carregar as conversas.</p>
       } @else if (conversations() === null) {
@@ -93,11 +110,12 @@
 
   <main class="flex min-h-0 min-w-0 flex-1 flex-col">
     <header
-      class="flex shrink-0 items-center justify-end gap-3 border-b border-border-subtle bg-surface px-4 py-2.5"
+      class="flex shrink-0 items-center gap-3 border-b border-border-subtle bg-surface px-4 py-2.5"
     >
+      <h2 class="min-w-0 flex-1 truncate text-sm font-medium">{{ activeTitle() }}</h2>
       <span
         data-testid="balance"
-        class="rounded-full border border-border-subtle bg-surface-raised px-3 py-1 text-sm"
+        class="shrink-0 rounded-full border border-border-subtle bg-surface-raised px-3 py-1 text-sm"
       >
         Saldo:
         @switch (balance().kind) {
@@ -142,6 +160,14 @@
       (scroll)="onMessagesScroll()"
     >
       <div class="mx-auto flex w-full max-w-3xl flex-col gap-5 px-4 py-6">
+        @if (activeId() === null && !pending()) {
+          <div data-testid="empty-chat" class="flex flex-col items-center gap-1 py-16 text-center">
+            <p class="text-xl font-semibold tracking-tight">Como posso ajudar?</p>
+            <p class="text-sm text-text-muted">
+              Escolha o modelo junto ao Enviar e escreva abaixo.
+            </p>
+          </div>
+        }
         @for (message of messages(); track message.id) {
           <article
             class="max-w-full min-w-0 leading-relaxed [overflow-wrap:anywhere] whitespace-pre-wrap"
