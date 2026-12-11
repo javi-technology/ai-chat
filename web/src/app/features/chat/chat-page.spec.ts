@@ -910,9 +910,89 @@ describe('ChatPage', () => {
       // Campo com teto menor no celular, para o seletor e o Enviar caberem.
       const box = query(root, 'textarea');
       expect(box.classList).toContain('max-h-[25dvh]');
-      expect(box.classList).toContain('sm:max-h-[40dvh]');
-      // O log mantém uma altura mínima utilizável.
-      expect(query(root, '[aria-label="Mensagens"]').classList).toContain('min-h-24');
+      // Volta a 40dvh só no breakpoint em que a lista vai para a lateral.
+      expect(box.classList).toContain('md:max-h-[40dvh]');
+      expect(box.classList).not.toContain('sm:max-h-[40dvh]');
+      // Em tela baixa (teclado virtual, paisagem), o teto cai mais e sobra log.
+      expect(box.classList).toContain('[@media(max-height:480px)]:max-h-[15dvh]');
+      // O log cede espaço primeiro: altura mínima nele empurraria o compositor
+      // para fora quando a altura útil diminui (teclado virtual, paisagem).
+      const log = query(root, '[aria-label="Mensagens"]');
+      expect(log.classList).toContain('min-h-0');
+      expect(log.classList).not.toContain('min-h-24');
+    });
+
+    it('Escape fecha a lista de conversas e devolve o foco ao botão Conversas', async () => {
+      const { data, root, update } = await render();
+      data.conversations$.next([{ id: 'c1', title: 'Receitas', updatedAt: null }]);
+      await update();
+      const toggle = buttonByText(root, 'Conversas');
+      toggle.click();
+      await update();
+      const item = buttonByText(root, 'Receitas');
+      item.focus();
+
+      item.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      await update();
+
+      expect(toggle.getAttribute('aria-expanded')).toBe('false');
+      expect(document.activeElement).toBe(toggle);
+    });
+
+    it('Escape com o diálogo de apagar aberto não mexe na lista', async () => {
+      const { data, root, update } = await render();
+      data.conversations$.next([{ id: 'c1', title: 'Receitas', updatedAt: null }]);
+      await update();
+      const toggle = buttonByText(root, 'Conversas');
+      toggle.click();
+      await update();
+      query(root, 'button[aria-label="Apagar Receitas"]').click();
+      await update();
+
+      query(root, '[role="dialog"]').dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }),
+      );
+      await update();
+
+      expect(toggle.getAttribute('aria-expanded')).toBe('true');
+    });
+
+    it('com pouca altura, os avisos encolhem e rolam; erro e formulário não', async () => {
+      const { api, data, root, update } = await render();
+      api.sendMessage.mockRejectedValue(new TypeError('Failed to fetch'));
+      data.freeQuotaDay$.next(todayInSaoPaulo());
+      data.conversations$.next([{ id: 'c1', title: 'Longa', updatedAt: null }]);
+      await update();
+      buttonByText(root, 'Longa').click();
+      await update();
+      // Contexto do Modelo Um: 100 tokens; acima de 50% aparece o aviso de conversa longa.
+      required(data.messages$.get('c1')).next([
+        { id: 'm1', role: 'user', content: 'a'.repeat(150), status: 'complete' },
+      ]);
+      typeDraft(root, 'Oi');
+      await update();
+      pressKey(root, { key: 'Enter' });
+      await update();
+
+      // O jsdom não mede layout: o teste fixa a estrutura, e as medidas em
+      // 360x420, 740x360 e 360x740 com avisos ficam no PR.
+      const quota = query(root, '[data-testid="free-quota"]');
+      const notices = required(query(root, '[data-testid="long-conversation"]').parentElement);
+      const alert = query(root, '[role="alert"]');
+      const form = required(query(root, 'textarea').closest('form'));
+      const log = query(root, '[aria-label="Mensagens"]');
+      for (const region of [quota, notices]) {
+        expect(region.classList).toContain('min-h-0');
+        expect(region.classList).toContain('overflow-y-auto');
+        expect(region.classList).not.toContain('shrink-0');
+      }
+      // O erro é o que o usuário precisa ver: fica fora da região que encolhe.
+      expect(notices.contains(alert)).toBe(false);
+      expect(alert.closest('.shrink-0')).not.toBeNull();
+      expect(notices.contains(form)).toBe(false);
+      expect(form.classList).toContain('shrink-0');
+      // O log divide o espaço com os avisos em vez de sumir.
+      expect(log.classList).toContain('basis-24');
     });
 
     it('mostra junto ao campo o aviso de Enter e Shift+Enter', async () => {

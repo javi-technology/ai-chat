@@ -61,6 +61,7 @@ interface PendingReply {
   selector: 'app-chat',
   imports: [ConfirmDialog, ReactiveFormsModule, RouterLink],
   templateUrl: './chat-page.html',
+  host: { '(keydown.escape)': 'closeConversations()' },
 })
 export class ChatPage {
   private readonly api = inject(ChatApi);
@@ -99,6 +100,8 @@ export class ChatPage {
     viewChild.required<ElementRef<HTMLButtonElement>>('newChatButton');
   private readonly injector = inject(Injector);
   private readonly messagesLog = viewChild.required<ElementRef<HTMLElement>>('messagesLog');
+  private readonly conversationsToggle =
+    viewChild.required<ElementRef<HTMLButtonElement>>('conversationsToggle');
   private readonly draftBox = viewChild.required<ElementRef<HTMLTextAreaElement>>('draftBox');
   /** Acompanha o fim da conversa; para quando o usuário sobe para ler. */
   private following = true;
@@ -251,6 +254,14 @@ export class ChatPage {
 
   protected toggleConversations(): void {
     this.conversationsOpen.update((open) => !open);
+  }
+
+  /** Escape fecha a lista no celular e devolve o foco a quem a abriu. */
+  protected closeConversations(): void {
+    // Com o diálogo de apagar aberto, o Escape é dele.
+    if (!this.conversationsOpen() || this.deleteTarget() !== null) return;
+    this.conversationsOpen.set(false);
+    this.conversationsToggle().nativeElement.focus();
   }
 
   protected canSend(): boolean {

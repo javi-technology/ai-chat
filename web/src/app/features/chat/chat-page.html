@@ -24,6 +24,7 @@
       <button
         type="button"
         class="rounded-lg border border-border bg-surface px-3 py-2 text-sm hover:bg-surface-raised md:hidden"
+        #conversationsToggle
         aria-controls="conversation-list"
         [attr.aria-expanded]="conversationsOpen()"
         (click)="toggleConversations()"
@@ -108,7 +109,7 @@
     </nav>
   </aside>
 
-  <main class="flex min-h-0 min-w-0 flex-1 flex-col">
+  <main class="flex min-h-0 min-w-0 flex-1 flex-col bg-surface">
     <header
       class="flex shrink-0 items-center gap-3 border-b border-border-subtle bg-surface px-4 py-2.5"
     >
@@ -143,7 +144,7 @@
       <p
         data-testid="free-quota"
         role="status"
-        class="shrink-0 border-b border-border-subtle bg-surface-raised px-4 py-2 text-sm text-text-muted"
+        class="min-h-0 overflow-y-auto border-b border-border-subtle bg-surface-raised px-4 py-2 text-sm text-text-muted"
       >
         Seu saldo do plano acabou. Você está usando a cota diária do Free, que só paga modelos do
         Free e renova todo dia.
@@ -156,7 +157,7 @@
       aria-label="Mensagens"
       aria-live="polite"
       tabindex="0"
-      class="min-h-24 flex-1 overflow-y-auto overscroll-contain focus-visible:-outline-offset-2"
+      class="min-h-0 grow basis-24 overflow-y-auto overscroll-contain border-b border-border-subtle bg-canvas focus-visible:-outline-offset-2"
       (scroll)="onMessagesScroll()"
     >
       <div class="mx-auto flex w-full max-w-3xl flex-col gap-5 px-4 py-6">
@@ -209,8 +210,11 @@
       </div>
     </section>
 
-    <div class="shrink-0 border-t border-border-subtle bg-surface">
-      <div class="mx-auto flex w-full max-w-3xl flex-col gap-2 px-3 py-3 sm:px-4">
+    @if (longConversation() || notice()) {
+      <!-- Avisos encolhem e rolam por dentro quando falta altura; o erro e o formulário não. -->
+      <div
+        class="mx-auto flex min-h-0 w-full max-w-3xl flex-col gap-2 overflow-y-auto px-3 pt-3 sm:px-4"
+      >
         @if (longConversation()) {
           <div
             data-testid="long-conversation"
@@ -231,97 +235,100 @@
           </div>
         }
 
-        @if (error(); as message) {
-          <p
-            role="alert"
-            class="rounded-lg border border-danger/30 bg-danger-soft px-3 py-2 text-sm text-danger"
-          >
-            {{ message }}
-          </p>
-        }
         @if (notice(); as message) {
           <p role="status" class="px-1 text-sm text-text-muted">{{ message }}</p>
         }
-
-        <form class="flex flex-col gap-1.5" (submit)="$event.preventDefault(); send()">
-          <div
-            class="flex flex-col rounded-xl border border-border bg-surface shadow-sm focus-within:border-focus focus-within:outline-2 focus-within:outline-focus"
-          >
-            <textarea
-              #draftBox
-              name="draft"
-              aria-label="Mensagem"
-              rows="1"
-              class="max-h-[25dvh] min-h-12 resize-none overflow-y-auto bg-transparent px-3.5 pt-3 pb-1 leading-relaxed placeholder:text-text-muted focus-visible:outline-none sm:max-h-[40dvh]"
-              placeholder="Escreva sua mensagem"
-              aria-describedby="draft-hint"
-              [formControl]="draft"
-              (keydown)="onDraftKeydown($event)"
-              (compositionstart)="setComposing(true)"
-              (compositionend)="setComposing(false)"
-            ></textarea>
-            <div data-testid="composer-actions" class="flex flex-wrap items-center gap-2 p-2">
-              @if (catalogFailed()) {
-                <p class="px-1 text-xs text-danger">Não foi possível carregar os modelos.</p>
-                <button
-                  type="button"
-                  class="rounded-md border border-border px-2 py-1 text-xs hover:bg-surface-raised"
-                  (click)="loadCatalog()"
-                >
-                  Tentar de novo
-                </button>
-              } @else if (catalog(); as catalog) {
-                <label for="model" class="sr-only">Modelo</label>
-                <select
-                  id="model"
-                  name="model"
-                  class="max-w-[12rem] min-w-0 truncate rounded-md border border-transparent bg-surface-raised py-1 pr-1 pl-2 text-xs text-text hover:border-border sm:max-w-[16rem]"
-                  [formControl]="modelId"
-                >
-                  @for (tier of catalog.tiers; track tier.tier) {
-                    <optgroup [label]="tierLabels[tier.tier]">
-                      @for (model of tier.models; track model.id) {
-                        <option [value]="model.id" [disabled]="!tier.available">
-                          {{ model.name }}{{ tier.available ? '' : ' (não incluso no seu plano)' }}
-                        </option>
-                      }
-                    </optgroup>
-                  }
-                </select>
-                @if (selectedModel(); as model) {
-                  <span data-testid="indicative-cost" class="text-xs text-text-muted">
-                    ~{{ formatPoints(model.indicativeMicropoints) }} pontos por mensagem
-                  </span>
-                }
-              } @else {
-                <p class="px-1 text-xs text-text-muted">Carregando modelos…</p>
-              }
-              <div class="ml-auto flex shrink-0 items-center gap-2">
-                @if (sending()) {
-                  <button
-                    type="button"
-                    class="rounded-lg border border-border px-3 py-1.5 text-sm hover:bg-surface-raised"
-                    (click)="stop()"
-                  >
-                    Parar
-                  </button>
-                }
-                <button
-                  type="submit"
-                  class="rounded-lg bg-primary px-4 py-1.5 text-sm font-medium text-on-primary hover:bg-primary-hover disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:bg-primary"
-                  [disabled]="!canSend()"
-                >
-                  Enviar
-                </button>
-              </div>
-            </div>
-          </div>
-          <p id="draft-hint" class="px-1 text-xs text-text-muted">
-            Enter para enviar · Shift+Enter para quebrar linha
-          </p>
-        </form>
       </div>
-    </div>
+    }
+
+    <form
+      class="mx-auto flex w-full max-w-3xl shrink-0 flex-col gap-1.5 px-3 py-3 sm:px-4"
+      (submit)="$event.preventDefault(); send()"
+    >
+      @if (error(); as message) {
+        <p
+          role="alert"
+          class="rounded-lg border border-danger/30 bg-danger-soft px-3 py-2 text-sm text-danger"
+        >
+          {{ message }}
+        </p>
+      }
+      <div
+        class="flex flex-col rounded-xl border border-border bg-surface shadow-sm focus-within:border-focus focus-within:outline-2 focus-within:outline-focus"
+      >
+        <textarea
+          #draftBox
+          name="draft"
+          aria-label="Mensagem"
+          rows="1"
+          class="max-h-[25dvh] min-h-12 resize-none overflow-y-auto bg-transparent px-3.5 pt-3 pb-1 leading-relaxed placeholder:text-text-muted focus-visible:outline-none md:max-h-[40dvh] [@media(max-height:480px)]:max-h-[15dvh]"
+          placeholder="Escreva sua mensagem"
+          aria-describedby="draft-hint"
+          [formControl]="draft"
+          (keydown)="onDraftKeydown($event)"
+          (compositionstart)="setComposing(true)"
+          (compositionend)="setComposing(false)"
+        ></textarea>
+        <div data-testid="composer-actions" class="flex flex-wrap items-center gap-2 p-2">
+          @if (catalogFailed()) {
+            <p class="px-1 text-xs text-danger">Não foi possível carregar os modelos.</p>
+            <button
+              type="button"
+              class="rounded-md border border-border px-2 py-1 text-xs hover:bg-surface-raised"
+              (click)="loadCatalog()"
+            >
+              Tentar de novo
+            </button>
+          } @else if (catalog(); as catalog) {
+            <label for="model" class="sr-only">Modelo</label>
+            <select
+              id="model"
+              name="model"
+              class="max-w-[12rem] min-w-0 truncate rounded-md border border-transparent bg-surface-raised py-1 pr-1 pl-2 text-xs text-text hover:border-border sm:max-w-[16rem]"
+              [formControl]="modelId"
+            >
+              @for (tier of catalog.tiers; track tier.tier) {
+                <optgroup [label]="tierLabels[tier.tier]">
+                  @for (model of tier.models; track model.id) {
+                    <option [value]="model.id" [disabled]="!tier.available">
+                      {{ model.name }}{{ tier.available ? '' : ' (não incluso no seu plano)' }}
+                    </option>
+                  }
+                </optgroup>
+              }
+            </select>
+            @if (selectedModel(); as model) {
+              <span data-testid="indicative-cost" class="text-xs text-text-muted">
+                ~{{ formatPoints(model.indicativeMicropoints) }} pontos por mensagem
+              </span>
+            }
+          } @else {
+            <p class="px-1 text-xs text-text-muted">Carregando modelos…</p>
+          }
+          <div class="ml-auto flex shrink-0 items-center gap-2">
+            @if (sending()) {
+              <button
+                type="button"
+                class="rounded-lg border border-border px-3 py-1.5 text-sm hover:bg-surface-raised"
+                (click)="stop()"
+              >
+                Parar
+              </button>
+            }
+            <button
+              type="submit"
+              class="rounded-lg bg-primary px-4 py-1.5 text-sm font-medium text-on-primary hover:bg-primary-hover disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:bg-primary"
+              [disabled]="!canSend()"
+            >
+              Enviar
+            </button>
+          </div>
+        </div>
+      </div>
+      <p id="draft-hint" class="px-1 text-xs text-text-muted">
+        Enter para enviar · Shift+Enter para quebrar linha
+      </p>
+    </form>
   </main>
 </div>
 
