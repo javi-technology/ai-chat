@@ -181,7 +181,9 @@ disparo espera o atual terminar.
     de ler o IAM do projeto, a CLI só avisa e mostra os comandos;
   - criar a política de limpeza das imagens uma vez:
     `npx firebase functions:artifacts:setpolicy --project aichat-a7bbe`. Sem
-    ela, o deploy `--non-interactive` publica as Functions e termina com erro.
+    ela, o deploy `--non-interactive` publica as Functions e termina com erro;
+    por isso o workflow confere a política (1 dia) antes do deploy das
+    Functions e para ali se ela faltar.
 - **Papéis IAM da service account de deploy**, conferidos no código da
   firebase-tools 15.38.0 (no projeto, salvo indicação):
 

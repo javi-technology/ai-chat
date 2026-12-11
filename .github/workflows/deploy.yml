@@ -88,6 +88,23 @@ jobs:
           INDEX_WAIT_INTERVAL_SECONDS: '15'
         run: node functions/scripts/wait-firestore-indexes.ts firestore.indexes.json
 
+      # Sem política de limpeza no `gcf-artifacts`, o deploy `--non-interactive`
+      # publica as Functions e só então sai com erro (run 48305589402). Este
+      # passo vem antes e é idempotente: com a política de 1 dia já criada, só
+      # lê o repositório e não altera nada; sem o repositório (primeiro deploy)
+      # também não faz nada. Sem a política, a conta de deploy (só
+      # `artifactregistry.reader`) não consegue criá-la e o job para aqui, antes
+      # de publicar. Não usamos `--force` no deploy porque ele também apagaria
+      # funções do codebase ausentes do código sem perguntar.
+      - name: Conferir a política de limpeza das imagens das Functions
+        run: |
+          if ! npx --no-install firebase functions:artifacts:setpolicy \
+            --project "$FIREBASE_PROJECT" --non-interactive --force \
+            --location us-central1 --days 1; then
+            echo "::error::Sem a política de limpeza de 1 dia no gcf-artifacts (us-central1). Crie-a uma vez com firebase functions:artifacts:setpolicy (README, Preparação única) e rode o deploy de novo."
+            exit 1
+          fi
+
       - name: Deploy das Functions
         run: >-
           npx --no-install firebase deploy
