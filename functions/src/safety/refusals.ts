@@ -20,6 +20,7 @@ const DAILY_LIMIT = 20;
 export interface RefusalSlot {
   /** Horário (ms) da vaga na janela móvel. */
   at: number;
+  /** Dia (Brasília) em que a vaga foi de fato contada, para a devolução. */
   day: string;
 }
 
@@ -44,12 +45,18 @@ export async function beginPaidClassification(
   now: Date,
 ): Promise<RefusalSlot> {
   const time = now.getTime();
-  const day = safetyDay(now);
   return db.runTransaction(async (tx) => {
     const doc = await tx.get(counterRef(db, uid));
+    // O dia do documento nunca recua: admissão atrasada de um dia anterior
+    // conta no dia já gravado (lado conservador), sem zerar a contagem dele.
+    const savedDay = doc.get('day') as string | undefined;
+    let day = safetyDay(now);
+    while (savedDay !== undefined && day.key < savedDay) day = safetyDay(day.resetsAt);
     const recent = inWindow(doc.get('recent'), time);
-    const dayCount = doc.get('day') === day.key ? (doc.get('dayCount') as number) : 0;
-    if (dayCount >= DAILY_LIMIT) throw tooManyRefusalsError(day.secondsUntilReset);
+    const dayCount = savedDay === day.key ? (doc.get('dayCount') as number) : 0;
+    if (dayCount >= DAILY_LIMIT) {
+      throw tooManyRefusalsError(Math.max(1, Math.ceil((day.resetsAt.getTime() - time) / 1000)));
+    }
     const oldest = recent[0];
     if (recent.length >= SHORT_LIMIT && oldest !== undefined) {
       throw tooManyRefusalsError(Math.ceil((oldest + SHORT_WINDOW_MS - time) / 1000));

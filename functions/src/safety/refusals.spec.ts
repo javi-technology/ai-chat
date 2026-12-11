@@ -90,6 +90,46 @@ describe('contador de recusas e falhas antes da classificação paga', () => {
     expect(expiresAt.toMillis()).toBeGreaterThanOrEqual(newer.getTime() + 10 * 60_000);
   });
 
+  describe('admissão atrasada do dia anterior (QA-04)', () => {
+    // 02:59:59Z é 23:59:59 do dia 11 em Brasília; 03:00:00Z já é o dia 12.
+    const lateDay11 = new Date('2026-12-12T02:59:59Z');
+    const day12 = (minutes: number) =>
+      new Date(Date.parse('2026-12-12T03:00:00Z') + minutes * 60_000);
+
+    it('não recua o dia: a atrasada conta no dia 12 e a 21ª do dia 12 dá 429', async () => {
+      const uid = testUid();
+      for (let i = 0; i < 4; i += 1) await refuse(uid, day12(0));
+      // A admissão de 02:59:59Z só conclui depois das quatro.
+      const late = await beginPaidClassification(db, uid, lateDay11);
+      await finishPaidClassification(db, uid, late, 'refused');
+      for (let window = 1; window <= 3; window += 1) {
+        for (let i = 0; i < 5; i += 1) await refuse(uid, day12(window * 10));
+      }
+
+      const error = await errorOf(beginPaidClassification(db, uid, day12(40)));
+
+      expect(error.code).toBe('TOO_MANY_REFUSALS');
+      const doc = await db.doc(`safetyRefusals/${uid}`).get();
+      expect(doc.get('day')).toBe('2026-12-12');
+      expect(doc.get('dayCount')).toBe(20);
+      expect(late.day).toBe('2026-12-12');
+    });
+
+    it('a aprovação da atrasada devolve a vaga no dia em que ela foi contada', async () => {
+      const uid = testUid();
+      for (let i = 0; i < 4; i += 1) await refuse(uid, day12(0));
+      const late = await beginPaidClassification(db, uid, lateDay11);
+      expect((await db.doc(`safetyRefusals/${uid}`).get()).get('dayCount')).toBe(5);
+
+      await finishPaidClassification(db, uid, late, 'allowed');
+
+      const doc = await db.doc(`safetyRefusals/${uid}`).get();
+      expect(doc.get('day')).toBe('2026-12-12');
+      expect(doc.get('dayCount')).toBe(4);
+      expect(doc.get('recent')).toHaveLength(4);
+    });
+  });
+
   it('guarda no máximo 5 horários no documento', async () => {
     const uid = testUid();
     for (let i = 0; i < 5; i += 1) await refuse(uid, at(i * 3));
