@@ -354,6 +354,9 @@ export function sendMessage({
       }
     }
 
+    // Dinheiro primeiro: se a verificação ou a gravação da resposta falhar, o
+    // custo já está acertado (ou pendente com o generationId), nunca liberado
+    // de graça.
     await generationRecorded;
     warnReasoningInLowTier(key.requestId, model, outcome);
     await closeCost(db, key, outcome);
