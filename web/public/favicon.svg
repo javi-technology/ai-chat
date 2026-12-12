@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <!-- Símbolo do ai-chat: balão de conversa com uma faísca, sobre quadrado arredondado. -->
+  <rect width="64" height="64" rx="14" fill="#1d4ed8"/>
+  <path fill="#ffffff" d="M22 13h20a10 10 0 0 1 10 10v11a10 10 0 0 1-10 10H31l-11 8.5 1.5-8.5A10 10 0 0 1 12 34V23a10 10 0 0 1 10-10z"/>
+  <path fill="#1d4ed8" d="M32 18.5c1.1 5.6 3.4 8 9 9.5-5.6 1.5-7.9 3.9-9 9.5-1.1-5.6-3.4-8-9-9.5 5.6-1.5 7.9-3.9 9-9.5z"/>
+</svg>
