@@ -441,9 +441,9 @@ export class ChatPage {
     const target = this.deleteTarget();
     if (!target || this.deleting()) return;
     this.deleting.set(true);
+    const panelWasOpen = this.conversationsOpen();
     try {
       await this.api.deleteConversation(target.id);
-      const panelWasOpen = this.conversationsOpen();
       if (this.activeId() === target.id) this.newChat();
       this.deleteTarget.set(null);
       // O botão que abriu o diálogo some com a conversa: o foco vai para um
@@ -451,18 +451,28 @@ export class ChatPage {
       // conversa aberta fecha o painel (e o Novo chat junto): vai para o
       // botão Conversas, no cabeçalho.
       const closedPanel = panelWasOpen && !this.conversationsOpen();
-      afterNextRender(
-        () => {
-          const focusTarget = closedPanel ? this.conversationsToggle() : this.newChatButton();
-          focusTarget.nativeElement.focus();
-        },
-        { injector: this.injector },
+      this.focusAfterRender(() =>
+        closedPanel ? this.conversationsToggle() : this.newChatButton(),
       );
     } catch (error) {
       this.error.set(chatErrorMessage(error, this.modelNames()));
       this.deleteTarget.set(null);
+      // O erro fecha o painel no celular, com o ✕ que abriu o diálogo dentro:
+      // o foco vai para o botão Conversas. Sem painel aberto (desktop), o
+      // diálogo devolve o foco a quem o abriu.
+      if (panelWasOpen) this.focusAfterRender(() => this.conversationsToggle());
     } finally {
       this.deleting.set(false);
     }
+  }
+
+  /** Foca depois da renderização, quando o diálogo já saiu e o painel já fechou. */
+  private focusAfterRender(target: () => ElementRef<HTMLElement>): void {
+    afterNextRender(
+      () => {
+        target().nativeElement.focus();
+      },
+      { injector: this.injector },
+    );
   }
 }

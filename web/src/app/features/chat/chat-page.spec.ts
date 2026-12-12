@@ -569,6 +569,50 @@ describe('ChatPage', () => {
       expect(document.activeElement).toBe(toggle);
     });
 
+    it('no celular, falha ao apagar fecha o painel e foca o botão Conversas (#64)', async () => {
+      const { api, data, root, update } = await render((a) => {
+        a.deleteConversation.mockRejectedValue(new TypeError('Failed to fetch'));
+      });
+      data.conversations$.next(LIST);
+      await update();
+      const toggle = buttonByText(root, 'Conversas');
+      toggle.click();
+      await update();
+      const trigger = query(root, 'button[aria-label="Apagar Viagem"]');
+      trigger.focus();
+      trigger.click();
+      await update();
+
+      buttonByText(root, 'Apagar').click();
+      await update();
+
+      expect(api.deleteConversation).toHaveBeenCalledWith('c2');
+      expect(query(root, '[data-testid="chat-error"]')).toBeTruthy();
+      expect(root.querySelector('[role="dialog"]')).toBeNull();
+      // O erro fechou o painel: o foco não pode ficar no ✕ escondido nele.
+      expect(toggle.getAttribute('aria-expanded')).toBe('false');
+      expect(document.activeElement).toBe(toggle);
+    });
+
+    it('no desktop, falha ao apagar devolve o foco a quem abriu o diálogo (#64)', async () => {
+      const { data, root, update } = await render((a) => {
+        a.deleteConversation.mockRejectedValue(new TypeError('Failed to fetch'));
+      });
+      data.conversations$.next(LIST);
+      await update();
+      // Na coluna lateral o painel fica à vista sem ter sido aberto pelo botão.
+      const trigger = query(root, 'button[aria-label="Apagar Viagem"]');
+      trigger.focus();
+      trigger.click();
+      await update();
+
+      buttonByText(root, 'Apagar').click();
+      await update();
+
+      expect(query(root, '[data-testid="chat-error"]')).toBeTruthy();
+      expect(document.activeElement).toBe(trigger);
+    });
+
     it('depois de apagar, o foco vai para o Novo chat (o gatilho sumiu)', async () => {
       const { data, root, update } = await render();
       data.conversations$.next(LIST);
