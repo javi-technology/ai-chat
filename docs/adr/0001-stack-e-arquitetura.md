@@ -406,7 +406,7 @@ Functions e Hosting:
   da conta de serviço na secret `FIREBASE_AICHAT_SA_KEY` (nunca no
   repositório) e alvos `firestore:rules,firestore:indexes`, `functions:ai-chat`
   e `hosting:ai-chat-javi`, nessa ordem. **Desde a #66** o deploy é o job
-  final do workflow CI/CD em push na `main`, depois da CI verde, e continua
+  final do workflow CI/CD (`ci-cd.yml`) em push na `main`, depois da CI verde, e continua
   esperando a aprovação no environment `production`; publica só o commit
   validado na execução (ver README, seções CI/CD e Deploy). Workload Identity
   Federation continua como evolução.

@@ -125,76 +125,112 @@ npm run build            # web/dist/web/browser e functions/lib
 
 ## CI/CD
 
-Um workflow só, [`.github/workflows/ci.yml`](.github/workflows/ci.yml)
-(**CI/CD** na aba Actions), com dois jobs:
+Um workflow só, [`.github/workflows/ci-cd.yml`](.github/workflows/ci-cd.yml)
+(**CI/CD** na aba Actions). Em PR e em push na `main`:
 
-| Job                                  | Quando roda                                                   | O que faz                                                                                                 |
-| ------------------------------------ | ------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
-| `Lint, testes e build` (`verificar`) | todo PR, push na `main` e disparo manual                      | steps nomeados: instalar dependências, formatação, lint, tipos, testes e build; na `main`, guarda o build |
-| `Deploy no aichat-a7bbe` (`deploy`)  | só push na `main` ou disparo manual na `main`, com a CI verde | espera a aprovação no environment `production` e publica o commit validado                                |
+```text
+Calcular versão ──────┐
+Auditar dependências ─┼─> Build and Test API ─┬─> Criar tag da versão ─> Deploy to Firebase
+Lint ─────────────────┘   Build and Test Web ─┘   (só push na main)       (só push na main,
+                                                                            aprovação do dono)
+```
 
-- **PR** roda só a CI: o job de deploy aparece como ignorado (skipped), e
-  nenhum secret ou credencial de produção é usado. Push novo no PR cancela a CI antiga do mesmo
-  PR.
-- A `main` tem branch protection: toda mudança entra por PR e o merge exige o
-  check `Lint, testes e build` verde. Esse nome é o do job `verificar`; se
-  mudar, a proteção precisa ser atualizada junto.
+| Job                    | O que faz (cada etapa é um step nomeado)                                                           |
+| ---------------------- | -------------------------------------------------------------------------------------------------- |
+| `Calcular versão`      | calcula a versão SemVer do commit; em PR mostra a versão prevista no resumo, sem criar tag         |
+| `Auditar dependências` | `npm audit --omit=dev --audit-level=critical`: lista os avisos e falha com vulnerabilidade crítica |
+| `Lint`                 | instalar dependências, formatação, lint e tipos                                                    |
+| `Build and Test API`   | testes do contrato (`shared`) e das Functions (com emuladores) e build das Functions               |
+| `Build and Test Web`   | testes e build do web, com a versão calculada no run                                               |
+| `Criar tag da versão`  | só em push na `main`: tag anotada `vX.Y.Z` no commit validado                                      |
+| `Deploy to Firebase`   | só em push na `main`: espera a aprovação no environment `production` e publica o commit validado   |
+
+- **PR** roda só a CI: a tag e o deploy aparecem como ignorados (skipped), e
+  nenhum secret ou credencial de produção é usado. Push novo no PR cancela a CI
+  antiga do mesmo PR.
+- **Checks obrigatórios da `main`:** a branch protection deve exigir
+  `Calcular versão`, `Auditar dependências`, `Lint`, `Build and Test API` e
+  `Build and Test Web` (os nomes dos jobs). Se um job mudar de nome, a
+  proteção precisa ser atualizada junto.
 - **Merge, push na `main` ou CI verde não autorizam publicação.** O deploy
-  depende (`needs`) da CI e só começa se ela terminar com sucesso; falha ou
-  cancelamento da CI impedem o deploy. Depois disso ele fica parado no
-  environment `production` até `viniciusks` aprovar. Nenhum passo do job roda
-  antes da aprovação.
+  depende (`needs`) de todos os jobs anteriores e só começa se todos terminarem
+  com sucesso; falha ou cancelamento impedem o deploy. Depois disso ele fica
+  parado no environment `production` até `viniciusks` aprovar. Nenhum passo do
+  job roda antes da aprovação.
 - O workflow nega permissões por padrão (`permissions: {}`) e cada job só lê o
-  conteúdo do repositório. A credencial do Google Cloud só existe no job de
-  deploy, depois da aprovação e das conferências.
+  conteúdo do repositório, menos `Criar tag da versão` (`contents: write`, só
+  para a tag). A credencial do Google Cloud só existe no job de deploy, depois
+  da aprovação e das conferências.
+
+### Versão
+
+- A cada push na `main`, a versão parte da última tag `vX.Y.Z` alcançável
+  pelo commit e dá um salto só, o maior entre os commits desde ela: `!` depois
+  do tipo ou `BREAKING CHANGE:` no corpo sobem o major, `feat` sobe o minor, e
+  `fix` e os demais tipos sobem o patch. Sem tag anterior, a primeira versão é
+  `v1.0.0`. A lógica fica em `functions/src/ops/next-version.ts` (com teste) e
+  roda por `node functions/scripts/next-version.ts`.
+- A tag é criada pela API do GitHub depois dos builds e testes, antes e
+  independente da aprovação do deploy: ela marca o que entrou na `main`. O job
+  é serializado (`tag-main`) e falha com mensagem clara se a tag já existir em
+  outro commit (duas execuções da `main` calcularam a mesma versão); nesse
+  caso, **Re-run all jobs** na execução recalcula a versão a partir da tag nova.
+  Se a tag já marca o mesmo commit (reexecução), nada muda.
+- O web mostra a versão no rodapé do painel de conversas (`v1.2.3`). Ela entra
+  no build (`ng build --define AI_CHAT_VERSION=...`), sem chamada em tempo de
+  execução; fora do CI aparece `dev`. O deploy publica o build do mesmo run,
+  então o site no ar mostra a versão da tag daquele commit.
 
 ## Deploy
 
-O deploy no projeto Firebase `aichat-a7bbe` é o job `deploy` do CI/CD. Ele só
-publica com a aprovação do dono na execução.
+O deploy no projeto Firebase `aichat-a7bbe` é o job `Deploy to Firebase` do
+CI/CD. Ele só publica com a aprovação do dono na execução.
 
 ### Aprovar, rejeitar e reexecutar
 
-1. Um push na `main` (o merge de um PR) inicia o CI/CD. Com a CI verde, o job
-   `Deploy no aichat-a7bbe` fica **Waiting** e o GitHub avisa os revisores do
-   environment.
+1. Um push na `main` (o merge de um PR) inicia o CI/CD. Com a CI verde e a tag
+   criada, o job `Deploy to Firebase` fica **Waiting** e o GitHub avisa os
+   revisores do environment.
 2. **Aprovar:** na execução, **Review deployments** > marcar `production` >
-   **Approve and deploy**. Confira antes que o commit da execução é o que se
-   quer publicar.
+   **Approve and deploy**. Confira antes o commit e a versão da execução (no
+   resumo do job `Calcular versão`).
 3. **Rejeitar:** em **Review deployments**, **Reject**. O job termina sem rodar
-   nenhum passo: nada é publicado e nenhuma credencial é usada. Sem resposta, o
-   GitHub encerra a espera depois de 30 dias, também sem publicar.
+   nenhum passo: nada é publicado e nenhuma credencial é usada. A tag continua
+   marcando o commit na `main`. Sem resposta, o GitHub encerra a espera depois
+   de 30 dias, também sem publicar.
 4. **Reexecutar:**
    - falha num passo do deploy (ex.: índice demorou, API não respondeu): **Re-run
      failed jobs** na mesma execução. O job volta a pedir aprovação e publica o
-     mesmo commit, com o build guardado pela CI dessa execução (o artefato fica
+     mesmo commit, com o build guardado por essa execução (os artefatos ficam
      30 dias). Se a `main` andou nesse meio-tempo, a reexecução é recusada como
      obsoleta (abaixo);
-   - publicar de novo a ponta da `main` sem commit novo (ex.: depois de uma
-     rejeição): **Actions > CI/CD > Run workflow** na branch `main`. Roda a CI
-     inteira e o mesmo gate; em outra branch o disparo roda só a CI.
+   - publicar a ponta da `main` depois de uma rejeição: **Re-run all jobs** na
+     execução desse commit. Roda a CI inteira e o mesmo gate; a versão e a tag
+     continuam as mesmas. Não há disparo manual à parte.
 
 ### O que é publicado
 
 - **Exatamente o commit validado na execução**: o job faz checkout de
-  `github.sha`, nunca da `main` móvel. O site sai do build que a CI gerou nessa
-  execução (artefato `build-<sha>`). O bundle das Functions é refeito do mesmo
-  commit (o `predeploy` do `firebase.json` faz isso de qualquer forma) e
-  comparado byte a byte com o da CI antes da autenticação; se diferir, o deploy
-  para. O resumo da execução registra o commit publicado.
+  `github.sha`, nunca da `main` móvel. O site sai do build que o job
+  `Build and Test Web` gerou nessa execução (artefato `web-<sha>`, com a versão
+  do run). O bundle das Functions é refeito do mesmo commit (o `predeploy` do
+  `firebase.json` faz isso de qualquer forma) e comparado byte a byte com o do
+  job `Build and Test API` (artefato `functions-<sha>`) antes da autenticação;
+  se diferir, o deploy para. O resumo da execução registra versão e commit
+  publicados.
 - **Execução obsoleta não publica.** O primeiro passo confere se o commit da
   execução ainda é a ponta da `main`. Se outro commit entrou enquanto ela
   esperava aprovação, ela falha com a mensagem "Execução obsoleta", antes de
-  qualquer credencial. Para publicar, aprove a execução do commit mais novo
-  (ou dispare o CI/CD na `main`). Assim uma versão antiga nunca sobrescreve uma
-  mais nova sem decisão explícita.
+  qualquer credencial. Para publicar, aprove a execução do commit mais novo.
+  Assim uma versão antiga nunca sobrescreve uma mais nova sem decisão
+  explícita.
 - **Um deploy por vez.** O job usa o grupo de concorrência `deploy-production`
   sem `cancel-in-progress`: deploy em andamento nunca é cancelado por push novo
   ou por CI de PR; o próximo espera. Se houver mais de uma execução esperando
   na fila do grupo, o GitHub pode cancelar a pendente mais antiga, que de todo
-  modo seria recusada como obsoleta.
-  Um push que chega depois da aprovação não interrompe o deploy já aprovado;
-  ele gera a sua própria execução, que espera a aprovação dela.
+  modo seria recusada como obsoleta. Um push que chega depois da aprovação não
+  interrompe o deploy já aprovado; ele gera a sua própria execução, que espera
+  a aprovação dela.
 
 ### Ordem da publicação
 
