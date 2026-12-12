@@ -22,6 +22,7 @@ import {
   type StreamEvent,
   type Tier,
 } from '@ai-chat/shared';
+import { APP_VERSION, versionLabel } from '../../core/app-version';
 import { AuthGateway } from '../../core/auth/auth-gateway';
 import { ChatApi } from '../../core/chat/chat-api';
 import {
@@ -70,6 +71,8 @@ export class ChatPage {
   private readonly uid = inject(AuthGateway).user()?.uid ?? null;
 
   protected readonly tierLabels = TIER_LABELS;
+  /** Versão no ar, no rodapé do painel de conversas (#66). */
+  protected readonly appVersion = versionLabel(inject(APP_VERSION));
   protected readonly formatPoints = formatPoints;
 
   protected readonly catalog = signal<CatalogResponse | null>(null);

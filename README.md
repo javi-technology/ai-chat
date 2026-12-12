@@ -123,44 +123,145 @@ npm run typecheck        # tsc estrito em todos os workspaces
 npm run build            # web/dist/web/browser e functions/lib
 ```
 
-## CI
+## CI/CD
 
-O workflow [`.github/workflows/ci.yml`](.github/workflows/ci.yml) roda em todo
-PR e em push na `main`: formatação, lint, tipos, testes e build. A `main` tem
-branch protection: toda mudança entra por PR e o merge exige o check
-`Lint, testes e build` verde.
+Um workflow só, [`.github/workflows/ci-cd.yml`](.github/workflows/ci-cd.yml)
+(**CI/CD** na aba Actions). Em PR e em push na `main`:
+
+```text
+Calcular versão ──────┐
+Auditar dependências ─┼─> Build and Test API ─┬─> Criar tag da versão ─> Deploy to Firebase
+Lint ─────────────────┘   Build and Test Web ─┘   (só push na main)       (só push na main,
+                                                                            aprovação do dono)
+```
+
+| Job                    | O que faz (cada etapa é um step nomeado)                                                           |
+| ---------------------- | -------------------------------------------------------------------------------------------------- |
+| `Calcular versão`      | calcula a versão SemVer do commit; em PR mostra a versão prevista no resumo, sem criar tag         |
+| `Auditar dependências` | `npm audit --omit=dev --audit-level=critical`: lista os avisos e falha com vulnerabilidade crítica |
+| `Lint`                 | instalar dependências, formatação, lint e tipos                                                    |
+| `Build and Test API`   | testes do contrato (`shared`) e das Functions (com emuladores) e build das Functions               |
+| `Build and Test Web`   | testes e build do web, com a versão calculada no run                                               |
+| `Criar tag da versão`  | só em push na `main`: tag anotada `vX.Y.Z` no commit validado                                      |
+| `Deploy to Firebase`   | só em push na `main`: espera a aprovação no environment `production` e publica o commit validado   |
+
+- **PR** roda só a CI: a tag e o deploy aparecem como ignorados (skipped), e
+  nenhum secret ou credencial de produção é usado. Push novo no PR cancela a CI
+  antiga do mesmo PR.
+- **Checks obrigatórios da `main`:** a branch protection deve exigir
+  `Calcular versão`, `Auditar dependências`, `Lint`, `Build and Test API` e
+  `Build and Test Web` (os nomes dos jobs). Se um job mudar de nome, a
+  proteção precisa ser atualizada junto.
+- **Merge, push na `main` ou CI verde não autorizam publicação.** O deploy
+  depende (`needs`) de todos os jobs anteriores e só começa se todos terminarem
+  com sucesso; falha ou cancelamento impedem o deploy. Depois disso ele fica
+  parado no environment `production` até `viniciusks` aprovar. Nenhum passo do
+  job roda antes da aprovação.
+- O workflow nega permissões por padrão (`permissions: {}`) e cada job só lê o
+  conteúdo do repositório, menos `Criar tag da versão` (`contents: write`, só
+  para a tag). A credencial do Google Cloud só existe no job de deploy, depois
+  da aprovação e das conferências.
+
+### Versão
+
+- A cada push na `main`, a versão parte da última tag `vX.Y.Z` alcançável
+  pelo commit e dá um salto só, o maior entre os commits desde ela: `!` depois
+  do tipo ou `BREAKING CHANGE:` no corpo sobem o major, `feat` sobe o minor, e
+  `fix` e os demais tipos sobem o patch. Sem tag anterior, a primeira versão é
+  `v1.0.0`. A lógica fica em `functions/src/ops/next-version.ts` (com teste) e
+  roda por `node functions/scripts/next-version.ts`.
+- A tag é criada pela API do GitHub depois dos builds e testes, antes e
+  independente da aprovação do deploy: ela marca o que entrou na `main`. O job
+  é serializado (`tag-main`) e falha com mensagem clara se a tag já existir em
+  outro commit (duas execuções da `main` calcularam a mesma versão); nesse
+  caso, **Re-run all jobs** na execução recalcula a versão a partir da tag nova.
+  Se a tag já marca o mesmo commit (reexecução), nada muda.
+- O web mostra a versão no rodapé do painel de conversas (`v1.2.3`). Ela entra
+  no build (`ng build --define AI_CHAT_VERSION=...`), sem chamada em tempo de
+  execução; fora do CI aparece `dev`. O deploy publica o build do mesmo run,
+  então o site no ar mostra a versão da tag daquele commit.
 
 ## Deploy
 
-O deploy no projeto Firebase `aichat-a7bbe` é **só manual**, pelo workflow
-[`.github/workflows/deploy.yml`](.github/workflows/deploy.yml). Nenhum push,
-PR ou agendamento o dispara.
+O deploy no projeto Firebase `aichat-a7bbe` é o job `Deploy to Firebase` do
+CI/CD. Ele só publica com a aprovação do dono na execução.
 
-1. **Actions > Deploy > Run workflow**, na branch `main` (o environment só
-   aceita branches protegidas).
-2. O job fica esperando no environment `production` até um revisor
-   (`viniciusks`) aprovar em **Review deployments**.
-3. Aprovado, o job roda `npm ci`, formatação, lint, tipos, testes e build, igual
-   ao CI, e então publica, nesta ordem:
-   - `firestore:rules,firestore:indexes` (banco `(default)`): os índices
-     compostos e os TTLs de `rateLimits`/`abuseSignals` do
-     `firestore.indexes.json` são usados pelo código e precisam existir antes
-     das Functions. Com `--non-interactive`, índices que não estão no arquivo
-     não são apagados;
-   - espera dos índices: o deploy só pede a criação, e a construção é
-     assíncrona. `functions/scripts/wait-firestore-indexes.ts` consulta a API
-     do Firestore Admin a cada 15 s até todos os índices do arquivo ficarem
-     `READY` e os TTLs `ACTIVE`. Falha com a lista do que faltou após 20 min,
-     ou na hora em `NEEDS_REPAIR`. O token vem do `gcloud` e não é impresso;
-   - `functions:ai-chat` (região `us-central1`, pelo `setGlobalOptions` do
-     `functions/src/index.ts`);
-   - checkpoint da API: `GET /catalog` sem token precisa responder
-     `401 UNAUTHENTICATED` (até 6 tentativas, a cada 20 s);
-   - `hosting:ai-chat-javi`, por último, porque o site aponta para a API.
+### Aprovar, rejeitar e reexecutar
+
+1. Um push na `main` (o merge de um PR) inicia o CI/CD. Com a CI verde e a tag
+   criada, o job `Deploy to Firebase` fica **Waiting** e o GitHub avisa os
+   revisores do environment.
+2. **Aprovar:** na execução, **Review deployments** > marcar `production` >
+   **Approve and deploy**. Confira antes o commit e a versão da execução (no
+   resumo do job `Calcular versão`).
+3. **Rejeitar:** em **Review deployments**, **Reject**. O job termina sem rodar
+   nenhum passo: nada é publicado e nenhuma credencial é usada. A tag continua
+   marcando o commit na `main`. Sem resposta, o GitHub encerra a espera depois
+   de 30 dias, também sem publicar.
+4. **Reexecutar:**
+   - falha num passo do deploy (ex.: índice demorou, API não respondeu): **Re-run
+     failed jobs** na mesma execução. O job volta a pedir aprovação e publica o
+     mesmo commit, com o build guardado por essa execução (os artefatos ficam
+     30 dias). Se a `main` andou nesse meio-tempo, a reexecução é recusada como
+     obsoleta (abaixo);
+   - publicar a ponta da `main` depois de uma rejeição: **Re-run all jobs** na
+     execução desse commit. Roda a CI inteira e o mesmo gate; a versão e a tag
+     continuam as mesmas, e os builds novos substituem os artefatos da tentativa
+     anterior (`overwrite: true`). Não há disparo manual à parte.
+
+### O que é publicado
+
+- **Exatamente o commit validado na execução**: o job faz checkout de
+  `github.sha`, nunca da `main` móvel. O site sai do build que o job
+  `Build and Test Web` gerou nessa execução (artefato `web-<sha>`, com a versão
+  do run). O bundle das Functions é refeito do mesmo commit (o `predeploy` do
+  `firebase.json` faz isso de qualquer forma) e comparado byte a byte com o do
+  job `Build and Test API` (artefato `functions-<sha>`) antes da autenticação;
+  se diferir, o deploy para. O resumo da execução registra versão e commit
+  publicados.
+- **Execução obsoleta não publica.** O primeiro passo confere se o commit da
+  execução ainda é a ponta da `main`. Se outro commit entrou enquanto ela
+  esperava aprovação, ela falha com a mensagem "Execução obsoleta", antes de
+  qualquer credencial. Para publicar, aprove a execução do commit mais novo.
+  Assim uma versão antiga nunca sobrescreve uma mais nova sem decisão
+  explícita.
+- **Um deploy por vez.** O job usa o grupo de concorrência `deploy-production`
+  sem `cancel-in-progress`: deploy em andamento nunca é cancelado por push novo
+  ou por CI de PR; o próximo espera. Se houver mais de uma execução esperando
+  na fila do grupo, o GitHub pode cancelar a pendente mais antiga, que de todo
+  modo seria recusada como obsoleta. Um push que chega depois da aprovação não
+  interrompe o deploy já aprovado; ele gera a sua própria execução, que espera
+  a aprovação dela.
+
+### Ordem da publicação
+
+Aprovado, o job confere a ponta da `main`, faz checkout do commit, instala as
+dependências, confere o build da CI, autentica e publica, nesta ordem (a falha
+de uma etapa barra as seguintes):
+
+- `firestore:rules,firestore:indexes` (banco `(default)`): os índices
+  compostos e os TTLs de `rateLimits`/`abuseSignals` do
+  `firestore.indexes.json` são usados pelo código e precisam existir antes das
+  Functions. Com `--non-interactive`, índices que não estão no arquivo não são
+  apagados;
+- espera dos índices: o deploy só pede a criação, e a construção é
+  assíncrona. `functions/scripts/wait-firestore-indexes.ts` consulta a API do
+  Firestore Admin a cada 15 s até todos os índices do arquivo ficarem `READY` e
+  os TTLs `ACTIVE`. Falha com a lista do que faltou após 20 min, ou na hora em
+  `NEEDS_REPAIR`. O token vem do `gcloud` e não é impresso;
+- `functions:ai-chat` (região `us-central1`, pelo `setGlobalOptions` do
+  `functions/src/index.ts`);
+- checkpoint da API: `GET /catalog` sem token precisa responder
+  `401 UNAUTHENTICATED` (até 6 tentativas, a cada 20 s). Se falhar, o Hosting
+  não é publicado;
+- `hosting:ai-chat-javi`, por último, porque o site aponta para a API.
 
 A Firebase CLI é a do `package-lock.json` (`npx --no-install firebase`), com
-`--project aichat-a7bbe --non-interactive`. Um deploy por vez: um segundo
-disparo espera o atual terminar.
+`--project aichat-a7bbe --non-interactive`. O último passo (`if: always()`)
+confere que o arquivo da credencial foi apagado, também em falha ou
+cancelamento. As invariantes do pipeline (PR sem deploy, `needs`, environment,
+concorrência, ordem dos passos, secret só na autenticação) são conferidas pelo
+teste `functions/src/ops/cicd-workflow.spec.ts`.
 
 ### Antes do primeiro deploy
 
