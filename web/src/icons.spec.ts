@@ -131,6 +131,18 @@ describe('ícones do ai-chat no index.html', () => {
     expect(icoSizes(ico).sort((a, b) => a - b)).toEqual([16, 32, 48]);
   });
 
+  it('declara o SVG depois dos PNGs, para o vetor ser preferido em alta densidade', () => {
+    const types = [...doc.querySelectorAll('link[rel="icon"]')].map((link) =>
+      link.getAttribute('type'),
+    );
+    const svgIndex = types.indexOf('image/svg+xml');
+    const lastPngIndex = types.lastIndexOf('image/png');
+
+    expect(svgIndex).toBeGreaterThan(-1);
+    expect(lastPngIndex).toBeGreaterThan(-1);
+    expect(svgIndex).toBeGreaterThan(lastPngIndex);
+  });
+
   it('não aponta para nenhum caminho que falte em public/', () => {
     const hrefs = iconHrefs(doc);
 
