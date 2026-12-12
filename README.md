@@ -206,7 +206,8 @@ CI/CD. Ele só publica com a aprovação do dono na execução.
      obsoleta (abaixo);
    - publicar a ponta da `main` depois de uma rejeição: **Re-run all jobs** na
      execução desse commit. Roda a CI inteira e o mesmo gate; a versão e a tag
-     continuam as mesmas. Não há disparo manual à parte.
+     continuam as mesmas, e os builds novos substituem os artefatos da tentativa
+     anterior (`overwrite: true`). Não há disparo manual à parte.
 
 ### O que é publicado
 

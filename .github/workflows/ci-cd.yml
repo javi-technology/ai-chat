@@ -148,6 +148,10 @@ jobs:
           path: functions/lib
           if-no-files-found: error
           retention-days: 30
+          # Re-run all jobs sobe o build de novo com o mesmo nome; sem isso o
+          # upload falha com 409. O nome fica sem run_attempt para o Re-run
+          # failed jobs do deploy achar o artefato da tentativa anterior.
+          overwrite: true
 
   web:
     name: Build and Test Web
@@ -188,6 +192,10 @@ jobs:
           path: web/dist/web/browser
           if-no-files-found: error
           retention-days: 30
+          # Re-run all jobs sobe o build de novo com o mesmo nome; sem isso o
+          # upload falha com 409. O nome fica sem run_attempt para o Re-run
+          # failed jobs do deploy achar o artefato da tentativa anterior.
+          overwrite: true
 
   # Marca na main o commit validado com a versão calculada no run. Não depende
   # da aprovação do deploy; o deploy depende dela, para o site no ar sempre

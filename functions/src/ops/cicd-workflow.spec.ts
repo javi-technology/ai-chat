@@ -169,6 +169,17 @@ describe('pipeline de CI/CD', () => {
     });
   });
 
+  it('artefatos do build sobrescrevem os da tentativa anterior (Re-run all jobs)', () => {
+    const uploads = Object.values(workflow.jobs)
+      .flatMap((j) => j.steps)
+      .filter((s) => s.uses?.startsWith('actions/upload-artifact@'));
+    expect(uploads.map((s) => s.with?.['name'])).toEqual([
+      'functions-${{ github.sha }}',
+      'web-${{ github.sha }}',
+    ]);
+    for (const upload of uploads) expect(upload.with?.['overwrite'], upload.name).toBe(true);
+  });
+
   describe('job da tag', () => {
     it('só em push na main, depois da versão e dos builds', () => {
       expect(tag.if).toBe(ON_MAIN_PUSH);
