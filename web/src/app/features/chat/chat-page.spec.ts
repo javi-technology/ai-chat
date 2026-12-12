@@ -606,6 +606,50 @@ describe('ChatPage', () => {
       expect(document.activeElement).toBe(toggle);
     });
 
+    it('no celular, falha ao apagar fecha o painel e foca o botão Conversas (#64)', async () => {
+      const { api, data, root, update } = await render((a) => {
+        a.deleteConversation.mockRejectedValue(new TypeError('Failed to fetch'));
+      });
+      data.conversations$.next(LIST);
+      await update();
+      const toggle = buttonByText(root, 'Conversas');
+      toggle.click();
+      await update();
+      const trigger = query(root, 'button[aria-label="Apagar Viagem"]');
+      trigger.focus();
+      trigger.click();
+      await update();
+
+      buttonByText(root, 'Apagar').click();
+      await update();
+
+      expect(api.deleteConversation).toHaveBeenCalledWith('c2');
+      expect(query(root, '[data-testid="chat-error"]')).toBeTruthy();
+      expect(root.querySelector('[role="dialog"]')).toBeNull();
+      // O erro fechou o painel: o foco não pode ficar no ✕ escondido nele.
+      expect(toggle.getAttribute('aria-expanded')).toBe('false');
+      expect(document.activeElement).toBe(toggle);
+    });
+
+    it('no desktop, falha ao apagar devolve o foco a quem abriu o diálogo (#64)', async () => {
+      const { data, root, update } = await render((a) => {
+        a.deleteConversation.mockRejectedValue(new TypeError('Failed to fetch'));
+      });
+      data.conversations$.next(LIST);
+      await update();
+      // Na coluna lateral o painel fica à vista sem ter sido aberto pelo botão.
+      const trigger = query(root, 'button[aria-label="Apagar Viagem"]');
+      trigger.focus();
+      trigger.click();
+      await update();
+
+      buttonByText(root, 'Apagar').click();
+      await update();
+
+      expect(query(root, '[data-testid="chat-error"]')).toBeTruthy();
+      expect(document.activeElement).toBe(trigger);
+    });
+
     it('depois de apagar, o foco vai para o Novo chat (o gatilho sumiu)', async () => {
       const { data, root, update } = await render();
       data.conversations$.next(LIST);
@@ -847,6 +891,41 @@ describe('ChatPage', () => {
         expect(log.scrollTop).toBe(100);
       });
 
+      it('o aviso de estorno leva o log ao fim, mesmo com as mensagens gravadas antes do done (#64)', async () => {
+        const { data, log, emit, update } = await streaming();
+        emit({ type: 'start', conversationId: 'c1', userMessageId: 'u', assistantMessageId: 'a' });
+        await update();
+        // As mensagens gravadas chegam do Firestore antes do evento final.
+        required(data.messages$.get('c1')).next([
+          { id: 'u', role: 'user', content: 'Oi', status: 'complete' },
+          { id: 'a', role: 'assistant', content: '', status: 'complete' },
+        ]);
+        await update();
+        expect(log.scrollTop).toBe(1000);
+
+        // O aviso aumenta o conteúdo sem nova emissão de mensagens.
+        layout(log, 1200);
+        emit({ type: 'done', emptyResponse: true });
+        await update();
+
+        expect(query(log, '[data-testid="chat-notice"]').textContent).toContain('estornado');
+        expect(log.scrollTop).toBe(1200);
+      });
+
+      it('o aviso de estorno aparece mesmo com o usuário lendo acima (#64)', async () => {
+        const { log, emit, update } = await streaming();
+        emit({ type: 'start', conversationId: 'c1', userMessageId: 'u', assistantMessageId: 'a' });
+        await update();
+        log.scrollTop = 100;
+        log.dispatchEvent(new Event('scroll'));
+
+        layout(log, 1200);
+        emit({ type: 'done', emptyResponse: true });
+        await update();
+
+        expect(log.scrollTop).toBe(1200);
+      });
+
       it('abrir outra conversa leva ao fim dela, mesmo depois de subir na anterior', async () => {
         const { data, root, update } = await render();
         data.conversations$.next([
@@ -901,9 +980,7 @@ describe('ChatPage', () => {
       data.conversations$.next([{ id: 'c1', title: 'Receitas', updatedAt: null }]);
       await update();
       const toggle = buttonByText(root, 'Conversas');
-      const nav = query(root, 'nav[aria-label="Conversas"]');
 
-      expect(toggle.getAttribute('aria-controls')).toBe(nav.id);
       expect(toggle.getAttribute('aria-expanded')).toBe('false');
       toggle.click();
       await update();
@@ -913,6 +990,41 @@ describe('ChatPage', () => {
       buttonByText(root, 'Receitas').click();
       await update();
       expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    });
+
+    it('o botão Conversas controla o painel que ele abre, por um ID único (#64)', async () => {
+      const { data, root, update } = await render();
+      data.conversations$.next([{ id: 'c1', title: 'Receitas', updatedAt: null }]);
+      await update();
+      const toggle = buttonByText(root, 'Conversas');
+      const panel = required(query(root, 'nav[aria-label="Conversas"]').closest('aside'));
+      const controls = required(toggle.getAttribute('aria-controls'), 'aria-controls');
+
+      // Aponta para o <aside> que o botão mostra e esconde, não para a lista dentro dele.
+      expect(controls).not.toBe('');
+      expect(panel.id).toBe(controls);
+      expect(document.querySelectorAll(`[id="${controls}"]`)).toHaveLength(1);
+      // O estado expandido acompanha a abertura real do painel.
+      expect(toggle.getAttribute('aria-expanded')).toBe('false');
+      expect(panel.classList).toContain('hidden');
+      toggle.click();
+      await update();
+      expect(toggle.getAttribute('aria-expanded')).toBe('true');
+      expect(panel.classList).not.toContain('hidden');
+      toggle.click();
+      await update();
+      expect(toggle.getAttribute('aria-expanded')).toBe('false');
+      expect(panel.classList).toContain('hidden');
+    });
+
+    it('cada instância da página usa um ID próprio para o painel (#64)', async () => {
+      const first = await render();
+      const second = TestBed.createComponent(ChatPage);
+      await settle(second);
+      const ids = [first.root, second.nativeElement as HTMLElement].map((root) =>
+        buttonByText(root, 'Conversas').getAttribute('aria-controls'),
+      );
+      expect(ids[0]).not.toBe(ids[1]);
     });
 
     it('no celular, enviar fecha a lista de conversas', async () => {

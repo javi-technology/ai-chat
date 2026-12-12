@@ -33,6 +33,9 @@ import {
 import { ConfirmDialog } from '../../shared/confirm-dialog/confirm-dialog';
 import { chatErrorMessage, formatPoints, saoPauloDay, streamErrorMessage } from './chat-format';
 
+/** Gera o ID do painel Conversas, único entre as instâncias da página. */
+let nextPanelId = 0;
+
 /** Folga, em pixels, para considerar que o usuário está no fim da conversa. */
 const FOLLOW_THRESHOLD_PX = 48;
 
@@ -85,6 +88,8 @@ export class ChatPage {
   protected readonly activeId = signal<string | null>(null);
   /** Lista de conversas aberta no celular (no desktop ela fica sempre à vista). */
   protected readonly conversationsOpen = signal(false);
+  /** ID do `<aside>` que o botão Conversas mostra e esconde (`aria-controls`). */
+  protected readonly conversationsPanelId = `conversations-panel-${String(++nextPanelId)}`;
   protected readonly messages = signal<ChatMessageView[]>([]);
   protected readonly balance = signal<BalanceView>({ kind: 'loading' });
   /** O assinante zerou e está na cota diária do Free (bloco 2). */
@@ -161,10 +166,16 @@ export class ChatPage {
       this.conversationsOpen.set(false);
       this.following = true;
     });
+    // Um aviso novo (estorno) também leva o log ao fim, onde ele aparece,
+    // mesmo que as mensagens gravadas tenham chegado antes do evento final.
+    effect(() => {
+      if (this.notice() !== null) this.following = true;
+    });
     afterRenderEffect(() => {
       this.messages();
       this.pending();
       this.error();
+      this.notice();
       if (this.following) this.scrollToEnd();
     });
     // Cresce com o texto em qualquer navegador (o `field-sizing` não existe no
@@ -433,9 +444,9 @@ export class ChatPage {
     const target = this.deleteTarget();
     if (!target || this.deleting()) return;
     this.deleting.set(true);
+    const panelWasOpen = this.conversationsOpen();
     try {
       await this.api.deleteConversation(target.id);
-      const panelWasOpen = this.conversationsOpen();
       if (this.activeId() === target.id) this.newChat();
       this.deleteTarget.set(null);
       // O botão que abriu o diálogo some com a conversa: o foco vai para um
@@ -443,18 +454,28 @@ export class ChatPage {
       // conversa aberta fecha o painel (e o Novo chat junto): vai para o
       // botão Conversas, no cabeçalho.
       const closedPanel = panelWasOpen && !this.conversationsOpen();
-      afterNextRender(
-        () => {
-          const focusTarget = closedPanel ? this.conversationsToggle() : this.newChatButton();
-          focusTarget.nativeElement.focus();
-        },
-        { injector: this.injector },
+      this.focusAfterRender(() =>
+        closedPanel ? this.conversationsToggle() : this.newChatButton(),
       );
     } catch (error) {
       this.error.set(chatErrorMessage(error, this.modelNames()));
       this.deleteTarget.set(null);
+      // O erro fecha o painel no celular, com o ✕ que abriu o diálogo dentro:
+      // o foco vai para o botão Conversas. Sem painel aberto (desktop), o
+      // diálogo devolve o foco a quem o abriu.
+      if (panelWasOpen) this.focusAfterRender(() => this.conversationsToggle());
     } finally {
       this.deleting.set(false);
     }
+  }
+
+  /** Foca depois da renderização, quando o diálogo já saiu e o painel já fechou. */
+  private focusAfterRender(target: () => ElementRef<HTMLElement>): void {
+    afterNextRender(
+      () => {
+        target().nativeElement.focus();
+      },
+      { injector: this.injector },
+    );
   }
 }
