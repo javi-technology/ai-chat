@@ -26,10 +26,14 @@
       </button>
     </div>
 
+    <!--
+      No celular quem rola é o painel, e a lista não encolhe: o p-3 do painel
+      fica inteiro no fim. Na coluna lateral, a lista ocupa a sobra e rola.
+    -->
     <nav
       id="conversation-list"
       aria-label="Conversas"
-      class="flex min-h-0 flex-col gap-0.5 md:flex-1 md:overflow-y-auto"
+      class="flex shrink-0 flex-col gap-0.5 md:min-h-0 md:flex-1 md:overflow-y-auto"
     >
       @if (conversationsFailed()) {
         <p class="px-2 text-sm text-danger">Não foi possível carregar as conversas.</p>
