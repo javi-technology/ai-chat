@@ -1,6 +1,7 @@
 <div class="relative flex h-dvh flex-col overflow-hidden bg-canvas text-text md:flex-row">
   <!-- No celular, painel sobreposto abaixo do cabeçalho; no md, coluna lateral. -->
   <aside
+    [id]="conversationsPanelId"
     class="absolute inset-x-0 top-12 z-20 max-h-[40dvh] flex-col gap-3 overflow-y-auto border-b border-border-subtle bg-surface p-3 shadow-lg md:static md:z-auto md:flex md:max-h-none md:w-72 md:shrink-0 md:overflow-visible md:border-r md:border-b-0 md:p-4 md:shadow-none"
     [class.hidden]="!conversationsOpen()"
     [class.flex]="conversationsOpen()"
@@ -26,10 +27,13 @@
       </button>
     </div>
 
+    <!--
+      No celular quem rola é o painel, e a lista não encolhe: o p-3 do painel
+      fica inteiro no fim. Na coluna lateral, a lista ocupa a sobra e rola.
+    -->
     <nav
-      id="conversation-list"
       aria-label="Conversas"
-      class="flex min-h-0 flex-col gap-0.5 md:flex-1 md:overflow-y-auto"
+      class="flex shrink-0 flex-col gap-0.5 md:min-h-0 md:flex-1 md:overflow-y-auto"
     >
       @if (conversationsFailed()) {
         <p class="px-2 text-sm text-danger">Não foi possível carregar as conversas.</p>
@@ -108,7 +112,7 @@
         type="button"
         class="rounded-lg border border-border bg-surface px-2.5 py-1 text-sm hover:bg-surface-raised md:hidden"
         #conversationsToggle
-        aria-controls="conversation-list"
+        [attr.aria-controls]="conversationsPanelId"
         [attr.aria-expanded]="conversationsOpen()"
         (click)="toggleConversations()"
       >

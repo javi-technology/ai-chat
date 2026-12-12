@@ -864,9 +864,7 @@ describe('ChatPage', () => {
       data.conversations$.next([{ id: 'c1', title: 'Receitas', updatedAt: null }]);
       await update();
       const toggle = buttonByText(root, 'Conversas');
-      const nav = query(root, 'nav[aria-label="Conversas"]');
 
-      expect(toggle.getAttribute('aria-controls')).toBe(nav.id);
       expect(toggle.getAttribute('aria-expanded')).toBe('false');
       toggle.click();
       await update();
@@ -876,6 +874,53 @@ describe('ChatPage', () => {
       buttonByText(root, 'Receitas').click();
       await update();
       expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    });
+
+    it('o botão Conversas controla o painel que ele abre, por um ID único (#64)', async () => {
+      const { data, root, update } = await render();
+      data.conversations$.next([{ id: 'c1', title: 'Receitas', updatedAt: null }]);
+      await update();
+      const toggle = buttonByText(root, 'Conversas');
+      const panel = required(query(root, 'nav[aria-label="Conversas"]').closest('aside'));
+      const controls = required(toggle.getAttribute('aria-controls'), 'aria-controls');
+
+      // Aponta para o <aside> que o botão mostra e esconde, não para a lista dentro dele.
+      expect(controls).not.toBe('');
+      expect(panel.id).toBe(controls);
+      expect(document.querySelectorAll(`[id="${controls}"]`)).toHaveLength(1);
+      // O estado expandido acompanha a abertura real do painel.
+      expect(toggle.getAttribute('aria-expanded')).toBe('false');
+      expect(panel.classList).toContain('hidden');
+      toggle.click();
+      await update();
+      expect(toggle.getAttribute('aria-expanded')).toBe('true');
+      expect(panel.classList).not.toContain('hidden');
+      toggle.click();
+      await update();
+      expect(toggle.getAttribute('aria-expanded')).toBe('false');
+      expect(panel.classList).toContain('hidden');
+    });
+
+    it('cada instância da página usa um ID próprio para o painel (#64)', async () => {
+      const first = await render();
+      const second = TestBed.createComponent(ChatPage);
+      await settle(second);
+      const ids = [first.root, second.nativeElement as HTMLElement].map((root) =>
+        buttonByText(root, 'Conversas').getAttribute('aria-controls'),
+      );
+      expect(ids[0]).not.toBe(ids[1]);
+    });
+
+    it('no celular, a lista rola dentro do painel sem comer o espaçamento inferior (#64)', async () => {
+      const { root } = await render();
+      const nav = query(root, 'nav[aria-label="Conversas"]');
+      // No celular quem rola é o painel (com o p-3 inteiro no fim); a lista não
+      // encolhe. Na coluna lateral, a lista ocupa a sobra e rola sozinha.
+      expect(nav.classList).toContain('shrink-0');
+      expect(nav.classList).not.toContain('min-h-0');
+      expect(nav.classList).toContain('md:min-h-0');
+      expect(nav.classList).toContain('md:flex-1');
+      expect(nav.classList).toContain('md:overflow-y-auto');
     });
 
     it('no celular, enviar fecha a lista de conversas', async () => {

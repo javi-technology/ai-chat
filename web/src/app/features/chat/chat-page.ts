@@ -32,6 +32,9 @@ import {
 import { ConfirmDialog } from '../../shared/confirm-dialog/confirm-dialog';
 import { chatErrorMessage, formatPoints, saoPauloDay, streamErrorMessage } from './chat-format';
 
+/** Gera o ID do painel Conversas, único entre as instâncias da página. */
+let nextPanelId = 0;
+
 /** Folga, em pixels, para considerar que o usuário está no fim da conversa. */
 const FOLLOW_THRESHOLD_PX = 48;
 
@@ -82,6 +85,8 @@ export class ChatPage {
   protected readonly activeId = signal<string | null>(null);
   /** Lista de conversas aberta no celular (no desktop ela fica sempre à vista). */
   protected readonly conversationsOpen = signal(false);
+  /** ID do `<aside>` que o botão Conversas mostra e esconde (`aria-controls`). */
+  protected readonly conversationsPanelId = `conversations-panel-${String(++nextPanelId)}`;
   protected readonly messages = signal<ChatMessageView[]>([]);
   protected readonly balance = signal<BalanceView>({ kind: 'loading' });
   /** O assinante zerou e está na cota diária do Free (bloco 2). */
