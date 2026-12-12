@@ -26,12 +26,73 @@ function pngSize(file: Buffer): [number, number] {
   return [file.readUInt32BE(16), file.readUInt32BE(20)];
 }
 
+function iconHrefs(page: Document): string[] {
+  return [...page.querySelectorAll('link[rel*="icon"][href]')].map(
+    (link) => link.getAttribute('href') ?? '',
+  );
+}
+
 function icoSizes(file: Buffer): number[] {
   expect(file.readUInt16LE(0)).toBe(0);
   expect(file.readUInt16LE(2)).toBe(1);
   const count = file.readUInt16LE(4);
-  return Array.from({ length: count }, (_, i) => file[6 + i * 16] || 256);
+  const headerEnd = 6 + count * 16;
+  return Array.from({ length: count }, (_, i) => {
+    const entry = 6 + i * 16;
+    const width = file[entry] || 256;
+    const size = file.readUInt32LE(entry + 8);
+    const offset = file.readUInt32LE(entry + 12);
+
+    expect(file[entry + 1] || 256, `altura da entrada ${String(i)}`).toBe(width);
+    expect(offset, `offset da entrada ${String(i)}`).toBeGreaterThanOrEqual(headerEnd);
+    expect(size, `tamanho da entrada ${String(i)}`).toBeGreaterThan(0);
+    expect(offset + size, `fim da entrada ${String(i)}`).toBeLessThanOrEqual(file.length);
+    return width;
+  });
 }
+
+// ICO sintético: cada entrada é [largura, altura, tamanho do payload, offset].
+function fakeIco(entries: [number, number, number, number][], totalLength: number): Buffer {
+  const file = Buffer.alloc(totalLength);
+  file.writeUInt16LE(1, 2);
+  file.writeUInt16LE(entries.length, 4);
+  entries.forEach(([width, height, size, offset], i) => {
+    file[6 + i * 16] = width;
+    file[7 + i * 16] = height;
+    file.writeUInt32LE(size, 6 + i * 16 + 8);
+    file.writeUInt32LE(offset, 6 + i * 16 + 12);
+  });
+  return file;
+}
+
+describe('leitura dos arquivos de ícone', () => {
+  it('lê os tamanhos de um ICO bem formado', () => {
+    expect(icoSizes(fakeIco([[16, 16, 10, 22]], 32))).toEqual([16]);
+  });
+
+  it('recusa ICO com altura diferente da largura', () => {
+    expect(() => icoSizes(fakeIco([[16, 32, 10, 22]], 32))).toThrow();
+  });
+
+  it('recusa ICO cujo payload passa do fim do arquivo', () => {
+    expect(() => icoSizes(fakeIco([[16, 16, 20, 22]], 32))).toThrow();
+  });
+
+  it('recusa ICO cujo payload começa dentro do cabeçalho', () => {
+    expect(() => icoSizes(fakeIco([[16, 16, 10, 4]], 32))).toThrow();
+  });
+
+  it('confere só os links de ícone, não outros links do head', () => {
+    const page = new DOMParser().parseFromString(
+      '<link rel="preconnect" href="https://exemplo.invalid" />' +
+        '<link rel="icon" href="favicon.svg" />' +
+        '<link rel="apple-touch-icon" href="icons/apple-touch-icon.png" />',
+      'text/html',
+    );
+
+    expect(iconHrefs(page)).toEqual(['favicon.svg', 'icons/apple-touch-icon.png']);
+  });
+});
 
 describe('ícones do ai-chat no index.html', () => {
   it('mantém o nome do app na aba', () => {
@@ -71,9 +132,7 @@ describe('ícones do ai-chat no index.html', () => {
   });
 
   it('não aponta para nenhum caminho que falte em public/', () => {
-    const hrefs = [...doc.querySelectorAll('link[href]')].map(
-      (link) => link.getAttribute('href') ?? '',
-    );
+    const hrefs = iconHrefs(doc);
 
     expect(hrefs.length).toBeGreaterThan(0);
     for (const href of hrefs) {
