@@ -405,8 +405,11 @@ Functions e Hosting:
   (`workflow_dispatch` com aprovação no environment `production`), com a chave
   da conta de serviço na secret `FIREBASE_AICHAT_SA_KEY` (nunca no
   repositório) e alvos `firestore:rules,firestore:indexes`, `functions:ai-chat`
-  e `hosting:ai-chat-javi`, nessa ordem. Deploy em merge e Workload Identity
-  Federation continuam como evolução (ver README, seção Deploy).
+  e `hosting:ai-chat-javi`, nessa ordem. **Desde a #66** o deploy é o job
+  final do workflow CI/CD (`ci-cd.yml`) em push na `main`, depois da CI verde, e continua
+  esperando a aprovação no environment `production`; publica só o commit
+  validado na execução (ver README, seções CI/CD e Deploy). Workload Identity
+  Federation continua como evolução.
 - CI: lint, testes com emuladores e build.
 
 ### Custo estimado (plano Free, MVP)

@@ -27,7 +27,8 @@ bibliotecas e códigos de contrato consumidos por máquina (ex.:
 
 Antes de cada commit: `npm run format`, `npm run lint`, `npm run typecheck` e
 `npm test`. Não há hook de pre-commit; o CI repete tudo e a branch protection da
-`main` exige PR e o check `Lint, testes e build` verde antes do merge.
+`main` exige PR e os checks do CI/CD verdes antes do merge (lista no README,
+seção CI/CD).
 
 ## Estrutura
 
@@ -135,6 +136,15 @@ PLAN_UNAVAILABLE`/`MODEL_UNAVAILABLE`. No emulador, `npm run seed:emulator
   O ledger do cliente só é legível a partir de `users/{uid}.accountEpoch`
   (rules): a tela que listar o ledger precisa expor esse campo no `/me` e
   filtrar `createdAt >= accountEpoch`.
+- **CI/CD (desde a #66)**: `.github/workflows/ci-cd.yml` roda versão,
+  auditoria, lint, build e testes da API e do web; em push na `main`, cria a
+  tag `vX.Y.Z` e faz o deploy, que espera a aprovação do dono no environment
+  `production` e publica só o commit validado (README, seções CI/CD e Deploy).
+  Os nomes dos jobs são os checks obrigatórios da `main`; não renomear sem
+  atualizar a proteção. As invariantes ficam em
+  `functions/src/ops/cicd-workflow.spec.ts`; ao mexer no workflow, rode também
+  o `actionlint`. A versão segue o tipo do commit (`feat` → minor, `!` ou
+  `BREAKING CHANGE:` → major, o resto → patch).
 - **Rate limit e abuso (bloco 6, desde a #8)**: a rota de mensagem do chat
   usa `requireAiChatUser` seguido de `rateLimitMessages`
   (`functions/src/abuse/rate-limit.ts`), com um `MemoryRateLimiter` criado no
