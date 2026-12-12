@@ -1,7 +1,8 @@
 // Invariantes do pipeline de CI/CD (#66). Não há como rodar o GitHub Actions
 // aqui, então o teste lê o YAML e confere a estrutura que protege produção:
-// PR só roda CI, o deploy depende da CI, passa pelo environment `production`
-// (aprovação do dono), publica o SHA validado e segue a ordem da #48.
+// PR só roda CI, a tag e o deploy dependem da CI, o deploy passa pelo
+// environment `production` (aprovação do dono), publica o SHA validado e
+// segue a ordem da #48.
 import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { parse } from 'yaml';
@@ -17,13 +18,19 @@ interface Step {
   env?: Record<string, unknown>;
 }
 
+interface Concurrency {
+  group: string;
+  'cancel-in-progress': boolean | string;
+}
+
 interface Job {
   name?: string;
   if?: string;
   needs?: string | string[];
   environment?: string | { name: string };
   permissions?: Record<string, string>;
-  concurrency?: { group: string; 'cancel-in-progress': boolean | string };
+  concurrency?: Concurrency;
+  outputs?: Record<string, string>;
   steps: Step[];
 }
 
@@ -31,96 +38,160 @@ interface Workflow {
   name: string;
   on: Record<string, unknown>;
   permissions?: Record<string, string>;
-  concurrency?: { group: string; 'cancel-in-progress': boolean | string };
+  concurrency?: Concurrency;
   jobs: Record<string, Job>;
 }
 
-const workflow = parse(readFileSync(`${WORKFLOWS}ci.yml`, 'utf8')) as Workflow;
-const jobs = Object.entries(workflow.jobs);
-const deploy = required(
-  jobs.find(([, job]) => job.environment !== undefined)?.[1],
-  'job de deploy (com environment)',
-);
-const ciJobs = jobs.filter(([, job]) => job !== deploy);
+const workflow = parse(readFileSync(`${WORKFLOWS}ci-cd.yml`, 'utf8')) as Workflow;
+const ON_MAIN_PUSH = "github.event_name == 'push' && github.ref == 'refs/heads/main'";
+const CI_JOBS = ['versao', 'auditoria', 'lint', 'api', 'web'];
 
 function required<T>(value: T | undefined, what: string): T {
-  if (value === undefined) throw new Error(`${what} não encontrado no ci.yml`);
+  if (value === undefined) throw new Error(`${what} não encontrado no ci-cd.yml`);
   return value;
 }
 
-function stepIndex(job: Job, name: string): number {
-  const index = job.steps.findIndex((step) => step.name === name);
+function job(id: string): Job {
+  return required(workflow.jobs[id], `job ${id}`);
+}
+
+function needsOf(target: Job): string[] {
+  return target.needs === undefined ? [] : [target.needs].flat().sort();
+}
+
+function stepIndex(target: Job, name: string): number {
+  const index = target.steps.findIndex((step) => step.name === name);
   expect(index, `step "${name}"`).toBeGreaterThanOrEqual(0);
   return index;
 }
 
-function needsOf(job: Job): string[] {
-  return job.needs === undefined ? [] : [job.needs].flat();
+function runOf(target: Job, name: string): string {
+  return required(target.steps[stepIndex(target, name)]?.run, `run do step "${name}"`);
 }
 
+const deploy = job('deploy');
+const tag = job('tag');
+
 describe('pipeline de CI/CD', () => {
-  it('é um workflow só, chamado CI/CD, sem o deploy.yml antigo', () => {
+  it('é um workflow só, ci-cd.yml, chamado CI/CD, sem os workflows antigos', () => {
     expect(workflow.name).toBe('CI/CD');
+    expect(existsSync(`${WORKFLOWS}ci.yml`)).toBe(false);
     expect(existsSync(`${WORKFLOWS}deploy.yml`)).toBe(false);
   });
 
-  it('roda em PR, push na main e disparo manual', () => {
-    expect(Object.keys(workflow.on).sort()).toEqual(['pull_request', 'push', 'workflow_dispatch']);
+  it('roda em PR e em push na main, sem disparo manual paralelo', () => {
+    expect(Object.keys(workflow.on).sort()).toEqual(['pull_request', 'push']);
     expect(workflow.on['push']).toEqual({ branches: ['main'] });
   });
 
-  it('nega tudo por padrão e declara permissões mínimas em cada job', () => {
-    expect(workflow.permissions).toEqual({});
-    for (const [id, job] of jobs) {
-      expect(job.permissions, id).toEqual({ contents: 'read' });
-    }
-  });
-
-  it('mantém o check obrigatório da main com as etapas nomeadas da CI', () => {
-    const ci = required(workflow.jobs['verificar'], 'job verificar');
-    expect(ci.name).toBe('Lint, testes e build');
-    const runs: Record<string, string | undefined> = Object.fromEntries(
-      ci.steps.map((s) => [s.name ?? '', s.run]),
-    );
-    expect(runs).toMatchObject({
-      'Instalar dependências': 'npm ci',
-      Formatação: 'npm run format:check',
-      Lint: 'npm run lint',
-      Tipos: 'npm run typecheck',
-      Testes: 'npm test',
-      Build: 'npm run build',
+  it('tem os jobs do grafo combinado com o dono', () => {
+    const names = Object.fromEntries(Object.entries(workflow.jobs).map(([id, j]) => [id, j.name]));
+    expect(names).toEqual({
+      versao: 'Calcular versão',
+      auditoria: 'Auditar dependências',
+      lint: 'Lint',
+      api: 'Build and Test API',
+      web: 'Build and Test Web',
+      tag: 'Criar tag da versão',
+      deploy: 'Deploy to Firebase',
     });
   });
 
-  it('só cancela execução antiga em PR, nunca em push ou disparo manual', () => {
+  it('versão, auditoria e lint rodam em paralelo; os builds dependem dos três', () => {
+    for (const id of ['versao', 'auditoria', 'lint']) expect(needsOf(job(id)), id).toEqual([]);
+    for (const id of ['api', 'web']) {
+      expect(needsOf(job(id)), id).toEqual(['auditoria', 'lint', 'versao']);
+    }
+  });
+
+  it('nega tudo por padrão; só o job da tag escreve no repositório', () => {
+    expect(workflow.permissions).toEqual({});
+    for (const [id, j] of Object.entries(workflow.jobs)) {
+      expect(j.permissions, id).toEqual({ contents: id === 'tag' ? 'write' : 'read' });
+    }
+  });
+
+  it('só cancela execução antiga em PR, nunca em push na main', () => {
     expect(String(workflow.concurrency?.['cancel-in-progress'])).toBe(
       "${{ github.event_name == 'pull_request' }}",
     );
     expect(workflow.concurrency?.group).toContain('github.run_id');
   });
 
-  it('nenhum job de CI usa secret nem environment', () => {
-    expect(ciJobs.length).toBeGreaterThan(0);
-    for (const [id, job] of ciJobs) {
-      expect(JSON.stringify(job), id).not.toMatch(/secrets\./);
-      expect(job.environment, id).toBeUndefined();
+  it('nenhum job além do deploy usa secret ou environment', () => {
+    for (const [id, j] of Object.entries(workflow.jobs)) {
+      if (id === 'deploy') continue;
+      expect(JSON.stringify(j), id).not.toMatch(/secrets\./);
+      expect(j.environment, id).toBeUndefined();
     }
   });
 
-  describe('job de deploy', () => {
-    it('passa pelo environment production e depende de todos os jobs de CI', () => {
-      expect(deploy.environment).toBe('production');
-      expect(needsOf(deploy).sort()).toEqual(ciJobs.map(([id]) => id).sort());
+  describe('etapas da CI', () => {
+    it('lint: instalação, formatação, lint e tipos', () => {
+      const lint = job('lint');
+      expect(runOf(lint, 'Instalar dependências')).toBe('npm ci');
+      expect(runOf(lint, 'Formatação')).toBe('npm run format:check');
+      expect(runOf(lint, 'Lint')).toBe('npm run lint');
+      expect(runOf(lint, 'Tipos')).toBe('npm run typecheck');
     });
 
-    it('só roda na main, fora de PR, e herda o sucesso das dependências', () => {
-      const condition = deploy.if ?? '';
-      expect(condition).toContain("github.ref == 'refs/heads/main'");
-      expect(condition).toContain("github.event_name == 'push'");
-      expect(condition).toContain("github.event_name == 'workflow_dispatch'");
-      expect(condition).not.toContain('pull_request');
+    it('auditoria das dependências de produção', () => {
+      expect(runOf(job('auditoria'), 'Auditar dependências de produção')).toMatch(
+        /^npm audit --omit=dev --audit-level=/,
+      );
+    });
+
+    it('API: testes do contrato e das Functions e build das Functions', () => {
+      const api = job('api');
+      expect(runOf(api, 'Instalar dependências')).toBe('npm ci');
+      expect(runOf(api, 'Testes do contrato (shared)')).toBe('npm test -w shared');
+      expect(runOf(api, 'Testes das Functions')).toBe('npm test -w functions');
+      expect(runOf(api, 'Build das Functions')).toBe('npm run build -w functions');
+    });
+
+    it('web: testes e build com a versão calculada no run', () => {
+      const web = job('web');
+      expect(runOf(web, 'Instalar dependências')).toBe('npm ci');
+      expect(runOf(web, 'Testes do web')).toBe('npm test -w web');
+      const build = web.steps[stepIndex(web, 'Build do web')];
+      expect(build?.run).toContain('--define');
+      expect(build?.env).toEqual({ VERSION: '${{ needs.versao.outputs.version }}' });
+    });
+
+    it('calcula a versão com o histórico e as tags e expõe a saída', () => {
+      const versao = job('versao');
+      const checkout = versao.steps.find((s) => s.uses?.startsWith('actions/checkout@'));
+      expect(checkout?.with).toMatchObject({ 'fetch-depth': 0 });
+      expect(runOf(versao, 'Calcular a versão')).toContain(
+        'node functions/scripts/next-version.ts',
+      );
+      expect(versao.outputs?.['version']).toBe('${{ steps.calc.outputs.version }}');
+    });
+  });
+
+  describe('job da tag', () => {
+    it('só em push na main, depois da versão e dos builds', () => {
+      expect(tag.if).toBe(ON_MAIN_PUSH);
+      expect(needsOf(tag)).toEqual(['api', 'auditoria', 'lint', 'versao', 'web']);
+    });
+
+    it('é serializado, marca o SHA validado e falha se a tag já existir em outro commit', () => {
+      expect(tag.concurrency).toEqual({ group: 'tag-main', 'cancel-in-progress': false });
+      const script = runOf(tag, 'Criar a tag anotada');
+      expect(script).toContain('GITHUB_SHA');
+      expect(script).toContain('::error::');
+    });
+  });
+
+  describe('job de deploy', () => {
+    it('passa pelo environment production e depende de todos os outros jobs', () => {
+      expect(deploy.environment).toBe('production');
+      expect(needsOf(deploy)).toEqual([...CI_JOBS, 'tag'].sort());
+    });
+
+    it('só roda em push na main e herda o sucesso das dependências', () => {
       // Sem always()/failure()/cancelled(), o GitHub exige success() das needs.
-      expect(condition).not.toMatch(/always\(\)|failure\(\)|cancelled\(\)/);
+      expect(deploy.if).toBe(ON_MAIN_PUSH);
     });
 
     it('é serializado e não cancela deploy em andamento', () => {
@@ -136,7 +207,13 @@ describe('pipeline de CI/CD', () => {
         ref: '${{ github.sha }}',
         'persist-credentials': false,
       });
-      expect(deploy.steps.some((s) => s.uses?.startsWith('actions/download-artifact@'))).toBe(true);
+      const downloads = deploy.steps.filter((s) =>
+        s.uses?.startsWith('actions/download-artifact@'),
+      );
+      expect(downloads.map((s) => s.with?.['name'])).toEqual([
+        'functions-${{ github.sha }}',
+        'web-${{ github.sha }}',
+      ]);
     });
 
     it('confere obsolescência e o build antes de autenticar, e publica na ordem da #48', () => {
@@ -167,7 +244,7 @@ describe('pipeline de CI/CD', () => {
       expect(runs).toContain('--only firestore:rules,firestore:indexes');
       expect(runs).toContain('--only functions:ai-chat');
       expect(runs).toContain('--only hosting:ai-chat-javi');
-      expect(JSON.stringify(workflow)).toContain('aichat-a7bbe');
+      expect(JSON.stringify(deploy)).toContain('aichat-a7bbe');
       expect(runs.match(/--project "\$FIREBASE_PROJECT"/g)).toHaveLength(3);
     });
   });

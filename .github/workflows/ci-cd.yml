@@ -1,0 +1,390 @@
+name: CI/CD
+
+# PR: só a CI (versão prevista, auditoria, lint, build e testes). Push na main:
+# a CI, a tag vX.Y.Z do commit validado e o deploy, que espera a aprovação do
+# dono no environment `production`. Merge, push ou CI verde não autorizam a
+# publicação; só a aprovação na execução autoriza. As invariantes deste arquivo
+# são conferidas em functions/src/ops/cicd-workflow.spec.ts.
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+# Nada por padrão; cada job declara o que usa.
+permissions: {}
+
+# PR: um push novo cancela a CI antiga do mesmo PR. Push na main tem grupo
+# próprio por execução e nunca é cancelado por outra execução; a tag e o deploy
+# ainda têm grupos próprios, serializados (abaixo).
+concurrency:
+  group: cicd-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  versao:
+    name: Calcular versão
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.calc.outputs.version }}
+      tag: ${{ steps.calc.outputs.tag }}
+    steps:
+      # Histórico completo e tags: a versão parte da última tag vX.Y.Z.
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+
+      # Última tag vX.Y.Z alcançável e um salto só, o maior entre os commits
+      # desde ela: `!`/BREAKING CHANGE → major, feat → minor, o resto → patch.
+      # Sem tag, v1.0.0. Não cria nada; a tag sai no job "Criar tag da versão".
+      - name: Calcular a versão
+        id: calc
+        run: node functions/scripts/next-version.ts
+
+      - name: Mostrar a versão
+        env:
+          TAG: ${{ steps.calc.outputs.tag }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          if [ "$EVENT" = "pull_request" ]; then
+            echo "Versão prevista se este PR entrar na main agora: \`${TAG}\` (nenhuma tag é criada em PR)." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "Versão desta execução: \`${TAG}\` no commit \`${GITHUB_SHA}\`." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+  auditoria:
+    name: Auditar dependências
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+
+      # Lê o package-lock.json; não instala nada. Lista todos os avisos e
+      # falha com vulnerabilidade crítica em dependência de produção.
+      - name: Auditar dependências de produção
+        run: npm audit --omit=dev --audit-level=critical
+
+  lint:
+    name: Lint
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      - name: Instalar dependências
+        run: npm ci
+
+      - name: Formatação
+        run: npm run format:check
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Tipos
+        run: npm run typecheck
+
+  api:
+    name: Build and Test API
+    needs: [versao, auditoria, lint]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      # O emulador do Firestore, usado nos testes das Functions, exige Java.
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Instalar dependências
+        run: npm ci
+
+      - name: Testes do contrato (shared)
+        run: npm test -w shared
+
+      - name: Testes das Functions
+        run: npm test -w functions
+
+      - name: Build das Functions
+        run: npm run build -w functions
+
+      # Só no caminho de publicação: o bundle das Functions deste commit vai
+      # para o deploy da mesma execução. Não contém segredo.
+      - name: Guardar o build das Functions
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@v7
+        with:
+          name: functions-${{ github.sha }}
+          path: functions/lib
+          if-no-files-found: error
+          retention-days: 30
+
+  web:
+    name: Build and Test Web
+    needs: [versao, auditoria, lint]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      - name: Instalar dependências
+        run: npm ci
+
+      - name: Testes do web
+        run: npm test -w web
+
+      # A versão calculada neste run entra no bundle (rodapé do painel de
+      # conversas); fora do CI o app mostra `dev`.
+      - name: Build do web
+        env:
+          VERSION: ${{ needs.versao.outputs.version }}
+        run: npm run build -w web -- --define "AI_CHAT_VERSION=\"${VERSION}\""
+
+      # Só no caminho de publicação: o site deste commit vai para o deploy da
+      # mesma execução. É o bundle público, sem segredo.
+      - name: Guardar o build do web
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@v7
+        with:
+          name: web-${{ github.sha }}
+          path: web/dist/web/browser
+          if-no-files-found: error
+          retention-days: 30
+
+  # Marca na main o commit validado com a versão calculada no run. Não depende
+  # da aprovação do deploy; o deploy depende dela, para o site no ar sempre
+  # mostrar uma versão que existe como tag neste commit.
+  tag:
+    name: Criar tag da versão
+    needs: [versao, auditoria, lint, api, web]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    # Duas execuções da main não criam tags ao mesmo tempo.
+    concurrency:
+      group: tag-main
+      cancel-in-progress: false
+    steps:
+      # Pela API, sem checkout: tag anotada apontando para github.sha. Se a
+      # tag já existe em outro commit, falha (outra execução da main levou a
+      # versão); se já marca este commit, é reexecução e nada muda.
+      - name: Criar a tag anotada
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.versao.outputs.tag }}
+        run: |
+          repo="repos/${GITHUB_REPOSITORY}"
+          existing=$(gh api "${repo}/git/matching-refs/tags/${TAG}" \
+            --jq ".[] | select(.ref == \"refs/tags/${TAG}\") | .object.type + \" \" + .object.sha")
+          if [ -n "$existing" ]; then
+            read -r type sha <<<"$existing"
+            if [ "$type" = "tag" ]; then
+              sha=$(gh api "${repo}/git/tags/${sha}" --jq .object.sha)
+            fi
+            if [ "$sha" = "$GITHUB_SHA" ]; then
+              echo "A tag ${TAG} já marca ${GITHUB_SHA} (reexecução); nada a criar."
+              exit 0
+            fi
+            echo "::error::A tag ${TAG} já existe no commit ${sha}, não em ${GITHUB_SHA}. Outra execução da main levou essa versão; use Re-run all jobs nesta execução para recalcular a versão."
+            exit 1
+          fi
+          tag_sha=$(gh api "${repo}/git/tags" -f tag="$TAG" -f message="ai-chat ${TAG}" \
+            -f object="$GITHUB_SHA" -f type=commit --jq .sha)
+          if ! gh api "${repo}/git/refs" -f ref="refs/tags/${TAG}" -f sha="$tag_sha" --silent; then
+            echo "::error::Não foi possível criar a tag ${TAG}; outra execução pode tê-la criado. Use Re-run all jobs nesta execução para recalcular a versão."
+            exit 1
+          fi
+          echo "Tag ${TAG} criada em ${GITHUB_SHA}."
+          echo "Tag \`${TAG}\` criada no commit \`${GITHUB_SHA}\`." >> "$GITHUB_STEP_SUMMARY"
+
+  deploy:
+    name: Deploy to Firebase
+    needs: [versao, auditoria, lint, api, web, tag]
+    # Sem always()/failure(), o job só roda se todas as `needs` passaram: CI
+    # ou tag com falha, ou cancelada, não publica. PR nunca chega aqui.
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    # Exige a aprovação de viniciusks (required reviewers) e só aceita branch
+    # protegida. Nenhum passo abaixo roda antes da aprovação.
+    environment: production
+    permissions:
+      contents: read
+    # Um deploy por vez e nunca cancelado por push novo. Execução antiga que
+    # ainda espera aprovação pode ser substituída pela mais nova no grupo, e o
+    # primeiro passo recusa o commit que deixou de ser a ponta da main.
+    concurrency:
+      group: deploy-production
+      cancel-in-progress: false
+    env:
+      FIREBASE_PROJECT: aichat-a7bbe
+    steps:
+      # Evita publicar uma versão obsoleta por cima de uma mais nova: se outro
+      # commit entrou na main enquanto esta execução esperava, falha aqui, antes
+      # de qualquer credencial. Usa só o token do GitHub, com leitura.
+      - name: Conferir se o commit ainda é a ponta da main
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.versao.outputs.tag }}
+        run: |
+          tip=$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/heads/main" --jq .object.sha)
+          if [ "$tip" != "$GITHUB_SHA" ]; then
+            echo "::error::Execução obsoleta: ela validou ${GITHUB_SHA}, mas a ponta da main agora é ${tip}. Nada foi publicado; aprove a execução do commit mais novo."
+            exit 1
+          fi
+          echo "Commit ${GITHUB_SHA} (${TAG}) é a ponta da main."
+          echo "Publicando \`${TAG}\`, commit \`${GITHUB_SHA}\`." >> "$GITHUB_STEP_SUMMARY"
+
+      # O mesmo commit que a CI validou nesta execução, nunca a main móvel.
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      # firebase-tools vem do package-lock.json (devDependency), com versão fixa.
+      - name: Instalar dependências
+        run: npm ci
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: functions-${{ github.sha }}
+          path: ${{ runner.temp }}/ci-functions-lib
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: web-${{ github.sha }}
+          path: ${{ runner.temp }}/ci-web
+
+      # Hosting: publica o bundle que a CI gerou (com a versão do run).
+      # Functions: o `predeploy` do firebase.json refaz o build a partir deste
+      # mesmo commit; aqui ele é refeito antes e comparado byte a byte com o da
+      # CI.
+      - name: Conferir o build da CI
+        run: |
+          npm run build -w functions
+          diff -r functions/lib "$RUNNER_TEMP/ci-functions-lib"
+          rm -rf web/dist/web/browser
+          mkdir -p web/dist/web
+          cp -R "$RUNNER_TEMP/ci-web" web/dist/web/browser
+          echo "Build das Functions idêntico ao da CI; site vindo do build da CI."
+
+      # Grava o JSON da service account num arquivo temporário do runner e
+      # exporta GOOGLE_APPLICATION_CREDENTIALS. Só aqui, depois da aprovação e
+      # das conferências, a credencial passa a existir.
+      - name: Autenticar no Google Cloud
+        uses: google-github-actions/auth@v3
+        with:
+          credentials_json: ${{ secrets.FIREBASE_AICHAT_SA_KEY }}
+
+      # gcloud usa a credencial exportada acima; serve só para gerar o token
+      # de acesso da espera dos índices, que nunca é impresso.
+      - uses: google-github-actions/setup-gcloud@v3
+
+      # Ordem da issue #48: regras e índices, depois a API, por último o site
+      # que aponta para ela. `--non-interactive` não apaga índices que não
+      # estão no firestore.indexes.json.
+      - name: Deploy das regras e índices do Firestore
+        run: >-
+          npx --no-install firebase deploy
+          --project "$FIREBASE_PROJECT" --non-interactive
+          --only firestore:rules,firestore:indexes
+
+      # O deploy só pede a criação; a construção é assíncrona. Consulta a API
+      # do Firestore Admin a cada 15 s até os índices ficarem READY e os TTLs
+      # ACTIVE; falha com a lista do que faltou após 20 min ou em NEEDS_REPAIR.
+      - name: Aguardar índices e TTL do Firestore
+        timeout-minutes: 25
+        env:
+          INDEX_WAIT_TIMEOUT_SECONDS: '1200'
+          INDEX_WAIT_INTERVAL_SECONDS: '15'
+        run: node functions/scripts/wait-firestore-indexes.ts firestore.indexes.json
+
+      - name: Deploy das Functions
+        run: >-
+          npx --no-install firebase deploy
+          --project "$FIREBASE_PROJECT" --non-interactive
+          --only functions:ai-chat
+
+      # Checkpoint antes do site: a API responde e rejeita quem não está
+      # autenticado (401 UNAUTHENTICATED). Não envia nem imprime credencial.
+      - name: Validar a API publicada
+        timeout-minutes: 5
+        run: |
+          url="https://us-central1-${FIREBASE_PROJECT}.cloudfunctions.net/chatApi/catalog"
+          for attempt in 1 2 3 4 5 6; do
+            status=$(curl -sS -o response.json -w '%{http_code}' "$url" || true)
+            if [ "$status" = "401" ] && grep -q '"UNAUTHENTICATED"' response.json; then
+              echo "API respondeu 401 UNAUTHENTICATED, como esperado."
+              rm -f response.json
+              exit 0
+            fi
+            echo "Tentativa ${attempt}: HTTP ${status}; nova tentativa em 20 s."
+            sleep 20
+          done
+          rm -f response.json
+          echo "::error::A API não respondeu como esperado em ${url}."
+          exit 1
+
+      - name: Deploy do Hosting
+        run: >-
+          npx --no-install firebase deploy
+          --project "$FIREBASE_PROJECT" --non-interactive
+          --only hosting:ai-chat-javi
+
+      # A action apaga a credencial no seu passo final, mas confirmamos aqui,
+      # também em falha ou cancelamento. Só nomes de arquivo, nunca conteúdo.
+      - name: Remover a credencial do runner
+        if: always()
+        run: |
+          if [ -n "${GOOGLE_APPLICATION_CREDENTIALS:-}" ]; then
+            rm -f -- "$GOOGLE_APPLICATION_CREDENTIALS"
+          fi
+          find "$GITHUB_WORKSPACE" "${RUNNER_TEMP:-/tmp}" -maxdepth 1 -name 'gha-creds-*.json' -delete
+          if [ -n "$(find "$GITHUB_WORKSPACE" "${RUNNER_TEMP:-/tmp}" -maxdepth 1 -name 'gha-creds-*.json')" ]; then
+            echo "::error::Arquivo de credencial ainda presente no runner."
+            exit 1
+          fi
+          echo "Nenhum arquivo de credencial no runner."
