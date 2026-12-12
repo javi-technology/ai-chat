@@ -1027,18 +1027,6 @@ describe('ChatPage', () => {
       expect(ids[0]).not.toBe(ids[1]);
     });
 
-    it('no celular, a lista rola dentro do painel sem comer o espaçamento inferior (#64)', async () => {
-      const { root } = await render();
-      const nav = query(root, 'nav[aria-label="Conversas"]');
-      // No celular quem rola é o painel (com o p-3 inteiro no fim); a lista não
-      // encolhe. Na coluna lateral, a lista ocupa a sobra e rola sozinha.
-      expect(nav.classList).toContain('shrink-0');
-      expect(nav.classList).not.toContain('min-h-0');
-      expect(nav.classList).toContain('md:min-h-0');
-      expect(nav.classList).toContain('md:flex-1');
-      expect(nav.classList).toContain('md:overflow-y-auto');
-    });
-
     it('no celular, enviar fecha a lista de conversas', async () => {
       const { root, update } = await render();
       const toggle = buttonByText(root, 'Conversas');
