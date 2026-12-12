@@ -810,6 +810,41 @@ describe('ChatPage', () => {
         expect(log.scrollTop).toBe(100);
       });
 
+      it('o aviso de estorno leva o log ao fim, mesmo com as mensagens gravadas antes do done (#64)', async () => {
+        const { data, log, emit, update } = await streaming();
+        emit({ type: 'start', conversationId: 'c1', userMessageId: 'u', assistantMessageId: 'a' });
+        await update();
+        // As mensagens gravadas chegam do Firestore antes do evento final.
+        required(data.messages$.get('c1')).next([
+          { id: 'u', role: 'user', content: 'Oi', status: 'complete' },
+          { id: 'a', role: 'assistant', content: '', status: 'complete' },
+        ]);
+        await update();
+        expect(log.scrollTop).toBe(1000);
+
+        // O aviso aumenta o conteúdo sem nova emissão de mensagens.
+        layout(log, 1200);
+        emit({ type: 'done', emptyResponse: true });
+        await update();
+
+        expect(query(log, '[data-testid="chat-notice"]').textContent).toContain('estornado');
+        expect(log.scrollTop).toBe(1200);
+      });
+
+      it('o aviso de estorno aparece mesmo com o usuário lendo acima (#64)', async () => {
+        const { log, emit, update } = await streaming();
+        emit({ type: 'start', conversationId: 'c1', userMessageId: 'u', assistantMessageId: 'a' });
+        await update();
+        log.scrollTop = 100;
+        log.dispatchEvent(new Event('scroll'));
+
+        layout(log, 1200);
+        emit({ type: 'done', emptyResponse: true });
+        await update();
+
+        expect(log.scrollTop).toBe(1200);
+      });
+
       it('abrir outra conversa leva ao fim dela, mesmo depois de subir na anterior', async () => {
         const { data, root, update } = await render();
         data.conversations$.next([

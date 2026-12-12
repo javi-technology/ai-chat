@@ -163,10 +163,16 @@ export class ChatPage {
       this.conversationsOpen.set(false);
       this.following = true;
     });
+    // Um aviso novo (estorno) também leva o log ao fim, onde ele aparece,
+    // mesmo que as mensagens gravadas tenham chegado antes do evento final.
+    effect(() => {
+      if (this.notice() !== null) this.following = true;
+    });
     afterRenderEffect(() => {
       this.messages();
       this.pending();
       this.error();
+      this.notice();
       if (this.following) this.scrollToEnd();
     });
     // Cresce com o texto em qualquer navegador (o `field-sizing` não existe no
