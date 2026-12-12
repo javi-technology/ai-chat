@@ -135,23 +135,24 @@ describe('ChatPage', () => {
       expect(footer.closest('aside')).not.toBeNull();
     });
 
-    it('no celular o rodapé fica fixo embaixo do painel, sem a lista por cima', async () => {
+    it('no celular o rodapé vem depois da lista, sem a lista por cima', async () => {
       const { root } = await render();
       // O jsdom não mede layout: o teste fixa a estrutura, e a captura em
       // 360x740 no Chromium confere o resultado.
       const footer = query(root, '[data-testid="app-version"]');
       const nav = query(root, 'nav[aria-label="Conversas"]');
-      // A lista rola dentro do painel também no celular: com min-h-0 sem
-      // rolagem própria, ela encolhia e os itens transbordavam por cima do
-      // rodapé.
-      expect(nav.classList).toContain('min-h-0');
-      expect(nav.classList).toContain('flex-1');
-      expect(nav.classList).toContain('overflow-y-auto');
-      expect(nav.classList).not.toContain('shrink-0');
-      // O rodapé fica fora da área rolável, sempre visível embaixo.
+      // No celular a lista não encolhe e quem rola é o painel: encolhida
+      // (min-h-0 sem rolagem própria), os itens transbordavam por cima do
+      // rodapé. Mesma classe do PR #69.
+      expect(nav.classList).toContain('shrink-0');
+      expect(nav.classList).not.toContain('min-h-0');
+      expect(nav.classList).not.toContain('overflow-y-auto');
+      // Na coluna lateral a lista ocupa a sobra e rola sozinha.
+      expect(nav.classList).toContain('md:min-h-0');
+      expect(nav.classList).toContain('md:flex-1');
+      expect(nav.classList).toContain('md:overflow-y-auto');
+      // O rodapé vem logo depois da lista, fora dela.
       expect(footer.classList).toContain('shrink-0');
-      expect(footer.classList).not.toContain('sticky');
-      expect(footer.parentElement).toBe(nav.parentElement);
       expect(nav.nextElementSibling).toBe(footer);
     });
 
