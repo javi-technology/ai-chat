@@ -135,6 +135,13 @@ PLAN_UNAVAILABLE`/`MODEL_UNAVAILABLE`. No emulador, `npm run seed:emulator
   O ledger do cliente só é legível a partir de `users/{uid}.accountEpoch`
   (rules): a tela que listar o ledger precisa expor esse campo no `/me` e
   filtrar `createdAt >= accountEpoch`.
+- **CI/CD (desde a #66)**: `.github/workflows/ci.yml` faz a CI (job
+  `Lint, testes e build`, o check obrigatório da `main`; não renomear sem
+  atualizar a proteção) e, em push na `main`, o deploy, que espera a aprovação
+  do dono no environment `production` e publica só o commit validado (README,
+  seções CI/CD e Deploy). As invariantes ficam em
+  `functions/src/ops/cicd-workflow.spec.ts`; ao mexer no workflow, rode também
+  o `actionlint`.
 - **Rate limit e abuso (bloco 6, desde a #8)**: a rota de mensagem do chat
   usa `requireAiChatUser` seguido de `rateLimitMessages`
   (`functions/src/abuse/rate-limit.ts`), com um `MemoryRateLimiter` criado no
