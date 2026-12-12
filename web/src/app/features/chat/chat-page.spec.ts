@@ -3,6 +3,7 @@ import { provideRouter } from '@angular/router';
 import { Subject } from 'rxjs';
 import type { CatalogResponse, SendMessageRequest, StreamEvent } from '@ai-chat/shared';
 import { ApiRequestError } from '../../core/api/account-api';
+import { APP_VERSION } from '../../core/app-version';
 import { AuthGateway } from '../../core/auth/auth-gateway';
 import { ChatApi } from '../../core/chat/chat-api';
 import {
@@ -125,6 +126,21 @@ function pressKey(root: HTMLElement, init: KeyboardEventInit): boolean {
 }
 
 describe('ChatPage', () => {
+  describe('versão (#66)', () => {
+    it('mostra a versão publicada no rodapé do painel de conversas', async () => {
+      TestBed.configureTestingModule({ providers: [{ provide: APP_VERSION, useValue: '1.2.3' }] });
+      const { root } = await render();
+      const footer = query(root, '[data-testid="app-version"]');
+      expect(footer.textContent.trim()).toBe('v1.2.3');
+      expect(footer.closest('aside')).not.toBeNull();
+    });
+
+    it('fora do CI mostra dev', async () => {
+      const { root } = await render();
+      expect(query(root, '[data-testid="app-version"]').textContent.trim()).toBe('dev');
+    });
+  });
+
   describe('saldo e modelos', () => {
     it('avisa quando o assinante está usando a cota diária do Free', async () => {
       const { data, root, update } = await render();
