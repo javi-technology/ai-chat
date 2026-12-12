@@ -135,6 +135,26 @@ describe('ChatPage', () => {
       expect(footer.closest('aside')).not.toBeNull();
     });
 
+    it('no celular o rodapé fica fixo embaixo do painel, sem a lista por cima', async () => {
+      const { root } = await render();
+      // O jsdom não mede layout: o teste fixa a estrutura, e a captura em
+      // 360x740 no Chromium confere o resultado.
+      const footer = query(root, '[data-testid="app-version"]');
+      const nav = query(root, 'nav[aria-label="Conversas"]');
+      // A lista rola dentro do painel também no celular: com min-h-0 sem
+      // rolagem própria, ela encolhia e os itens transbordavam por cima do
+      // rodapé.
+      expect(nav.classList).toContain('min-h-0');
+      expect(nav.classList).toContain('flex-1');
+      expect(nav.classList).toContain('overflow-y-auto');
+      expect(nav.classList).not.toContain('shrink-0');
+      // O rodapé fica fora da área rolável, sempre visível embaixo.
+      expect(footer.classList).toContain('shrink-0');
+      expect(footer.classList).not.toContain('sticky');
+      expect(footer.parentElement).toBe(nav.parentElement);
+      expect(nav.nextElementSibling).toBe(footer);
+    });
+
     it('fora do CI mostra dev', async () => {
       const { root } = await render();
       expect(query(root, '[data-testid="app-version"]').textContent.trim()).toBe('dev');
