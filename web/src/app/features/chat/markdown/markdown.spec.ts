@@ -1,4 +1,27 @@
-import { parseMarkdown } from './markdown';
+import {
+  MAX_BLOCK_DEPTH,
+  MAX_INLINE_DEPTH,
+  parseMarkdown,
+  type MarkdownBlock,
+  type MarkdownInline,
+} from './markdown';
+import { nestedEm, nestedList } from '../../../../testing/markdown';
+
+function listDepth(blocks: MarkdownBlock[]): number {
+  return Math.max(
+    0,
+    ...blocks.map((block) =>
+      block.kind === 'list' ? 1 + Math.max(0, ...block.items.map(listDepth)) : 0,
+    ),
+  );
+}
+
+function inlineDepth(nodes: MarkdownInline[]): number {
+  return Math.max(
+    0,
+    ...nodes.map((node) => ('children' in node ? 1 + inlineDepth(node.children) : 0)),
+  );
+}
 
 describe('parseMarkdown', () => {
   it('texto simples vira um parágrafo com o texto literal', () => {
@@ -220,5 +243,23 @@ describe('parseMarkdown', () => {
     expect(parseMarkdown('**quase')).toEqual([
       { kind: 'paragraph', children: [{ kind: 'text', text: '**quase' }] },
     ]);
+  });
+
+  describe('profundidade', () => {
+    it('200 níveis de lista param no teto e o resto vira texto literal', () => {
+      const blocks = parseMarkdown(nestedList(200));
+      expect(listDepth(blocks)).toBe(MAX_BLOCK_DEPTH);
+      const json = JSON.stringify(blocks);
+      expect(json).toContain('"kind":"rawBlock","text":"- n8');
+      expect(json).toContain('n199');
+      expect(json).not.toMatch(/n199\\n"/);
+    });
+
+    it('300 níveis de itálico param no teto e o resto vira texto literal', () => {
+      const [paragraph] = parseMarkdown(nestedEm(300));
+      if (paragraph?.kind !== 'paragraph') throw new Error('esperava parágrafo');
+      expect(inlineDepth(paragraph.children)).toBe(MAX_INLINE_DEPTH);
+      expect(JSON.stringify(paragraph)).toContain('x');
+    });
   });
 });

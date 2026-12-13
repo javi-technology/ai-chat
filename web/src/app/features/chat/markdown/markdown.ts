@@ -29,6 +29,10 @@ export type MarkdownBlock =
 /** Protocolos que podem virar link; o resto (javascript:, data:…) vira texto. */
 const SAFE_PROTOCOLS = new Set(['http:', 'https:', 'mailto:']);
 
+/** Tetos de aninhamento: blocos (listas) e trechos (negrito, itálico, link). */
+export const MAX_BLOCK_DEPTH = 8;
+export const MAX_INLINE_DEPTH = 8;
+
 /** Os títulos da página vão até o h2; os da mensagem começam no h3. */
 const FIRST_LEVEL = 3;
 const LAST_LEVEL = 6;
@@ -36,7 +40,7 @@ const LAST_LEVEL = 6;
 export function parseMarkdown(markdown: string): MarkdownBlock[] {
   const tokens = new Lexer({ gfm: true, breaks: true }).lex(markdown);
   const levelOf = headingLevels(tokens);
-  return blocks(tokens, levelOf);
+  return blocks(tokens, levelOf, 0);
 }
 
 /**
@@ -45,29 +49,32 @@ export function parseMarkdown(markdown: string): MarkdownBlock[] {
  */
 function headingLevels(tokens: Token[]): (depth: number) => number {
   const depths = new Set<number>();
-  const visit = (list: Token[]): void => {
+  const visit = (list: Token[], depth: number): void => {
     for (const token of list) {
       if (token.type === 'heading') depths.add((token as Tokens.Heading).depth);
-      if (token.type === 'list') {
-        for (const item of (token as Tokens.List).items) visit(item.tokens);
+      if (token.type === 'list' && depth < MAX_BLOCK_DEPTH) {
+        for (const item of (token as Tokens.List).items) visit(item.tokens, depth + 1);
       }
     }
   };
-  visit(tokens);
+  visit(tokens, 0);
   const sorted = [...depths].sort((a, b) => a - b);
   return (depth) => Math.min(FIRST_LEVEL + sorted.indexOf(depth), LAST_LEVEL);
 }
 
-function blocks(tokens: Token[], levelOf: (depth: number) => number): MarkdownBlock[] {
+type LevelOf = (depth: number) => number;
+
+/** `depth`: quantos blocos (itens de lista) envolvem estes tokens. */
+function blocks(tokens: Token[], levelOf: LevelOf, depth: number): MarkdownBlock[] {
   const result: MarkdownBlock[] = [];
   for (const token of tokens) {
-    const block = toBlock(token, levelOf);
+    const block = toBlock(token, levelOf, depth);
     if (block) result.push(block);
   }
   return result;
 }
 
-function toBlock(token: Token, levelOf: (depth: number) => number): MarkdownBlock | null {
+function toBlock(token: Token, levelOf: LevelOf, depth: number): MarkdownBlock | null {
   switch (token.type) {
     case 'space':
       return null;
@@ -77,72 +84,82 @@ function toBlock(token: Token, levelOf: (depth: number) => number): MarkdownBloc
         kind: 'heading',
         depth: heading.depth,
         level: levelOf(heading.depth),
-        children: inlines(heading.tokens),
+        children: inlines(heading.tokens, 0),
       };
     }
     case 'paragraph':
-      return { kind: 'paragraph', children: inlines((token as Tokens.Paragraph).tokens) };
-    case 'text': {
-      const text = token as Tokens.Text;
-      return { kind: 'paragraph', children: text.tokens ? inlines(text.tokens) : plain(text.text) };
-    }
+      return { kind: 'paragraph', children: inlines((token as Tokens.Paragraph).tokens, 0) };
+    case 'text':
+      return { kind: 'paragraph', children: textInlines(token as Tokens.Text) };
     case 'code': {
       const code = token as Tokens.Code;
       return { kind: 'codeBlock', lang: code.lang?.trim() || null, text: code.text };
     }
     case 'list': {
+      if (depth >= MAX_BLOCK_DEPTH) return rawBlock(token);
       const list = token as Tokens.List;
       return {
         kind: 'list',
         ordered: list.ordered,
         start: list.ordered && typeof list.start === 'number' ? list.start : null,
-        items: list.items.map((item) => listItem(item, levelOf)),
+        items: list.items.map((item) => listItem(item, levelOf, depth + 1)),
       };
     }
     default:
-      return { kind: 'rawBlock', text: token.raw.replace(/\n+$/, '') };
+      return rawBlock(token);
   }
 }
 
-function listItem(item: Tokens.ListItem, levelOf: (depth: number) => number): MarkdownBlock[] {
+/** Bloco sem suporte, ou além do teto: o original, sem a quebra final. */
+function rawBlock(token: Token): MarkdownBlock {
+  return { kind: 'rawBlock', text: token.raw.replace(/\n+$/, '') };
+}
+
+function listItem(item: Tokens.ListItem, levelOf: LevelOf, depth: number): MarkdownBlock[] {
   return item.tokens.flatMap((token): MarkdownBlock[] => {
     if (token.type === 'text') {
-      const text = token as Tokens.Text;
-      return [{ kind: 'inline', children: text.tokens ? inlines(text.tokens) : plain(text.text) }];
+      return [{ kind: 'inline', children: textInlines(token as Tokens.Text) }];
     }
-    const block = toBlock(token, levelOf);
+    const block = toBlock(token, levelOf, depth);
     return block ? [block] : [];
   });
+}
+
+function textInlines(text: Tokens.Text): MarkdownInline[] {
+  return text.tokens ? inlines(text.tokens, 0) : plain(text.text);
 }
 
 function plain(text: string): MarkdownInline[] {
   return [{ kind: 'text', text }];
 }
 
-function inlines(tokens: Token[]): MarkdownInline[] {
-  return tokens.flatMap(toInline);
+/** `depth`: quantos negritos, itálicos ou links envolvem estes tokens. */
+function inlines(tokens: Token[], depth: number): MarkdownInline[] {
+  return tokens.flatMap((token) => toInline(token, depth));
 }
 
-function toInline(token: Token): MarkdownInline[] {
+function toInline(token: Token, depth: number): MarkdownInline[] {
   switch (token.type) {
     case 'text': {
       const text = token as Tokens.Text;
-      return text.tokens ? inlines(text.tokens) : plain(text.text);
+      return text.tokens ? inlines(text.tokens, depth) : plain(text.text);
     }
     case 'escape':
       return plain((token as Tokens.Escape).text);
     case 'strong':
-      return [{ kind: 'strong', children: inlines((token as Tokens.Strong).tokens) }];
+      if (depth >= MAX_INLINE_DEPTH) return plain(token.raw);
+      return [{ kind: 'strong', children: inlines((token as Tokens.Strong).tokens, depth + 1) }];
     case 'em':
-      return [{ kind: 'em', children: inlines((token as Tokens.Em).tokens) }];
+      if (depth >= MAX_INLINE_DEPTH) return plain(token.raw);
+      return [{ kind: 'em', children: inlines((token as Tokens.Em).tokens, depth + 1) }];
     case 'codespan':
       return [{ kind: 'code', text: (token as Tokens.Codespan).text }];
     case 'br':
       return [{ kind: 'break' }];
     case 'link': {
       const link = token as Tokens.Link;
-      if (!isSafeHref(link.href)) return plain(link.raw);
-      return [{ kind: 'link', href: link.href, children: inlines(link.tokens) }];
+      if (depth >= MAX_INLINE_DEPTH || !isSafeHref(link.href)) return plain(link.raw);
+      return [{ kind: 'link', href: link.href, children: inlines(link.tokens, depth + 1) }];
     }
     case 'image':
       return plain((token as Tokens.Image).text);

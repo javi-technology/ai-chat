@@ -1,6 +1,21 @@
 import { TestBed } from '@angular/core/testing';
 import { query, required } from '../../../../testing/dom';
+import { MAX_BLOCK_DEPTH, MAX_INLINE_DEPTH } from './markdown';
+import { nestedEm, nestedList } from '../../../../testing/markdown';
 import { MarkdownView } from './markdown-view';
+
+/** Maior número de `selector` encaixados uns nos outros. */
+function nesting(root: HTMLElement, selector: string): number {
+  let deepest = 0;
+  for (const element of Array.from(root.querySelectorAll(selector))) {
+    let count = 0;
+    for (let node: Element | null = element; node && node !== root; node = node.parentElement) {
+      if (node.matches(selector)) count++;
+    }
+    deepest = Math.max(deepest, count);
+  }
+  return deepest;
+}
 
 async function render(text: string) {
   const fixture = TestBed.createComponent(MarkdownView);
@@ -141,6 +156,20 @@ describe('MarkdownView', () => {
     it('o HTML aparece como texto, para o usuário ver o que veio', async () => {
       const { root } = await render('<img src=x onerror=alert(1)>');
       expect(root.textContent).toContain('<img src=x onerror=alert(1)>');
+    });
+  });
+
+  describe('profundidade', () => {
+    it('200 níveis de lista renderizam sem estouro, até o teto', async () => {
+      const { root } = await render(nestedList(200));
+      expect(nesting(root, 'ul')).toBe(MAX_BLOCK_DEPTH);
+      expect(root.textContent).toContain('n199');
+    });
+
+    it('300 níveis de itálico renderizam sem estouro, até o teto', async () => {
+      const { root } = await render(nestedEm(300));
+      expect(nesting(root, 'em, strong')).toBe(MAX_INLINE_DEPTH);
+      expect(root.textContent).toContain('x');
     });
   });
 
