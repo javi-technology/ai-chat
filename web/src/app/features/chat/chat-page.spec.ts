@@ -1439,6 +1439,23 @@ describe('ChatPage', () => {
       expect(card.classList).toContain('shadow-lg');
     });
 
+    it('o compositor não cria contexto de empilhamento que prenda a lista de modelos', async () => {
+      const { root, update } = await render();
+      const aside = required(query(root, 'nav[aria-label="Conversas"]').closest('aside'));
+      query(root, '[role="combobox"]').click();
+      await update();
+      const listbox = query(root, '[role="listbox"]');
+
+      // A lista (z-30) precisa ficar acima do painel de conversas (z-20): entre
+      // ela e o contêiner comum aos dois, nenhum ancestral pode ter z-index.
+      const zIndex = /(^|\s)z-/;
+      expect(listbox.className).toMatch(/(^|\s)z-30(\s|$)/);
+      expect(aside.className).toMatch(/(^|\s)z-20(\s|$)/);
+      for (let el = listbox.parentElement; el && !el.contains(aside); el = el.parentElement) {
+        expect(el.className, el.tagName).not.toMatch(zIndex);
+      }
+    });
+
     it('o log ganha folga inferior do tamanho do compositor', async () => {
       const { root, update } = await render();
       const form = required(query(root, 'textarea').closest('form'));
