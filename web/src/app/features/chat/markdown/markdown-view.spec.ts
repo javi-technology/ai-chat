@@ -58,14 +58,14 @@ describe('MarkdownView', () => {
     expect(root.textContent).toBe('Olá');
   });
 
-  it('título vira h3 em diante, com escala visual contida', async () => {
+  it('título vira h2 em diante, logo abaixo do h1 da página, com escala visual contida', async () => {
     const { root } = await render('# Grande\n\n### Menor');
-    const headings = Array.from(root.querySelectorAll('h3, h4'));
+    const headings = Array.from(root.querySelectorAll('h2, h3'));
     expect(headings.map((h) => [h.tagName, h.textContent])).toEqual([
-      ['H3', 'Grande'],
-      ['H4', 'Menor'],
+      ['H2', 'Grande'],
+      ['H3', 'Menor'],
     ]);
-    expect(root.querySelector('h1, h2')).toBeNull();
+    expect(root.querySelector('h1')).toBeNull();
     expect(headings[0]?.className).toContain('text-xl');
     expect(headings[1]?.className).toContain('text-base');
   });
@@ -224,11 +224,11 @@ describe('MarkdownView', () => {
 
     it('título mais raso chegando depois não recria nem muda o título já mostrado', async () => {
       const { root, setText } = await render('### A');
-      const first = query(root, 'h3');
+      const first = query(root, 'h2');
 
       await setText('### A\n\n## B');
-      const headings = Array.from(root.querySelectorAll('h3, h4, h5, h6'));
-      expect(headings.map((h) => h.tagName)).toEqual(['H3', 'H3']);
+      const headings = Array.from(root.querySelectorAll('h2, h3, h4, h5, h6'));
+      expect(headings.map((h) => h.tagName)).toEqual(['H2', 'H2']);
       expect(headings[0]).toBe(first);
     });
 

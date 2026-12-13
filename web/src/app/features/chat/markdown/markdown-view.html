@@ -8,6 +8,13 @@
     @switch (block.kind) {
       @case ('heading') {
         @switch (block.level) {
+          @case (2) {
+            <h2 class="mt-2 font-semibold tracking-tight" [class]="headingSize(block.depth)">
+              <ng-container
+                *ngTemplateOutlet="inlineList; context: { $implicit: block.children }"
+              />
+            </h2>
+          }
           @case (3) {
             <h3 class="mt-2 font-semibold tracking-tight" [class]="headingSize(block.depth)">
               <ng-container

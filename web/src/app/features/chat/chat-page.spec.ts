@@ -1029,6 +1029,29 @@ describe('ChatPage', () => {
         );
       });
 
+      it('a resposta em Markdown continua a hierarquia sem pular nível', async () => {
+        const { data, root, update } = await render();
+        data.conversations$.next([{ id: 'c1', title: 'Plano', updatedAt: null }]);
+        await update();
+        buttonByText(root, 'Plano').click();
+        await update();
+        required(data.messages$.get('c1')).next([
+          { id: 'm1', role: 'user', content: '# Não vira título', status: 'complete' },
+          {
+            id: 'm2',
+            role: 'assistant',
+            content: '# Plano\n\n## Semana 1\n\n#### Revisão\n\n# Fim',
+            status: 'complete',
+          },
+        ]);
+        await update();
+
+        const levels = Array.from(root.querySelectorAll('h1, h2, h3, h4, h5, h6')).map((h) =>
+          Number(h.tagName.slice(1)),
+        );
+        expect(levels).toEqual([1, 2, 3, 4, 2]);
+      });
+
       it('o nome do app segue no painel, sem competir como título', async () => {
         const { root } = await render();
         const aside = query(root, 'aside');
@@ -1593,7 +1616,7 @@ describe('ChatPage', () => {
       ]);
       const reply = required(articles(root)[1]);
 
-      expect(query(reply, 'h3').textContent.trim()).toBe('Passos');
+      expect(query(reply, 'h2').textContent.trim()).toBe('Passos');
       expect(query(reply, 'ol > li strong').textContent).toBe('farinha');
       expect(query(reply, 'ol > li > ul > li').textContent.trim()).toBe('peneirada');
       expect(query(reply, 'li code').textContent).toBe('npm test');
@@ -1653,7 +1676,7 @@ describe('ChatPage', () => {
       emit({ type: 'delta', text: '## Código\n\nAssim **fun' });
       await update();
       const reply = () => required(articles(root)[1]);
-      expect(query(reply(), 'h3').textContent.trim()).toBe('Código');
+      expect(query(reply(), 'h2').textContent.trim()).toBe('Código');
       expect(reply().textContent).toContain('**fun');
 
       emit({ type: 'delta', text: 'ciona**:\n\n```js\nconst a' });
