@@ -153,13 +153,16 @@ describe('ModelPicker', () => {
     expect(combobox.textContent).toContain('Modelo Barato');
   });
 
-  it('o foco fica no combobox: lista e opções não são focáveis nem tratam teclas', async () => {
+  it('o foco fica no combobox: lista e opções fora da ordem do Tab e sem tratar teclas', async () => {
     const { host, combobox, listbox, options, option, update } = await render();
     combobox.focus();
     combobox.click();
     await update();
 
-    expect(required(listbox()).hasAttribute('tabindex')).toBe(false);
+    // A lista rola: sem tabindex="-1", o Chromium a põe na ordem do Tab
+    // (contêiner rolável focável) e o Tab com a lista aberta cairia nela,
+    // que some em seguida. As opções não recebem tabindex.
+    expect(required(listbox()).getAttribute('tabindex')).toBe('-1');
     for (const o of options()) expect(o.hasAttribute('tabindex')).toBe(false);
     expect(document.activeElement).toBe(combobox);
     expect(combobox.getAttribute('aria-activedescendant')).toBe(option('Modelo Um').id);

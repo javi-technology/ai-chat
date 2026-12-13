@@ -37,6 +37,7 @@
   <!-- Abre para cima: o compositor fica no pé da tela. O mousedown não tira o foco do combobox. -->
   <div
     role="listbox"
+    tabindex="-1"
     class="absolute bottom-full left-0 z-30 mb-2 max-h-[min(24rem,55dvh)] w-80 max-w-[calc(100vw-1.5rem)] overflow-y-auto overscroll-contain rounded-xl border border-border bg-surface p-1.5 text-text shadow-xl"
     [id]="listId"
     [attr.aria-labelledby]="labelId"
