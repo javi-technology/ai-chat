@@ -196,8 +196,13 @@
                 : 'px-1'
             "
           >
+            <!-- Só a resposta do assistente vira Markdown; o texto do usuário fica literal. -->
             @if (message.content !== '') {
-              <p data-testid="message-text" class="whitespace-pre-wrap">{{ message.content }}</p>
+              @if (message.role === 'user') {
+                <p data-testid="message-text" class="whitespace-pre-wrap">{{ message.content }}</p>
+              } @else {
+                <app-markdown-view data-testid="message-text" [text]="message.content" />
+              }
             }
             @if (message.status === 'interrupted') {
               <p class="mt-2 text-xs text-text-muted first:mt-0">Resposta interrompida.</p>
@@ -217,7 +222,7 @@
           @if (showPendingReply() && (reply.text !== '' || sending())) {
             <article class="max-w-full min-w-0 px-1 leading-relaxed [overflow-wrap:anywhere]">
               @if (reply.text !== '') {
-                <p data-testid="message-text" class="whitespace-pre-wrap">{{ reply.text }}</p>
+                <app-markdown-view data-testid="message-text" [text]="reply.text" />
               }
               @if (sending() && reply.text === '') {
                 <span class="text-text-muted">Gerando e verificando a resposta…</span>

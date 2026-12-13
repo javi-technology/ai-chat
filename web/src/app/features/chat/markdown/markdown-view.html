@@ -1,0 +1,120 @@
+<div class="flex flex-col gap-3">
+  <ng-container *ngTemplateOutlet="blockList; context: { $implicit: blocks() }" />
+</div>
+
+<!-- Blocos: recursivo para as listas aninhadas. -->
+<ng-template #blockList let-blocks>
+  @for (block of blocks; track $index) {
+    @switch (block.kind) {
+      @case ('heading') {
+        @switch (block.level) {
+          @case (3) {
+            <h3 class="mt-2 font-semibold tracking-tight" [class]="headingSize(block.depth)">
+              <ng-container
+                *ngTemplateOutlet="inlineList; context: { $implicit: block.children }"
+              />
+            </h3>
+          }
+          @case (4) {
+            <h4 class="mt-2 font-semibold tracking-tight" [class]="headingSize(block.depth)">
+              <ng-container
+                *ngTemplateOutlet="inlineList; context: { $implicit: block.children }"
+              />
+            </h4>
+          }
+          @case (5) {
+            <h5 class="mt-2 font-semibold tracking-tight" [class]="headingSize(block.depth)">
+              <ng-container
+                *ngTemplateOutlet="inlineList; context: { $implicit: block.children }"
+              />
+            </h5>
+          }
+          @default {
+            <h6 class="mt-2 font-semibold tracking-tight" [class]="headingSize(block.depth)">
+              <ng-container
+                *ngTemplateOutlet="inlineList; context: { $implicit: block.children }"
+              />
+            </h6>
+          }
+        }
+      }
+      @case ('paragraph') {
+        <p>
+          <ng-container *ngTemplateOutlet="inlineList; context: { $implicit: block.children }" />
+        </p>
+      }
+      @case ('inline') {
+        <ng-container *ngTemplateOutlet="inlineList; context: { $implicit: block.children }" />
+      }
+      @case ('codeBlock') {
+        <!-- Focável para rolar pelo teclado; o grupo dá nome a ele (aria-label não vale em <pre> puro). -->
+        <pre
+          tabindex="0"
+          role="group"
+          [attr.aria-label]="codeLabel(block.lang)"
+          class="overflow-x-auto rounded-lg border border-border-subtle bg-surface-raised p-3 font-mono text-sm leading-normal whitespace-pre [overflow-wrap:normal]"
+        ><code>{{ block.text }}</code></pre>
+      }
+      @case ('list') {
+        @if (block.ordered) {
+          <ol class="flex list-decimal flex-col gap-1 pl-6" [attr.start]="block.start">
+            @for (item of block.items; track $index) {
+              <li class="min-w-0 pl-1">
+                <ng-container *ngTemplateOutlet="blockList; context: { $implicit: item }" />
+              </li>
+            }
+          </ol>
+        } @else {
+          <ul class="flex list-disc flex-col gap-1 pl-6">
+            @for (item of block.items; track $index) {
+              <li class="min-w-0 pl-1">
+                <ng-container *ngTemplateOutlet="blockList; context: { $implicit: item }" />
+              </li>
+            }
+          </ul>
+        }
+      }
+      @default {
+        <p class="whitespace-pre-wrap">{{ block.text }}</p>
+      }
+    }
+  }
+</ng-template>
+
+<!-- Trechos dentro de um bloco: recursivo para negrito, itálico e link. -->
+<ng-template #inlineList let-nodes>
+  @for (node of nodes; track $index) {
+    @switch (node.kind) {
+      @case ('strong') {
+        <strong class="font-semibold"
+          ><ng-container *ngTemplateOutlet="inlineList; context: { $implicit: node.children }"
+        /></strong>
+      }
+      @case ('em') {
+        <em
+          ><ng-container *ngTemplateOutlet="inlineList; context: { $implicit: node.children }"
+        /></em>
+      }
+      @case ('code') {
+        <code class="rounded bg-surface-raised px-1 py-0.5 font-mono text-[0.875em]">{{
+          node.text
+        }}</code>
+      }
+      @case ('break') {
+        <br />
+      }
+      @case ('link') {
+        <a
+          class="text-primary underline underline-offset-2 hover:text-primary-hover"
+          target="_blank"
+          rel="noopener noreferrer nofollow"
+          [href]="node.href"
+          ><ng-container *ngTemplateOutlet="inlineList; context: { $implicit: node.children }"
+        /></a>
+      }
+      @default {
+        <ng-container>{{ node.text }}</ng-container>
+      }
+    }
+  }
+</ng-template>

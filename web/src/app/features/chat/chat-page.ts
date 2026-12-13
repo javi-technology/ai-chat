@@ -31,6 +31,7 @@ import {
   type ConversationSummary,
 } from '../../core/chat/chat-data';
 import { ConfirmDialog } from '../../shared/confirm-dialog/confirm-dialog';
+import { MarkdownView } from './markdown/markdown-view';
 import { ModelPicker } from './model-picker/model-picker';
 import { chatErrorMessage, formatPoints, saoPauloDay, streamErrorMessage } from './chat-format';
 
@@ -61,7 +62,7 @@ interface PendingReply {
 /** Chat: histórico, seleção de modelo por faixa, envio com streaming e saldo. */
 @Component({
   selector: 'app-chat',
-  imports: [ConfirmDialog, ModelPicker, ReactiveFormsModule, RouterLink],
+  imports: [ConfirmDialog, MarkdownView, ModelPicker, ReactiveFormsModule, RouterLink],
   templateUrl: './chat-page.html',
   host: { '(keydown.escape)': 'closeConversations()' },
 })
