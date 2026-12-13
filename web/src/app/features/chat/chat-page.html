@@ -107,7 +107,7 @@
     </p>
   </aside>
 
-  <main class="flex min-h-0 min-w-0 flex-1 flex-col bg-surface">
+  <main class="relative flex min-h-0 min-w-0 flex-1 flex-col bg-surface">
     <header
       class="flex h-12 shrink-0 items-center gap-2 border-b border-border-subtle bg-surface px-3 sm:gap-3 sm:px-4"
     >
@@ -155,10 +155,17 @@
       aria-label="Mensagens"
       aria-live="polite"
       tabindex="0"
-      class="min-h-0 flex-1 overflow-y-auto overscroll-contain border-b border-border-subtle bg-canvas focus-visible:-outline-offset-2"
+      class="min-h-0 flex-1 overflow-y-auto overscroll-contain bg-canvas focus-visible:-outline-offset-2"
       (scroll)="onMessagesScroll()"
     >
-      <div class="mx-auto flex w-full max-w-3xl flex-col gap-5 px-4 py-6">
+      <!--
+        Folga inferior do tamanho do compositor flutuante (#71), medida em tempo
+        real; sem ResizeObserver, fica a folga padrão do pb-48.
+      -->
+      <div
+        class="mx-auto flex w-full max-w-3xl flex-col gap-5 px-4 pt-6 pb-48"
+        [style.padding-bottom.px]="logPadding()"
+      >
         <!--
           Avisos rolam com as mensagens: não disputam altura com o log. Sem papel
           vivo próprio: o log (aria-live) é a única região que os anuncia.
@@ -252,12 +259,17 @@
       </div>
     </section>
 
+    <!--
+      Flutua sobre a base do log, em toda a largura da coluna (#71). O degradê
+      esmaece o texto que rola por trás; só a caixa e o aviso recebem clique.
+    -->
     <form
-      class="mx-auto flex w-full max-w-3xl shrink-0 flex-col gap-1.5 px-3 py-3 sm:px-4"
+      #composer
+      class="pointer-events-none absolute inset-x-0 bottom-0 flex flex-col gap-1.5 bg-linear-to-t from-canvas from-60% to-transparent px-3 pt-6 pb-3 sm:px-4"
       (submit)="$event.preventDefault(); send()"
     >
       <div
-        class="flex flex-col rounded-xl border border-border bg-surface shadow-sm focus-within:border-focus focus-within:outline-2 focus-within:outline-focus"
+        class="pointer-events-auto flex flex-col rounded-2xl border border-border-subtle bg-surface shadow-lg focus-within:border-focus focus-within:outline-2 focus-within:outline-focus"
       >
         <textarea
           #draftBox
@@ -283,23 +295,11 @@
               Tentar de novo
             </button>
           } @else if (catalog(); as catalog) {
-            <label for="model" class="sr-only">Modelo</label>
-            <select
-              id="model"
-              name="model"
-              class="max-w-[12rem] min-w-0 truncate rounded-md border border-transparent bg-surface-raised py-1 pr-1 pl-2 text-xs text-text hover:border-border sm:max-w-[16rem]"
+            <app-model-picker
+              [tiers]="catalog.tiers"
               [formControl]="modelId"
-            >
-              @for (tier of catalog.tiers; track tier.tier) {
-                <optgroup [label]="tierLabels[tier.tier]">
-                  @for (model of tier.models; track model.id) {
-                    <option [value]="model.id" [disabled]="!tier.available">
-                      {{ model.name }}{{ tier.available ? '' : ' (não incluso no seu plano)' }}
-                    </option>
-                  }
-                </optgroup>
-              }
-            </select>
+              (opened)="conversationsOpen.set(false)"
+            />
             @if (selectedModel(); as model) {
               <span data-testid="indicative-cost" class="text-xs text-text-muted">
                 ~{{ formatPoints(model.indicativeMicropoints) }} pontos por mensagem
@@ -328,7 +328,7 @@
           </div>
         </div>
       </div>
-      <p id="draft-hint" class="px-1 text-xs text-text-muted">
+      <p id="draft-hint" class="pointer-events-auto px-1 text-xs text-text-muted">
         Enter para enviar · Shift+Enter para quebrar linha
       </p>
     </form>

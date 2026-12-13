@@ -207,18 +207,67 @@ describe('ChatPage', () => {
     });
 
     it('agrupa os modelos por faixa com o custo indicativo e trava as faixas fora do plano', async () => {
-      const { root } = await render();
+      const { root, update } = await render();
 
-      const select = query(root, 'select[name="model"]') as HTMLSelectElement;
-      const groups = Array.from(select.querySelectorAll('optgroup')).map((g) => g.label);
-      expect(groups).toEqual(['Básico', 'Padrão', 'Avançado', 'Premium']);
-      const premium = required(select.querySelector<HTMLOptionElement>('option[value="p1"]'));
-      expect(premium.disabled).toBe(true);
+      const combobox = query(root, '[role="combobox"]');
+      expect(root.querySelector('select')).toBeNull();
+      expect(combobox.textContent).toContain('Modelo Um');
+      combobox.click();
+      await update();
+      const groups = Array.from(root.querySelectorAll('[role="listbox"] [role="group"]')).map((g) =>
+        root.querySelector(`#${required(g.getAttribute('aria-labelledby'))}`)?.textContent.trim(),
+      );
+      expect(groups).toEqual(['Básico', 'Premium']);
+      const premium = required(
+        Array.from(root.querySelectorAll('[role="option"]')).find((o) =>
+          o.textContent.includes('Topo'),
+        ),
+      );
+      expect(premium.getAttribute('aria-disabled')).toBe('true');
       expect(premium.textContent).toContain('não incluso no seu plano');
-      expect(select.value).toBe('m1');
       expect(query(root, '[data-testid="indicative-cost"]').textContent).toContain(
         '~0,35 pontos por mensagem',
       );
+    });
+
+    it('trocar o modelo no seletor muda o custo indicativo e o modelo do envio', async () => {
+      const { api, root, update } = await render();
+
+      query(root, '[role="combobox"]').click();
+      await update();
+      required(
+        Array.from(root.querySelectorAll<HTMLElement>('[role="option"]')).find((o) =>
+          o.textContent.includes('Modelo Barato'),
+        ),
+      ).click();
+      await update();
+      expect(query(root, '[data-testid="indicative-cost"]').textContent).toContain(
+        '~0,1 pontos por mensagem',
+      );
+
+      typeDraft(root, 'Oi');
+      await update();
+      sendButton(root).click();
+      await update();
+      expect(required(api.sendMessage.mock.calls[0])[1].modelId).toBe('m0');
+    });
+
+    it('Escape no seletor aberto fecha só a lista, não o painel de conversas', async () => {
+      const { root, update } = await render();
+      const combobox = query(root, '[role="combobox"]');
+      combobox.click();
+      await update();
+      // Abrir o seletor fecha o painel; aqui ele é reaberto com a lista ainda
+      // aberta (o clique do jsdom não dispara o pointerdown que a fecharia).
+      buttonByText(root, 'Conversas').click();
+      await update();
+      expect(root.querySelector('[role="listbox"]')).not.toBeNull();
+
+      combobox.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      await update();
+
+      expect(root.querySelector('[role="listbox"]')).toBeNull();
+      expect(buttonByText(root, 'Conversas').getAttribute('aria-expanded')).toBe('true');
     });
   });
 
@@ -793,14 +842,15 @@ describe('ChatPage', () => {
 
     it('o seletor de modelo fica no compositor, junto ao Enviar, com rótulo', async () => {
       const { root } = await render();
-      const select = query(root, 'select[name="model"]') as HTMLSelectElement;
+      const combobox = query(root, '[role="combobox"]');
       const composer = required(query(root, 'textarea').closest('form'));
       const actions = query(composer, '[data-testid="composer-actions"]');
 
-      expect(actions.contains(select)).toBe(true);
+      expect(actions.contains(combobox)).toBe(true);
       expect(actions.contains(sendButton(root))).toBe(true);
-      expect(root.querySelector('header select')).toBeNull();
-      expect(Array.from(select.labels).map((l) => l.textContent.trim())).toEqual(['Modelo']);
+      expect(root.querySelector('header [role="combobox"]')).toBeNull();
+      const labelId = required(combobox.getAttribute('aria-labelledby')).split(' ')[0];
+      expect(root.querySelector(`#${required(labelId)}`)?.textContent.trim()).toBe('Modelo');
       expect(composer.contains(query(root, '[data-testid="indicative-cost"]'))).toBe(true);
     });
 
@@ -815,7 +865,7 @@ describe('ChatPage', () => {
       await update();
 
       expect(api.catalog).toHaveBeenCalledTimes(2);
-      expect(composer.querySelector('select[name="model"]')).not.toBeNull();
+      expect(composer.querySelector('[role="combobox"]')).not.toBeNull();
     });
 
     it('as mensagens rolam numa região própria, separada do compositor', async () => {
@@ -990,6 +1040,20 @@ describe('ChatPage', () => {
       buttonByText(root, 'Receitas').click();
       await update();
       expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    });
+
+    it('no celular, abrir o seletor de modelo fecha a lista de conversas (#71)', async () => {
+      const { root, update } = await render();
+      const toggle = buttonByText(root, 'Conversas');
+      toggle.click();
+      await update();
+      expect(toggle.getAttribute('aria-expanded')).toBe('true');
+
+      query(root, '[role="combobox"]').click();
+      await update();
+
+      expect(toggle.getAttribute('aria-expanded')).toBe('false');
+      expect(root.querySelector('[role="listbox"]')).not.toBeNull();
     });
 
     it('o botão Conversas controla o painel que ele abre, por um ID único (#64)', async () => {
@@ -1176,12 +1240,12 @@ describe('ChatPage', () => {
       // Cota e conversa longa não disputam altura com o log: rolam dentro dele.
       expect(log.contains(query(root, '[data-testid="free-quota"]'))).toBe(true);
       expect(log.contains(query(root, '[data-testid="long-conversation"]'))).toBe(true);
-      // Só o log é flexível; cabeçalho e formulário (com o aviso do teclado)
-      // não encolhem.
+      // O log ocupa a coluna até o pé; o formulário (com o aviso do teclado)
+      // flutua sobre a base dele (#71).
       expect(Array.from(main.children)).toEqual([query(main, 'header'), log, form]);
       expect(log.classList).toContain('min-h-0');
       expect(log.classList).toContain('flex-1');
-      expect(form.classList).toContain('shrink-0');
+      expect(form.classList).toContain('absolute');
       expect(form.contains(query(root, '#draft-hint'))).toBe(true);
       // A recusa (a do CVV ocupa várias linhas) fica inteira no fim do log, em
       // vez de tirar altura fixa do log acima do campo.
@@ -1312,6 +1376,146 @@ describe('ChatPage', () => {
 
       expect(hint.textContent.trim()).toBe('Enter para enviar · Shift+Enter para quebrar linha');
       expect(hint.closest('form')).toBe(box.closest('form'));
+    });
+  });
+
+  describe('compositor flutuante (#71)', () => {
+    /** ResizeObserver controlado: o jsdom não tem nem mede layout. */
+    class FakeResizeObserver {
+      static last: FakeResizeObserver | null = null;
+      readonly targets: Element[] = [];
+      constructor(private readonly callback: ResizeObserverCallback) {
+        FakeResizeObserver.last = this;
+      }
+      observe(target: Element): void {
+        this.targets.push(target);
+      }
+      unobserve(): void {
+        /* sem efeito no teste */
+      }
+      disconnect(): void {
+        this.targets.length = 0;
+      }
+      /** Simula o compositor com a altura dada. */
+      resize(height: number): void {
+        for (const target of this.targets) {
+          Object.defineProperty(target, 'offsetHeight', { configurable: true, value: height });
+        }
+        this.callback([], this);
+      }
+    }
+
+    beforeEach(() => {
+      FakeResizeObserver.last = null;
+      vi.stubGlobal('ResizeObserver', FakeResizeObserver);
+    });
+
+    afterEach(() => {
+      vi.unstubAllGlobals();
+    });
+
+    function observer(): FakeResizeObserver {
+      return required(FakeResizeObserver.last, 'ResizeObserver');
+    }
+
+    it('ocupa toda a largura da região do chat, só com padding lateral, e flutua sobre o log', async () => {
+      const { root } = await render();
+      const main = query(root, 'main');
+      const form = required(query(root, 'textarea').closest('form'));
+      const card = required(query(root, 'textarea').parentElement);
+
+      // O jsdom não mede layout: o teste fixa as classes, e as capturas em
+      // 1440 e 360 px conferem o resultado.
+      expect(main.classList).toContain('relative');
+      expect(form.classList).toContain('absolute');
+      expect(form.classList).toContain('inset-x-0');
+      expect(form.classList).toContain('bottom-0');
+      expect(form.className).not.toMatch(/max-w-/);
+      expect(form.classList).toContain('px-3');
+      expect(form.classList).toContain('sm:px-4');
+      // Caixa flutuante: cantos arredondados, borda sutil e sombra leve.
+      expect(card.classList).toContain('rounded-2xl');
+      expect(card.classList).toContain('border-border-subtle');
+      expect(card.classList).toContain('shadow-lg');
+    });
+
+    it('o compositor não cria contexto de empilhamento que prenda a lista de modelos', async () => {
+      const { root, update } = await render();
+      const aside = required(query(root, 'nav[aria-label="Conversas"]').closest('aside'));
+      query(root, '[role="combobox"]').click();
+      await update();
+      const listbox = query(root, '[role="listbox"]');
+
+      // A lista (z-30) precisa ficar acima do painel de conversas (z-20): entre
+      // ela e o contêiner comum aos dois, nenhum ancestral pode ter z-index.
+      const zIndex = /(^|\s)z-/;
+      expect(listbox.className).toMatch(/(^|\s)z-30(\s|$)/);
+      expect(aside.className).toMatch(/(^|\s)z-20(\s|$)/);
+      for (let el = listbox.parentElement; el && !el.contains(aside); el = el.parentElement) {
+        expect(el.className, el.tagName).not.toMatch(zIndex);
+      }
+    });
+
+    it('o log ganha folga inferior do tamanho do compositor', async () => {
+      const { root, update } = await render();
+      const form = required(query(root, 'textarea').closest('form'));
+      const content = query(root, '[aria-label="Mensagens"] > div');
+      expect(observer().targets).toEqual([form]);
+
+      observer().resize(140);
+      await update();
+      expect(content.style.paddingBottom).toBe('164px');
+
+      // Mensagem longa: o compositor cresce e a folga acompanha.
+      observer().resize(300);
+      await update();
+      expect(content.style.paddingBottom).toBe('324px');
+    });
+
+    it('quem está no fim continua vendo a última mensagem quando o compositor cresce', async () => {
+      const { root, update } = await render();
+      const log = query(root, '[aria-label="Mensagens"]');
+      Object.defineProperty(log, 'scrollHeight', { configurable: true, value: 1000 });
+      Object.defineProperty(log, 'clientHeight', { configurable: true, value: 400 });
+
+      observer().resize(200);
+      await update();
+      expect(log.scrollTop).toBe(1000);
+
+      // Quem subiu para ler não é deslocado.
+      log.scrollTop = 100;
+      log.dispatchEvent(new Event('scroll'));
+      observer().resize(260);
+      await update();
+      expect(log.scrollTop).toBe(100);
+    });
+
+    it('ignora a medida zero do compositor (ex.: fora do layout)', async () => {
+      const { root, update } = await render();
+      const content = query(root, '[aria-label="Mensagens"] > div');
+
+      observer().resize(140);
+      await update();
+      observer().resize(0);
+      await update();
+      expect(content.style.paddingBottom).toBe('164px');
+    });
+
+    it('para de observar o compositor ao sair da página', async () => {
+      const { fixture } = await render();
+      const disconnect = vi.spyOn(observer(), 'disconnect');
+
+      fixture.destroy();
+      expect(disconnect).toHaveBeenCalledTimes(1);
+    });
+
+    it('sem ResizeObserver, o log mantém uma folga padrão', async () => {
+      vi.stubGlobal('ResizeObserver', undefined);
+      const { root } = await render();
+      const content = query(root, '[aria-label="Mensagens"] > div');
+
+      expect(content.classList).toContain('pb-48');
+      expect(content.style.paddingBottom).toBe('');
     });
   });
 
