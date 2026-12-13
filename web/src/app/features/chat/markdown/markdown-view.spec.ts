@@ -198,6 +198,16 @@ describe('MarkdownView', () => {
       expect(required(root.querySelectorAll('p')[1]).textContent).toBe('Pronto.');
     });
 
+    it('título mais raso chegando depois não recria nem muda o título já mostrado', async () => {
+      const { root, setText } = await render('### A');
+      const first = query(root, 'h3');
+
+      await setText('### A\n\n## B');
+      const headings = Array.from(root.querySelectorAll('h3, h4, h5, h6'));
+      expect(headings.map((h) => h.tagName)).toEqual(['H3', 'H3']);
+      expect(headings[0]).toBe(first);
+    });
+
     it('lista crescendo item a item mantém os itens já mostrados', async () => {
       const { root, setText } = await render('- um');
       const first = query(root, 'li');

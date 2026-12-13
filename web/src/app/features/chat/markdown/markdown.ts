@@ -39,27 +39,25 @@ const LAST_LEVEL = 6;
 
 export function parseMarkdown(markdown: string): MarkdownBlock[] {
   const tokens = new Lexer({ gfm: true, breaks: true }).lex(markdown);
-  const levelOf = headingLevels(tokens);
-  return blocks(tokens, levelOf, 0);
+  return blocks(tokens, headingLevels(), 0);
 }
 
 /**
- * Nível semântico de cada profundidade de título: as profundidades usadas, em
- * ordem, ocupam h3, h4… sem pular nível (limitado ao h6).
+ * Nível semântico dos títulos, calculado na ordem em que aparecem: o primeiro
+ * é h3; um mais profundo desce no máximo um nível (até o h6); um mais raso
+ * volta ao nível que a sua profundidade já tinha, ou ao h3. Um título novo
+ * nunca muda os anteriores, então o streaming não recria tags já mostradas.
  */
-function headingLevels(tokens: Token[]): (depth: number) => number {
-  const depths = new Set<number>();
-  const visit = (list: Token[], depth: number): void => {
-    for (const token of list) {
-      if (token.type === 'heading') depths.add((token as Tokens.Heading).depth);
-      if (token.type === 'list' && depth < MAX_BLOCK_DEPTH) {
-        for (const item of (token as Tokens.List).items) visit(item.tokens, depth + 1);
-      }
-    }
+function headingLevels(): LevelOf {
+  const open: { depth: number; level: number }[] = [];
+  return (depth) => {
+    while ((open.at(-1)?.depth ?? 0) > depth) open.pop();
+    const parent = open.at(-1);
+    if (parent?.depth === depth) return parent.level;
+    const level = parent ? Math.min(parent.level + 1, LAST_LEVEL) : FIRST_LEVEL;
+    open.push({ depth, level });
+    return level;
   };
-  visit(tokens, 0);
-  const sorted = [...depths].sort((a, b) => a - b);
-  return (depth) => Math.min(FIRST_LEVEL + sorted.indexOf(depth), LAST_LEVEL);
 }
 
 type LevelOf = (depth: number) => number;

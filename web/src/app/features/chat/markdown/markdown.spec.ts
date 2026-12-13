@@ -90,6 +90,26 @@ describe('parseMarkdown', () => {
       ]);
     });
 
+    const levelsOf = (markdown: string) =>
+      parseMarkdown(markdown).flatMap((block) => (block.kind === 'heading' ? [block.level] : []));
+
+    it('título mais raso depois do primeiro não passa para cima do h3', () => {
+      expect(levelsOf('### A\n\n## B')).toEqual([3, 3]);
+    });
+
+    it('título mais raso volta ao nível que a sua profundidade já tinha', () => {
+      expect(levelsOf('## A\n\n### B\n\n#### C\n\n### D\n\n## E')).toEqual([3, 4, 5, 4, 3]);
+    });
+
+    it('um título novo nunca muda o nível dos anteriores (streaming)', () => {
+      const markdown = '### A\n\n## B\n\n#### C\n\n# D\n\n###### E\n\n## F';
+      const full = levelsOf(markdown);
+      const parts = markdown.split('\n\n');
+      for (let size = 1; size <= parts.length; size++) {
+        expect(levelsOf(parts.slice(0, size).join('\n\n'))).toEqual(full.slice(0, size));
+      }
+    });
+
     it('o nível semântico nunca passa do h6', () => {
       const levels = parseMarkdown('# 1\n## 2\n### 3\n#### 4\n##### 5').map((block) =>
         block.kind === 'heading' ? block.level : null,
