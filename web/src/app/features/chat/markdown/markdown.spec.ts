@@ -220,6 +220,24 @@ describe('parseMarkdown', () => {
       ]);
     });
 
+    it('link dentro de link vira texto do link de fora', () => {
+      expect(parseMarkdown('[a <https://b.com>](https://a.com)')).toEqual([
+        {
+          kind: 'paragraph',
+          children: [
+            {
+              kind: 'link',
+              href: 'https://a.com',
+              children: [
+                { kind: 'text', text: 'a ' },
+                { kind: 'text', text: 'https://b.com' },
+              ],
+            },
+          ],
+        },
+      ]);
+    });
+
     it('imagem não carrega: mostra só o texto alternativo', () => {
       expect(parseMarkdown('![um gato](https://x.com/g.png)')).toEqual([
         { kind: 'paragraph', children: [{ kind: 'text', text: 'um gato' }] },

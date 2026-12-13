@@ -115,6 +115,13 @@ describe('MarkdownView', () => {
     expect(link.textContent).toBe('docs');
   });
 
+  it('link dentro de link não gera <a> aninhado', async () => {
+    const { root } = await render('[a <https://b.com>](https://a.com)');
+    expect(root.querySelector('a a')).toBeNull();
+    expect(root.querySelectorAll('a')).toHaveLength(1);
+    expect(query(root, 'a').textContent).toBe('a https://b.com');
+  });
+
   it('bloco sem suporte aparece literal', async () => {
     const { root } = await render('> citação');
     expect(root.textContent).toBe('> citação');

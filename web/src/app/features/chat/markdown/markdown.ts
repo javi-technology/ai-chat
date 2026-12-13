@@ -131,33 +131,40 @@ function plain(text: string): MarkdownInline[] {
   return [{ kind: 'text', text }];
 }
 
-/** `depth`: quantos negritos, itálicos ou links envolvem estes tokens. */
-function inlines(tokens: Token[], depth: number): MarkdownInline[] {
-  return tokens.flatMap((token) => toInline(token, depth));
+/**
+ * `depth`: quantos negritos, itálicos ou links envolvem estes tokens.
+ * `inLink`: se já estão dentro de um link, que não pode conter outro.
+ */
+function inlines(tokens: Token[], depth: number, inLink = false): MarkdownInline[] {
+  return tokens.flatMap((token) => toInline(token, depth, inLink));
 }
 
-function toInline(token: Token, depth: number): MarkdownInline[] {
+function toInline(token: Token, depth: number, inLink: boolean): MarkdownInline[] {
   switch (token.type) {
     case 'text': {
       const text = token as Tokens.Text;
-      return text.tokens ? inlines(text.tokens, depth) : plain(text.text);
+      return text.tokens ? inlines(text.tokens, depth, inLink) : plain(text.text);
     }
     case 'escape':
       return plain((token as Tokens.Escape).text);
     case 'strong':
       if (depth >= MAX_INLINE_DEPTH) return plain(token.raw);
-      return [{ kind: 'strong', children: inlines((token as Tokens.Strong).tokens, depth + 1) }];
+      return [
+        { kind: 'strong', children: inlines((token as Tokens.Strong).tokens, depth + 1, inLink) },
+      ];
     case 'em':
       if (depth >= MAX_INLINE_DEPTH) return plain(token.raw);
-      return [{ kind: 'em', children: inlines((token as Tokens.Em).tokens, depth + 1) }];
+      return [{ kind: 'em', children: inlines((token as Tokens.Em).tokens, depth + 1, inLink) }];
     case 'codespan':
       return [{ kind: 'code', text: (token as Tokens.Codespan).text }];
     case 'br':
       return [{ kind: 'break' }];
     case 'link': {
       const link = token as Tokens.Link;
+      // Link dentro de link (`[a <https://b>](https://a)`) fica só o texto.
+      if (inLink) return inlines(link.tokens, depth, true);
       if (depth >= MAX_INLINE_DEPTH || !isSafeHref(link.href)) return plain(link.raw);
-      return [{ kind: 'link', href: link.href, children: inlines(link.tokens, depth + 1) }];
+      return [{ kind: 'link', href: link.href, children: inlines(link.tokens, depth + 1, true) }];
     }
     case 'image':
       return plain((token as Tokens.Image).text);
