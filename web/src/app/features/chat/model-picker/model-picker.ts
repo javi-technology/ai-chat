@@ -62,6 +62,7 @@ export class ModelPicker implements ControlValueAccessor {
   protected readonly formatPoints = formatPoints;
   protected readonly idPrefix = `model-picker-${String(++nextId)}`;
   protected readonly labelId = `${this.idPrefix}-label`;
+  protected readonly valueId = `${this.idPrefix}-value`;
   protected readonly listId = `${this.idPrefix}-list`;
 
   protected readonly value = signal('');

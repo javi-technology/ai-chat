@@ -849,8 +849,8 @@ describe('ChatPage', () => {
       expect(actions.contains(combobox)).toBe(true);
       expect(actions.contains(sendButton(root))).toBe(true);
       expect(root.querySelector('header [role="combobox"]')).toBeNull();
-      const label = root.querySelector(`#${required(combobox.getAttribute('aria-labelledby'))}`);
-      expect(label?.textContent.trim()).toBe('Modelo');
+      const labelId = required(combobox.getAttribute('aria-labelledby')).split(' ')[0];
+      expect(root.querySelector(`#${required(labelId)}`)?.textContent.trim()).toBe('Modelo');
       expect(composer.contains(query(root, '[data-testid="indicative-cost"]'))).toBe(true);
     });
 

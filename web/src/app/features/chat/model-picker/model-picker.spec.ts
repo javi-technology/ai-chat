@@ -83,10 +83,25 @@ describe('ModelPicker', () => {
     expect(combobox.tagName).toBe('BUTTON');
     expect(combobox.getAttribute('aria-haspopup')).toBe('listbox');
     expect(combobox.getAttribute('aria-expanded')).toBe('false');
-    const labelId = required(combobox.getAttribute('aria-labelledby'));
-    expect(root.querySelector(`#${labelId}`)?.textContent.trim()).toBe('Modelo');
-    expect(combobox.textContent).toContain('Modelo Um');
+    // O nome acessível é "Modelo" seguido do modelo escolhido.
+    const [labelId, valueId, ...rest] = required(combobox.getAttribute('aria-labelledby')).split(
+      ' ',
+    );
+    expect(rest).toEqual([]);
+    expect(root.querySelector(`#${required(labelId)}`)?.textContent.trim()).toBe('Modelo');
+    expect(root.querySelector(`#${required(valueId)}`)?.textContent.trim()).toBe('Modelo Um');
+    expect(combobox.contains(root.querySelector(`#${required(valueId)}`))).toBe(true);
     expect(listbox()).toBeNull();
+  });
+
+  it('a lista é rotulada só por "Modelo"', async () => {
+    const { root, combobox, listbox, update } = await render();
+    combobox.click();
+    await update();
+
+    const labelId = required(required(listbox()).getAttribute('aria-labelledby'));
+    expect(labelId).not.toContain(' ');
+    expect(root.querySelector(`#${labelId}`)?.textContent.trim()).toBe('Modelo');
   });
 
   it('abre a lista agrupada por faixa, com o escolhido marcado e as faixas fora do plano travadas', async () => {
