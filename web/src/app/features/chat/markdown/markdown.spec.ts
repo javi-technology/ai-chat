@@ -1,0 +1,224 @@
+import { parseMarkdown } from './markdown';
+
+describe('parseMarkdown', () => {
+  it('texto simples vira um parágrafo com o texto literal', () => {
+    expect(parseMarkdown('Olá, mundo')).toEqual([
+      { kind: 'paragraph', children: [{ kind: 'text', text: 'Olá, mundo' }] },
+    ]);
+  });
+
+  it('texto vazio não gera bloco', () => {
+    expect(parseMarkdown('')).toEqual([]);
+  });
+
+  it('quebra de linha simples vira quebra, não junta as linhas', () => {
+    expect(parseMarkdown('um\ndois')).toEqual([
+      {
+        kind: 'paragraph',
+        children: [{ kind: 'text', text: 'um' }, { kind: 'break' }, { kind: 'text', text: 'dois' }],
+      },
+    ]);
+  });
+
+  it('negrito, itálico e código inline', () => {
+    expect(parseMarkdown('**a** *b* `c<d>`')).toEqual([
+      {
+        kind: 'paragraph',
+        children: [
+          { kind: 'strong', children: [{ kind: 'text', text: 'a' }] },
+          { kind: 'text', text: ' ' },
+          { kind: 'em', children: [{ kind: 'text', text: 'b' }] },
+          { kind: 'text', text: ' ' },
+          { kind: 'code', text: 'c<d>' },
+        ],
+      },
+    ]);
+  });
+
+  it('caractere escapado aparece como texto', () => {
+    expect(parseMarkdown('\\*x\\*')).toEqual([
+      {
+        kind: 'paragraph',
+        children: [
+          { kind: 'text', text: '*' },
+          { kind: 'text', text: 'x' },
+          { kind: 'text', text: '*' },
+        ],
+      },
+    ]);
+  });
+
+  describe('títulos', () => {
+    it('guardam a profundidade do Markdown e um nível semântico a partir do h3', () => {
+      expect(parseMarkdown('### Passos')).toEqual([
+        { kind: 'heading', depth: 3, level: 3, children: [{ kind: 'text', text: 'Passos' }] },
+      ]);
+    });
+
+    it('os níveis seguem a ordem das profundidades usadas, sem pular nível', () => {
+      const levels = parseMarkdown('# A\n\n### B\n\n###### C\n\n### D').map((block) =>
+        block.kind === 'heading' ? [block.depth, block.level] : null,
+      );
+      expect(levels).toEqual([
+        [1, 3],
+        [3, 4],
+        [6, 5],
+        [3, 4],
+      ]);
+    });
+
+    it('o nível semântico nunca passa do h6', () => {
+      const levels = parseMarkdown('# 1\n## 2\n### 3\n#### 4\n##### 5').map((block) =>
+        block.kind === 'heading' ? block.level : null,
+      );
+      expect(levels).toEqual([3, 4, 5, 6, 6]);
+    });
+  });
+
+  describe('listas', () => {
+    it('lista com - e lista numerada (com início)', () => {
+      expect(parseMarkdown('- a\n- b')).toEqual([
+        {
+          kind: 'list',
+          ordered: false,
+          start: null,
+          items: [
+            [{ kind: 'inline', children: [{ kind: 'text', text: 'a' }] }],
+            [{ kind: 'inline', children: [{ kind: 'text', text: 'b' }] }],
+          ],
+        },
+      ]);
+      expect(parseMarkdown('3. x\n4. y')).toMatchObject([
+        { kind: 'list', ordered: true, start: 3 },
+      ]);
+    });
+
+    it('lista aninhada fica dentro do item', () => {
+      expect(parseMarkdown('1. a\n   - b')).toEqual([
+        {
+          kind: 'list',
+          ordered: true,
+          start: 1,
+          items: [
+            [
+              { kind: 'inline', children: [{ kind: 'text', text: 'a' }] },
+              {
+                kind: 'list',
+                ordered: false,
+                start: null,
+                items: [[{ kind: 'inline', children: [{ kind: 'text', text: 'b' }] }]],
+              },
+            ],
+          ],
+        },
+      ]);
+    });
+  });
+
+  describe('blocos de código', () => {
+    it('guardam o texto e a linguagem', () => {
+      expect(parseMarkdown('```ts\nconst a = 1;\n```')).toEqual([
+        { kind: 'codeBlock', lang: 'ts', text: 'const a = 1;' },
+      ]);
+    });
+
+    it('sem linguagem, lang fica nulo', () => {
+      expect(parseMarkdown('```\nx\n```')).toEqual([{ kind: 'codeBlock', lang: null, text: 'x' }]);
+    });
+
+    it('bloco ainda aberto (streaming) já é bloco de código', () => {
+      expect(parseMarkdown('Veja:\n\n```py\nprint(1)\n')).toEqual([
+        { kind: 'paragraph', children: [{ kind: 'text', text: 'Veja:' }] },
+        { kind: 'codeBlock', lang: 'py', text: 'print(1)' },
+      ]);
+    });
+  });
+
+  describe('links e imagens', () => {
+    it.each(['https://exemplo.com/a?b=1', 'http://exemplo.com', 'mailto:a@b.com'])(
+      'link %s é mantido',
+      (href) => {
+        expect(parseMarkdown(`[site](${href})`)).toEqual([
+          {
+            kind: 'paragraph',
+            children: [{ kind: 'link', href, children: [{ kind: 'text', text: 'site' }] }],
+          },
+        ]);
+      },
+    );
+
+    it('link automático também vira link', () => {
+      expect(parseMarkdown('veja https://a.com')).toEqual([
+        {
+          kind: 'paragraph',
+          children: [
+            { kind: 'text', text: 'veja ' },
+            {
+              kind: 'link',
+              href: 'https://a.com',
+              children: [{ kind: 'text', text: 'https://a.com' }],
+            },
+          ],
+        },
+      ]);
+    });
+
+    it.each([
+      '[x](javascript:alert(1))',
+      '[x](JavaScript:alert(1))',
+      '[x](data:text/html;base64,PHNjcmlwdD4=)',
+      '[x](vbscript:msgbox(1))',
+      '[x](/relativo)',
+      '[x](//evil.com)',
+      '[x](file:///etc/passwd)',
+    ])('link perigoso ou sem protocolo permitido vira texto: %s', (markdown) => {
+      expect(parseMarkdown(markdown)).toEqual([
+        { kind: 'paragraph', children: [{ kind: 'text', text: markdown }] },
+      ]);
+    });
+
+    it('imagem não carrega: mostra só o texto alternativo', () => {
+      expect(parseMarkdown('![um gato](https://x.com/g.png)')).toEqual([
+        { kind: 'paragraph', children: [{ kind: 'text', text: 'um gato' }] },
+      ]);
+    });
+  });
+
+  describe('HTML e tipos desconhecidos viram texto literal', () => {
+    it('bloco HTML', () => {
+      expect(parseMarkdown('<script>alert(1)</script>')).toEqual([
+        { kind: 'rawBlock', text: '<script>alert(1)</script>' },
+      ]);
+    });
+
+    it('HTML inline', () => {
+      expect(parseMarkdown('a <img src=x onerror=alert(1)> b')).toEqual([
+        {
+          kind: 'paragraph',
+          children: [
+            { kind: 'text', text: 'a ' },
+            { kind: 'text', text: '<img src=x onerror=alert(1)>' },
+            { kind: 'text', text: ' b' },
+          ],
+        },
+      ]);
+    });
+
+    it('bloco sem suporte (citação, tabela, linha) mantém o texto original', () => {
+      expect(parseMarkdown('> citação')).toEqual([{ kind: 'rawBlock', text: '> citação' }]);
+      expect(parseMarkdown('---')).toEqual([{ kind: 'rawBlock', text: '---' }]);
+    });
+
+    it('marcação inline sem suporte (tachado) mantém o texto original', () => {
+      expect(parseMarkdown('~~velho~~')).toEqual([
+        { kind: 'paragraph', children: [{ kind: 'text', text: '~~velho~~' }] },
+      ]);
+    });
+  });
+
+  it('negrito ainda aberto (streaming) aparece literal até fechar', () => {
+    expect(parseMarkdown('**quase')).toEqual([
+      { kind: 'paragraph', children: [{ kind: 'text', text: '**quase' }] },
+    ]);
+  });
+});
