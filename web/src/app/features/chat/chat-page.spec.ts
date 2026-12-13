@@ -1490,6 +1490,14 @@ describe('ChatPage', () => {
       expect(log.scrollTop).toBe(100);
     });
 
+    it('para de observar o compositor ao sair da página', async () => {
+      const { fixture } = await render();
+      const disconnect = vi.spyOn(observer(), 'disconnect');
+
+      fixture.destroy();
+      expect(disconnect).toHaveBeenCalledTimes(1);
+    });
+
     it('sem ResizeObserver, o log mantém uma folga padrão', async () => {
       vi.stubGlobal('ResizeObserver', undefined);
       const { root } = await render();

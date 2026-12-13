@@ -1,4 +1,5 @@
-import { Component } from '@angular/core';
+import { Component, signal } from '@angular/core';
+import { By } from '@angular/platform-browser';
 import { TestBed } from '@angular/core/testing';
 import { FormControl, ReactiveFormsModule } from '@angular/forms';
 import type { CatalogResponse } from '@ai-chat/shared';
@@ -25,12 +26,12 @@ const TIERS: CatalogResponse['tiers'] = [
 @Component({
   imports: [ModelPicker, ReactiveFormsModule],
   template: `
-    <app-model-picker [tiers]="tiers" [formControl]="model" />
+    <app-model-picker [tiers]="tiers()" [formControl]="model" />
     <button type="button" id="outside">fora</button>
   `,
 })
 class Host {
-  readonly tiers = TIERS;
+  readonly tiers = signal(TIERS);
   readonly model = new FormControl('m1', { nonNullable: true });
 }
 
@@ -51,12 +52,19 @@ async function render() {
     const id = combobox.getAttribute('aria-activedescendant');
     return id === null ? null : root.querySelector<HTMLElement>(`#${id}`);
   };
-  const key = async (k: string) => {
-    combobox.dispatchEvent(
-      new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true }),
-    );
+  const key = async (k: string, init: KeyboardEventInit = {}) => {
+    const event = new KeyboardEvent('keydown', {
+      key: k,
+      bubbles: true,
+      cancelable: true,
+      ...init,
+    });
+    combobox.dispatchEvent(event);
     await fixture.whenStable();
+    return event;
   };
+  const picker = () =>
+    fixture.debugElement.query(By.directive(ModelPicker)).componentInstance as ModelPicker;
   const update = () => fixture.whenStable();
   return {
     fixture,
@@ -68,6 +76,7 @@ async function render() {
     option,
     active,
     key,
+    picker,
     update,
   };
 }
@@ -338,6 +347,140 @@ describe('ModelPicker', () => {
     await key('Escape');
     await key('ArrowDown');
     expect(opened).toHaveBeenCalledTimes(2);
+  });
+
+  it('desabilitado pelo FormControl, fecha a lista e não abre mais', async () => {
+    const { host, combobox, listbox, key, update } = await render();
+    combobox.click();
+    await update();
+
+    host.model.disable();
+    await update();
+    expect(combobox.hasAttribute('disabled')).toBe(true);
+    expect(listbox()).toBeNull();
+
+    await key('ArrowDown');
+    expect(listbox()).toBeNull();
+  });
+
+  it('sem valor, pede para escolher o modelo e não marca nenhuma opção', async () => {
+    const { combobox, options, picker, update } = await render();
+
+    picker().writeValue(null);
+    await update();
+    expect(combobox.textContent).toContain('Escolha o modelo');
+
+    combobox.click();
+    await update();
+    expect(options().map((o) => o.getAttribute('aria-selected'))).toEqual([
+      'false',
+      'false',
+      'false',
+    ]);
+  });
+
+  it('sem modelos no catálogo, não abre a lista', async () => {
+    const { host, combobox, listbox, key, update } = await render();
+    host.tiers.set([]);
+    await update();
+
+    expect(combobox.textContent).toContain('Escolha o modelo');
+    combobox.click();
+    await update();
+    expect(listbox()).toBeNull();
+    await key('End');
+    expect(listbox()).toBeNull();
+  });
+
+  it('fechado, Home, End, ArrowUp, Enter e letra abrem a lista no lugar certo', async () => {
+    const { host, combobox, listbox, active, key, update } = await render();
+    host.model.setValue('m0');
+    await update();
+    const reopen = async (k: string) => {
+      await key('Escape');
+      expect(listbox()).toBeNull();
+      await key(k);
+      expect(listbox()).not.toBeNull();
+      return active()?.textContent;
+    };
+
+    expect(await reopen('Home')).toContain('Modelo Um');
+    expect(await reopen('End')).toContain('Topo');
+    expect(await reopen('ArrowUp')).toContain('Modelo Barato');
+    expect(await reopen('Enter')).toContain('Modelo Barato');
+    expect(await reopen('t')).toContain('Topo');
+    expect(combobox.getAttribute('aria-expanded')).toBe('true');
+  });
+
+  it('atalhos com Ctrl, Meta ou Alt não fazem typeahead', async () => {
+    const { combobox, listbox, active, key, update } = await render();
+
+    for (const mod of ['ctrlKey', 'metaKey', 'altKey'] as const) {
+      const event = await key('t', { [mod]: true });
+      expect(listbox(), mod).toBeNull();
+      expect(event.defaultPrevented, mod).toBe(false);
+    }
+
+    combobox.click();
+    await update();
+    for (const mod of ['ctrlKey', 'metaKey', 'altKey'] as const) {
+      await key('t', { [mod]: true });
+      expect(active()?.textContent, mod).toContain('Modelo Um');
+    }
+  });
+
+  it('a mesma letra alterna entre os modelos que começam com ela', async () => {
+    const { combobox, active, key, update } = await render();
+    combobox.click();
+    await update();
+
+    await key('m');
+    expect(active()?.textContent).toContain('Modelo Barato');
+    await key('m');
+    expect(active()?.textContent).toContain('Modelo Um');
+  });
+
+  it('Espaço com a lista aberta escolhe a opção ativa', async () => {
+    const { host, combobox, listbox, key, update } = await render();
+    combobox.click();
+    await update();
+
+    await key('ArrowDown');
+    await key(' ');
+    expect(host.model.value).toBe('m0');
+    expect(listbox()).toBeNull();
+  });
+
+  it('ArrowUp na primeira opção fica nela', async () => {
+    const { combobox, active, key, update } = await render();
+    combobox.click();
+    await update();
+
+    await key('ArrowUp');
+    expect(active()?.textContent).toContain('Modelo Um');
+  });
+
+  it('marca o campo como tocado ao fechar a lista', async () => {
+    const { host, combobox, key, update } = await render();
+    combobox.click();
+    await update();
+    expect(host.model.touched).toBe(false);
+
+    await key('Escape');
+    expect(host.model.touched).toBe(true);
+  });
+
+  it('escolher o modelo já escolhido não dispara mudança', async () => {
+    const { host, combobox, listbox, key, update } = await render();
+    const changes = vi.fn();
+    host.model.valueChanges.subscribe(changes);
+    combobox.click();
+    await update();
+
+    await key('Enter');
+    expect(listbox()).toBeNull();
+    expect(changes).not.toHaveBeenCalled();
+    expect(host.model.dirty).toBe(false);
   });
 
   it('alvos de toque de pelo menos 44 px e foco visível no combobox', async () => {
