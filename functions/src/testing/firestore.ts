@@ -35,3 +35,42 @@ export async function ledgerSum(db: Firestore, uid: string): Promise<number> {
   const entries = await db.collection(`users/${uid}/ledger`).get();
   return entries.docs.reduce((sum, d) => sum + (d.get('amountMicropoints') as number), 0);
 }
+
+/**
+ * Espera máxima por lock de documento no emulador do Firestore
+ * (`LOCK_ACQUIRE_TIMEOUT`, fixo em 2 s no cloud-firestore-emulator v1.22.0).
+ * Transações que leem o mesmo documento e depois escrevem nele travam umas
+ * às outras na promoção do lock; o emulador só desfaz o impasse abortando por
+ * tempo (`10 ABORTED: Transaction lock timeout.`), e o SDK tenta de novo.
+ */
+export const EMULATOR_LOCK_TIMEOUT_MS = 2_000;
+
+/**
+ * Folga por tentativa para as chamadas ao emulador: uma transação sem disputa
+ * leva menos de 150 ms nas medições da #61.
+ */
+export const EMULATOR_ATTEMPT_OVERHEAD_MS = 500;
+
+/** Retry de transação do SDK (`@google-cloud/firestore`): backoff com jitter de ±50%. */
+export const SDK_TRANSACTION_RETRY = {
+  maxAttempts: 5,
+  initialBackoffMs: 1_000,
+  backoffFactor: 1.5,
+  maxJitter: 0.5,
+} as const;
+
+/**
+ * Prazo de um teste com transações concorrentes no mesmo documento: o pior
+ * caso que o SDK ainda aceita, com todas as tentativas presas no lock do
+ * emulador e o maior backoff entre elas. Cortar antes disso derruba uma
+ * transação que ainda está progredindo; depois, o próprio SDK falha com
+ * ABORTED, e o teste mostra esse erro real em vez de um timeout.
+ */
+export function contendedTransactionTimeoutMs(): number {
+  const { maxAttempts, initialBackoffMs, backoffFactor, maxJitter } = SDK_TRANSACTION_RETRY;
+  let total = maxAttempts * (EMULATOR_LOCK_TIMEOUT_MS + EMULATOR_ATTEMPT_OVERHEAD_MS);
+  for (let retry = 0; retry < maxAttempts - 1; retry++) {
+    total += initialBackoffMs * backoffFactor ** retry * (1 + maxJitter);
+  }
+  return Math.ceil(total);
+}
