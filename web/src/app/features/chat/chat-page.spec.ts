@@ -1539,4 +1539,111 @@ describe('ChatPage', () => {
     await update();
     expect(root.querySelector('[data-testid="long-conversation"]')).toBeNull();
   });
+
+  describe('Markdown nas respostas do assistente (#74)', () => {
+    const MARKDOWN =
+      '### Passos\n\n1. Use **farinha**\n   - peneirada\n2. Rode `npm test`\n\n```sh\nnpm run build\n```';
+
+    async function withHistory(messages: ChatMessageView[]) {
+      const rendered = await render();
+      rendered.data.conversations$.next([{ id: 'c1', title: 'Receitas', updatedAt: null }]);
+      await rendered.update();
+      buttonByText(rendered.root, 'Receitas').click();
+      await rendered.update();
+      required(rendered.data.messages$.get('c1')).next(messages);
+      await rendered.update();
+      return rendered;
+    }
+
+    function articles(root: HTMLElement): HTMLElement[] {
+      return Array.from(root.querySelectorAll<HTMLElement>('[aria-label="Mensagens"] article'));
+    }
+
+    it('resposta gravada renderiza título, negrito, listas aninhadas, código inline e bloco', async () => {
+      const { root } = await withHistory([
+        { id: 'm1', role: 'user', content: 'Como?', status: 'complete' },
+        { id: 'm2', role: 'assistant', content: MARKDOWN, status: 'complete' },
+      ]);
+      const reply = required(articles(root)[1]);
+
+      expect(query(reply, 'h3').textContent.trim()).toBe('Passos');
+      expect(query(reply, 'ol > li strong').textContent).toBe('farinha');
+      expect(query(reply, 'ol > li > ul > li').textContent.trim()).toBe('peneirada');
+      expect(query(reply, 'li code').textContent).toBe('npm test');
+      expect(query(reply, 'pre code').textContent).toBe('npm run build');
+      expect(reply.textContent).not.toContain('**');
+      expect(reply.textContent).not.toContain('###');
+    });
+
+    it('mensagem do usuário continua texto puro, com a marcação visível', async () => {
+      const { root } = await withHistory([
+        { id: 'm1', role: 'user', content: '**oi** <b>x</b>', status: 'complete' },
+      ]);
+      const mine = required(articles(root)[0]);
+
+      expect(query(mine, '[data-testid="message-text"]').textContent).toBe('**oi** <b>x</b>');
+      expect(mine.querySelector('strong, b')).toBeNull();
+    });
+
+    it('status da resposta continua aparecendo abaixo do Markdown', async () => {
+      const { root } = await withHistory([
+        { id: 'm2', role: 'assistant', content: '**Parcial**', status: 'interrupted' },
+      ]);
+      const reply = required(articles(root)[0]);
+      expect(query(reply, 'strong').textContent).toBe('Parcial');
+      expect(reply.textContent).toContain('Resposta interrompida.');
+    });
+
+    it('HTML e links perigosos da resposta não viram elementos', async () => {
+      const { root } = await withHistory([
+        {
+          id: 'm2',
+          role: 'assistant',
+          content:
+            '<script>alert(1)</script>\n\n<img src=x onerror=alert(1)> [x](javascript:alert(1))',
+          status: 'complete',
+        },
+      ]);
+      const reply = required(articles(root)[0]);
+      expect(reply.querySelector('script, img, a')).toBeNull();
+      expect(reply.textContent).toContain('<script>alert(1)</script>');
+      expect(reply.textContent).toContain('[x](javascript:alert(1))');
+    });
+
+    it('a resposta em streaming renderiza Markdown em pedaços, com bloco de código aberto', async () => {
+      const { api, root, update } = await render();
+      let emit!: (event: StreamEvent) => void;
+      api.sendMessage.mockImplementation((_id, _request, onEvent) => {
+        emit = onEvent;
+        return new Promise(() => undefined);
+      });
+      typeDraft(root, '**Oi**');
+      await update();
+      sendButton(root).click();
+      await update();
+      emit({ type: 'start', conversationId: 'c1', userMessageId: 'u', assistantMessageId: 'a' });
+
+      emit({ type: 'delta', text: '## Código\n\nAssim **fun' });
+      await update();
+      const reply = () => required(articles(root)[1]);
+      expect(query(reply(), 'h3').textContent.trim()).toBe('Código');
+      expect(reply().textContent).toContain('**fun');
+
+      emit({ type: 'delta', text: 'ciona**:\n\n```js\nconst a' });
+      await update();
+      expect(query(reply(), 'strong').textContent).toBe('funciona');
+      const pre = query(reply(), 'pre');
+      expect(pre.textContent).toBe('const a');
+
+      emit({ type: 'delta', text: ' = 1;\n```' });
+      await update();
+      expect(query(reply(), 'pre')).toBe(pre);
+      expect(pre.textContent).toBe('const a = 1;');
+
+      // A mensagem do usuário, ainda pendente, segue literal.
+      expect(query(required(articles(root)[0]), '[data-testid="message-text"]').textContent).toBe(
+        '**Oi**',
+      );
+    });
+  });
 });
