@@ -1490,6 +1490,17 @@ describe('ChatPage', () => {
       expect(log.scrollTop).toBe(100);
     });
 
+    it('ignora a medida zero do compositor (ex.: fora do layout)', async () => {
+      const { root, update } = await render();
+      const content = query(root, '[aria-label="Mensagens"] > div');
+
+      observer().resize(140);
+      await update();
+      observer().resize(0);
+      await update();
+      expect(content.style.paddingBottom).toBe('164px');
+    });
+
     it('para de observar o compositor ao sair da página', async () => {
       const { fixture } = await render();
       const disconnect = vi.spyOn(observer(), 'disconnect');

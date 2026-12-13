@@ -356,7 +356,8 @@ export class ChatPage {
     if (typeof ResizeObserver === 'undefined') return;
     const form = this.composer().nativeElement;
     const observer = new ResizeObserver(() => {
-      this.composerHeight.set(form.offsetHeight);
+      // Fora do layout (ex.: aba oculta) a medida vem zerada: mantém a última.
+      if (form.offsetHeight > 0) this.composerHeight.set(form.offsetHeight);
     });
     observer.observe(form);
     this.destroyRef.onDestroy(() => {
