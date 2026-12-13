@@ -33,8 +33,8 @@ const SAFE_PROTOCOLS = new Set(['http:', 'https:', 'mailto:']);
 export const MAX_BLOCK_DEPTH = 8;
 export const MAX_INLINE_DEPTH = 8;
 
-/** Os títulos da página vão até o h2; os da mensagem começam no h3. */
-const FIRST_LEVEL = 3;
+/** O h1 da página é o título da conversa; os da mensagem começam no h2 (#73). */
+const FIRST_LEVEL = 2;
 const LAST_LEVEL = 6;
 
 export function parseMarkdown(markdown: string): MarkdownBlock[] {
@@ -44,8 +44,8 @@ export function parseMarkdown(markdown: string): MarkdownBlock[] {
 
 /**
  * Nível semântico dos títulos, calculado na ordem em que aparecem: o primeiro
- * é h3; um mais profundo desce no máximo um nível (até o h6); um mais raso
- * volta ao nível que a sua profundidade já tinha, ou ao h3. Um título novo
+ * é h2; um mais profundo desce no máximo um nível (até o h6); um mais raso
+ * volta ao nível que a sua profundidade já tinha, ou ao h2. Um título novo
  * nunca muda os anteriores, então o streaming não recria tags já mostradas.
  */
 function headingLevels(): LevelOf {

@@ -72,9 +72,9 @@ describe('parseMarkdown', () => {
   });
 
   describe('títulos', () => {
-    it('guardam a profundidade do Markdown e um nível semântico a partir do h3', () => {
+    it('guardam a profundidade do Markdown e um nível semântico a partir do h2', () => {
       expect(parseMarkdown('### Passos')).toEqual([
-        { kind: 'heading', depth: 3, level: 3, children: [{ kind: 'text', text: 'Passos' }] },
+        { kind: 'heading', depth: 3, level: 2, children: [{ kind: 'text', text: 'Passos' }] },
       ]);
     });
 
@@ -83,22 +83,22 @@ describe('parseMarkdown', () => {
         block.kind === 'heading' ? [block.depth, block.level] : null,
       );
       expect(levels).toEqual([
-        [1, 3],
-        [3, 4],
-        [6, 5],
-        [3, 4],
+        [1, 2],
+        [3, 3],
+        [6, 4],
+        [3, 3],
       ]);
     });
 
     const levelsOf = (markdown: string) =>
       parseMarkdown(markdown).flatMap((block) => (block.kind === 'heading' ? [block.level] : []));
 
-    it('título mais raso depois do primeiro não passa para cima do h3', () => {
-      expect(levelsOf('### A\n\n## B')).toEqual([3, 3]);
+    it('título mais raso depois do primeiro não passa para cima do h2', () => {
+      expect(levelsOf('### A\n\n## B')).toEqual([2, 2]);
     });
 
     it('título mais raso volta ao nível que a sua profundidade já tinha', () => {
-      expect(levelsOf('## A\n\n### B\n\n#### C\n\n### D\n\n## E')).toEqual([3, 4, 5, 4, 3]);
+      expect(levelsOf('## A\n\n### B\n\n#### C\n\n### D\n\n## E')).toEqual([2, 3, 4, 3, 2]);
     });
 
     it('um título novo nunca muda o nível dos anteriores (streaming)', () => {
@@ -111,10 +111,10 @@ describe('parseMarkdown', () => {
     });
 
     it('o nível semântico nunca passa do h6', () => {
-      const levels = parseMarkdown('# 1\n## 2\n### 3\n#### 4\n##### 5').map((block) =>
+      const levels = parseMarkdown('# 1\n## 2\n### 3\n#### 4\n##### 5\n###### 6').map((block) =>
         block.kind === 'heading' ? block.level : null,
       );
-      expect(levels).toEqual([3, 4, 5, 6, 6]);
+      expect(levels).toEqual([2, 3, 4, 5, 6, 6]);
     });
   });
 
