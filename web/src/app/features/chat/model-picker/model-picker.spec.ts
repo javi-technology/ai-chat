@@ -163,6 +163,54 @@ describe('ModelPicker', () => {
     expect(host.model.value).toBe('m1');
   });
 
+  it('o mouse destaca a opção ao entrar nela; o toque não', async () => {
+    const { combobox, active, option, update } = await render();
+    combobox.click();
+    await update();
+    const pointer = (target: HTMLElement, type: string, pointerType: string) => {
+      target.dispatchEvent(new PointerEvent(type, { pointerType }));
+      return update();
+    };
+
+    await pointer(option('Modelo Barato'), 'pointerenter', 'touch');
+    expect(active()?.textContent).toContain('Modelo Um');
+    await pointer(option('Modelo Barato'), 'pointermove', 'mouse');
+    expect(active()?.textContent).toContain('Modelo Um');
+    await pointer(option('Modelo Barato'), 'pointerenter', 'mouse');
+    expect(active()?.textContent).toContain('Modelo Barato');
+  });
+
+  it('rola até a opção ativa só quando ela muda pelo teclado', async () => {
+    const scroll = vi.fn();
+    // O jsdom não implementa `scrollIntoView`.
+    Object.defineProperty(Element.prototype, 'scrollIntoView', {
+      configurable: true,
+      value: scroll,
+    });
+    try {
+      const { combobox, option, key, update } = await render();
+      combobox.click();
+      await update();
+      scroll.mockClear();
+
+      option('Topo').dispatchEvent(new PointerEvent('pointerenter', { pointerType: 'mouse' }));
+      await update();
+      expect(scroll).not.toHaveBeenCalled();
+
+      await key('Home');
+      expect(scroll).toHaveBeenCalledTimes(1);
+      expect(scroll.mock.contexts[0]).toBe(option('Modelo Um'));
+      // Sem mudar o índice, não rola de novo.
+      await key('ArrowUp');
+      expect(scroll).toHaveBeenCalledTimes(1);
+      await key('ArrowDown');
+      expect(scroll).toHaveBeenCalledTimes(2);
+      expect(scroll.mock.contexts[1]).toBe(option('Modelo Barato'));
+    } finally {
+      delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView;
+    }
+  });
+
   it('modelo fora do plano não é escolhido pelo clique', async () => {
     const { host, combobox, listbox, option, update } = await render();
 

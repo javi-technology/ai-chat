@@ -73,6 +73,9 @@ export class ModelPicker implements ControlValueAccessor {
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
   private readonly trigger = viewChild.required<ElementRef<HTMLButtonElement>>('trigger');
 
+  /** A próxima mudança da opção ativa veio do teclado e deve rolar até ela. */
+  private scrollPending = false;
+
   private onChange: (value: string) => void = () => undefined;
   private onTouched: () => void = () => undefined;
 
@@ -99,10 +102,12 @@ export class ModelPicker implements ControlValueAccessor {
   );
 
   constructor() {
-    // A opção ativa fica sempre à vista na lista rolável.
+    // Ao abrir e pelo teclado, a opção ativa fica à vista na lista rolável;
+    // o mouse não rola a lista sob o ponteiro.
     afterRenderEffect(() => {
       const id = this.activeId();
-      if (id === null) return;
+      if (id === null || !this.scrollPending) return;
+      this.scrollPending = false;
       const option = this.host.nativeElement.querySelector<HTMLElement>(`#${id}`);
       // O jsdom não implementa `scrollIntoView`.
       if (typeof option?.scrollIntoView === 'function') option.scrollIntoView({ block: 'nearest' });
@@ -147,6 +152,12 @@ export class ModelPicker implements ControlValueAccessor {
     this.trigger().nativeElement.focus();
   }
 
+  /** Só o mouse destaca ao passar: no toque, o pointerenter vem antes do clique. */
+  protected onPointerEnter(event: PointerEvent, item: PickerItem): void {
+    if (event.pointerType !== 'mouse') return;
+    this.activate(item.index, false);
+  }
+
   protected onDocumentPointerDown(event: Event): void {
     if (!this.open()) return;
     const target = event.target;
@@ -181,16 +192,16 @@ export class ModelPicker implements ControlValueAccessor {
     const last = this.items().length - 1;
     switch (event.key) {
       case 'ArrowDown':
-        this.activeIndex.update((i) => Math.min(i + 1, last));
+        this.activate(Math.min(this.activeIndex() + 1, last));
         break;
       case 'ArrowUp':
-        this.activeIndex.update((i) => Math.max(i - 1, 0));
+        this.activate(Math.max(this.activeIndex() - 1, 0));
         break;
       case 'Home':
-        this.activeIndex.set(0);
+        this.activate(0);
         break;
       case 'End':
-        this.activeIndex.set(last);
+        this.activate(last);
         break;
       case 'Enter':
       case ' ': {
@@ -226,6 +237,7 @@ export class ModelPicker implements ControlValueAccessor {
 
   private show(index?: number): void {
     if (this.disabled() || this.items().length === 0) return;
+    this.scrollPending = true;
     this.activeIndex.set(index ?? Math.max(this.selected()?.index ?? 0, 0));
     this.open.set(true);
     this.opened.emit();
@@ -234,8 +246,16 @@ export class ModelPicker implements ControlValueAccessor {
   private close(): void {
     if (!this.open()) return;
     this.open.set(false);
+    this.scrollPending = false;
     this.activeIndex.set(-1);
     this.onTouched();
+  }
+
+  /** Muda a opção ativa; `scroll` só quando a mudança vem do teclado. */
+  private activate(index: number, scroll = true): void {
+    if (index === this.activeIndex()) return;
+    this.scrollPending = scroll;
+    this.activeIndex.set(index);
   }
 
   private isTypeahead(event: KeyboardEvent): boolean {
@@ -256,7 +276,7 @@ export class ModelPicker implements ControlValueAccessor {
     for (let step = 1; step <= items.length; step++) {
       const item = items[(start + step) % items.length];
       if (item?.model.name.toLocaleLowerCase('pt-BR').startsWith(letter)) {
-        this.activeIndex.set(item.index);
+        this.activate(item.index);
         return;
       }
     }

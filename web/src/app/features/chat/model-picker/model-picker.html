@@ -78,7 +78,7 @@
             [class.-outline-offset-2]="item.index === activeIndex()"
             [class.outline-focus]="item.index === activeIndex()"
             (click)="choose(item)"
-            (pointermove)="activeIndex.set(item.index)"
+            (pointerenter)="onPointerEnter($event, item)"
           >
             <span class="min-w-0 flex-1">
               <span class="block truncate" [class.font-medium]="item.model.id === value()">{{
