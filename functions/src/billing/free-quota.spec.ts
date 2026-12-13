@@ -1,5 +1,10 @@
 import { randomUUID } from 'node:crypto';
-import { ledgerSum, seedConversionRate, testUid } from '../testing/firestore';
+import {
+  contendedTransactionTimeoutMs,
+  ledgerSum,
+  seedConversionRate,
+  testUid,
+} from '../testing/firestore';
 import { creditAllowance, readWallet } from './credits';
 import {
   freeQuotaCreditMicropoints,
@@ -15,6 +20,9 @@ const db = testDb();
 const DAY = '2026-12-03';
 // Fator 1000: 1 nUSD = 1 microponto. Cota de 30 pontos = 30.000.000 nUSD.
 const QUOTA = 30_000_000;
+// Transações simultâneas na mesma carteira: no emulador, cada rodada de
+// disputa espera 2 s pelo lock e o SDK repete com backoff (issue #61).
+const CONTENDED_TIMEOUT_MS = contendedTransactionTimeoutMs();
 
 function input(uid: string, overrides: Partial<FreeQuotaInput> = {}): FreeQuotaInput {
   return {
@@ -102,19 +110,23 @@ describe('grantFreeQuota', () => {
     expect((await readWallet(db, uid)).freeQuotaMicropoints).toBe(QUOTA);
   });
 
-  it('é idempotente: envios simultâneos creditam uma vez só', async () => {
-    const uid = testUid();
-    await setWallet(uid, {});
+  it(
+    'é idempotente: envios simultâneos creditam uma vez só',
+    async () => {
+      const uid = testUid();
+      await setWallet(uid, {});
 
-    await Promise.all([
-      grantFreeQuota(db, input(uid)),
-      grantFreeQuota(db, input(uid)),
-      grantFreeQuota(db, input(uid)),
-    ]);
+      await Promise.all([
+        grantFreeQuota(db, input(uid)),
+        grantFreeQuota(db, input(uid)),
+        grantFreeQuota(db, input(uid)),
+      ]);
 
-    expect(await ledgerSum(db, uid)).toBe(QUOTA);
-    expect((await readWallet(db, uid)).freeQuotaMicropoints).toBe(QUOTA);
-  });
+      expect(await ledgerSum(db, uid)).toBe(QUOTA);
+      expect((await readWallet(db, uid)).freeQuotaMicropoints).toBe(QUOTA);
+    },
+    CONTENDED_TIMEOUT_MS,
+  );
 
   it('respeita o dia: gasta a cota e não ganha outra no mesmo dia; no dia seguinte completa', async () => {
     const uid = testUid();
