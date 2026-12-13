@@ -296,6 +296,17 @@ describe('parseMarkdown', () => {
       expect(JSON.stringify(parseMarkdown(markdown))).not.toContain('"kind":"link"');
     });
 
+    it('definição de link por referência não aparece como texto', () => {
+      expect(parseMarkdown('[site][1]\n\n[1]: https://a.com')).toEqual([
+        {
+          kind: 'paragraph',
+          children: [
+            { kind: 'link', href: 'https://a.com', children: [{ kind: 'text', text: 'site' }] },
+          ],
+        },
+      ]);
+    });
+
     it('imagem não carrega: mostra só o texto alternativo', () => {
       expect(parseMarkdown('![um gato](https://x.com/g.png)')).toEqual([
         { kind: 'paragraph', children: [{ kind: 'text', text: 'um gato' }] },

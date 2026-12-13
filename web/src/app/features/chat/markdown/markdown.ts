@@ -74,7 +74,9 @@ function blocks(tokens: Token[], levelOf: LevelOf, depth: number): MarkdownBlock
 
 function toBlock(token: Token, levelOf: LevelOf, depth: number): MarkdownBlock | null {
   switch (token.type) {
+    // Definição de referência (`[1]: url`): já está no link que a usa.
     case 'space':
+    case 'def':
       return null;
     case 'heading': {
       const heading = token as Tokens.Heading;
