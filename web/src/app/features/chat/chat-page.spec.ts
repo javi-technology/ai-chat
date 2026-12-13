@@ -254,11 +254,14 @@ describe('ChatPage', () => {
 
     it('Escape no seletor aberto fecha só a lista, não o painel de conversas', async () => {
       const { root, update } = await render();
-      buttonByText(root, 'Conversas').click();
-      await update();
       const combobox = query(root, '[role="combobox"]');
       combobox.click();
       await update();
+      // Abrir o seletor fecha o painel; aqui ele é reaberto com a lista ainda
+      // aberta (o clique do jsdom não dispara o pointerdown que a fecharia).
+      buttonByText(root, 'Conversas').click();
+      await update();
+      expect(root.querySelector('[role="listbox"]')).not.toBeNull();
 
       combobox.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
       await update();
@@ -1037,6 +1040,20 @@ describe('ChatPage', () => {
       buttonByText(root, 'Receitas').click();
       await update();
       expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    });
+
+    it('no celular, abrir o seletor de modelo fecha a lista de conversas (#71)', async () => {
+      const { root, update } = await render();
+      const toggle = buttonByText(root, 'Conversas');
+      toggle.click();
+      await update();
+      expect(toggle.getAttribute('aria-expanded')).toBe('true');
+
+      query(root, '[role="combobox"]').click();
+      await update();
+
+      expect(toggle.getAttribute('aria-expanded')).toBe('false');
+      expect(root.querySelector('[role="listbox"]')).not.toBeNull();
     });
 
     it('o botão Conversas controla o painel que ele abre, por um ID único (#64)', async () => {

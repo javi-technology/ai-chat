@@ -244,6 +244,20 @@ describe('ModelPicker', () => {
     expect(host.model.value).toBe('m1');
   });
 
+  it('avisa quando a lista abre, por clique ou teclado', async () => {
+    const { fixture, combobox, key, update } = await render();
+    const opened = vi.fn();
+    const picker = fixture.debugElement.children[0]?.componentInstance as ModelPicker;
+    picker.opened.subscribe(opened);
+
+    combobox.click();
+    await update();
+    expect(opened).toHaveBeenCalledTimes(1);
+    await key('Escape');
+    await key('ArrowDown');
+    expect(opened).toHaveBeenCalledTimes(2);
+  });
+
   it('alvos de toque de pelo menos 44 px e foco visível no combobox', async () => {
     const { combobox, options, update } = await render();
     combobox.click();

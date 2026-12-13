@@ -6,6 +6,7 @@ import {
   forwardRef,
   inject,
   input,
+  output,
   signal,
   viewChild,
 } from '@angular/core';
@@ -55,6 +56,8 @@ interface PickerGroup {
 })
 export class ModelPicker implements ControlValueAccessor {
   readonly tiers = input.required<CatalogResponse['tiers']>();
+  /** A lista abriu (a página fecha o painel de conversas no celular). */
+  readonly opened = output();
 
   protected readonly formatPoints = formatPoints;
   protected readonly idPrefix = `model-picker-${String(++nextId)}`;
@@ -224,6 +227,7 @@ export class ModelPicker implements ControlValueAccessor {
     if (this.disabled() || this.items().length === 0) return;
     this.activeIndex.set(index ?? Math.max(this.selected()?.index ?? 0, 0));
     this.open.set(true);
+    this.opened.emit();
   }
 
   private close(): void {

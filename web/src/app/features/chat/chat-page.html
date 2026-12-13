@@ -295,7 +295,11 @@
               Tentar de novo
             </button>
           } @else if (catalog(); as catalog) {
-            <app-model-picker [tiers]="catalog.tiers" [formControl]="modelId" />
+            <app-model-picker
+              [tiers]="catalog.tiers"
+              [formControl]="modelId"
+              (opened)="conversationsOpen.set(false)"
+            />
             @if (selectedModel(); as model) {
               <span data-testid="indicative-cost" class="text-xs text-text-muted">
                 ~{{ formatPoints(model.indicativeMicropoints) }} pontos por mensagem
