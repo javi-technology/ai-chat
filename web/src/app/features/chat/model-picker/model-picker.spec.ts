@@ -144,6 +144,25 @@ describe('ModelPicker', () => {
     expect(combobox.textContent).toContain('Modelo Barato');
   });
 
+  it('o foco fica no combobox: lista e opções não são focáveis nem tratam teclas', async () => {
+    const { host, combobox, listbox, options, option, update } = await render();
+    combobox.focus();
+    combobox.click();
+    await update();
+
+    expect(required(listbox()).hasAttribute('tabindex')).toBe(false);
+    for (const o of options()) expect(o.hasAttribute('tabindex')).toBe(false);
+    expect(document.activeElement).toBe(combobox);
+    expect(combobox.getAttribute('aria-activedescendant')).toBe(option('Modelo Um').id);
+
+    // Só o combobox trata o teclado; a opção não escolhe sozinha.
+    option('Modelo Barato').dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }),
+    );
+    await update();
+    expect(host.model.value).toBe('m1');
+  });
+
   it('modelo fora do plano não é escolhido pelo clique', async () => {
     const { host, combobox, listbox, option, update } = await render();
 

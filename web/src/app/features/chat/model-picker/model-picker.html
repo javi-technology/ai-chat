@@ -37,7 +37,6 @@
   <!-- Abre para cima: o compositor fica no pé da tela. O mousedown não tira o foco do combobox. -->
   <div
     role="listbox"
-    tabindex="-1"
     class="absolute bottom-full left-0 z-30 mb-2 max-h-[min(24rem,55dvh)] w-80 max-w-[calc(100vw-1.5rem)] overflow-y-auto overscroll-contain rounded-xl border border-border bg-surface p-1.5 text-text shadow-xl"
     [id]="listId"
     [attr.aria-labelledby]="labelId"
@@ -60,9 +59,13 @@
           }
         </div>
         @for (item of group.items; track item.model.id) {
+          <!--
+            Padrão aria-activedescendant: o foco e o teclado ficam no combobox,
+            então a opção não é focável nem trata teclas; o clique é só do mouse/toque.
+          -->
+          <!-- eslint-disable-next-line @angular-eslint/template/click-events-have-key-events, @angular-eslint/template/interactive-supports-focus -->
           <div
             role="option"
-            tabindex="-1"
             class="flex min-h-11 items-center gap-3 rounded-lg px-3 py-1.5 text-sm"
             [id]="optionId(item.index)"
             [attr.aria-selected]="item.model.id === value()"
@@ -75,7 +78,6 @@
             [class.-outline-offset-2]="item.index === activeIndex()"
             [class.outline-focus]="item.index === activeIndex()"
             (click)="choose(item)"
-            (keydown.enter)="choose(item)"
             (pointermove)="activeIndex.set(item.index)"
           >
             <span class="min-w-0 flex-1">
