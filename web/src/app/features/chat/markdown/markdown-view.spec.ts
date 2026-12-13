@@ -106,6 +106,23 @@ describe('MarkdownView', () => {
     expect(query(pre, 'code').textContent).toBe('const muitoLongo = 1;');
   });
 
+  it('o bloco de código focável tem nome: a linguagem, ou um rótulo genérico', async () => {
+    const withLang = await render('```ts\nconst a = 1;\n```');
+    const pre = query(withLang.root, 'pre');
+    expect(pre.getAttribute('role')).toBe('group');
+    expect(pre.getAttribute('aria-label')).toBe('Bloco de código ts');
+
+    await withLang.setText('```\nsem linguagem\n```');
+    expect(query(withLang.root, 'pre').getAttribute('aria-label')).toBe('Bloco de código');
+  });
+
+  it('itens de lista podem encolher (o bloco de código rola dentro do item)', async () => {
+    const { root } = await render('- a\n- b\n\n1. c');
+    const items = Array.from(root.querySelectorAll('li'));
+    expect(items).toHaveLength(3);
+    for (const item of items) expect(item.className).toContain('min-w-0');
+  });
+
   it('link http vira <a> em nova aba, sem repassar a origem', async () => {
     const { root } = await render('[docs](https://exemplo.com)');
     const link = query(root, 'a');

@@ -28,6 +28,10 @@ export class MarkdownView {
 
   protected readonly blocks = computed(() => parseMarkdown(this.text()));
 
+  protected codeLabel(lang: string | null): string {
+    return lang ? `Bloco de código ${lang}` : 'Bloco de código';
+  }
+
   protected headingSize(depth: number): string {
     return HEADING_SIZES[depth] ?? 'text-sm';
   }
