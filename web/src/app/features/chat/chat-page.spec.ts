@@ -207,18 +207,64 @@ describe('ChatPage', () => {
     });
 
     it('agrupa os modelos por faixa com o custo indicativo e trava as faixas fora do plano', async () => {
-      const { root } = await render();
+      const { root, update } = await render();
 
-      const select = query(root, 'select[name="model"]') as HTMLSelectElement;
-      const groups = Array.from(select.querySelectorAll('optgroup')).map((g) => g.label);
-      expect(groups).toEqual(['Básico', 'Padrão', 'Avançado', 'Premium']);
-      const premium = required(select.querySelector<HTMLOptionElement>('option[value="p1"]'));
-      expect(premium.disabled).toBe(true);
+      const combobox = query(root, '[role="combobox"]');
+      expect(root.querySelector('select')).toBeNull();
+      expect(combobox.textContent).toContain('Modelo Um');
+      combobox.click();
+      await update();
+      const groups = Array.from(root.querySelectorAll('[role="listbox"] [role="group"]')).map((g) =>
+        root.querySelector(`#${required(g.getAttribute('aria-labelledby'))}`)?.textContent.trim(),
+      );
+      expect(groups).toEqual(['Básico', 'Premium']);
+      const premium = required(
+        Array.from(root.querySelectorAll('[role="option"]')).find((o) =>
+          o.textContent.includes('Topo'),
+        ),
+      );
+      expect(premium.getAttribute('aria-disabled')).toBe('true');
       expect(premium.textContent).toContain('não incluso no seu plano');
-      expect(select.value).toBe('m1');
       expect(query(root, '[data-testid="indicative-cost"]').textContent).toContain(
         '~0,35 pontos por mensagem',
       );
+    });
+
+    it('trocar o modelo no seletor muda o custo indicativo e o modelo do envio', async () => {
+      const { api, root, update } = await render();
+
+      query(root, '[role="combobox"]').click();
+      await update();
+      required(
+        Array.from(root.querySelectorAll<HTMLElement>('[role="option"]')).find((o) =>
+          o.textContent.includes('Modelo Barato'),
+        ),
+      ).click();
+      await update();
+      expect(query(root, '[data-testid="indicative-cost"]').textContent).toContain(
+        '~0,1 pontos por mensagem',
+      );
+
+      typeDraft(root, 'Oi');
+      await update();
+      sendButton(root).click();
+      await update();
+      expect(required(api.sendMessage.mock.calls[0])[1].modelId).toBe('m0');
+    });
+
+    it('Escape no seletor aberto fecha só a lista, não o painel de conversas', async () => {
+      const { root, update } = await render();
+      buttonByText(root, 'Conversas').click();
+      await update();
+      const combobox = query(root, '[role="combobox"]');
+      combobox.click();
+      await update();
+
+      combobox.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      await update();
+
+      expect(root.querySelector('[role="listbox"]')).toBeNull();
+      expect(buttonByText(root, 'Conversas').getAttribute('aria-expanded')).toBe('true');
     });
   });
 
@@ -793,14 +839,15 @@ describe('ChatPage', () => {
 
     it('o seletor de modelo fica no compositor, junto ao Enviar, com rótulo', async () => {
       const { root } = await render();
-      const select = query(root, 'select[name="model"]') as HTMLSelectElement;
+      const combobox = query(root, '[role="combobox"]');
       const composer = required(query(root, 'textarea').closest('form'));
       const actions = query(composer, '[data-testid="composer-actions"]');
 
-      expect(actions.contains(select)).toBe(true);
+      expect(actions.contains(combobox)).toBe(true);
       expect(actions.contains(sendButton(root))).toBe(true);
-      expect(root.querySelector('header select')).toBeNull();
-      expect(Array.from(select.labels).map((l) => l.textContent.trim())).toEqual(['Modelo']);
+      expect(root.querySelector('header [role="combobox"]')).toBeNull();
+      const label = root.querySelector(`#${required(combobox.getAttribute('aria-labelledby'))}`);
+      expect(label?.textContent.trim()).toBe('Modelo');
       expect(composer.contains(query(root, '[data-testid="indicative-cost"]'))).toBe(true);
     });
 
@@ -815,7 +862,7 @@ describe('ChatPage', () => {
       await update();
 
       expect(api.catalog).toHaveBeenCalledTimes(2);
-      expect(composer.querySelector('select[name="model"]')).not.toBeNull();
+      expect(composer.querySelector('[role="combobox"]')).not.toBeNull();
     });
 
     it('as mensagens rolam numa região própria, separada do compositor', async () => {

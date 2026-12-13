@@ -20,7 +20,6 @@ import {
   type CatalogModel,
   type CatalogResponse,
   type StreamEvent,
-  type Tier,
 } from '@ai-chat/shared';
 import { APP_VERSION, versionLabel } from '../../core/app-version';
 import { AuthGateway } from '../../core/auth/auth-gateway';
@@ -31,6 +30,7 @@ import {
   type ConversationSummary,
 } from '../../core/chat/chat-data';
 import { ConfirmDialog } from '../../shared/confirm-dialog/confirm-dialog';
+import { ModelPicker } from './model-picker/model-picker';
 import { chatErrorMessage, formatPoints, saoPauloDay, streamErrorMessage } from './chat-format';
 
 /** Gera o ID do painel Conversas, único entre as instâncias da página. */
@@ -38,13 +38,6 @@ let nextPanelId = 0;
 
 /** Folga, em pixels, para considerar que o usuário está no fim da conversa. */
 const FOLLOW_THRESHOLD_PX = 48;
-
-const TIER_LABELS: Record<Tier, string> = {
-  basic: 'Básico',
-  standard: 'Padrão',
-  advanced: 'Avançado',
-  premium: 'Premium',
-};
 
 /** Saldo na tela: carregando, sem dado (carteira ausente), indisponível ou valor. */
 type BalanceView =
@@ -64,7 +57,7 @@ interface PendingReply {
 /** Chat: histórico, seleção de modelo por faixa, envio com streaming e saldo. */
 @Component({
   selector: 'app-chat',
-  imports: [ConfirmDialog, ReactiveFormsModule, RouterLink],
+  imports: [ConfirmDialog, ModelPicker, ReactiveFormsModule, RouterLink],
   templateUrl: './chat-page.html',
   host: { '(keydown.escape)': 'closeConversations()' },
 })
@@ -73,7 +66,6 @@ export class ChatPage {
   private readonly data = inject(ChatData);
   private readonly uid = inject(AuthGateway).user()?.uid ?? null;
 
-  protected readonly tierLabels = TIER_LABELS;
   /** Versão no ar, no rodapé do painel de conversas (#66). */
   protected readonly appVersion = versionLabel(inject(APP_VERSION));
   protected readonly formatPoints = formatPoints;

@@ -283,23 +283,7 @@
               Tentar de novo
             </button>
           } @else if (catalog(); as catalog) {
-            <label for="model" class="sr-only">Modelo</label>
-            <select
-              id="model"
-              name="model"
-              class="max-w-[12rem] min-w-0 truncate rounded-md border border-transparent bg-surface-raised py-1 pr-1 pl-2 text-xs text-text hover:border-border sm:max-w-[16rem]"
-              [formControl]="modelId"
-            >
-              @for (tier of catalog.tiers; track tier.tier) {
-                <optgroup [label]="tierLabels[tier.tier]">
-                  @for (model of tier.models; track model.id) {
-                    <option [value]="model.id" [disabled]="!tier.available">
-                      {{ model.name }}{{ tier.available ? '' : ' (não incluso no seu plano)' }}
-                    </option>
-                  }
-                </optgroup>
-              }
-            </select>
+            <app-model-picker [tiers]="catalog.tiers" [formControl]="modelId" />
             @if (selectedModel(); as model) {
               <span data-testid="indicative-cost" class="text-xs text-text-muted">
                 ~{{ formatPoints(model.indicativeMicropoints) }} pontos por mensagem
