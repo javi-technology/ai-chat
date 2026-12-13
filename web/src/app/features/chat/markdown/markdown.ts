@@ -195,9 +195,20 @@ function toInline(token: Token, depth: number, inLink: boolean): MarkdownInline[
   }
 }
 
+/** Caractere de controle (C0 ou DEL): o `URL` os descarta ou codifica em silêncio. */
+function hasControlChar(text: string): boolean {
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i);
+    if (code <= 0x1f || code === 0x7f) return true;
+  }
+  return false;
+}
+
 function isSafeHref(href: string): boolean {
+  const trimmed = href.trim();
+  if (hasControlChar(trimmed)) return false;
   try {
-    return SAFE_PROTOCOLS.has(new URL(href).protocol);
+    return SAFE_PROTOCOLS.has(new URL(trimmed).protocol);
   } catch {
     return false;
   }

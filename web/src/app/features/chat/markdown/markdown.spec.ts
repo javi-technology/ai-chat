@@ -282,6 +282,20 @@ describe('parseMarkdown', () => {
       ]);
     });
 
+    it.each([
+      ['entidade decimal', '[x](&#106;avascript:alert(1))'],
+      ['entidade hexadecimal', '[x](&#x6a;avascript:alert(1))'],
+      ['tab codificado', '[x](java&#x09;script:alert(1))'],
+      ['tab cru', '[x](<java\tscript:alert(1)>)'],
+      ['espaços na frente', '[x](   javascript:alert(1))'],
+      ['link automático', '<javascript:alert(1)>'],
+      ['link por referência', '[x][1]\n\n[1]: javascript:alert(1)'],
+      ['caractere de controle', '[x](<https://a.com/\u0001b>)'],
+      ['DEL', '[x](https://a.com/\u007fb)'],
+    ])('vetor de link perigoso (%s) nunca vira link', (_name, markdown) => {
+      expect(JSON.stringify(parseMarkdown(markdown))).not.toContain('"kind":"link"');
+    });
+
     it('imagem não carrega: mostra só o texto alternativo', () => {
       expect(parseMarkdown('![um gato](https://x.com/g.png)')).toEqual([
         { kind: 'paragraph', children: [{ kind: 'text', text: 'um gato' }] },
