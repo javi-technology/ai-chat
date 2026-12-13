@@ -138,10 +138,7 @@ export class ModelPicker implements ControlValueAccessor {
 
   protected choose(item: PickerItem): void {
     if (!item.available) return;
-    if (item.model.id !== this.value()) {
-      this.value.set(item.model.id);
-      this.onChange(item.model.id);
-    }
+    this.select(item);
     this.close();
     this.trigger().nativeElement.focus();
   }
@@ -202,15 +199,25 @@ export class ModelPicker implements ControlValueAccessor {
         event.stopPropagation();
         this.close();
         break;
-      case 'Tab':
-        // Sai do campo sem trocar o modelo; o Tab segue normalmente.
+      case 'Tab': {
+        // WAI-ARIA APG: o Tab confirma a opção destacada (se for do plano) e
+        // fecha. Sem `preventDefault`, o foco segue a ordem natural.
+        const item = this.items()[this.activeIndex()];
+        if (item?.available) this.select(item);
         this.close();
         return;
+      }
       default:
         if (!this.isTypeahead(event)) return;
         this.typeahead(event.key);
     }
     event.preventDefault();
+  }
+
+  private select(item: PickerItem): void {
+    if (item.model.id === this.value()) return;
+    this.value.set(item.model.id);
+    this.onChange(item.model.id);
   }
 
   private show(index?: number): void {

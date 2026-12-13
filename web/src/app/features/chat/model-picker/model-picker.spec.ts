@@ -205,14 +205,36 @@ describe('ModelPicker', () => {
     expect(active()?.textContent).toContain('Modelo Um');
   });
 
-  it('Tab e clique fora fecham a lista sem trocar o modelo', async () => {
-    const { host, root, combobox, listbox, key, update } = await render();
+  it('Tab confirma a opção destacada, fecha e deixa o foco seguir a ordem natural', async () => {
+    const { host, combobox, listbox, key, update } = await render();
 
     combobox.click();
     await update();
     await key('ArrowDown');
-    await key('Tab');
+    const tab = new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true });
+    combobox.dispatchEvent(tab);
+    await update();
+
+    expect(host.model.value).toBe('m0');
     expect(listbox()).toBeNull();
+    // O Tab não é cancelado: o navegador leva o foco ao próximo campo.
+    expect(tab.defaultPrevented).toBe(false);
+  });
+
+  it('Tab num modelo fora do plano fecha sem trocar o modelo', async () => {
+    const { host, combobox, listbox, key, update } = await render();
+
+    combobox.click();
+    await update();
+    await key('End');
+    await key('Tab');
+
+    expect(host.model.value).toBe('m1');
+    expect(listbox()).toBeNull();
+  });
+
+  it('clique fora fecha a lista sem trocar o modelo', async () => {
+    const { host, root, combobox, listbox, update } = await render();
 
     combobox.click();
     await update();
