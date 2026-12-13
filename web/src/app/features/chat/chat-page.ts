@@ -3,6 +3,7 @@ import {
   afterRenderEffect,
   Component,
   computed,
+  DestroyRef,
   effect,
   ElementRef,
   inject,
@@ -38,6 +39,9 @@ let nextPanelId = 0;
 
 /** Folga, em pixels, para considerar que o usuário está no fim da conversa. */
 const FOLLOW_THRESHOLD_PX = 48;
+
+/** Respiro, em pixels, entre a última mensagem e o topo do compositor flutuante. */
+const COMPOSER_GAP_PX = 24;
 
 /** Saldo na tela: carregando, sem dado (carteira ausente), indisponível ou valor. */
 type BalanceView =
@@ -100,9 +104,18 @@ export class ChatPage {
   private readonly newChatButton =
     viewChild.required<ElementRef<HTMLButtonElement>>('newChatButton');
   private readonly injector = inject(Injector);
+  private readonly destroyRef = inject(DestroyRef);
   private readonly messagesLog = viewChild.required<ElementRef<HTMLElement>>('messagesLog');
   private readonly conversationsToggle =
     viewChild.required<ElementRef<HTMLButtonElement>>('conversationsToggle');
+  private readonly composer = viewChild.required<ElementRef<HTMLFormElement>>('composer');
+  /** Altura do compositor flutuante; `null` sem medida (sem ResizeObserver). */
+  private readonly composerHeight = signal<number | null>(null);
+  /** Folga do log: o compositor mais um respiro, para nada ficar atrás dele. */
+  protected readonly logPadding = computed(() => {
+    const height = this.composerHeight();
+    return height === null ? null : height + COMPOSER_GAP_PX;
+  });
   private readonly draftBox = viewChild.required<ElementRef<HTMLTextAreaElement>>('draftBox');
   /** Acompanha o fim da conversa; para quando o usuário sobe para ler. */
   private following = true;
@@ -163,7 +176,12 @@ export class ChatPage {
     effect(() => {
       if (this.notice() !== null) this.following = true;
     });
+    afterNextRender(() => {
+      this.observeComposer();
+    });
     afterRenderEffect(() => {
+      // O compositor crescer também esconde o fim: quem acompanha segue nele.
+      this.composerHeight();
       this.messages();
       this.pending();
       this.error();
@@ -331,6 +349,19 @@ export class ChatPage {
   protected onMessagesScroll(): void {
     const log = this.messagesLog().nativeElement;
     this.following = log.scrollHeight - log.scrollTop - log.clientHeight <= FOLLOW_THRESHOLD_PX;
+  }
+
+  /** Mede o compositor flutuante para a folga do log acompanhar a altura dele. */
+  private observeComposer(): void {
+    if (typeof ResizeObserver === 'undefined') return;
+    const form = this.composer().nativeElement;
+    const observer = new ResizeObserver(() => {
+      this.composerHeight.set(form.offsetHeight);
+    });
+    observer.observe(form);
+    this.destroyRef.onDestroy(() => {
+      observer.disconnect();
+    });
   }
 
   private fitDraft(): void {

@@ -1223,12 +1223,12 @@ describe('ChatPage', () => {
       // Cota e conversa longa não disputam altura com o log: rolam dentro dele.
       expect(log.contains(query(root, '[data-testid="free-quota"]'))).toBe(true);
       expect(log.contains(query(root, '[data-testid="long-conversation"]'))).toBe(true);
-      // Só o log é flexível; cabeçalho e formulário (com o aviso do teclado)
-      // não encolhem.
+      // O log ocupa a coluna até o pé; o formulário (com o aviso do teclado)
+      // flutua sobre a base dele (#71).
       expect(Array.from(main.children)).toEqual([query(main, 'header'), log, form]);
       expect(log.classList).toContain('min-h-0');
       expect(log.classList).toContain('flex-1');
-      expect(form.classList).toContain('shrink-0');
+      expect(form.classList).toContain('absolute');
       expect(form.contains(query(root, '#draft-hint'))).toBe(true);
       // A recusa (a do CVV ocupa várias linhas) fica inteira no fim do log, em
       // vez de tirar altura fixa do log acima do campo.
@@ -1359,6 +1359,110 @@ describe('ChatPage', () => {
 
       expect(hint.textContent.trim()).toBe('Enter para enviar · Shift+Enter para quebrar linha');
       expect(hint.closest('form')).toBe(box.closest('form'));
+    });
+  });
+
+  describe('compositor flutuante (#71)', () => {
+    /** ResizeObserver controlado: o jsdom não tem nem mede layout. */
+    class FakeResizeObserver {
+      static last: FakeResizeObserver | null = null;
+      readonly targets: Element[] = [];
+      constructor(private readonly callback: ResizeObserverCallback) {
+        FakeResizeObserver.last = this;
+      }
+      observe(target: Element): void {
+        this.targets.push(target);
+      }
+      unobserve(): void {
+        /* sem efeito no teste */
+      }
+      disconnect(): void {
+        this.targets.length = 0;
+      }
+      /** Simula o compositor com a altura dada. */
+      resize(height: number): void {
+        for (const target of this.targets) {
+          Object.defineProperty(target, 'offsetHeight', { configurable: true, value: height });
+        }
+        this.callback([], this);
+      }
+    }
+
+    beforeEach(() => {
+      FakeResizeObserver.last = null;
+      vi.stubGlobal('ResizeObserver', FakeResizeObserver);
+    });
+
+    afterEach(() => {
+      vi.unstubAllGlobals();
+    });
+
+    function observer(): FakeResizeObserver {
+      return required(FakeResizeObserver.last, 'ResizeObserver');
+    }
+
+    it('ocupa toda a largura da região do chat, só com padding lateral, e flutua sobre o log', async () => {
+      const { root } = await render();
+      const main = query(root, 'main');
+      const form = required(query(root, 'textarea').closest('form'));
+      const card = required(query(root, 'textarea').parentElement);
+
+      // O jsdom não mede layout: o teste fixa as classes, e as capturas em
+      // 1440 e 360 px conferem o resultado.
+      expect(main.classList).toContain('relative');
+      expect(form.classList).toContain('absolute');
+      expect(form.classList).toContain('inset-x-0');
+      expect(form.classList).toContain('bottom-0');
+      expect(form.className).not.toMatch(/max-w-/);
+      expect(form.classList).toContain('px-3');
+      expect(form.classList).toContain('sm:px-4');
+      // Caixa flutuante: cantos arredondados, borda sutil e sombra leve.
+      expect(card.classList).toContain('rounded-2xl');
+      expect(card.classList).toContain('border-border-subtle');
+      expect(card.classList).toContain('shadow-lg');
+    });
+
+    it('o log ganha folga inferior do tamanho do compositor', async () => {
+      const { root, update } = await render();
+      const form = required(query(root, 'textarea').closest('form'));
+      const content = query(root, '[aria-label="Mensagens"] > div');
+      expect(observer().targets).toEqual([form]);
+
+      observer().resize(140);
+      await update();
+      expect(content.style.paddingBottom).toBe('164px');
+
+      // Mensagem longa: o compositor cresce e a folga acompanha.
+      observer().resize(300);
+      await update();
+      expect(content.style.paddingBottom).toBe('324px');
+    });
+
+    it('quem está no fim continua vendo a última mensagem quando o compositor cresce', async () => {
+      const { root, update } = await render();
+      const log = query(root, '[aria-label="Mensagens"]');
+      Object.defineProperty(log, 'scrollHeight', { configurable: true, value: 1000 });
+      Object.defineProperty(log, 'clientHeight', { configurable: true, value: 400 });
+
+      observer().resize(200);
+      await update();
+      expect(log.scrollTop).toBe(1000);
+
+      // Quem subiu para ler não é deslocado.
+      log.scrollTop = 100;
+      log.dispatchEvent(new Event('scroll'));
+      observer().resize(260);
+      await update();
+      expect(log.scrollTop).toBe(100);
+    });
+
+    it('sem ResizeObserver, o log mantém uma folga padrão', async () => {
+      vi.stubGlobal('ResizeObserver', undefined);
+      const { root } = await render();
+      const content = query(root, '[aria-label="Mensagens"] > div');
+
+      expect(content.classList).toContain('pb-48');
+      expect(content.style.paddingBottom).toBe('');
     });
   });
 
