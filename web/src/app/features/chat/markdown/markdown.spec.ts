@@ -136,6 +136,50 @@ describe('parseMarkdown', () => {
       ]);
     });
 
+    it('lista de tarefas mantém a marcação na mesma linha do texto', () => {
+      expect(parseMarkdown('- [x] feita\n- [ ] aberta')).toEqual([
+        {
+          kind: 'list',
+          ordered: false,
+          start: null,
+          items: [
+            [
+              {
+                kind: 'inline',
+                children: [
+                  { kind: 'text', text: '[x] ' },
+                  { kind: 'text', text: 'feita' },
+                ],
+              },
+            ],
+            [
+              {
+                kind: 'inline',
+                children: [
+                  { kind: 'text', text: '[ ] ' },
+                  { kind: 'text', text: 'aberta' },
+                ],
+              },
+            ],
+          ],
+        },
+      ]);
+    });
+
+    it('lista de tarefas espaçada também mantém a marcação no parágrafo do item', () => {
+      const [list] = parseMarkdown('- [x] feita\n\n- [ ] aberta');
+      if (list?.kind !== 'list') throw new Error('esperava lista');
+      expect(list.items[0]).toEqual([
+        {
+          kind: 'paragraph',
+          children: [
+            { kind: 'text', text: '[x] ' },
+            { kind: 'text', text: 'feita' },
+          ],
+        },
+      ]);
+    });
+
     it('lista aninhada fica dentro do item', () => {
       expect(parseMarkdown('1. a\n   - b')).toEqual([
         {

@@ -114,13 +114,33 @@ function rawBlock(token: Token): MarkdownBlock {
 }
 
 function listItem(item: Tokens.ListItem, levelOf: LevelOf, depth: number): MarkdownBlock[] {
-  return item.tokens.flatMap((token): MarkdownBlock[] => {
-    if (token.type === 'text') {
-      return [{ kind: 'inline', children: textInlines(token as Tokens.Text) }];
+  const result: MarkdownBlock[] = [];
+  // Caixa da lista de tarefas (GFM): entra como texto no começo da linha seguinte.
+  let marker: MarkdownInline[] = [];
+  for (const token of item.tokens) {
+    if (token.type === 'checkbox') {
+      marker = checkbox(token as Tokens.Checkbox);
+      continue;
     }
-    const block = toBlock(token, levelOf, depth);
-    return block ? [block] : [];
-  });
+    const block =
+      token.type === 'text'
+        ? ({ kind: 'inline', children: textInlines(token as Tokens.Text) } as const)
+        : toBlock(token, levelOf, depth);
+    if (!block) continue;
+    if (marker.length > 0 && (block.kind === 'inline' || block.kind === 'paragraph')) {
+      result.push({ ...block, children: [...marker, ...block.children] });
+    } else {
+      if (marker.length > 0) result.push({ kind: 'inline', children: marker });
+      result.push(block);
+    }
+    marker = [];
+  }
+  if (marker.length > 0) result.push({ kind: 'inline', children: marker });
+  return result;
+}
+
+function checkbox(token: Tokens.Checkbox): MarkdownInline[] {
+  return plain(token.checked ? '[x] ' : '[ ] ');
 }
 
 function textInlines(text: Tokens.Text): MarkdownInline[] {
@@ -168,6 +188,8 @@ function toInline(token: Token, depth: number, inLink: boolean): MarkdownInline[
     }
     case 'image':
       return plain((token as Tokens.Image).text);
+    case 'checkbox':
+      return checkbox(token as Tokens.Checkbox);
     default:
       return plain(token.raw);
   }
