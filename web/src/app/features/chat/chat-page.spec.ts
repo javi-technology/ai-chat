@@ -1004,12 +1004,39 @@ describe('ChatPage', () => {
       const { data, root, update } = await render();
       data.conversations$.next([{ id: 'c1', title: 'Receitas', updatedAt: null }]);
       await update();
-      const title = () => query(root, 'main header h2').textContent.trim();
+      const title = () => query(root, 'main header h1').textContent.trim();
 
       expect(title()).toBe('Novo chat');
       buttonByText(root, 'Receitas').click();
       await update();
       expect(title()).toBe('Receitas');
+    });
+
+    describe('títulos da página (#73)', () => {
+      it('o título da conversa é o único h1, no cabeçalho sempre visível', async () => {
+        const { root } = await render();
+        const h1s = Array.from(root.querySelectorAll('h1, [role="heading"][aria-level="1"]'));
+        expect(h1s).toHaveLength(1);
+        // O painel de conversas fica oculto no celular: o h1 não pode morar nele.
+        expect(h1s[0]?.closest('main header')).not.toBeNull();
+        expect(h1s[0]?.closest('aside')).toBeNull();
+      });
+
+      it('o h1 mantém o visual do antigo h2 do cabeçalho', async () => {
+        const { root } = await render();
+        expect(query(root, 'main header h1').className).toBe(
+          'min-w-0 flex-1 truncate text-sm font-medium',
+        );
+      });
+
+      it('o nome do app segue no painel, sem competir como título', async () => {
+        const { root } = await render();
+        const aside = query(root, 'aside');
+        expect(aside.querySelector('h1, h2, h3, h4, h5, h6, [role="heading"]')).toBeNull();
+        const brand = query(aside, '[data-testid="app-name"]');
+        expect(brand.textContent.trim()).toBe('ai-chat');
+        expect(brand.className).toBe('text-lg font-semibold tracking-tight');
+      });
     });
 
     it('conversa vazia convida a começar e some ao enviar', async () => {
