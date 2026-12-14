@@ -50,4 +50,23 @@ describe('validateImage', () => {
     expect(error.message).toBe('A imagem passa de 700 KB mesmo reduzida. Use uma imagem menor.');
     expect(validateImage(jpegDataUrl(MAX_IMAGE_BYTES)).bytes).toBe(MAX_IMAGE_BYTES);
   });
+
+  it('recusa base64 truncado (tamanho que não é múltiplo de 4)', () => {
+    expect(failure('data:image/jpeg;base64,/9j/A').code).toBe('INVALID_IMAGE');
+    expect(failure('data:image/jpeg;base64,/9j/4A=').code).toBe('INVALID_IMAGE');
+  });
+
+  it('recusa padding fora do lugar', () => {
+    expect(failure('data:image/jpeg;base64,/9j/4A=A').code).toBe('INVALID_IMAGE');
+    expect(failure('data:image/jpeg;base64,/9j/====').code).toBe('INVALID_IMAGE');
+  });
+
+  it('confere o teto pelo tamanho do base64 antes de decodificar', () => {
+    const from = vi.spyOn(Buffer, 'from');
+    const huge = `data:image/jpeg;base64,${'A'.repeat(Math.ceil((MAX_IMAGE_BYTES + 3) / 3) * 4)}`;
+
+    expect(failure(huge).code).toBe('IMAGE_TOO_LARGE');
+    expect(from).not.toHaveBeenCalled();
+    from.mockRestore();
+  });
 });

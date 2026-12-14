@@ -38,11 +38,19 @@ export function validateImage(dataUrl: string): ValidatedImage {
   const match = DATA_URL.exec(dataUrl);
   const mimeType = match?.[1];
   const base64 = match?.[2];
-  if (mimeType === undefined || base64 === undefined || !isAccepted(mimeType)) {
+  // Base64 inteiro: múltiplo de 4, com o padding (`=`) só no fim (a regex).
+  if (
+    mimeType === undefined ||
+    base64 === undefined ||
+    !isAccepted(mimeType) ||
+    base64.length % 4 !== 0
+  ) {
     throw invalidImageError();
   }
+  // Tamanho decodificado pela conta do base64, antes de alocar o Buffer.
+  const padding = base64.endsWith('==') ? 2 : base64.endsWith('=') ? 1 : 0;
+  if ((base64.length / 4) * 3 - padding > MAX_IMAGE_BYTES) throw imageTooLargeError();
   const bytes = Buffer.from(base64, 'base64');
-  if (bytes.length > MAX_IMAGE_BYTES) throw imageTooLargeError();
   if (!matchesSignature(bytes, mimeType)) throw invalidImageError();
   return { mimeType, bytes: bytes.length };
 }
