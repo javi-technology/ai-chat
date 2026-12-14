@@ -3,7 +3,7 @@ import { logger } from 'firebase-functions';
 import { MODELS_TIMEOUT_MS } from '../openrouter/models';
 import { testDb } from '../testing/firestore';
 import { acceptsImages, readModel } from './catalog';
-import { syncModels } from './sync';
+import { runModelSync, syncModels } from './sync';
 
 const db = testDb();
 const models = db.collection('models');
@@ -301,5 +301,24 @@ describe('syncModels', () => {
         promptNanoUsdPerMTokens: 100_000_000,
       });
     });
+  });
+});
+
+describe('runModelSync', () => {
+  it('conclui sem erro quando a sincronização dá certo', async () => {
+    await models.doc('gpt-4o-mini').set(curated());
+
+    await expect(
+      runModelSync(db, { fetch: openrouter(item('openai/gpt-4o-mini')) }),
+    ).resolves.toMatchObject({ kind: 'synced' });
+  });
+
+  it('lança na falha, para o agendador tentar de novo (sem detalhe sensível na mensagem)', async () => {
+    await models.doc('gpt-4o-mini').set(curated());
+    const fakeFetch = vi.fn<typeof fetch>().mockResolvedValue(new Response('', { status: 502 }));
+
+    await expect(runModelSync(db, { fetch: fakeFetch })).rejects.toThrow(
+      'sincronizarModelos falhou: http.',
+    );
   });
 });

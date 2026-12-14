@@ -165,3 +165,15 @@ function fail(
   logger.error('catalog.sync_failed', { ...failure });
   return { kind: 'failed', ...failure };
 }
+
+/**
+ * Corpo da `sincronizarModelos`: falha lança, para o Cloud Scheduler tentar
+ * de novo (`retryConfig`); a mensagem só leva o motivo, sem dado sensível.
+ */
+export async function runModelSync(db: Firestore, options: SyncOptions = {}): Promise<SyncSummary> {
+  const result = await syncModels(db, options);
+  if (result.kind === 'failed') {
+    throw new Error(`sincronizarModelos falhou: ${result.reason}.`);
+  }
+  return result;
+}
