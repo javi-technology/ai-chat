@@ -64,6 +64,18 @@ const DOCUMENTS: Readonly<Record<string, Record<string, unknown>>> = {
     completionNanoUsdPerMTokens: 2_500_000_000,
     inputModalities: ['text', 'image', 'file', 'audio', 'video'],
   },
+  // Modelo de visão da conversão de imagem em texto para modelo sem visão
+  // (#85), valor inicial decidido pelo dono.
+  'models/dev-gemini-2-5-flash-lite': {
+    openrouterId: 'google/gemini-2.5-flash-lite',
+    name: 'Gemini 2.5 Flash-Lite',
+    tier: 'basic',
+    contextTokens: 1_000_000,
+    promptNanoUsdPerMTokens: 100_000_000,
+    completionNanoUsdPerMTokens: 400_000_000,
+    inputModalities: ['text', 'image', 'file', 'audio', 'video'],
+  },
+  'config/imageDescription': { modelId: 'dev-gemini-2-5-flash-lite' },
 };
 
 /** Grava os documentos de desenvolvimento; recusa sem `FIRESTORE_EMULATOR_HOST`. */

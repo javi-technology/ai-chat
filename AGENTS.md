@@ -177,6 +177,17 @@ PLAN_UNAVAILABLE`/`MODEL_UNAVAILABLE`. No emulador, `npm run seed:emulator
   `usage`. O classificador recebe `[imagem]` e a saída com imagem é sempre
   classificada. No web, o `ImageEncoder` reduz e recomprime (falso nos testes,
   o jsdom não tem canvas).
+- **Imagem para modelo sem visão (desde a #85)**: o envio converte a imagem
+  em texto com o modelo de visão de `config/imageDescription.modelId`
+  (`functions/src/chat/image-description.ts`, `ImageDescriber` injetável,
+  simulado nos testes por `testing/image-description.ts`). A descrição
+  (até 800 tokens, cortada em 2.400 caracteres) fica no anexo, campo
+  `description`, e volta ao contexto nos turnos seguintes, sem nova
+  conversão. Cada conversão é uma etapa com reserva própria
+  (`{requestId}-image-{n}`, `stageOf`), criada na transação da principal e
+  fora do limite de respostas simultâneas. Falha ou descrição vazia: `422
+IMAGE_DESCRIPTION_FAILED`, sem chamar o modelo final, com estorno da
+  conversão; sem config, falha fechado.
 - **E-mails do Auth (desde a #8)**: nova senha e reenvio da verificação vão
   por `POST /auth/password-reset` e `POST /auth/verification-email`
   (`functions/src/auth/email-routes.ts`), com limite por IP e HMAC do e-mail
