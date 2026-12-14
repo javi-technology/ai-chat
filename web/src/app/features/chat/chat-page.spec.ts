@@ -11,6 +11,7 @@ import {
   type ChatMessageView,
   type ConversationSummary,
 } from '../../core/chat/chat-data';
+import { ImageEncoder, type EncodedImage } from '../../core/chat/image-encoder';
 import { buttonByText, query, required } from '../../../testing/dom';
 import { FakeAuthGateway, settle } from '../../../testing/fake-auth-gateway';
 import { ChatPage } from './chat-page';
@@ -27,7 +28,7 @@ const CATALOG: CatalogResponse = {
           name: 'Modelo Um',
           indicativeMicropoints: 350_000,
           contextTokens: 100,
-          acceptsImages: false,
+          acceptsImages: true,
         },
         {
           id: 'm0',
@@ -1716,6 +1717,279 @@ describe('ChatPage', () => {
       expect(query(required(articles(root)[0]), '[data-testid="message-text"]').textContent).toBe(
         '**Oi**',
       );
+    });
+  });
+
+  describe('imagem (#83)', () => {
+    const ENCODED: EncodedImage = {
+      dataUrl: 'data:image/jpeg;base64,/9j/',
+      mimeType: 'image/jpeg',
+      width: 1568,
+      height: 1176,
+      bytes: 200_000,
+    };
+
+    function withEncoder(result: EncodedImage = ENCODED) {
+      const encode = vi.fn(() => Promise.resolve(result));
+      TestBed.configureTestingModule({
+        providers: [{ provide: ImageEncoder, useValue: { encode } }],
+      });
+      return encode;
+    }
+
+    function imageFile(type = 'image/png', size = 1000): File {
+      const file = new File(['x'], 'foto.png', { type });
+      Object.defineProperty(file, 'size', { value: size });
+      return file;
+    }
+
+    /** Colagem no campo; devolve se o padrão (colar texto) foi evitado. */
+    function paste(root: HTMLElement, files: File[], text = ''): boolean {
+      const event = new Event('paste', { bubbles: true, cancelable: true });
+      Object.defineProperty(event, 'clipboardData', {
+        value: {
+          files,
+          items: [
+            ...files.map((file) => ({ kind: 'file', type: file.type, getAsFile: () => file })),
+            ...(text === '' ? [] : [{ kind: 'string', type: 'text/plain', getAsFile: () => null }]),
+          ],
+          getData: () => text,
+        },
+      });
+      query(root, 'textarea').dispatchEvent(event);
+      return event.defaultPrevented;
+    }
+
+    function attachButton(root: HTMLElement): HTMLButtonElement {
+      return query(root, 'button[aria-label="Anexar imagem"]') as HTMLButtonElement;
+    }
+
+    function fileInput(root: HTMLElement): HTMLInputElement {
+      return query(root, 'input[type="file"]') as HTMLInputElement;
+    }
+
+    function choose(root: HTMLElement, file: File): void {
+      const input = fileInput(root);
+      Object.defineProperty(input, 'files', { configurable: true, value: [file] });
+      input.dispatchEvent(new Event('change'));
+    }
+
+    function preview(root: HTMLElement): HTMLElement | null {
+      return root.querySelector('[data-testid="attachment-preview"]');
+    }
+
+    async function pickOtherModel(root: HTMLElement, update: () => Promise<void>, name: string) {
+      query(root, '[role="combobox"]').click();
+      await update();
+      required(
+        Array.from(root.querySelectorAll<HTMLElement>('[role="option"]')).find((o) =>
+          o.textContent.includes(name),
+        ),
+      ).click();
+      await update();
+    }
+
+    it('colar uma imagem (Ctrl+V/Cmd+V) anexa sem passo extra, com prévia', async () => {
+      const encode = withEncoder();
+      const { root, update } = await render();
+      const file = imageFile();
+
+      expect(paste(root, [file])).toBe(true);
+      await update();
+
+      expect(encode).toHaveBeenCalledWith(file, expect.objectContaining({ maxDimension: 1568 }));
+      const shown = required(preview(root));
+      expect(query(shown, 'img').getAttribute('src')).toBe(ENCODED.dataUrl);
+      expect(query(shown, 'img').getAttribute('alt')).toBe('Imagem anexada');
+    });
+
+    it('colar texto comum continua no caminho normal do campo', async () => {
+      const encode = withEncoder();
+      const { root, update } = await render();
+
+      expect(paste(root, [], 'só texto')).toBe(false);
+      await update();
+
+      expect(encode).not.toHaveBeenCalled();
+      expect(preview(root)).toBeNull();
+    });
+
+    it('botão redondo acessível abre o seletor de imagem', async () => {
+      withEncoder();
+      const { root } = await render();
+      const button = attachButton(root);
+      const click = vi.spyOn(fileInput(root), 'click').mockImplementation(() => undefined);
+
+      // Redondo, alvo de toque de 44 px e foco visível.
+      expect(button.classList).toContain('rounded-full');
+      expect(button.classList).toContain('size-11');
+      expect(button.classList).toContain('focus-visible:outline-2');
+      expect(button.type).toBe('button');
+      button.click();
+
+      expect(click).toHaveBeenCalledOnce();
+      expect(fileInput(root).accept).toBe('image/png,image/jpeg,image/webp');
+      // Fora da ordem de foco e da árvore de acessibilidade: o botão é a entrada.
+      expect(fileInput(root).tabIndex).toBe(-1);
+      expect(fileInput(root).getAttribute('aria-hidden')).toBe('true');
+    });
+
+    it('escolher um arquivo anexa e mostra a prévia; remover tira o anexo e volta ao campo', async () => {
+      withEncoder();
+      const { root, update } = await render();
+
+      choose(root, imageFile('image/webp'));
+      await update();
+      expect(preview(root)).not.toBeNull();
+      expect(fileInput(root).value).toBe('');
+
+      const remove = query(root, 'button[aria-label="Remover imagem"]');
+      remove.click();
+      await update();
+      expect(preview(root)).toBeNull();
+      expect(document.activeElement).toBe(query(root, 'textarea'));
+    });
+
+    it('envia texto e imagem juntos; o anexo sai do compositor quando o servidor aceita', async () => {
+      withEncoder();
+      const { api, root, update } = await render();
+      let emit!: (event: StreamEvent) => void;
+      api.sendMessage.mockImplementation((_id, _request, onEvent) => {
+        emit = onEvent;
+        return new Promise(() => undefined);
+      });
+
+      paste(root, [imageFile()]);
+      typeDraft(root, 'O que tem aqui?');
+      await update();
+      sendButton(root).click();
+      await update();
+
+      const [, request] = required(api.sendMessage.mock.calls[0]);
+      expect(request).toMatchObject({
+        content: 'O que tem aqui?',
+        images: [{ dataUrl: ENCODED.dataUrl, width: 1568, height: 1176 }],
+      });
+      // A bolha do envio em andamento mostra a imagem.
+      const log = query(root, '[aria-label="Mensagens"]');
+      expect(log.querySelector(`img[src="${ENCODED.dataUrl}"]`)).not.toBeNull();
+      expect(preview(root)).not.toBeNull();
+
+      emit({ type: 'start', conversationId: 'c1', userMessageId: 'u1', assistantMessageId: 'a1' });
+      await update();
+      expect(preview(root)).toBeNull();
+    });
+
+    it('envia só a imagem, sem texto', async () => {
+      withEncoder();
+      const { api, root, update } = await render();
+
+      expect(sendButton(root).disabled).toBe(true);
+      paste(root, [imageFile()]);
+      await update();
+      expect(sendButton(root).disabled).toBe(false);
+      sendButton(root).click();
+      await update();
+
+      expect(required(api.sendMessage.mock.calls[0])[1]).toMatchObject({ content: '' });
+    });
+
+    it('envio só de texto não leva o campo images (sem regressão)', async () => {
+      withEncoder();
+      const { api, root, update } = await render();
+
+      typeDraft(root, 'Oi');
+      await update();
+      sendButton(root).click();
+      await update();
+
+      expect(required(api.sendMessage.mock.calls[0])[1]).not.toHaveProperty('images');
+    });
+
+    it.each([
+      [imageFile('image/gif'), 'Formato não aceito. Use PNG, JPEG ou WebP.'],
+      [
+        imageFile('image/png', 10 * 1024 * 1024 + 1),
+        'A imagem passa de 10 MB. Escolha uma imagem menor.',
+      ],
+    ])('arquivo inválido explica o motivo em pt-BR e não anexa', async (file, message) => {
+      withEncoder();
+      const { root, update } = await render();
+
+      choose(root, file);
+      await update();
+
+      const error = query(root, '[data-testid="attachment-error"]');
+      expect(error.textContent.trim()).toBe(message);
+      expect(error.getAttribute('role')).toBe('alert');
+      expect(preview(root)).toBeNull();
+    });
+
+    it('imagem que não cabe em 700 KB mesmo reduzida é recusada', async () => {
+      withEncoder({ ...ENCODED, bytes: 700 * 1024 + 1 });
+      const { root, update } = await render();
+
+      paste(root, [imageFile()]);
+      await update();
+
+      expect(query(root, '[data-testid="attachment-error"]').textContent.trim()).toBe(
+        'A imagem passa de 700 KB mesmo reduzida. Use uma imagem menor.',
+      );
+    });
+
+    it('modelo sem visão: o botão avisa em vez de abrir o seletor', async () => {
+      withEncoder();
+      const { root, update } = await render();
+      await pickOtherModel(root, update, 'Modelo Barato');
+      const click = vi.spyOn(fileInput(root), 'click').mockImplementation(() => undefined);
+
+      expect(attachButton(root).getAttribute('aria-disabled')).toBe('true');
+      attachButton(root).click();
+      await update();
+
+      expect(click).not.toHaveBeenCalled();
+      expect(query(root, '[data-testid="attachment-error"]').textContent.trim()).toBe(
+        'O modelo escolhido não aceita imagens. Escolha um modelo com visão.',
+      );
+    });
+
+    it('trocar para modelo sem visão com imagem anexada avisa e bloqueia o envio', async () => {
+      withEncoder();
+      const { root, update } = await render();
+      paste(root, [imageFile()]);
+      await update();
+
+      await pickOtherModel(root, update, 'Modelo Barato');
+
+      expect(query(root, '[data-testid="attachment-unsupported"]').textContent.trim()).toBe(
+        'O modelo escolhido não aceita imagens. Escolha um modelo com visão ou remova a imagem.',
+      );
+      expect(sendButton(root).disabled).toBe(true);
+    });
+
+    it('no histórico, a mensagem com imagem mostra a miniatura do anexo', async () => {
+      withEncoder();
+      const { data, root, update } = await render();
+      data.attachments.set('att1', 'data:image/png;base64,iVBO');
+      data.conversations$.next([{ id: 'c1', title: 'Foto', updatedAt: null }]);
+      await update();
+      buttonByText(root, 'Foto').click();
+      await update();
+
+      required(data.messages$.get('c1')).next([
+        {
+          id: 'u1',
+          role: 'user',
+          content: '',
+          status: 'complete',
+          attachments: [{ id: 'att1', width: 640, height: 480 }],
+        },
+      ]);
+      await update();
+
+      expect(data.attachment).toHaveBeenCalledWith('c1', 'att1');
+      const log = query(root, '[aria-label="Mensagens"]');
+      expect(query(log, 'img').getAttribute('src')).toBe('data:image/png;base64,iVBO');
     });
   });
 });
