@@ -184,6 +184,33 @@ export function messageTooLongError(): HttpError {
   );
 }
 
+/** Imagem anexada fora dos formatos aceitos ou com bytes que não batem com o tipo (#83). */
+export function invalidImageError(): HttpError {
+  return new HttpError(
+    422,
+    'INVALID_IMAGE',
+    'Formato de imagem não aceito. Use PNG, JPEG ou WebP.',
+  );
+}
+
+/** Imagem acima de `MAX_IMAGE_BYTES` depois da recompressão no cliente (#83). */
+export function imageTooLargeError(): HttpError {
+  return new HttpError(
+    413,
+    'IMAGE_TOO_LARGE',
+    'A imagem passa de 700 KB mesmo reduzida. Use uma imagem menor.',
+  );
+}
+
+/** Imagem enviada a um modelo sem entrada de imagem no catálogo (#83). */
+export function imageNotSupportedError(): HttpError {
+  return new HttpError(
+    422,
+    'IMAGE_NOT_SUPPORTED',
+    'O modelo escolhido não aceita imagens. Escolha um modelo com visão ou remova a imagem.',
+  );
+}
+
 /** Contexto da conversa acima do limite efetivo: sugere novo chat (bloco 1). */
 export function contextTooLongError(): HttpError {
   return new HttpError(
