@@ -1937,34 +1937,73 @@ describe('ChatPage', () => {
       );
     });
 
-    it('modelo sem visão: o botão avisa em vez de abrir o seletor', async () => {
+    it('modelo sem visão: o botão abre o seletor normalmente (#85)', async () => {
       withEncoder();
       const { root, update } = await render();
       await pickOtherModel(root, update, 'Modelo Barato');
       const click = vi.spyOn(fileInput(root), 'click').mockImplementation(() => undefined);
 
-      expect(attachButton(root).getAttribute('aria-disabled')).toBe('true');
+      expect(attachButton(root).getAttribute('aria-disabled')).toBeNull();
       attachButton(root).click();
       await update();
 
-      expect(click).not.toHaveBeenCalled();
-      expect(query(root, '[data-testid="attachment-error"]').textContent.trim()).toBe(
-        'O modelo escolhido não aceita imagens. Escolha um modelo com visão.',
-      );
+      expect(click).toHaveBeenCalledOnce();
+      expect(root.querySelector('[data-testid="attachment-error"]')).toBeNull();
     });
 
-    it('trocar para modelo sem visão com imagem anexada avisa e bloqueia o envio', async () => {
+    it('imagem com modelo sem visão: aviso fixo da descrição em texto, anunciado, e envio liberado (#85)', async () => {
       withEncoder();
       const { root, update } = await render();
       paste(root, [imageFile()]);
       await update();
+      expect(root.querySelector('[data-testid="attachment-described"]')).toBeNull();
 
       await pickOtherModel(root, update, 'Modelo Barato');
 
-      expect(query(root, '[data-testid="attachment-unsupported"]').textContent.trim()).toBe(
-        'O modelo escolhido não aceita imagens. Escolha um modelo com visão ou remova a imagem.',
+      const notice = query(root, '[data-testid="attachment-described"]');
+      expect(notice.textContent.trim()).toBe(
+        'Este modelo não vê imagens. Ele vai receber uma descrição em texto da imagem, gerada automaticamente, com custo extra cobrado no envio.',
       );
-      expect(sendButton(root).disabled).toBe(true);
+      expect(notice.getAttribute('aria-live')).toBe('polite');
+      // Logo abaixo da miniatura da imagem anexada.
+      expect(required(preview(root)).nextElementSibling).toBe(notice);
+      expect(root.querySelector('[data-testid="attachment-unsupported"]')).toBeNull();
+      expect(sendButton(root).disabled).toBe(false);
+    });
+
+    it('envia a imagem com modelo sem visão (#85)', async () => {
+      withEncoder();
+      const { api, root, update } = await render();
+      await pickOtherModel(root, update, 'Modelo Barato');
+      paste(root, [imageFile()]);
+      await update();
+
+      sendButton(root).click();
+      await update();
+
+      const [, request] = required(api.sendMessage.mock.calls[0]);
+      expect(request.images).toEqual([
+        { dataUrl: ENCODED.dataUrl, width: ENCODED.width, height: ENCODED.height },
+      ]);
+    });
+
+    it('falha da conversão aparece no lugar dos erros de envio, com a mensagem da API (#85)', async () => {
+      withEncoder();
+      const { api, root, update } = await render();
+      const message =
+        'Não foi possível ler a imagem. Tente de novo ou escolha um modelo com visão.';
+      api.sendMessage.mockRejectedValue(
+        new ApiRequestError('IMAGE_DESCRIPTION_FAILED', message, 422),
+      );
+      await pickOtherModel(root, update, 'Modelo Barato');
+      paste(root, [imageFile()]);
+      await update();
+
+      sendButton(root).click();
+      await update();
+
+      expect(query(root, '[data-testid="chat-error"]').textContent).toContain(message);
+      expect(preview(root)).not.toBeNull();
     });
 
     it('no histórico, a mensagem com imagem mostra a miniatura do anexo', async () => {
@@ -2105,17 +2144,17 @@ describe('ChatPage', () => {
     });
 
     describe('aviso e contagem com troca de modelo', () => {
-      it('trocar para um modelo com visão limpa o aviso de modelo sem visão', async () => {
+      it('trocar para um modelo com visão tira o aviso da descrição em texto (#85)', async () => {
         withEncoder();
         const { root, update } = await render();
         await pickOtherModel(root, update, 'Modelo Barato');
-        attachButton(root).click();
+        paste(root, [imageFile()]);
         await update();
-        expect(root.querySelector('[data-testid="attachment-error"]')).not.toBeNull();
+        expect(root.querySelector('[data-testid="attachment-described"]')).not.toBeNull();
 
         await pickOtherModel(root, update, 'Modelo Um');
 
-        expect(root.querySelector('[data-testid="attachment-error"]')).toBeNull();
+        expect(root.querySelector('[data-testid="attachment-described"]')).toBeNull();
       });
 
       it.each(['Novo chat', 'Foto'])('abrir "%s" limpa o erro do anexo', async (target) => {
