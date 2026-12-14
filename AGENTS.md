@@ -169,8 +169,8 @@ PLAN_UNAVAILABLE`/`MODEL_UNAVAILABLE`. No emulador, `npm run seed:emulator
   32 mil tokens fica só em `safety/context-limit.ts`.
 - **Imagem no chat (desde a #83)**: `images` opcional no envio (1 por
   mensagem, data URL); a API confere formato pelos bytes e tamanho
-  (`functions/src/chat/images.ts`) antes do schema, recusa modelo sem `image`
-  em `inputModalities` (`422 IMAGE_NOT_SUPPORTED`) e grava a imagem em
+  (`functions/src/chat/images.ts`) antes do schema, converte a imagem em texto
+  para modelo sem `image` em `inputModalities` (ver #85 abaixo) e grava a imagem em
   `conversations/{id}/attachments/{attId}` (a mensagem só guarda a
   referência). Cada imagem soma `IMAGE_TOKENS_ESTIMATE` ao contexto e ao pior
   caso, mais `imageNanoUsdPerImage` quando o modelo cobra; o acerto segue pelo
