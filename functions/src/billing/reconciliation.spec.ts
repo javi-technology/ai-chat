@@ -4,6 +4,7 @@ import type { GenerationResult } from '../openrouter/generation';
 import { clearReservations, testDb, seedConversionRate, testUid } from '../testing/firestore';
 import { creditTopUp, readWallet } from './credits';
 import {
+  LOOKUP_CONCURRENCY,
   markPendingCost,
   reconcileReservations,
   recordGenerationId,
@@ -454,5 +455,145 @@ describe('reconcileReservations com 100+ reservas presas (#79)', () => {
       status: 'open',
       attempts: 2,
     });
+  });
+});
+
+describe('reconcileReservations: lotes independentes e concorrência limitada (#79)', () => {
+  const STUCK = 100;
+  const EXPIRED_AT = Timestamp.fromDate(new Date('2026-12-01T00:00:00Z'));
+  const LATER = new Date(NOW.getTime() + 60 * 60_000);
+  const COST: GenerationResult = {
+    kind: 'cost',
+    costNanoUsd: 450,
+    model: 'm',
+    tokensIn: 1,
+    tokensOut: 1,
+    finishReason: 'stop',
+  };
+
+  afterAll(() => clearReservations(db));
+
+  async function seedStuck(
+    status: 'pending_cost' | 'open',
+    prefix: string,
+    attempts = 0,
+  ): Promise<Set<string>> {
+    const batch = db.batch();
+    const ids = new Set<string>();
+    for (let i = 0; i < STUCK; i++) {
+      const uid = `${prefix}-${String(i).padStart(3, '0')}`;
+      const stuck: Reservation = {
+        uid,
+        requestId: 'req-1',
+        heldMicropoints: 600,
+        worstCaseNanoUsd: 600,
+        conversionRateId: 'rate-1000',
+        pointsPerUsd: 1000,
+        status,
+        generationId: `gen-${uid}`,
+        deliveredText: status === 'pending_cost' ? true : null,
+        attempts,
+        expiresAt: EXPIRED_AT,
+      };
+      batch.create(db.doc(`reservations/${uid}_req-1`), stuck);
+      ids.add(`gen-${uid}`);
+    }
+    await batch.commit();
+    return ids;
+  }
+
+  /** Consulta que só responde quando o teste soltar (`release`). */
+  function gate() {
+    let release: (result: GenerationResult) => void = () => undefined;
+    const promise = new Promise<GenerationResult>((resolve) => {
+      release = resolve;
+    });
+    return { promise, release };
+  }
+
+  /** Resolve quando a reserva chega ao status, pelo listener do Firestore. */
+  function statusReached(uid: string, requestId: string, status: string): Promise<void> {
+    return new Promise((resolve, reject) => {
+      const unsubscribe = db.doc(`reservations/${uid}_${requestId}`).onSnapshot((snapshot) => {
+        if (snapshot.get('status') === status) {
+          unsubscribe();
+          resolve();
+        }
+      }, reject);
+    });
+  }
+
+  it('acerta e libera as abertas vencidas enquanto as pendentes estão penduradas', async () => {
+    const hanging = await seedStuck('pending_cost', 'a-pendurada');
+    const withGeneration = await openReservation();
+    await recordGenerationId(db, { ...withGeneration, generationId: 'gen-ok' });
+    const withoutGeneration = await openReservation();
+    const pendingLookup = gate();
+    const lookup = vi.fn((generationId: string) =>
+      hanging.has(generationId) ? pendingLookup.promise : Promise.resolve(COST),
+    );
+
+    const run = reconcileReservations(db, { now: LATER, lookup, maxAttempts: MAX_ATTEMPTS });
+    await Promise.all([
+      statusReached(withGeneration.uid, withGeneration.requestId, 'settled'),
+      statusReached(withoutGeneration.uid, withoutGeneration.requestId, 'released'),
+    ]);
+    pendingLookup.release({ kind: 'no_data' });
+    await run;
+
+    expect(await reservation('a-pendurada-000', 'req-1')).toMatchObject({
+      status: 'pending_cost',
+      attempts: 1,
+    });
+  });
+
+  it('libera a aberta vencida sem generationId sem esperar consulta externa', async () => {
+    // Já tentadas uma vez: a reserva nova entra no lote de 100 antes delas.
+    const hanging = await seedStuck('open', 'a-pendurada', 1);
+    const withoutGeneration = await openReservation();
+    const expiredLookup = gate();
+    const lookup = vi.fn((generationId: string) =>
+      hanging.has(generationId) ? expiredLookup.promise : Promise.resolve(COST),
+    );
+
+    const run = reconcileReservations(db, { now: LATER, lookup, maxAttempts: MAX_ATTEMPTS });
+    await statusReached(withoutGeneration.uid, withoutGeneration.requestId, 'released');
+    expiredLookup.release({ kind: 'no_data' });
+    await run;
+
+    expect(await readWallet(db, withoutGeneration.uid)).toMatchObject({ heldMicropoints: 0 });
+  });
+
+  it('consulta no máximo LOOKUP_CONCURRENCY reservas por lote ao mesmo tempo', async () => {
+    const pending = await seedStuck('pending_cost', 'a-pendente');
+    await seedStuck('open', 'b-vencida');
+    let inFlight = { pending: 0, expired: 0 };
+    let peak = { pending: 0, expired: 0, total: 0 };
+    const lookup = vi.fn(async (generationId: string): Promise<GenerationResult> => {
+      const lot = pending.has(generationId) ? 'pending' : 'expired';
+      inFlight = { ...inFlight, [lot]: inFlight[lot] + 1 };
+      peak = {
+        pending: Math.max(peak.pending, inFlight.pending),
+        expired: Math.max(peak.expired, inFlight.expired),
+        total: Math.max(peak.total, inFlight.pending + inFlight.expired),
+      };
+      // Cede a vez para as outras consultas começarem antes desta terminar.
+      await new Promise((resolve) => setImmediate(resolve));
+      inFlight = { ...inFlight, [lot]: inFlight[lot] - 1 };
+      return { kind: 'no_data' };
+    });
+
+    await reconcileReservations(db, { now: LATER, lookup, maxAttempts: MAX_ATTEMPTS });
+
+    expect(lookup).toHaveBeenCalledTimes(2 * STUCK);
+    expect(peak).toEqual({
+      pending: LOOKUP_CONCURRENCY,
+      expired: LOOKUP_CONCURRENCY,
+      total: 2 * LOOKUP_CONCURRENCY,
+    });
+  });
+
+  it('usa um pool pequeno, para não esbarrar no rate limit da OpenRouter', () => {
+    expect(LOOKUP_CONCURRENCY).toBe(5);
   });
 });
