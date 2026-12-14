@@ -84,6 +84,23 @@ export interface ReconciliationOptions {
 
 const BATCH_SIZE = 100;
 
+/**
+ * Soma uma tentativa à reserva ainda pendente. Relê a reserva na transação:
+ * rodadas sobrepostas não perdem nem repetem a contagem, e reserva que outra
+ * rodada já acertou não ganha tentativa. Devolve `null` nesse caso.
+ */
+async function countAttempt(
+  db: Firestore,
+  { uid, requestId }: ReservationKey,
+): Promise<number | null> {
+  return db.runTransaction(async (tx) => {
+    const current = await readReservationInTransaction(tx, db, uid, requestId);
+    if (current?.status !== 'pending_cost' && current?.status !== 'open') return null;
+    tx.update(reservationRef(db, uid, requestId), { attempts: current.attempts + 1 });
+    return current.attempts + 1;
+  });
+}
+
 async function reconcileOne(
   db: Firestore,
   reservation: Reservation,
@@ -106,14 +123,7 @@ async function reconcileOne(
     });
     return;
   }
-  // Relê a reserva na transação: rodadas sobrepostas não perdem nem repetem a
-  // contagem, e reserva que outra rodada já acertou não ganha tentativa.
-  const attempts = await db.runTransaction(async (tx) => {
-    const current = await readReservationInTransaction(tx, db, uid, requestId);
-    if (current?.status !== 'pending_cost' && current?.status !== 'open') return null;
-    tx.update(reservationRef(db, uid, requestId), { attempts: current.attempts + 1 });
-    return current.attempts + 1;
-  });
+  const attempts = await countAttempt(db, reservation);
   if (attempts !== null && attempts >= maxAttempts) {
     logger.error('billing.reconciliation_without_cost', {
       requestId,
@@ -127,6 +137,11 @@ async function reconcileOne(
  * Executada pela `reconcileReservations` agendada: acerta as reservas
  * `pending_cost` pelo custo real e trata as `open` vencidas (instância
  * caiu no meio). Ausência de custo nunca vira cobrança zero.
+ *
+ * O lote sai ordenado por `attempts` (menos tentadas primeiro). Toda reserva
+ * processada e não resolvida ganha uma tentativa, inclusive quando a consulta
+ * falha, e desce na fila: 100 ou mais reservas presas não bloqueiam as
+ * outras, que entram no máximo na rodada seguinte (#79).
  */
 export async function reconcileReservations(
   db: Firestore,
@@ -134,10 +149,11 @@ export async function reconcileReservations(
 ): Promise<void> {
   const reservations = db.collection('reservations');
   const [pending, expired] = await Promise.all([
-    reservations.where('status', '==', 'pending_cost').limit(BATCH_SIZE).get(),
+    reservations.where('status', '==', 'pending_cost').orderBy('attempts').limit(BATCH_SIZE).get(),
     reservations
       .where('status', '==', 'open')
       .where('expiresAt', '<=', Timestamp.fromDate(options.now))
+      .orderBy('attempts')
       .limit(BATCH_SIZE)
       .get(),
   ]);
@@ -152,6 +168,7 @@ export async function reconcileReservations(
       }
     } catch {
       logger.error('billing.reconciliation_failed', { requestId: reservation.requestId });
+      await countAttempt(db, reservation).catch(() => null);
     }
   }
 }

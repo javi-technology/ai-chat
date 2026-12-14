@@ -1,3 +1,4 @@
+import { Timestamp } from 'firebase-admin/firestore';
 import { logger } from 'firebase-functions';
 import type { GenerationResult } from '../openrouter/generation';
 import { clearReservations, testDb, seedConversionRate, testUid } from '../testing/firestore';
@@ -8,7 +9,7 @@ import {
   recordGenerationId,
   releaseReservation,
 } from './reconciliation';
-import { reserve } from './reservation';
+import { reserve, type Reservation } from './reservation';
 import { settle } from './settlement';
 
 const db = testDb();
@@ -275,5 +276,132 @@ describe('reconcileReservations', () => {
 
     expect(await reservation(uid, requestId)).toMatchObject({ status: 'open' });
     expect(await readWallet(db, uid)).toMatchObject({ heldMicropoints: 600 });
+  });
+});
+
+describe('reconcileReservations com 100+ reservas presas (#79)', () => {
+  /** Uma consulta da reconciliação (o lote antigo de 100). */
+  const STUCK = 100;
+  const EXPIRED_AT = Timestamp.fromDate(new Date('2026-12-01T00:00:00Z'));
+
+  // Não deixa as centenas de reservas presas no emulador para os outros arquivos.
+  afterAll(() => clearReservations(db));
+
+  /**
+   * Grava reservas sem custo que nunca chega, com ids (`a-presa-...`) que vêm
+   * antes dos `test-...` das reconciliáveis na ordem padrão do Firestore.
+   */
+  async function seedStuck(status: 'pending_cost' | 'open', attempts: number): Promise<string[]> {
+    const batch = db.batch();
+    const ids: string[] = [];
+    for (let i = 0; i < STUCK; i++) {
+      const uid = `a-presa-${String(i).padStart(3, '0')}`;
+      const stuck: Reservation = {
+        uid,
+        requestId: 'req-1',
+        heldMicropoints: 600,
+        worstCaseNanoUsd: 600,
+        conversionRateId: 'rate-1000',
+        pointsPerUsd: 1000,
+        status,
+        generationId: `gen-presa-${String(i)}`,
+        deliveredText: status === 'pending_cost' ? true : null,
+        attempts,
+        expiresAt: EXPIRED_AT,
+      };
+      batch.create(db.doc(`reservations/${uid}_req-1`), stuck);
+      ids.push(stuck.generationId as string);
+    }
+    await batch.commit();
+    return ids;
+  }
+
+  const COST: GenerationResult = {
+    kind: 'cost',
+    costNanoUsd: 450,
+    model: 'm',
+    tokensIn: 1,
+    tokensOut: 1,
+    finishReason: 'stop',
+  };
+  const LATER = new Date(NOW.getTime() + 60 * 60_000);
+
+  it('acerta a pendente que vem depois de 100 pendentes já sem custo', async () => {
+    await seedStuck('pending_cost', 3);
+    const { uid, requestId } = await openReservation();
+    await markPendingCost(db, { uid, requestId, generationId: 'gen-ok', deliveredText: true });
+
+    await reconcileReservations(db, {
+      now: NOW,
+      lookup: lookupReturning({ 'gen-ok': COST }),
+      maxAttempts: MAX_ATTEMPTS,
+    });
+
+    expect(await reservation(uid, requestId)).toMatchObject({ status: 'settled' });
+    expect(await readWallet(db, uid)).toMatchObject({ heldMicropoints: 0 });
+  });
+
+  it('acerta e libera as abertas vencidas que vêm depois de 100 vencidas sem custo', async () => {
+    await seedStuck('open', 3);
+    const withGeneration = await openReservation();
+    await recordGenerationId(db, { ...withGeneration, generationId: 'gen-ok' });
+    const withoutGeneration = await openReservation();
+
+    await reconcileReservations(db, {
+      now: LATER,
+      lookup: lookupReturning({ 'gen-ok': COST }),
+      maxAttempts: MAX_ATTEMPTS,
+    });
+
+    expect(await reservation(withGeneration.uid, withGeneration.requestId)).toMatchObject({
+      status: 'settled',
+    });
+    expect(await reservation(withoutGeneration.uid, withoutGeneration.requestId)).toMatchObject({
+      status: 'released',
+    });
+  });
+
+  it('a rodada seguinte alcança a reserva nova mesmo com 100 presas recém-chegadas', async () => {
+    await seedStuck('pending_cost', 0);
+    const { uid, requestId } = await openReservation();
+    await markPendingCost(db, { uid, requestId, generationId: 'gen-ok', deliveredText: true });
+    const options = {
+      now: NOW,
+      lookup: lookupReturning({ 'gen-ok': COST }),
+      maxAttempts: MAX_ATTEMPTS,
+    };
+
+    await reconcileReservations(db, options);
+    await reconcileReservations(db, options);
+
+    expect(await reservation(uid, requestId)).toMatchObject({ status: 'settled' });
+  });
+
+  it('consulta que falha também conta tentativa e não prende o lote', async () => {
+    const failing = new Set(await seedStuck('pending_cost', 0));
+    const { uid, requestId } = await openReservation();
+    await markPendingCost(db, { uid, requestId, generationId: 'gen-ok', deliveredText: true });
+    const lookup = vi.fn((generationId: string): Promise<GenerationResult> => {
+      if (failing.has(generationId)) {
+        return Promise.reject(new Error('GET /generation respondeu 500.'));
+      }
+      return Promise.resolve(generationId === 'gen-ok' ? COST : { kind: 'no_data' });
+    });
+    const options = { now: NOW, lookup, maxAttempts: MAX_ATTEMPTS };
+    const errorLog = vi.spyOn(logger, 'error').mockImplementation(() => undefined);
+
+    await reconcileReservations(db, options);
+    await reconcileReservations(db, options);
+
+    expect(errorLog).toHaveBeenCalledWith('billing.reconciliation_failed', {
+      requestId: 'req-1',
+    });
+    errorLog.mockRestore();
+    expect(await reservation(uid, requestId)).toMatchObject({ status: 'settled' });
+    // Falhou nas duas rodadas: segue pendente, com as duas tentativas contadas.
+    expect(await reservation('a-presa-000', 'req-1')).toMatchObject({
+      status: 'pending_cost',
+      attempts: 2,
+    });
   });
 });
