@@ -113,6 +113,12 @@ export class ChatPage {
   /** Imagem sendo reduzida e recomprimida no navegador. */
   protected readonly attaching = signal(false);
   protected readonly attachmentError = signal<string | null>(null);
+  /**
+   * Geração do anexo: cada novo anexo, remoção, troca de conversa ou envio
+   * aceito avança o número, e uma preparação que termina depois de
+   * outra mais nova não mexe em nada.
+   */
+  private attachSeq = 0;
   protected readonly acceptedImageTypes = ACCEPTED_IMAGE_TYPES.join(',');
   private readonly imageInput = viewChild.required<ElementRef<HTMLInputElement>>('imageInput');
 
@@ -179,7 +185,10 @@ export class ChatPage {
     const model = this.selectedModel();
     if (!model || this.activeId() === null) return false;
     const messages = this.messages();
-    const images = messages.reduce((sum, m) => sum + (m.attachments?.length ?? 0), 0);
+    // Modelo sem visão recebe só o marcador `[imagem]`, não a imagem.
+    const images = model.acceptsImages
+      ? messages.reduce((sum, m) => sum + (m.attachments?.length ?? 0), 0)
+      : 0;
     const tokens =
       estimateContextTokens(messages.map((m) => m.content)) + estimateImageTokens(images);
     return isLongConversation(tokens, model.contextTokens);
@@ -229,6 +238,8 @@ export class ChatPage {
     });
     this.modelId.valueChanges.pipe(takeUntilDestroyed()).subscribe((id) => {
       this.selectedModelId.set(id);
+      // O aviso de modelo sem visão perde o sentido com um modelo que aceita imagem.
+      if (this.acceptsImages()) this.attachmentError.set(null);
     });
     void this.loadCatalog();
     if (this.uid === null) return;
@@ -302,6 +313,7 @@ export class ChatPage {
     this.pending.set(null);
     this.error.set(null);
     this.notice.set(null);
+    this.cancelAttaching();
     this.activeId.set(id);
   }
 
@@ -311,6 +323,7 @@ export class ChatPage {
     this.pending.set(null);
     this.error.set(null);
     this.notice.set(null);
+    this.cancelAttaching();
     this.activeId.set(null);
   }
 
@@ -365,26 +378,39 @@ export class ChatPage {
   }
 
   protected removeAttachment(): void {
+    this.cancelAttaching();
     this.attachment.set(null);
-    this.attachmentError.set(null);
     this.draftBox().nativeElement.focus();
+  }
+
+  /** Descarta a preparação em andamento e o erro do anexo; a imagem já anexada fica. */
+  private cancelAttaching(): void {
+    this.attachSeq += 1;
+    this.attaching.set(false);
+    this.attachmentError.set(null);
   }
 
   /** Uma imagem por mensagem: a nova substitui a anterior. */
   private async attach(file: File): Promise<void> {
+    const seq = ++this.attachSeq;
     this.attachmentError.set(null);
     this.attaching.set(true);
+    let image: ImageInput | null = null;
+    let message: string | null = null;
     try {
-      this.attachment.set(await prepareImage(file, this.imageEncoder));
+      image = await prepareImage(file, this.imageEncoder);
     } catch (error) {
-      this.attachmentError.set(
+      message =
         error instanceof AttachmentError
           ? error.message
-          : 'Não foi possível ler a imagem. Tente outro arquivo.',
-      );
-    } finally {
-      this.attaching.set(false);
+          : 'Não foi possível ler a imagem. Tente outro arquivo.';
     }
+    // Uma preparação mais nova, a remoção, a troca de conversa ou o envio
+    // aceito passaram na frente: esta não vale mais.
+    if (seq !== this.attachSeq) return;
+    this.attaching.set(false);
+    if (image) this.attachment.set(image);
+    else this.attachmentError.set(message);
   }
 
   /**
@@ -498,8 +524,8 @@ export class ChatPage {
     switch (event.type) {
       case 'start':
         this.draft.setValue('');
+        this.cancelAttaching();
         this.attachment.set(null);
-        this.attachmentError.set(null);
         this.pending.update(
           (p) =>
             p && {

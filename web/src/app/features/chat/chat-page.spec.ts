@@ -1991,5 +1991,174 @@ describe('ChatPage', () => {
       const log = query(root, '[aria-label="Mensagens"]');
       expect(query(log, 'img').getAttribute('src')).toBe('data:image/png;base64,iVBO');
     });
+
+    describe('corrida de anexos assíncronos', () => {
+      /** Encoder em que o teste decide quando cada imagem termina. */
+      function slowEncoder() {
+        const pending: { resolve: (r: EncodedImage) => void; reject: (e: Error) => void }[] = [];
+        const encode = vi.fn(
+          () =>
+            new Promise<EncodedImage>((resolve, reject) => {
+              pending.push({ resolve, reject });
+            }),
+        );
+        TestBed.configureTestingModule({
+          providers: [{ provide: ImageEncoder, useValue: { encode } }],
+        });
+        return pending;
+      }
+
+      const FIRST = { ...ENCODED, dataUrl: 'data:image/jpeg;base64,AAAA' };
+      const SECOND = { ...ENCODED, dataUrl: 'data:image/jpeg;base64,BBBB' };
+
+      it('a imagem mais nova vence, mesmo que a anterior termine depois', async () => {
+        const pending = slowEncoder();
+        const { root, update } = await render();
+
+        paste(root, [imageFile()]);
+        paste(root, [imageFile()]);
+        required(pending[1]).resolve(SECOND);
+        await update();
+        required(pending[0]).resolve(FIRST);
+        await update();
+
+        expect(query(required(preview(root)), 'img').getAttribute('src')).toBe(SECOND.dataUrl);
+        expect(attachButton(root).disabled).toBe(false);
+      });
+
+      it.each(['Novo chat', 'Foto'])(
+        'abrir "%s" cancela o anexo em andamento (sem prévia nem erro depois)',
+        async (target) => {
+          const pending = slowEncoder();
+          const { data, root, update } = await render();
+          data.conversations$.next([{ id: 'c1', title: 'Foto', updatedAt: null }]);
+          await update();
+
+          paste(root, [imageFile()]);
+          await update();
+          expect(attachButton(root).disabled).toBe(true);
+          buttonByText(root, target).click();
+          await update();
+          expect(attachButton(root).disabled).toBe(false);
+          required(pending[0]).resolve(FIRST);
+          await update();
+
+          expect(preview(root)).toBeNull();
+        },
+      );
+
+      it('remover a imagem cancela a que estava sendo preparada', async () => {
+        const pending = slowEncoder();
+        const { root, update } = await render();
+        paste(root, [imageFile()]);
+        required(pending[0]).resolve(FIRST);
+        await update();
+
+        paste(root, [imageFile()]);
+        query(root, 'button[aria-label="Remover imagem"]').click();
+        await update();
+        required(pending[1]).resolve(SECOND);
+        await update();
+
+        expect(preview(root)).toBeNull();
+      });
+
+      it('erro de um anexo cancelado não aparece', async () => {
+        const pending = slowEncoder();
+        const { root, update } = await render();
+
+        paste(root, [imageFile()]);
+        buttonByText(root, 'Novo chat').click();
+        await update();
+        required(pending[0]).reject(new Error('falhou'));
+        await update();
+
+        expect(root.querySelector('[data-testid="attachment-error"]')).toBeNull();
+      });
+
+      it('o servidor aceitar o envio cancela um anexo em andamento', async () => {
+        const pending = slowEncoder();
+        const { api, root, update } = await render();
+        let emit!: (event: StreamEvent) => void;
+        api.sendMessage.mockImplementation((_id, _request, onEvent) => {
+          emit = onEvent;
+          return new Promise(() => undefined);
+        });
+        typeDraft(root, 'Oi');
+        await update();
+        sendButton(root).click();
+        await update();
+
+        paste(root, [imageFile()]);
+        emit({
+          type: 'start',
+          conversationId: 'c1',
+          userMessageId: 'u1',
+          assistantMessageId: 'a1',
+        });
+        await update();
+        required(pending[0]).resolve(FIRST);
+        await update();
+
+        expect(preview(root)).toBeNull();
+      });
+    });
+
+    describe('aviso e contagem com troca de modelo', () => {
+      it('trocar para um modelo com visão limpa o aviso de modelo sem visão', async () => {
+        withEncoder();
+        const { root, update } = await render();
+        await pickOtherModel(root, update, 'Modelo Barato');
+        attachButton(root).click();
+        await update();
+        expect(root.querySelector('[data-testid="attachment-error"]')).not.toBeNull();
+
+        await pickOtherModel(root, update, 'Modelo Um');
+
+        expect(root.querySelector('[data-testid="attachment-error"]')).toBeNull();
+      });
+
+      it.each(['Novo chat', 'Foto'])('abrir "%s" limpa o erro do anexo', async (target) => {
+        withEncoder();
+        const { data, root, update } = await render();
+        data.conversations$.next([{ id: 'c1', title: 'Foto', updatedAt: null }]);
+        await update();
+        choose(root, imageFile('image/gif'));
+        await update();
+        expect(root.querySelector('[data-testid="attachment-error"]')).not.toBeNull();
+
+        buttonByText(root, target).click();
+        await update();
+
+        expect(root.querySelector('[data-testid="attachment-error"]')).toBeNull();
+      });
+
+      it('com modelo sem visão, as imagens do histórico não contam na conversa longa', async () => {
+        withEncoder();
+        const { data, root, update } = await render();
+        await pickOtherModel(root, update, 'Modelo Barato');
+        data.conversations$.next([{ id: 'c1', title: 'Foto', updatedAt: null }]);
+        await update();
+        buttonByText(root, 'Foto').click();
+        await update();
+        // Modelo Barato: 8.000 tokens de contexto; duas imagens somariam 6.000 (≥ 50%),
+        // mas o modelo sem visão recebe só o marcador.
+        required(data.messages$.get('c1')).next([
+          {
+            id: 'u1',
+            role: 'user',
+            content: 'Veja',
+            status: 'complete',
+            attachments: [
+              { id: 'a1', width: 10, height: 10 },
+              { id: 'a2', width: 10, height: 10 },
+            ],
+          },
+        ]);
+        await update();
+
+        expect(root.querySelector('[data-testid="long-conversation"]')).toBeNull();
+      });
+    });
   });
 });
