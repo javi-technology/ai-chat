@@ -84,6 +84,25 @@ export interface ReconciliationOptions {
 
 const BATCH_SIZE = 100;
 
+/**
+ * Soma uma tentativa à reserva ainda pendente. Relê a reserva na transação:
+ * rodadas sobrepostas não perdem incremento, e reserva que outra rodada já
+ * acertou ou liberou não ganha tentativa (devolve `null`). A transação não
+ * impede que duas rodadas sobrepostas contem, cada uma, uma tentativa pela
+ * mesma reserva; por isso a função agendada roda com `maxInstances: 1`.
+ */
+async function countAttempt(
+  db: Firestore,
+  { uid, requestId }: ReservationKey,
+): Promise<number | null> {
+  return db.runTransaction(async (tx) => {
+    const current = await readReservationInTransaction(tx, db, uid, requestId);
+    if (current?.status !== 'pending_cost' && current?.status !== 'open') return null;
+    tx.update(reservationRef(db, uid, requestId), { attempts: current.attempts + 1 });
+    return current.attempts + 1;
+  });
+}
+
 async function reconcileOne(
   db: Firestore,
   reservation: Reservation,
@@ -106,14 +125,7 @@ async function reconcileOne(
     });
     return;
   }
-  // Relê a reserva na transação: rodadas sobrepostas não perdem nem repetem a
-  // contagem, e reserva que outra rodada já acertou não ganha tentativa.
-  const attempts = await db.runTransaction(async (tx) => {
-    const current = await readReservationInTransaction(tx, db, uid, requestId);
-    if (current?.status !== 'pending_cost' && current?.status !== 'open') return null;
-    tx.update(reservationRef(db, uid, requestId), { attempts: current.attempts + 1 });
-    return current.attempts + 1;
-  });
+  const attempts = await countAttempt(db, reservation);
   if (attempts !== null && attempts >= maxAttempts) {
     logger.error('billing.reconciliation_without_cost', {
       requestId,
@@ -124,9 +136,62 @@ async function reconcileOne(
 }
 
 /**
+ * Consultas simultâneas ao `/generation` por lote (pendentes e abertas
+ * vencidas): no máximo 2 × 5 = 10 ao mesmo tempo. Com ~600 ms por consulta,
+ * 100 reservas de um lote cabem em ~12 s, bem dentro dos 60 s da função
+ * agendada, e o ritmo (~16 consultas/s no pior caso) fica longe do rate limit
+ * da OpenRouter, que é por chave e também atende o chat. Pool maior pouco
+ * ganha e aumenta a disputa de transações na carteira do mesmo usuário.
+ */
+export const LOOKUP_CONCURRENCY = 5;
+
+/** Roda `fn` em cada item com no máximo `limit` execuções ao mesmo tempo. */
+async function forEachLimited<T>(
+  items: readonly T[],
+  limit: number,
+  fn: (item: T) => Promise<void>,
+): Promise<void> {
+  let next = 0;
+  const worker = async (): Promise<void> => {
+    for (let item = items[next++]; item !== undefined; item = items[next++]) {
+      await fn(item);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+}
+
+/** Acerta, libera ou conta a tentativa de uma reserva; nunca lança. */
+async function reconcileSafely(
+  db: Firestore,
+  reservation: Reservation,
+  options: ReconciliationOptions,
+): Promise<void> {
+  try {
+    if (reservation.generationId === null) {
+      await releaseReservation(db, reservation);
+    } else {
+      await reconcileOne(db, reservation, reservation.generationId, options);
+    }
+  } catch {
+    logger.error('billing.reconciliation_failed', { requestId: reservation.requestId });
+    await countAttempt(db, reservation).catch(() => null);
+  }
+}
+
+/**
  * Executada pela `reconcileReservations` agendada: acerta as reservas
  * `pending_cost` pelo custo real e trata as `open` vencidas (instância
  * caiu no meio). Ausência de custo nunca vira cobrança zero.
+ *
+ * O lote sai ordenado por `attempts` (menos tentadas primeiro). Toda reserva
+ * processada e não resolvida ganha uma tentativa, inclusive quando a consulta
+ * falha, e desce na fila: 100 ou mais reservas presas não bloqueiam as
+ * outras, que entram no máximo na rodada seguinte (#79).
+ *
+ * Os três grupos andam em paralelo, cada um com seu pool: pendentes e
+ * abertas vencidas com `generationId` (consultam a OpenRouter) e abertas
+ * vencidas sem `generationId` (só o Firestore). Consulta lenta ou pendurada
+ * de um grupo não segura os outros.
  */
 export async function reconcileReservations(
   db: Firestore,
@@ -134,24 +199,28 @@ export async function reconcileReservations(
 ): Promise<void> {
   const reservations = db.collection('reservations');
   const [pending, expired] = await Promise.all([
-    reservations.where('status', '==', 'pending_cost').limit(BATCH_SIZE).get(),
+    reservations.where('status', '==', 'pending_cost').orderBy('attempts').limit(BATCH_SIZE).get(),
     reservations
       .where('status', '==', 'open')
       .where('expiresAt', '<=', Timestamp.fromDate(options.now))
+      .orderBy('attempts')
       .limit(BATCH_SIZE)
       .get(),
   ]);
+  const toReservations = (docs: { data: () => unknown }[]) =>
+    docs.map((doc) => doc.data() as Reservation);
+  const expiredReservations = toReservations(expired.docs);
+  const groups = [
+    toReservations(pending.docs),
+    expiredReservations.filter((r) => r.generationId !== null),
+    expiredReservations.filter((r) => r.generationId === null),
+  ];
 
-  for (const doc of [...pending.docs, ...expired.docs]) {
-    const reservation = doc.data() as Reservation;
-    try {
-      if (reservation.generationId === null) {
-        await releaseReservation(db, reservation);
-      } else {
-        await reconcileOne(db, reservation, reservation.generationId, options);
-      }
-    } catch {
-      logger.error('billing.reconciliation_failed', { requestId: reservation.requestId });
-    }
-  }
+  await Promise.all(
+    groups.map((group) =>
+      forEachLimited(group, LOOKUP_CONCURRENCY, (reservation) =>
+        reconcileSafely(db, reservation, options),
+      ),
+    ),
+  );
 }

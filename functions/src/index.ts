@@ -64,8 +64,20 @@ export const chatApi = onRequest(
   }),
 );
 
+/**
+ * Uma rodada por vez: uma instância (`maxInstances`) que atende uma
+ * requisição por vez (`concurrency`; o padrão da 2ª geração é 80). Rodadas
+ * sobrepostas repetiriam a consulta e a tentativa da mesma reserva
+ * (`countAttempt`); o disparo que chega com a anterior ainda rodando é
+ * recusado e a próxima rodada, um minuto depois, segue a fila.
+ */
 export const reconcileReservations = onSchedule(
-  { schedule: 'every 1 minutes', secrets: [openrouterApiKey] },
+  {
+    schedule: 'every 1 minutes',
+    secrets: [openrouterApiKey],
+    maxInstances: 1,
+    concurrency: 1,
+  },
   async () => {
     await reconcile(getDb(), {
       now: new Date(),

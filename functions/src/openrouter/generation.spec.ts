@@ -1,4 +1,4 @@
-import { fetchGenerationCost } from './generation';
+import { fetchGenerationCost, GENERATION_TIMEOUT_MS } from './generation';
 
 function jsonResponse(status: number, body: unknown): Response {
   return new Response(JSON.stringify(body), {
@@ -75,6 +75,79 @@ describe('fetchGenerationCost', () => {
     expect(await fetchGenerationCost('gen-1', { apiKey: 'k', fetch: fakeFetch })).toEqual({
       kind: 'no_data',
     });
+  });
+
+  describe('consulta pendurada', () => {
+    beforeEach(() => {
+      vi.useFakeTimers();
+    });
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    /** `fetch` que só termina quando o sinal da requisição aborta. */
+    const hangingFetch = vi.fn<typeof fetch>(
+      (_url, init) =>
+        new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener('abort', () => {
+            reject(new DOMException('This operation was aborted', 'AbortError'));
+          });
+        }),
+    );
+
+    it('desiste no prazo e devolve sem dado, nunca custo zero', async () => {
+      let settled = false;
+      const result = fetchGenerationCost('gen-1', { apiKey: 'k', fetch: hangingFetch }).finally(
+        () => {
+          settled = true;
+        },
+      );
+
+      await vi.advanceTimersByTimeAsync(GENERATION_TIMEOUT_MS - 1);
+      expect(settled).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+
+      expect(await result).toEqual({ kind: 'no_data' });
+    });
+
+    it('desiste no prazo também durante a leitura do corpo, como sem dado', async () => {
+      // Headers 200 já chegaram; o corpo só termina quando o sinal aborta.
+      const slowBodyFetch = vi.fn<typeof fetch>((_url, init) =>
+        Promise.resolve({
+          ok: true,
+          status: 200,
+          json: () =>
+            new Promise((_resolve, reject) => {
+              init?.signal?.addEventListener('abort', () => {
+                reject(new DOMException('This operation was aborted', 'AbortError'));
+              });
+            }),
+        } as Response),
+      );
+      const result = fetchGenerationCost('gen-1', { apiKey: 'k', fetch: slowBodyFetch });
+      const settled = result.then(
+        (value) => value,
+        (error: unknown) => error,
+      );
+
+      await vi.advanceTimersByTimeAsync(GENERATION_TIMEOUT_MS);
+
+      expect(await settled).toEqual({ kind: 'no_data' });
+    });
+
+    it('usa um prazo de 10 s', () => {
+      expect(GENERATION_TIMEOUT_MS).toBe(10_000);
+    });
+  });
+
+  it('lança com corpo 200 que não é JSON (resposta inesperada, não falha de rede)', async () => {
+    const fakeFetch = vi
+      .fn<typeof fetch>()
+      .mockResolvedValue(new Response('<html>', { status: 200 }));
+
+    await expect(fetchGenerationCost('gen-1', { apiKey: 'k', fetch: fakeFetch })).rejects.toThrow(
+      SyntaxError,
+    );
   });
 
   it('lança em 401, que não se resolve tentando de novo', async () => {
