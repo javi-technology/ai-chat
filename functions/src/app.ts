@@ -5,7 +5,7 @@ import { accountRoutes } from './account/routes';
 import type { VerifyIdToken } from './auth/authenticate';
 import { authEmailRoutes } from './auth/email-routes';
 import type { SendOobEmail } from './auth/oob-email';
-import type { ImageDescriber } from './chat/image-description';
+import { openRouterImageDescriber, type ImageDescriber } from './chat/image-description';
 import { chatRoutes } from './chat/routes';
 import { corsFor } from './cors';
 import { errorHandler } from './errors';
@@ -28,7 +28,10 @@ export interface AppDeps {
   safetyFetch?: typeof fetch;
   /** Valores operacionais reais para o comparador local; nunca saem do servidor. */
   protectedValues?: () => readonly string[];
-  /** Conversor de imagem em texto para modelo sem visão (#85); os testes passam um simulado. */
+  /**
+   * Conversor de imagem em texto para modelo sem visão (#85); padrão: a
+   * OpenRouter, com a mesma chave do chat. Os testes passam um simulado.
+   */
   imageDescriber?: ImageDescriber;
   now?: () => Date;
   /** Origens liberadas no CORS (site `ai-chat-javi` do Hosting). */
@@ -77,7 +80,12 @@ export function createApp({
       safetyApiKey,
       ...(safetyFetch ? { safetyFetch } : {}),
       protectedValues,
-      ...(imageDescriber ? { imageDescriber } : {}),
+      imageDescriber:
+        imageDescriber ??
+        openRouterImageDescriber({
+          apiKey: openrouterApiKey,
+          ...(openrouterFetch ? { fetch: openrouterFetch } : {}),
+        }),
     }),
   );
 

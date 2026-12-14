@@ -3,7 +3,12 @@ import { logger } from 'firebase-functions';
 import { estimateTokens } from '@ai-chat/shared';
 import { acceptsImages, readModel, type CatalogEntry } from '../catalog/catalog';
 import { imageDescriptionFailedError } from '../errors';
-import type { ChatUsage } from '../openrouter/chat';
+import {
+  chatCompletionBody,
+  openChatStream,
+  readChatStream,
+  type ChatUsage,
+} from '../openrouter/chat';
 import type { Tier } from '../openrouter/provider';
 
 /** `max_tokens` da chamada de visão (decisão do dono, #85). */
@@ -97,4 +102,58 @@ export interface DescribeImageInput {
  */
 export interface ImageDescriber {
   describe(input: DescribeImageInput): Promise<ImageDescription>;
+}
+
+export interface OpenRouterImageDescriberOptions {
+  /** Chave da OpenRouter (`OPENROUTER_API_KEY`), lida só na hora da chamada. */
+  apiKey: () => string;
+  fetch?: typeof fetch;
+}
+
+/**
+ * Conversor real (#85): uma chamada ao modelo de visão na OpenRouter, com a
+ * instrução e a imagem, `max_tokens` decidido e as mesmas garantias do chat
+ * (ZDR, sem coleta). Nunca lança: falha e abort voltam no resultado, com o
+ * `generationId` que chegou, para o custo fechar como no chat.
+ */
+export function openRouterImageDescriber({
+  apiKey,
+  fetch: fetchFn,
+}: OpenRouterImageDescriberOptions): ImageDescriber {
+  return {
+    async describe({ model, dataUrl, signal }) {
+      const result: ImageDescription = {
+        text: '',
+        generationId: null,
+        servedModel: null,
+        finishReason: null,
+        usage: null,
+        failed: false,
+        aborted: false,
+      };
+      try {
+        const stream = await openChatStream(
+          chatCompletionBody({
+            model: model.openrouterId,
+            tier: model.tier,
+            maxTokens: IMAGE_DESCRIPTION_MAX_TOKENS,
+            messages: [{ role: 'user', content: IMAGE_DESCRIPTION_PROMPT, images: [dataUrl] }],
+          }),
+          { apiKey: apiKey(), signal, ...(fetchFn ? { fetch: fetchFn } : {}) },
+        );
+        for await (const chunk of readChatStream(stream)) {
+          result.generationId ??= chunk.generationId;
+          result.servedModel = chunk.model ?? result.servedModel;
+          result.finishReason = chunk.finishReason ?? result.finishReason;
+          result.usage = chunk.usage ?? result.usage;
+          if (chunk.error) result.failed = true;
+          result.text += chunk.text;
+        }
+      } catch {
+        if (signal.aborted) result.aborted = true;
+        else result.failed = true;
+      }
+      return result;
+    },
+  };
 }

@@ -2,7 +2,9 @@ import { randomUUID } from 'node:crypto';
 import type { AddressInfo } from 'node:net';
 import request from 'supertest';
 import { estimateContextTokens, streamEventSchema, type StreamEvent } from '@ai-chat/shared';
+import { createApp } from '../app';
 import { readWallet } from '../billing/credits';
+import { fakeVerifyIdToken } from '../testing/auth';
 import { imageDescriptionWorstCaseNanoUsd, worstCaseNanoUsd } from '../billing/worst-case';
 import { BROWSER_UA, chatApp, chatUser, seedChat, TEST_PLAN, testModel } from '../testing/chat';
 import { testDb } from '../testing/firestore';
@@ -395,6 +397,46 @@ describe('imagem para modelo sem visão (#85)', () => {
     const { alternativeModels } = response.body as { alternativeModels: string[] };
     expect(alternativeModels).toContain(textCheap);
     expect(alternativeModels).not.toContain(ctx.modelId);
+  });
+});
+
+describe('conversor padrão do app (#85)', () => {
+  it('sem conversor injetado, o app converte pela OpenRouter com o modelo de config/imageDescription', async () => {
+    const ctx = await setup();
+    const bodies: { model: string; messages: WireMessage[] }[] = [];
+    const fetch = vi.fn<typeof globalThis.fetch>((_url, init) => {
+      const body = JSON.parse(init?.body as string) as { model: string; messages: WireMessage[] };
+      bodies.push(body);
+      const vision = body.model === 'vendor/vision';
+      return Promise.resolve(
+        sseResponse(
+          vision
+            ? [contentChunk(DESCRIPTION, 'gen-v'), ...usageChunk(0.00000012, { id: 'gen-v' })]
+            : answer(),
+        ),
+      );
+    });
+    const classifier = fakeClassifier(['allow', 'allow']);
+    const target = createApp({
+      db,
+      verifyIdToken: fakeVerifyIdToken,
+      ipHashSecret: () => 'segredo-de-teste',
+      sendOobEmail: () => Promise.resolve(),
+      openrouterApiKey: () => 'sk-test',
+      openrouterFetch: fetch,
+      safetyApiKey: () => 'sk-safety-test',
+      safetyFetch: classifier.fetch,
+      now: () => NOW,
+    });
+
+    const response = await send(target, ctx, { content: 'O que diz?', images: [testImage()] });
+
+    expect(response.status).toBe(200);
+    expect(bodies.map((body) => body.model)).toEqual(['vendor/vision', 'vendor/basic-model']);
+    expect(bodies[1]?.messages.at(-1)).toEqual({
+      role: 'user',
+      content: `O que diz?\n${describedImageText(DESCRIPTION)}`,
+    });
   });
 });
 
