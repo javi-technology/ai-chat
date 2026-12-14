@@ -1,4 +1,4 @@
-import { availableMicropoints, toConversation, toMessage } from './chat-data';
+import { attachmentDataUrlOf, availableMicropoints, toConversation, toMessage } from './chat-data';
 
 describe('toConversation', () => {
   it('lê id, título e data de atualização', () => {
@@ -25,6 +25,49 @@ describe('toMessage', () => {
   it('descarta documento fora do formato', () => {
     expect(toMessage('m1', { role: 'system', content: 'x' })).toBeNull();
     expect(toMessage('m1', { role: 'user' })).toBeNull();
+  });
+  it('lê as referências das imagens anexadas, descartando as fora do formato (#83)', () => {
+    expect(
+      toMessage('m1', {
+        role: 'user',
+        content: '',
+        status: 'complete',
+        attachments: [
+          { id: 'a1', mimeType: 'image/jpeg', width: 800, height: 600 },
+          { id: 'a2' },
+          'lixo',
+        ],
+      }),
+    ).toEqual({
+      id: 'm1',
+      role: 'user',
+      content: '',
+      status: 'complete',
+      attachments: [{ id: 'a1', width: 800, height: 600 }],
+    });
+  });
+});
+
+describe('attachmentDataUrlOf', () => {
+  it('devolve o data URL de imagem do anexo; fora do formato ou ausente, null', () => {
+    expect(attachmentDataUrlOf({ dataUrl: 'data:image/jpeg;base64,/9j/' })).toBe(
+      'data:image/jpeg;base64,/9j/',
+    );
+    expect(attachmentDataUrlOf({ dataUrl: 'javascript:alert(1)' })).toBeNull();
+    expect(attachmentDataUrlOf({ dataUrl: 1 })).toBeNull();
+    expect(attachmentDataUrlOf(undefined)).toBeNull();
+  });
+
+  it('só aceita PNG, JPEG ou WebP em base64 (nunca SVG)', () => {
+    expect(attachmentDataUrlOf({ dataUrl: 'data:image/png;base64,iVBO' })).toBe(
+      'data:image/png;base64,iVBO',
+    );
+    expect(attachmentDataUrlOf({ dataUrl: 'data:image/webp;base64,UklG' })).toBe(
+      'data:image/webp;base64,UklG',
+    );
+    expect(attachmentDataUrlOf({ dataUrl: 'data:image/svg+xml;base64,PHN2Zz4=' })).toBeNull();
+    expect(attachmentDataUrlOf({ dataUrl: 'data:image/svg+xml,<svg onload=x>' })).toBeNull();
+    expect(attachmentDataUrlOf({ dataUrl: 'data:image/png,cru' })).toBeNull();
   });
 });
 

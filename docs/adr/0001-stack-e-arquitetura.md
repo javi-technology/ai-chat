@@ -45,7 +45,9 @@ OpenRouter cobra 5,5% na compra de créditos.
 6. plano Free com cota diária.
 
 Fora do MVP até o bloco 7 ser decidido: anexos, memória, busca na web e
-geração de imagem. Pagamento (bloco 5) também não entra no baseline, mas a
+geração de imagem. Exceção decidida na #83: anexo de imagem no chat, guardado
+em `conversations/{id}/attachments` no Firestore (sem Cloud Storage), com as
+regras no bloco 7. Pagamento (bloco 5) também não entra no baseline, mas a
 arquitetura precisa ter onde encaixá-lo.
 
 Restrições do dono: tudo em pt-BR, TDD no código, segredos só em variáveis de

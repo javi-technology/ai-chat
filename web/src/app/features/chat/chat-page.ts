@@ -16,10 +16,13 @@ import { FormControl, ReactiveFormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
 import { of, switchMap } from 'rxjs';
 import {
+  ACCEPTED_IMAGE_TYPES,
   estimateContextTokens,
+  estimateImageTokens,
   isLongConversation,
   type CatalogModel,
   type CatalogResponse,
+  type ImageInput,
   type StreamEvent,
 } from '@ai-chat/shared';
 import { APP_VERSION, versionLabel } from '../../core/app-version';
@@ -30,7 +33,10 @@ import {
   type ChatMessageView,
   type ConversationSummary,
 } from '../../core/chat/chat-data';
+import { ImageEncoder } from '../../core/chat/image-encoder';
 import { ConfirmDialog } from '../../shared/confirm-dialog/confirm-dialog';
+import { ChatImage } from './chat-image/chat-image';
+import { AttachmentError, imageFileFrom, prepareImage } from './image-attachment';
 import { MarkdownView } from './markdown/markdown-view';
 import { ModelPicker } from './model-picker/model-picker';
 import { chatErrorMessage, formatPoints, saoPauloDay, streamErrorMessage } from './chat-format';
@@ -54,6 +60,8 @@ type BalanceView =
 /** Resposta em andamento, mostrada até a mensagem gravada chegar do Firestore. */
 interface PendingReply {
   userContent: string;
+  /** Imagem do envio em andamento (#83). */
+  userImage: ImageInput | null;
   userMessageId: string | null;
   assistantMessageId: string | null;
   text: string;
@@ -62,13 +70,14 @@ interface PendingReply {
 /** Chat: histórico, seleção de modelo por faixa, envio com streaming e saldo. */
 @Component({
   selector: 'app-chat',
-  imports: [ConfirmDialog, MarkdownView, ModelPicker, ReactiveFormsModule, RouterLink],
+  imports: [ChatImage, ConfirmDialog, MarkdownView, ModelPicker, ReactiveFormsModule, RouterLink],
   templateUrl: './chat-page.html',
   host: { '(keydown.escape)': 'closeConversations()' },
 })
 export class ChatPage {
   private readonly api = inject(ChatApi);
   private readonly data = inject(ChatData);
+  private readonly imageEncoder = inject(ImageEncoder);
   private readonly uid = inject(AuthGateway).user()?.uid ?? null;
 
   /** Versão no ar, no rodapé do painel de conversas (#66). */
@@ -98,6 +107,20 @@ export class ChatPage {
   protected readonly error = signal<string | null>(null);
   protected readonly notice = signal<string | null>(null);
   private controller: AbortController | null = null;
+
+  /** Imagem anexada ao próximo envio (#83): uma por mensagem. */
+  protected readonly attachment = signal<ImageInput | null>(null);
+  /** Imagem sendo reduzida e recomprimida no navegador. */
+  protected readonly attaching = signal(false);
+  protected readonly attachmentError = signal<string | null>(null);
+  /**
+   * Geração do anexo: cada novo anexo, remoção, troca de conversa ou envio
+   * aceito avança o número, e uma preparação que termina depois de
+   * outra mais nova não mexe em nada.
+   */
+  private attachSeq = 0;
+  protected readonly acceptedImageTypes = ACCEPTED_IMAGE_TYPES.join(',');
+  private readonly imageInput = viewChild.required<ElementRef<HTMLInputElement>>('imageInput');
 
   protected readonly renamingId = signal<string | null>(null);
   protected readonly renameTitle = new FormControl('', { nonNullable: true });
@@ -132,6 +155,14 @@ export class ChatPage {
     return null;
   });
 
+  /** O modelo escolhido aceita imagem (`acceptsImages` do catálogo). */
+  protected readonly acceptsImages = computed(() => this.selectedModel()?.acceptsImages ?? false);
+
+  /** Imagem anexada e modelo sem visão: o envio fica bloqueado até trocar ou remover. */
+  protected readonly attachmentUnsupported = computed(
+    () => this.attachment() !== null && this.selectedModel() !== null && !this.acceptsImages(),
+  );
+
   protected readonly activeTitle = computed(() => {
     const id = this.activeId();
     return this.conversations()?.find((c) => c.id === id)?.title ?? 'Novo chat';
@@ -153,7 +184,13 @@ export class ChatPage {
   protected readonly longConversation = computed(() => {
     const model = this.selectedModel();
     if (!model || this.activeId() === null) return false;
-    const tokens = estimateContextTokens(this.messages().map((m) => m.content));
+    const messages = this.messages();
+    // Modelo sem visão recebe só o marcador `[imagem]`, não a imagem.
+    const images = model.acceptsImages
+      ? messages.reduce((sum, m) => sum + (m.attachments?.length ?? 0), 0)
+      : 0;
+    const tokens =
+      estimateContextTokens(messages.map((m) => m.content)) + estimateImageTokens(images);
     return isLongConversation(tokens, model.contextTokens);
   });
 
@@ -201,6 +238,8 @@ export class ChatPage {
     });
     this.modelId.valueChanges.pipe(takeUntilDestroyed()).subscribe((id) => {
       this.selectedModelId.set(id);
+      // O aviso de modelo sem visão perde o sentido com um modelo que aceita imagem.
+      if (this.acceptsImages()) this.attachmentError.set(null);
     });
     void this.loadCatalog();
     if (this.uid === null) return;
@@ -274,6 +313,7 @@ export class ChatPage {
     this.pending.set(null);
     this.error.set(null);
     this.notice.set(null);
+    this.cancelAttaching();
     this.activeId.set(id);
   }
 
@@ -283,6 +323,7 @@ export class ChatPage {
     this.pending.set(null);
     this.error.set(null);
     this.notice.set(null);
+    this.cancelAttaching();
     this.activeId.set(null);
   }
 
@@ -299,7 +340,77 @@ export class ChatPage {
   }
 
   protected canSend(): boolean {
-    return !this.sending() && this.draft.value.trim() !== '' && this.selectedModel() !== null;
+    const hasContent = this.draft.value.trim() !== '' || this.attachment() !== null;
+    return (
+      !this.sending() &&
+      !this.attaching() &&
+      hasContent &&
+      this.selectedModel() !== null &&
+      !this.attachmentUnsupported()
+    );
+  }
+
+  /** Colar imagem no campo anexa direto (#83); texto comum segue o padrão do campo. */
+  protected onDraftPaste(event: ClipboardEvent): void {
+    const file = imageFileFrom(event.clipboardData);
+    if (!file) return;
+    event.preventDefault();
+    void this.attach(file);
+  }
+
+  /** Botão de anexar: com modelo sem visão, explica em vez de abrir o seletor. */
+  protected openImagePicker(): void {
+    if (!this.acceptsImages()) {
+      this.attachmentError.set(
+        'O modelo escolhido não aceita imagens. Escolha um modelo com visão.',
+      );
+      return;
+    }
+    this.imageInput().nativeElement.click();
+  }
+
+  protected onImageSelected(event: Event): void {
+    const input = event.target as HTMLInputElement;
+    const file = input.files?.[0];
+    // Limpa o campo: escolher o mesmo arquivo de novo dispara outro `change`.
+    input.value = '';
+    if (file) void this.attach(file);
+  }
+
+  protected removeAttachment(): void {
+    this.cancelAttaching();
+    this.attachment.set(null);
+    this.draftBox().nativeElement.focus();
+  }
+
+  /** Descarta a preparação em andamento e o erro do anexo; a imagem já anexada fica. */
+  private cancelAttaching(): void {
+    this.attachSeq += 1;
+    this.attaching.set(false);
+    this.attachmentError.set(null);
+  }
+
+  /** Uma imagem por mensagem: a nova substitui a anterior. */
+  private async attach(file: File): Promise<void> {
+    const seq = ++this.attachSeq;
+    this.attachmentError.set(null);
+    this.attaching.set(true);
+    let image: ImageInput | null = null;
+    let message: string | null = null;
+    try {
+      image = await prepareImage(file, this.imageEncoder);
+    } catch (error) {
+      message =
+        error instanceof AttachmentError
+          ? error.message
+          : 'Não foi possível ler a imagem. Tente outro arquivo.';
+    }
+    // Uma preparação mais nova, a remoção, a troca de conversa ou o envio
+    // aceito passaram na frente: esta não vale mais.
+    if (seq !== this.attachSeq) return;
+    this.attaching.set(false);
+    if (image) this.attachment.set(image);
+    else this.attachmentError.set(message);
   }
 
   /**
@@ -309,6 +420,7 @@ export class ChatPage {
   protected async send(): Promise<void> {
     if (!this.canSend()) return;
     const content = this.draft.value.trim();
+    const image = this.attachment();
     const modelId = this.selectedModelId();
     this.following = true;
     this.conversationsOpen.set(false);
@@ -323,6 +435,7 @@ export class ChatPage {
       const conversationId = this.activeId();
       this.pending.set({
         userContent: content,
+        userImage: image,
         userMessageId: null,
         assistantMessageId: null,
         text: '',
@@ -330,7 +443,12 @@ export class ChatPage {
       await this.api.sendMessage(
         conversationId,
         // Um requestId novo a cada envio: o servidor recusa reenvio do mesmo.
-        { requestId: crypto.randomUUID(), modelId, content },
+        {
+          requestId: crypto.randomUUID(),
+          modelId,
+          content,
+          ...(image === null ? {} : { images: [image] }),
+        },
         (event) => {
           // Só o envio atual mexe na tela: um evento atrasado de um envio
           // parado não pode prender um chat novo à conversa antiga.
@@ -406,6 +524,8 @@ export class ChatPage {
     switch (event.type) {
       case 'start':
         this.draft.setValue('');
+        this.cancelAttaching();
+        this.attachment.set(null);
         this.pending.update(
           (p) =>
             p && {

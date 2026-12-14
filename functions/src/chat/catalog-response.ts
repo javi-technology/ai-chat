@@ -1,6 +1,6 @@
 import { tierSchema, type CatalogResponse, type PlanId } from '@ai-chat/shared';
 import { nanoUsdToMicropoints } from '../billing/conversion';
-import { indicativeNanoUsd, type CatalogEntry, type Plan } from '../catalog/catalog';
+import { acceptsImages, indicativeNanoUsd, type CatalogEntry, type Plan } from '../catalog/catalog';
 import { safetyContextTokens } from '../safety/context-limit';
 
 /**
@@ -35,6 +35,7 @@ export function buildCatalog(
           name: model.name,
           indicativeMicropoints: nanoUsdToMicropoints(indicativeNanoUsd(model), pointsPerUsd),
           contextTokens: effectiveContextTokens(plan, model),
+          acceptsImages: acceptsImages(model),
         }))
         .sort(
           (a, b) =>

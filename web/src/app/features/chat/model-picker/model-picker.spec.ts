@@ -11,15 +11,35 @@ const TIERS: CatalogResponse['tiers'] = [
     tier: 'basic',
     available: true,
     models: [
-      { id: 'm1', name: 'Modelo Um', indicativeMicropoints: 350_000, contextTokens: 100 },
-      { id: 'm0', name: 'Modelo Barato', indicativeMicropoints: 100_000, contextTokens: 8000 },
+      {
+        id: 'm1',
+        name: 'Modelo Um',
+        indicativeMicropoints: 350_000,
+        contextTokens: 100,
+        acceptsImages: false,
+      },
+      {
+        id: 'm0',
+        name: 'Modelo Barato',
+        indicativeMicropoints: 100_000,
+        contextTokens: 8000,
+        acceptsImages: false,
+      },
     ],
   },
   { tier: 'standard', available: false, models: [] },
   {
     tier: 'premium',
     available: false,
-    models: [{ id: 'p1', name: 'Topo', indicativeMicropoints: 20_000_000, contextTokens: 8000 }],
+    models: [
+      {
+        id: 'p1',
+        name: 'Topo',
+        indicativeMicropoints: 20_000_000,
+        contextTokens: 8000,
+        acceptsImages: false,
+      },
+    ],
   },
 ];
 

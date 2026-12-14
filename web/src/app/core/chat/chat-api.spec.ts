@@ -13,7 +13,15 @@ const CATALOG = {
     {
       tier: 'basic',
       available: true,
-      models: [{ id: 'm1', name: 'Modelo 1', indicativeMicropoints: 350_000, contextTokens: 8000 }],
+      models: [
+        {
+          id: 'm1',
+          name: 'Modelo 1',
+          indicativeMicropoints: 350_000,
+          contextTokens: 8000,
+          acceptsImages: false,
+        },
+      ],
     },
   ],
 };

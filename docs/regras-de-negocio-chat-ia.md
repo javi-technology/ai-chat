@@ -138,9 +138,11 @@ Opções avaliadas em [`opcoes-bloco-6-abuso-e-limites.md`](opcoes-bloco-6-abuso
 Cada uma tem custo próprio: upload de arquivos e imagens, busca na web, geração de imagem, memória, projetos, compartilhamento de chat.
 
 - [ ] Quais entram em qual plano?
-  - **Decisão:**
+  - **Decisão (#83, só anexo de imagem):** anexar imagem no chat vale em todos os planos, Free incluso. Uma imagem por mensagem, PNG, JPEG ou WebP de até 10 MB; o navegador reduz para 1.568 px no lado maior e recomprime, e a API recusa acima de 700 KB. Pode enviar só a imagem, sem texto. A imagem aparece no histórico e é reenviada ao modelo nas mensagens seguintes da conversa. Só modelos com `image` em `inputModalities` aceitam imagem.
+  - **Decisão:** as demais funcionalidades (arquivos não-imagem, busca na web, geração de imagem, memória, projetos, compartilhamento) seguem pendentes.
 - [ ] Quais consomem crédito extra?
-  - **Decisão:**
+  - **Decisão (#83, só anexo de imagem):** nenhum crédito extra. A imagem é cobrada pelo custo real que a OpenRouter devolve, como o resto da mensagem; a reserva de pior caso soma um teto de 3.000 tokens por imagem e o preço por imagem do modelo, quando houver.
+  - **Risco aceito pelo dono (#83):** o classificador é só texto, então o conteúdo da imagem não passa pela verificação de entrada. Com imagem no contexto, a resposta é sempre classificada (ver [guardrails](guardrails-seguranca.md)).
 
 ## 8. Operação e risco
 

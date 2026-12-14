@@ -36,6 +36,13 @@ const modelSchema = priceSchema.extend({
   contextTokens: positiveInt,
   overrides: z.array(priceSchema.extend({ minPromptTokens: nonNegativeInt })).optional(),
   hidden: z.boolean().optional(),
+  /**
+   * Modalidades de entrada (cópia de `architecture.input_modalities` da
+   * OpenRouter), criado na operação (#83). Ausente: só texto.
+   */
+  inputModalities: z.array(z.string().min(1)).optional(),
+  /** Preço por imagem de entrada (`pricing.image` da OpenRouter), quando o modelo cobra (#83). */
+  imageNanoUsdPerImage: nonNegativeInt.optional(),
 });
 
 export type CatalogEntry = z.infer<typeof modelSchema> & { id: string };
@@ -73,14 +80,21 @@ export async function listModels(db: Firestore): Promise<CatalogEntry[]> {
   return snapshot.docs.map(toEntry).filter((entry) => entry !== null);
 }
 
+/** O modelo aceita imagem na entrada; sem `inputModalities`, falha fechado (só texto). */
+export function acceptsImages(model: CatalogEntry): boolean {
+  return model.inputModalities?.includes('image') ?? false;
+}
+
 /** Preço do modelo no formato do cálculo de pior caso. */
 export function modelPrice(model: CatalogEntry): ModelPrice {
-  const { promptNanoUsdPerMTokens, completionNanoUsdPerMTokens, overrides } = model;
+  const { promptNanoUsdPerMTokens, completionNanoUsdPerMTokens, overrides, imageNanoUsdPerImage } =
+    model;
   return {
     modelId: model.id,
     promptNanoUsdPerMTokens,
     completionNanoUsdPerMTokens,
     ...(overrides ? { overrides } : {}),
+    ...(imageNanoUsdPerImage === undefined ? {} : { imageNanoUsdPerImage }),
   };
 }
 

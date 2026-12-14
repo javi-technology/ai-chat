@@ -50,6 +50,13 @@ inválida. A saída marcada é classificada mesmo quando a entrada não foi.
   escapa do comparador.
 - Valor protegido em codificações além das cobertas (compacta, invertida, hex,
   base64) escapa do comparador; a lista de valores nunca vai ao classificador.
+- **Imagem (#83):** o classificador é só texto, então o conteúdo da imagem
+  (inclusive texto escrito nela) não passa pela verificação de entrada; ele
+  recebe o marcador `[imagem]` no lugar. Compensação decidida pelo dono: com
+  imagem no contexto, a resposta é **sempre** classificada (sinal `image`,
+  mesmo sem marca no texto), com o custo no orçamento de segurança, como as
+  outras classificações. A OpenRouter também faz a triagem de CSAM em todo
+  tráfego.
 
 ## Gatilho amplo (`trigger.ts`)
 

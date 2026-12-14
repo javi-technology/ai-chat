@@ -50,6 +50,9 @@ export function createApp({
   app.disable('x-powered-by');
   app.use(corsFor(allowedOrigins));
   // Folga para `MAX_MESSAGE_CHARS` em UTF-8; acima disso, 413 MESSAGE_TOO_LONG.
+  // No envio de mensagem, 2 MB: cabe também a imagem de até 700 KB em base64 (#83).
+  // O parser geral pula o corpo já lido pelo da rota.
+  app.post(['/messages', '/conversations/:id/messages'], express.json({ limit: '2mb' }));
   app.use(express.json({ limit: '1mb' }));
 
   app.get('/health', (_req, res) => {

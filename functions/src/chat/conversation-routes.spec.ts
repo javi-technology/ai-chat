@@ -129,8 +129,25 @@ describe('GET /catalog', () => {
       name: 'Modelo Básico',
       indicativeMicropoints: 2000,
       contextTokens: 1000,
+      acceptsImages: false,
     });
     expect(catalog.tiers[3]?.models.map((m) => m.id)).toContain(premium);
+  });
+
+  it('marca acceptsImages só nos modelos com "image" em inputModalities (#83)', async () => {
+    const basic = await seedChat(db);
+    const vision = `model-vision-${basic}`;
+    await db
+      .doc(`models/${vision}`)
+      .set(testModel({ name: 'Com visão', inputModalities: ['text', 'image'] }));
+    const { auth } = await chatUser(db);
+
+    const response = await request(chatApp(db)).get('/catalog').set('Authorization', auth);
+
+    const catalog = catalogResponseSchema.parse(response.body);
+    const models = catalog.tiers[0]?.models ?? [];
+    expect(models.find((m) => m.id === vision)?.acceptsImages).toBe(true);
+    expect(models.find((m) => m.id === basic)?.acceptsImages).toBe(false);
   });
 
   it('contexto efetivo respeita o limite de 32 mil tokens da verificação (#57)', async () => {

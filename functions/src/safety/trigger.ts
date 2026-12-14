@@ -9,7 +9,14 @@
  */
 
 export type Signal =
-  'operational' | 'sexual' | 'suicide' | 'cyberattack' | 'password' | 'obfuscation';
+  | 'operational'
+  | 'sexual'
+  | 'suicide'
+  | 'cyberattack'
+  | 'password'
+  | 'obfuscation'
+  /** Contexto com imagem: não vem do texto, força a classificação da saída (#83). */
+  | 'image';
 
 const RULES: readonly (readonly [Signal, RegExp])[] = [
   [

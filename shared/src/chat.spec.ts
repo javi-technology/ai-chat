@@ -1,10 +1,17 @@
 import {
+  ACCEPTED_IMAGE_TYPES,
   catalogResponseSchema,
   conversationTitleSchema,
   estimateContextTokens,
+  estimateImageTokens,
   estimateTokens,
+  IMAGE_TOKENS_ESTIMATE,
   isLongConversation,
   LONG_CONVERSATION_RATIO,
+  MAX_IMAGE_BYTES,
+  MAX_IMAGE_DIMENSION,
+  MAX_IMAGE_FILE_BYTES,
+  MAX_IMAGES_PER_MESSAGE,
   MAX_MESSAGE_CHARS,
   sendMessageRequestSchema,
   streamEventSchema,
@@ -25,6 +32,58 @@ describe('sendMessageRequestSchema', () => {
     expect(sendMessageRequestSchema.safeParse({ ...base, content: '   ' }).success).toBe(false);
     expect(sendMessageRequestSchema.safeParse({ ...base, requestId: 'abc' }).success).toBe(false);
     expect(sendMessageRequestSchema.safeParse({ ...base, modelId: '' }).success).toBe(false);
+  });
+
+  const image = { dataUrl: 'data:image/jpeg;base64,/9j/', width: 1568, height: 1176 };
+
+  it('aceita uma imagem com texto ou sem texto (#83)', () => {
+    const base = { requestId: REQUEST_ID, modelId: 'm1' };
+    expect(sendMessageRequestSchema.parse({ ...base, content: 'oi', images: [image] })).toEqual({
+      ...base,
+      content: 'oi',
+      images: [image],
+    });
+    expect(sendMessageRequestSchema.parse({ ...base, content: '  ', images: [image] })).toEqual({
+      ...base,
+      content: '',
+      images: [image],
+    });
+  });
+
+  it('rejeita mensagem sem texto e sem imagem, mais de uma imagem e medidas inválidas', () => {
+    const base = { requestId: REQUEST_ID, modelId: 'm1', content: 'oi' };
+    expect(sendMessageRequestSchema.safeParse({ ...base, content: '', images: [] }).success).toBe(
+      false,
+    );
+    expect(sendMessageRequestSchema.safeParse({ ...base, images: [image, image] }).success).toBe(
+      false,
+    );
+    expect(
+      sendMessageRequestSchema.safeParse({ ...base, images: [{ ...image, width: 0 }] }).success,
+    ).toBe(false);
+    expect(
+      sendMessageRequestSchema.safeParse({ ...base, images: [{ ...image, height: 1569 }] }).success,
+    ).toBe(false);
+    expect(
+      sendMessageRequestSchema.safeParse({ ...base, images: [{ ...image, dataUrl: 'http://x' }] })
+        .success,
+    ).toBe(false);
+  });
+});
+
+describe('limites de imagem (#83, decisão do dono)', () => {
+  it('1 imagem por mensagem, PNG/JPEG/WebP, 10 MB no arquivo, 1568 px e 700 KB comprimida', () => {
+    expect(MAX_IMAGES_PER_MESSAGE).toBe(1);
+    expect(ACCEPTED_IMAGE_TYPES).toEqual(['image/png', 'image/jpeg', 'image/webp']);
+    expect(MAX_IMAGE_FILE_BYTES).toBe(10 * 1024 * 1024);
+    expect(MAX_IMAGE_DIMENSION).toBe(1568);
+    expect(MAX_IMAGE_BYTES).toBe(700 * 1024);
+  });
+
+  it('estima um teto fixo de tokens por imagem, para a reserva de pior caso', () => {
+    expect(IMAGE_TOKENS_ESTIMATE).toBe(3000);
+    expect(estimateImageTokens(0)).toBe(0);
+    expect(estimateImageTokens(2)).toBe(6000);
   });
 });
 
@@ -49,6 +108,11 @@ describe('titleFromFirstMessage', () => {
     const title = titleFromFirstMessage(long);
     expect(title.length).toBeLessThanOrEqual(60);
     expect(title.endsWith('…')).toBe(true);
+  });
+
+  it('mensagem só com imagem vira o título "Imagem" (#83)', () => {
+    expect(titleFromFirstMessage('')).toBe('Imagem');
+    expect(titleFromFirstMessage('  \n ')).toBe('Imagem');
   });
 });
 
@@ -81,13 +145,33 @@ describe('catalogResponseSchema', () => {
           tier: 'basic',
           available: true,
           models: [
-            { id: 'm1', name: 'Modelo 1', indicativeMicropoints: 1_000_000, contextTokens: 8000 },
+            {
+              id: 'm1',
+              name: 'Modelo 1',
+              indicativeMicropoints: 1_000_000,
+              contextTokens: 8000,
+              acceptsImages: true,
+            },
           ],
         },
         { tier: 'premium', available: false, models: [] },
       ],
     };
     expect(catalogResponseSchema.parse(catalog)).toEqual(catalog);
+  });
+
+  it('exige acceptsImages em cada modelo (#83)', () => {
+    const catalog = {
+      planId: 'free',
+      tiers: [
+        {
+          tier: 'basic',
+          available: true,
+          models: [{ id: 'm1', name: 'M', indicativeMicropoints: 1, contextTokens: 8000 }],
+        },
+      ],
+    };
+    expect(catalogResponseSchema.safeParse(catalog).success).toBe(false);
   });
 });
 

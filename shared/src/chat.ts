@@ -14,12 +14,51 @@ export type Tier = z.infer<typeof tierSchema>;
  */
 export const MAX_MESSAGE_CHARS = 100_000;
 
-/** `POST /conversations/:id/messages`: o cliente gera um `requestId` novo a cada envio. */
-export const sendMessageRequestSchema = z.object({
-  requestId: z.uuid(),
-  modelId: z.string().min(1),
-  content: z.string().trim().min(1),
+/** Imagens por mensagem (#83, decisão do dono). */
+export const MAX_IMAGES_PER_MESSAGE = 1;
+
+/** Formatos aceitos no anexo (#83); o cliente recomprime em JPEG antes do envio. */
+export const ACCEPTED_IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/webp'] as const;
+
+export type AcceptedImageType = (typeof ACCEPTED_IMAGE_TYPES)[number];
+
+/** Tamanho máximo do arquivo escolhido ou colado, antes da recompressão (10 MB). */
+export const MAX_IMAGE_FILE_BYTES = 10 * 1024 * 1024;
+
+/** Maior lado da imagem enviada, em pixels: teto útil dos modelos de visão. */
+export const MAX_IMAGE_DIMENSION = 1568;
+
+/**
+ * Tamanho máximo da imagem já comprimida (700 KB, antes do base64): o data
+ * URL cabe num documento do Firestore (1 MiB) e no corpo da API.
+ */
+export const MAX_IMAGE_BYTES = 700 * 1024;
+
+const imageDimension = z.number().int().positive().max(MAX_IMAGE_DIMENSION);
+
+/** Imagem anexada: data URL em base64; formato e tamanho são conferidos na API. */
+export const imageInputSchema = z.object({
+  dataUrl: z.string().startsWith('data:image/'),
+  width: imageDimension,
+  height: imageDimension,
 });
+
+export type ImageInput = z.infer<typeof imageInputSchema>;
+
+/**
+ * `POST /conversations/:id/messages`: o cliente gera um `requestId` novo a
+ * cada envio. Texto opcional quando há imagem (#83).
+ */
+export const sendMessageRequestSchema = z
+  .object({
+    requestId: z.uuid(),
+    modelId: z.string().min(1),
+    content: z.string().trim(),
+    images: z.array(imageInputSchema).max(MAX_IMAGES_PER_MESSAGE).optional(),
+  })
+  .refine((body) => body.content !== '' || (body.images?.length ?? 0) > 0, {
+    path: ['content'],
+  });
 
 export type SendMessageRequest = z.infer<typeof sendMessageRequestSchema>;
 
@@ -39,6 +78,8 @@ const TITLE_LENGTH = 60;
 /** Título padrão de uma conversa nova: o começo da primeira mensagem, numa linha. */
 export function titleFromFirstMessage(content: string): string {
   const line = content.replace(/\s+/g, ' ').trim();
+  // Mensagem só com imagem (#83).
+  if (line === '') return 'Imagem';
   if (line.length <= TITLE_LENGTH) return line;
   return `${line.slice(0, TITLE_LENGTH - 1).trimEnd()}…`;
 }
@@ -51,6 +92,17 @@ const TOKENS_PER_MESSAGE = 4;
 /** Estimativa conservadora de tokens de um texto. */
 export function estimateTokens(text: string): number {
   return Math.ceil(text.length / CHARS_PER_TOKEN);
+}
+
+/**
+ * Teto de tokens de uma imagem de até `MAX_IMAGE_DIMENSION` px, a favor da
+ * reserva: Claude ~1.600, GPT-4o/4.1 ~800 a 2.500, Gemini 258. O custo real
+ * vem do `usage` da OpenRouter.
+ */
+export const IMAGE_TOKENS_ESTIMATE = 3000;
+
+export function estimateImageTokens(count: number): number {
+  return count * IMAGE_TOKENS_ESTIMATE;
 }
 
 /** Tokens de entrada estimados de uma conversa (todas as mensagens enviadas ao modelo). */
@@ -75,6 +127,8 @@ export const catalogModelSchema = z.object({
   indicativeMicropoints: z.number().int().nonnegative(),
   /** Contexto efetivo: o menor entre o do plano e o do modelo. */
   contextTokens: z.number().int().positive(),
+  /** O modelo aceita imagem na entrada (#83); `false` quando o catálogo não diz. */
+  acceptsImages: z.boolean(),
 });
 
 export type CatalogModel = z.infer<typeof catalogModelSchema>;

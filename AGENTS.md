@@ -167,6 +167,16 @@ PLAN_UNAVAILABLE`/`MODEL_UNAVAILABLE`. No emulador, `npm run seed:emulator
   o `chatApp` sem simulação falha fechado. O custo do classificador fica em
   `safetyBudget`/`safetyCalls`, nunca na carteira ou no ledger. O limite de
   32 mil tokens fica só em `safety/context-limit.ts`.
+- **Imagem no chat (desde a #83)**: `images` opcional no envio (1 por
+  mensagem, data URL); a API confere formato pelos bytes e tamanho
+  (`functions/src/chat/images.ts`) antes do schema, recusa modelo sem `image`
+  em `inputModalities` (`422 IMAGE_NOT_SUPPORTED`) e grava a imagem em
+  `conversations/{id}/attachments/{attId}` (a mensagem só guarda a
+  referência). Cada imagem soma `IMAGE_TOKENS_ESTIMATE` ao contexto e ao pior
+  caso, mais `imageNanoUsdPerImage` quando o modelo cobra; o acerto segue pelo
+  `usage`. O classificador recebe `[imagem]` e a saída com imagem é sempre
+  classificada. No web, o `ImageEncoder` reduz e recomprime (falso nos testes,
+  o jsdom não tem canvas).
 - **E-mails do Auth (desde a #8)**: nova senha e reenvio da verificação vão
   por `POST /auth/password-reset` e `POST /auth/verification-email`
   (`functions/src/auth/email-routes.ts`), com limite por IP e HMAC do e-mail
