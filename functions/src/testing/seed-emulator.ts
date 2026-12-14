@@ -52,6 +52,8 @@ const DOCUMENTS: Readonly<Record<string, Record<string, unknown>>> = {
     contextTokens: 128_000,
     promptNanoUsdPerMTokens: 150_000_000,
     completionNanoUsdPerMTokens: 600_000_000,
+    // `architecture.input_modalities` da OpenRouter (#83): aceita imagem.
+    inputModalities: ['text', 'image', 'file'],
   },
   'models/dev-gemini-2-5-flash': {
     openrouterId: 'google/gemini-2.5-flash',
@@ -60,6 +62,7 @@ const DOCUMENTS: Readonly<Record<string, Record<string, unknown>>> = {
     contextTokens: 1_000_000,
     promptNanoUsdPerMTokens: 300_000_000,
     completionNanoUsdPerMTokens: 2_500_000_000,
+    inputModalities: ['text', 'image', 'file', 'audio', 'video'],
   },
 };
 

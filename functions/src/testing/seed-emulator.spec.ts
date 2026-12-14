@@ -1,5 +1,5 @@
 import { nanoUsdToMicropoints } from '../billing/conversion';
-import { listModels, readPlan } from '../catalog/catalog';
+import { acceptsImages, listModels, readModel, readPlan } from '../catalog/catalog';
 import { readSafetyConfig } from '../safety/config';
 import { testDb } from './firestore';
 import { seedEmulator } from './seed-emulator';
@@ -35,6 +35,14 @@ describe('seedEmulator', () => {
       completionNanoUsdPerMTokens: 200_000_000,
       providerKeyDailyLimitUsd: 10,
     });
+  });
+
+  it('tem um modelo sem visão e modelos com visão para testar imagem (#83)', async () => {
+    await seedEmulator(db, { FIRESTORE_EMULATOR_HOST: '127.0.0.1:8080' });
+
+    expect(acceptsImages(await readModel(db, 'dev-llama-3-1-8b'))).toBe(false);
+    expect(acceptsImages(await readModel(db, 'dev-gpt-4o-mini'))).toBe(true);
+    expect(acceptsImages(await readModel(db, 'dev-gemini-2-5-flash'))).toBe(true);
   });
 
   it('usa os limites do bloco 3: max_tokens e contexto por plano', async () => {
