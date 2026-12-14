@@ -25,6 +25,52 @@ describe('chatCompletionBody', () => {
     });
   });
 
+  it('mensagem com imagem vira content multimodal (texto + image_url) da OpenRouter (#83)', () => {
+    const image = 'data:image/jpeg;base64,/9j/4AAQ';
+    const body = chatCompletionBody({
+      model: 'm',
+      tier: 'basic',
+      maxTokens: 10,
+      messages: [
+        { role: 'system', content: 'política' },
+        { role: 'user', content: 'o que tem na foto?', images: [image] },
+      ],
+    });
+    expect(body.messages).toEqual([
+      { role: 'system', content: 'política' },
+      {
+        role: 'user',
+        content: [
+          { type: 'text', text: 'o que tem na foto?' },
+          { type: 'image_url', image_url: { url: image } },
+        ],
+      },
+    ]);
+  });
+
+  it('sem texto, a mensagem com imagem leva só a parte image_url', () => {
+    const image = 'data:image/png;base64,iVBORw0KGgo=';
+    const body = chatCompletionBody({
+      model: 'm',
+      tier: 'basic',
+      maxTokens: 10,
+      messages: [{ role: 'user', content: '', images: [image] }],
+    });
+    expect(body.messages).toEqual([
+      { role: 'user', content: [{ type: 'image_url', image_url: { url: image } }] },
+    ]);
+  });
+
+  it('lista de imagens vazia mantém o content em texto simples', () => {
+    const body = chatCompletionBody({
+      model: 'm',
+      tier: 'basic',
+      maxTokens: 10,
+      messages: [{ role: 'user', content: 'oi', images: [] }],
+    });
+    expect(body.messages).toEqual([{ role: 'user', content: 'oi' }]);
+  });
+
   it.each(['basic', 'standard'] as const)(
     'desliga o raciocínio na faixa %s (bloco 1), sem usar exclude',
     (tier) => {

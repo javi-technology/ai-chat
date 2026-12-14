@@ -15,6 +15,25 @@ export interface ChatMessage {
   /** `system` só para a política de segurança (#57), nunca texto do usuário. */
   role: 'system' | 'user' | 'assistant';
   content: string;
+  /** Imagens da mensagem do usuário como data URL (#83); vão como `image_url`. */
+  images?: readonly string[];
+}
+
+/** Parte do `content` multimodal da OpenRouter (formato da API da OpenAI). */
+export type ContentPart =
+  { type: 'text'; text: string } | { type: 'image_url'; image_url: { url: string } };
+
+/** Mensagem no formato do corpo: texto simples ou, com imagem, lista de partes. */
+export interface WireMessage {
+  role: ChatMessage['role'];
+  content: string | ContentPart[];
+}
+
+function toWireMessage({ role, content, images = [] }: ChatMessage): WireMessage {
+  if (images.length === 0) return { role, content };
+  const parts: ContentPart[] = content === '' ? [] : [{ type: 'text', text: content }];
+  for (const url of images) parts.push({ type: 'image_url', image_url: { url } });
+  return { role, content: parts };
 }
 
 export interface ChatCompletionInput {
@@ -31,12 +50,13 @@ export interface ChatCompletionInput {
  * requisição (bloco 4); nas faixas caras, `provider.order` com os provedores
  * que cancelam no abort (bloco 1). Os slugs foram conferidos contra
  * `GET /api/v1/providers` em 2026-12-03 (inclusive `xai`). Em Básico e
- * Padrão o raciocínio vai desligado (bloco 1).
+ * Padrão o raciocínio vai desligado (bloco 1). Mensagem com imagem vira
+ * `content` multimodal (#83).
  */
 export function chatCompletionBody({ model, tier, maxTokens, messages }: ChatCompletionInput) {
   return {
     model,
-    messages: [...messages],
+    messages: messages.map(toWireMessage),
     stream: true,
     max_tokens: maxTokens,
     provider: { zdr: true, data_collection: 'deny', ...providerPreference(tier) },
