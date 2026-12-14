@@ -4,6 +4,7 @@ import { logger } from 'firebase-functions';
 import {
   estimateContextTokens,
   estimateImageTokens,
+  MAX_IMAGES_PER_MESSAGE,
   MAX_MESSAGE_CHARS,
   sendMessageRequestSchema,
   type SendMessageRequest,
@@ -55,7 +56,7 @@ import {
   type NewAttachment,
   type StoredMessage,
 } from './conversations';
-import { validateImage } from './images';
+import { validateImage, type ValidatedImage } from './images';
 import { ensureAllowance, ensureFreeQuota } from './allowance';
 
 export interface SendMessageDeps extends SafetyDeps {
@@ -90,20 +91,22 @@ function parseBody(body: unknown): ParsedBody {
   if (typeof content === 'string' && content.trim().length > MAX_MESSAGE_CHARS) {
     throw messageTooLongError();
   }
-  if (Array.isArray(raw?.images)) {
-    for (const image of raw.images as unknown[]) {
-      const dataUrl = (image as { dataUrl?: unknown } | null)?.dataUrl;
-      if (typeof dataUrl === 'string') validateImage(dataUrl);
-    }
+  // Quantidade antes de decodificar qualquer imagem.
+  const rawImages: unknown[] = Array.isArray(raw?.images) ? (raw.images as unknown[]) : [];
+  if (rawImages.length > MAX_IMAGES_PER_MESSAGE) throw invalidRequestError();
+  const validated = new Map<string, ValidatedImage>();
+  for (const image of rawImages) {
+    const dataUrl = (image as { dataUrl?: unknown } | null)?.dataUrl;
+    if (typeof dataUrl === 'string') validated.set(dataUrl, validateImage(dataUrl));
   }
   const parsed = sendMessageRequestSchema.safeParse(body);
   if (!parsed.success) throw invalidRequestError();
-  const attachments = (parsed.data.images ?? []).map(({ dataUrl, width, height }) => ({
-    dataUrl,
-    mimeType: validateImage(dataUrl).mimeType,
-    width,
-    height,
-  }));
+  const attachments = (parsed.data.images ?? []).map(({ dataUrl, width, height }) => {
+    const image = validated.get(dataUrl);
+    // O schema só aceita o que passou pelo laço acima.
+    if (!image) throw invalidRequestError();
+    return { dataUrl, mimeType: image.mimeType, width, height };
+  });
   return { ...parsed.data, attachments };
 }
 

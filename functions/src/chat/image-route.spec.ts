@@ -259,6 +259,18 @@ describe('POST /conversations/:id/messages com imagem (#83)', () => {
     expect(await reservation(ctx.uid, requestId)).toBeUndefined();
   });
 
+  it('mais de uma imagem: 400 INVALID_REQUEST antes de validar cada imagem', async () => {
+    const ctx = await setup();
+
+    const response = await send(app(fakeOpenRouter()).app, ctx, {
+      content: 'Olá',
+      images: [testImage(), testImage(jpegDataUrl(MAX_IMAGE_BYTES + 1))],
+    });
+
+    expect(response.status).toBe(400);
+    expect(bodyOf(response).code).toBe('INVALID_REQUEST');
+  });
+
   it('mais de uma imagem: 400 INVALID_REQUEST', async () => {
     const ctx = await setup();
 
