@@ -1,3 +1,5 @@
+import { estimateImageTokens } from '@ai-chat/shared';
+
 /** Preço por milhão de tokens em nano-USD (US$ 1/M = 1e9). */
 interface PricePerMillion {
   promptNanoUsdPerMTokens: number;
@@ -83,4 +85,32 @@ export function worstCaseNanoUsd({
     throw new RangeError('Pior caso acima do maior inteiro seguro.');
   }
   return Number(highest);
+}
+
+export interface ImageDescriptionWorstCaseInput {
+  /** Modelo de visão que converte a imagem em texto (#85). */
+  model: ModelPrice;
+  /** Tokens da instrução que acompanha a imagem. */
+  promptTokens: number;
+  /** `max_tokens` da descrição. */
+  maxTokens: number;
+}
+
+/**
+ * Pior caso da conversão de uma imagem em texto (#85), em nano-USD: a
+ * instrução, o teto estimado de tokens da imagem, o `max_tokens` da descrição
+ * e o preço por imagem do modelo de visão. Cada imagem é uma etapa com
+ * reserva própria.
+ */
+export function imageDescriptionWorstCaseNanoUsd({
+  model,
+  promptTokens,
+  maxTokens,
+}: ImageDescriptionWorstCaseInput): number {
+  return worstCaseNanoUsd({
+    inputTokens: promptTokens + estimateImageTokens(1),
+    maxTokens,
+    models: [model],
+    images: 1,
+  });
 }
