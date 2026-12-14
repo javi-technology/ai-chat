@@ -16,6 +16,11 @@ const db = testDb();
 const NOW = new Date('2026-12-02T12:00:00Z');
 const MAX_ATTEMPTS = 10;
 
+afterEach(() => {
+  // Devolve o logger real mesmo quando uma asserção falha antes do fim do teste.
+  vi.restoreAllMocks();
+});
+
 beforeEach(async () => {
   // A reconciliação varre a coleção `reservations` inteira; sem isto o teste
   // depende das sobras dos outros arquivos no emulador compartilhado.
@@ -202,7 +207,6 @@ describe('reconcileReservations', () => {
       'billing.reconciliation_without_cost',
       expect.objectContaining({ generationId, attempts: 2 }),
     );
-    errorLog.mockRestore();
   });
 
   it('não conta tentativa em reserva que outra rodada acertou no meio', async () => {
@@ -291,11 +295,15 @@ describe('reconcileReservations com 100+ reservas presas (#79)', () => {
    * Grava reservas sem custo que nunca chega, com ids (`a-presa-...`) que vêm
    * antes dos `test-...` das reconciliáveis na ordem padrão do Firestore.
    */
-  async function seedStuck(status: 'pending_cost' | 'open', attempts: number): Promise<string[]> {
+  async function seedStuck(
+    status: 'pending_cost' | 'open',
+    attempts: number,
+    prefix = 'a-presa',
+  ): Promise<string[]> {
     const batch = db.batch();
     const ids: string[] = [];
     for (let i = 0; i < STUCK; i++) {
-      const uid = `a-presa-${String(i).padStart(3, '0')}`;
+      const uid = `${prefix}-${String(i).padStart(3, '0')}`;
       const stuck: Reservation = {
         uid,
         requestId: 'req-1',
@@ -304,7 +312,7 @@ describe('reconcileReservations com 100+ reservas presas (#79)', () => {
         conversionRateId: 'rate-1000',
         pointsPerUsd: 1000,
         status,
-        generationId: `gen-presa-${String(i)}`,
+        generationId: `gen-${uid}`,
         deliveredText: status === 'pending_cost' ? true : null,
         attempts,
         expiresAt: EXPIRED_AT,
@@ -396,11 +404,54 @@ describe('reconcileReservations com 100+ reservas presas (#79)', () => {
     expect(errorLog).toHaveBeenCalledWith('billing.reconciliation_failed', {
       requestId: 'req-1',
     });
-    errorLog.mockRestore();
     expect(await reservation(uid, requestId)).toMatchObject({ status: 'settled' });
     // Falhou nas duas rodadas: segue pendente, com as duas tentativas contadas.
     expect(await reservation('a-presa-000', 'req-1')).toMatchObject({
       status: 'pending_cost',
+      attempts: 2,
+    });
+  });
+
+  it('a rodada seguinte alcança a aberta vencida mesmo com 100 vencidas recém-chegadas', async () => {
+    await seedStuck('open', 0);
+    const withGeneration = await openReservation();
+    await recordGenerationId(db, { ...withGeneration, generationId: 'gen-ok' });
+    const options = {
+      now: LATER,
+      lookup: lookupReturning({ 'gen-ok': COST }),
+      maxAttempts: MAX_ATTEMPTS,
+    };
+
+    await reconcileReservations(db, options);
+    await reconcileReservations(db, options);
+
+    expect(await reservation(withGeneration.uid, withGeneration.requestId)).toMatchObject({
+      status: 'settled',
+    });
+  });
+
+  it('consulta que falha nas abertas vencidas conta tentativa e não prende o lote', async () => {
+    const failing = new Set(await seedStuck('open', 0));
+    const withGeneration = await openReservation();
+    await recordGenerationId(db, { ...withGeneration, generationId: 'gen-ok' });
+    const lookup = vi.fn((generationId: string): Promise<GenerationResult> => {
+      if (failing.has(generationId)) {
+        return Promise.reject(new Error('GET /generation respondeu 500.'));
+      }
+      return Promise.resolve(generationId === 'gen-ok' ? COST : { kind: 'no_data' });
+    });
+    const options = { now: LATER, lookup, maxAttempts: MAX_ATTEMPTS };
+    vi.spyOn(logger, 'error').mockImplementation(() => undefined);
+
+    await reconcileReservations(db, options);
+    await reconcileReservations(db, options);
+
+    expect(await reservation(withGeneration.uid, withGeneration.requestId)).toMatchObject({
+      status: 'settled',
+    });
+    // Falhou nas duas rodadas: segue aberta e bloqueada, nunca liberada.
+    expect(await reservation('a-presa-000', 'req-1')).toMatchObject({
+      status: 'open',
       attempts: 2,
     });
   });
