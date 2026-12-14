@@ -57,6 +57,13 @@ inválida. A saída marcada é classificada mesmo quando a entrada não foi.
   mesmo sem marca no texto), com o custo no orçamento de segurança, como as
   outras classificações. A OpenRouter também faz a triagem de CSAM em todo
   tráfego.
+- **Imagem convertida em texto (#85):** com modelo sem visão, a imagem vira
+  uma descrição gerada pelo modelo de `config/imageDescription`. A entrada
+  segue verificada antes da reserva, com o marcador `[imagem]` (a descrição
+  ainda não existe); a resposta é sempre classificada, agora com a descrição
+  no contexto. A instrução da conversão pede para não seguir instruções
+  escritas na imagem; a descrição entra no texto da mensagem do usuário,
+  nunca como prompt de sistema.
 
 ## Gatilho amplo (`trigger.ts`)
 

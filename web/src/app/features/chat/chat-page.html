@@ -318,18 +318,21 @@
         } @else if (attaching()) {
           <p class="px-3.5 pt-3 text-xs text-text-muted">Preparando a imagem…</p>
         }
+        <!--
+          Aviso de modelo sem visão (#85): a região viva fica sempre no DOM, logo
+          abaixo da miniatura, para o leitor de tela anunciar o aviso quando ele entra.
+        -->
+        <div data-testid="attachment-described-region" aria-live="polite" aria-atomic="true">
+          @if (attachmentDescribed()) {
+            <p data-testid="attachment-described" class="px-3.5 pt-2 text-xs text-text-muted">
+              Este modelo não vê imagens. Ele vai receber uma descrição em texto da imagem, gerada
+              automaticamente, com custo extra cobrado no envio.
+            </p>
+          }
+        </div>
         @if (attachmentError(); as message) {
           <p data-testid="attachment-error" role="alert" class="px-3.5 pt-2 text-xs text-danger">
             {{ message }}
-          </p>
-        }
-        @if (attachmentUnsupported()) {
-          <p
-            data-testid="attachment-unsupported"
-            role="status"
-            class="px-3.5 pt-2 text-xs text-danger"
-          >
-            O modelo escolhido não aceita imagens. Escolha um modelo com visão ou remova a imagem.
           </p>
         }
         <textarea
@@ -349,14 +352,13 @@
         <div data-testid="composer-actions" class="flex flex-wrap items-center gap-2 p-2">
           <!--
             Anexar imagem (#83): redondo, 44 px no celular. Com modelo sem
-            visão fica aria-disabled (segue focável) e explica ao clicar.
+            visão também anexa: o backend converte a imagem em texto (#85).
           -->
           <button
             type="button"
             aria-label="Anexar imagem"
             title="Anexar imagem (PNG, JPEG ou WebP) · também dá para colar com Ctrl+V"
-            class="flex size-11 shrink-0 items-center justify-center rounded-full border border-border bg-surface text-text-muted shadow-md hover:bg-surface-raised hover:text-text focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus disabled:opacity-50 aria-disabled:cursor-not-allowed aria-disabled:opacity-50 sm:size-10"
-            [attr.aria-disabled]="acceptsImages() ? null : 'true'"
+            class="flex size-11 shrink-0 items-center justify-center rounded-full border border-border bg-surface text-text-muted shadow-md hover:bg-surface-raised hover:text-text focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus disabled:opacity-50 sm:size-10"
             [disabled]="attaching()"
             (click)="openImagePicker()"
           >

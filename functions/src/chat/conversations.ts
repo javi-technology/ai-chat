@@ -43,6 +43,11 @@ export interface NewAttachment {
   mimeType: AcceptedImageType;
   width: number;
   height: number;
+  /**
+   * Descrição em texto feita para o modelo sem visão (#85): fica no anexo e
+   * volta ao contexto nos turnos seguintes; nunca vira mensagem.
+   */
+  description?: string;
 }
 
 export function conversationNotFoundError(): HttpError {
@@ -81,6 +86,30 @@ export async function attachmentDataUrls(
     if (doc.exists && typeof dataUrl === 'string') urls.set(doc.id, dataUrl);
   }
   return urls;
+}
+
+/**
+ * Descrições em texto dos anexos pedidos (#85), sem ler a imagem; anexo sem
+ * descrição (ou que não existe) fica de fora do mapa.
+ */
+export async function attachmentDescriptions(
+  db: Firestore,
+  conversationId: string,
+  ids: readonly string[],
+): Promise<Map<string, string>> {
+  if (ids.length === 0) return new Map();
+  const collection = attachmentsOf(db, conversationId);
+  const docs = await db.getAll(...ids.map((id) => collection.doc(id)), {
+    fieldMask: ['description'],
+  });
+  const descriptions = new Map<string, string>();
+  for (const doc of docs) {
+    const description: unknown = doc.get('description');
+    if (doc.exists && typeof description === 'string' && description !== '') {
+      descriptions.set(doc.id, description);
+    }
+  }
+  return descriptions;
 }
 
 /**

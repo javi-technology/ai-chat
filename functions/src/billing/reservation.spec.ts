@@ -269,3 +269,122 @@ describe('reserve', () => {
     });
   });
 });
+
+/**
+ * Conversão de imagem em texto (#85): a chamada ao modelo de visão é uma
+ * etapa com reserva própria, criada na mesma transação da reserva do modelo
+ * final, para cada uma ter seu `generationId`, acerto e reconciliação.
+ */
+describe('reserve com etapas (#85)', () => {
+  const stage = { requestId: 'req-1-image-0', worstCaseNanoUsd: 300 };
+
+  it('cria a reserva da etapa junto da principal, com o mesmo fator e a marca stageOf', async () => {
+    const uid = await walletWith(1_000);
+
+    await reserve(db, {
+      uid,
+      requestId: 'req-1',
+      worstCaseNanoUsd: 600,
+      stages: [stage],
+      alternatives: [],
+      now: NOW,
+    });
+
+    expect((await readWallet(db, uid)).heldMicropoints).toBe(900);
+    const doc = await db.doc(`reservations/${uid}_req-1-image-0`).get();
+    expect(doc.data()).toMatchObject({
+      uid,
+      requestId: 'req-1-image-0',
+      stageOf: 'req-1',
+      heldMicropoints: 300,
+      worstCaseNanoUsd: 300,
+      conversionRateId: 'rate-1000',
+      pointsPerUsd: 1000,
+      status: 'open',
+      generationId: null,
+      freeQuotaAllowed: false,
+    });
+    expect(doc.get('absorbedNanoUsd')).toBeUndefined();
+  });
+
+  it('recusa com 402 quando a soma das etapas passa do saldo, sem bloquear nada', async () => {
+    const uid = await walletWith(800);
+
+    await expect(
+      reserve(db, {
+        uid,
+        requestId: 'req-1',
+        worstCaseNanoUsd: 600,
+        stages: [stage],
+        alternatives: [],
+        now: NOW,
+      }),
+    ).rejects.toMatchObject({ status: 402, code: 'INSUFFICIENT_BALANCE' });
+    expect((await readWallet(db, uid)).heldMicropoints).toBe(0);
+    expect((await db.doc(`reservations/${uid}_req-1`).get()).exists).toBe(false);
+    expect((await db.doc(`reservations/${uid}_req-1-image-0`).get()).exists).toBe(false);
+  });
+
+  it('a etapa herda a permissão da cota do Free da reserva principal', async () => {
+    const uid = await walletWith(1_000);
+
+    await reserve(db, {
+      uid,
+      requestId: 'req-1',
+      worstCaseNanoUsd: 600,
+      stages: [stage],
+      freeQuota: { modelAllowed: true, alternatives: [] },
+      alternatives: [],
+      now: NOW,
+    });
+
+    const doc = await db.doc(`reservations/${uid}_req-1-image-0`).get();
+    expect(doc.get('freeQuotaAllowed')).toBe(true);
+  });
+
+  it('a etapa não conta como resposta simultânea (MAX_OPEN_STREAMS)', async () => {
+    const uid = await walletWith(10_000);
+    const input = { uid, worstCaseNanoUsd: 100, alternatives: [], now: NOW };
+    await reserve(db, {
+      ...input,
+      requestId: 'req-a',
+      stages: [{ requestId: 'req-a-image-0', worstCaseNanoUsd: 50 }],
+    });
+
+    await expect(reserve(db, { ...input, requestId: 'req-b' })).resolves.toMatchObject({
+      status: 'open',
+    });
+  });
+
+  it('acerta a etapa pelo próprio custo, sem tocar a reserva principal', async () => {
+    const uid = await walletWith(1_000);
+    await reserve(db, {
+      uid,
+      requestId: 'req-1',
+      worstCaseNanoUsd: 600,
+      stages: [stage],
+      alternatives: [],
+      now: NOW,
+    });
+
+    await settle(db, {
+      uid,
+      requestId: 'req-1-image-0',
+      costNanoUsd: 120,
+      model: 'vendor/vision',
+      tokensIn: 1_000,
+      tokensOut: 40,
+      finishReason: 'stop',
+      deliveredText: true,
+    });
+
+    expect(await readWallet(db, uid)).toEqual({
+      franchiseMicropoints: 0,
+      topupMicropoints: 880,
+      heldMicropoints: 600,
+    });
+    const usage = await db.doc(`users/${uid}/ledger/req-1-image-0_usage`).get();
+    expect(usage.data()).toMatchObject({ amountMicropoints: -120, model: 'vendor/vision' });
+    expect((await db.doc(`reservations/${uid}_req-1`).get()).get('status')).toBe('open');
+  });
+});

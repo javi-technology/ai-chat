@@ -1,6 +1,8 @@
 import { nanoUsdToMicropoints } from '../billing/conversion';
 import { acceptsImages, listModels, readModel, readPlan } from '../catalog/catalog';
+import { readDescriptionModel } from '../chat/image-description';
 import { readSafetyConfig } from '../safety/config';
+import { clearImageDescription } from './image-description';
 import { testDb } from './firestore';
 import { seedEmulator } from './seed-emulator';
 
@@ -43,6 +45,22 @@ describe('seedEmulator', () => {
     expect(acceptsImages(await readModel(db, 'dev-llama-3-1-8b'))).toBe(false);
     expect(acceptsImages(await readModel(db, 'dev-gpt-4o-mini'))).toBe(true);
     expect(acceptsImages(await readModel(db, 'dev-gemini-2-5-flash'))).toBe(true);
+  });
+
+  it('configura a conversão de imagem com o Gemini 2.5 Flash-Lite (#85)', async () => {
+    await seedEmulator(db, { FIRESTORE_EMULATOR_HOST: '127.0.0.1:8080' });
+
+    try {
+      const model = await readDescriptionModel(db);
+      expect(model).toMatchObject({
+        id: 'dev-gemini-2-5-flash-lite',
+        openrouterId: 'google/gemini-2.5-flash-lite',
+      });
+      expect(acceptsImages(model)).toBe(true);
+    } finally {
+      // Os outros testes dividem o emulador e escolhem a própria conversão.
+      await clearImageDescription(db);
+    }
   });
 
   it('usa os limites do bloco 3: max_tokens e contexto por plano', async () => {

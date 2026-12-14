@@ -4,15 +4,7 @@ import { creditAllowance } from '../billing/credits';
 import { grantFreeQuota } from '../billing/free-quota';
 import { allowancePeriodId } from '../billing/period';
 import type { ReservationInput } from '../billing/reservation';
-import { worstCaseNanoUsd } from '../billing/worst-case';
-import {
-  acceptsImages,
-  listModels,
-  modelPrice,
-  readPlan,
-  type CatalogEntry,
-  type Plan,
-} from '../catalog/catalog';
+import { listModels, readPlan, type CatalogEntry, type Plan } from '../catalog/catalog';
 
 /**
  * Credita a franquia do período (diária no Free, mensal nos pagos), só o que
@@ -43,19 +35,18 @@ export async function ensureFreeQuota(
   {
     uid,
     planId,
-    plan,
     model,
-    inputTokens,
-    images = 0,
+    worstCaseFor,
     now,
   }: {
     uid: string;
     planId: PlanId;
-    plan: Plan;
     model: CatalogEntry;
-    inputTokens: number;
-    /** Imagens no contexto (#83): só modelos com visão servem de alternativa. */
-    images?: number;
+    /**
+     * Pior caso desta mensagem num modelo do Free; `null` quando ele não pode
+     * recebê-la (imagem sem visão nem conversão, #83/#85).
+     */
+    worstCaseFor: (entry: CatalogEntry) => Promise<number | null>;
     now: Date;
   },
 ): Promise<ReservationInput['freeQuota']> {
@@ -68,18 +59,14 @@ export async function ensureFreeQuota(
     // o saldo pago e, se ele não cobrir, responde 503 em vez de 402.
     return { modelAllowed: false, alternatives: [], eligibilityUnknown: true };
   }
-  const alternatives = (await listModels(db))
-    .filter((entry) => free.tiers.includes(entry.tier))
-    .filter((entry) => images === 0 || acceptsImages(entry))
-    .map((entry) => ({
-      modelId: entry.id,
-      worstCaseNanoUsd: worstCaseNanoUsd({
-        inputTokens,
-        maxTokens: plan.maxTokens,
-        models: [modelPrice(entry)],
-        images,
-      }),
-    }));
+  const candidates = await Promise.all(
+    (await listModels(db))
+      .filter((entry) => free.tiers.includes(entry.tier))
+      .map(async (entry) => ({ modelId: entry.id, worstCaseNanoUsd: await worstCaseFor(entry) })),
+  );
+  const alternatives = candidates.filter(
+    (a): a is { modelId: string; worstCaseNanoUsd: number } => a.worstCaseNanoUsd !== null,
+  );
   const cheapest =
     alternatives.length === 0 ? null : Math.min(...alternatives.map((a) => a.worstCaseNanoUsd));
   const periodId = allowancePeriodId('free', now);
