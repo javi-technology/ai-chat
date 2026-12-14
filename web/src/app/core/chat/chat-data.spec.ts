@@ -57,6 +57,18 @@ describe('attachmentDataUrlOf', () => {
     expect(attachmentDataUrlOf({ dataUrl: 1 })).toBeNull();
     expect(attachmentDataUrlOf(undefined)).toBeNull();
   });
+
+  it('só aceita PNG, JPEG ou WebP em base64 (nunca SVG)', () => {
+    expect(attachmentDataUrlOf({ dataUrl: 'data:image/png;base64,iVBO' })).toBe(
+      'data:image/png;base64,iVBO',
+    );
+    expect(attachmentDataUrlOf({ dataUrl: 'data:image/webp;base64,UklG' })).toBe(
+      'data:image/webp;base64,UklG',
+    );
+    expect(attachmentDataUrlOf({ dataUrl: 'data:image/svg+xml;base64,PHN2Zz4=' })).toBeNull();
+    expect(attachmentDataUrlOf({ dataUrl: 'data:image/svg+xml,<svg onload=x>' })).toBeNull();
+    expect(attachmentDataUrlOf({ dataUrl: 'data:image/png,cru' })).toBeNull();
+  });
 });
 
 describe('availableMicropoints', () => {

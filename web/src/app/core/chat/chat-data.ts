@@ -78,10 +78,13 @@ export function toMessage(id: string, data: Data): ChatMessageView | null {
   };
 }
 
-/** Data URL do anexo; só aceita imagem (`data:image/`), nunca outro esquema. */
+/** Formatos aceitos no anexo, em base64; SVG e outros esquemas ficam de fora. */
+const ATTACHMENT_DATA_URL = /^data:image\/(?:png|jpeg|webp);base64,/;
+
+/** Data URL do anexo; só PNG, JPEG ou WebP em base64, nunca outro formato ou esquema. */
 export function attachmentDataUrlOf(data: Data | undefined): string | null {
   const dataUrl = data?.['dataUrl'];
-  return typeof dataUrl === 'string' && dataUrl.startsWith('data:image/') ? dataUrl : null;
+  return typeof dataUrl === 'string' && ATTACHMENT_DATA_URL.test(dataUrl) ? dataUrl : null;
 }
 
 /**
