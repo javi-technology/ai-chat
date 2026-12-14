@@ -60,6 +60,9 @@ const MAX_DECIMAL_EXPONENT = 32;
  * maior inteiro seguro devolve `null` ("sem dado"), nunca zero.
  */
 export function decimalUsdToNanoUsd(usd: unknown, units: number): number | null {
+  if (!Number.isSafeInteger(units) || units <= 0) {
+    throw new RangeError('Unidades do preço precisam ser inteiro positivo.');
+  }
   if (typeof usd !== 'string') return null;
   const match = DECIMAL.exec(usd);
   if (!match) return null;

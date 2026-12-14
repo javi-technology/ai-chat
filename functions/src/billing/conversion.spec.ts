@@ -107,3 +107,12 @@ describe('decimalUsdToNanoUsd', () => {
     expect(decimalUsdToNanoUsd(value, 1)).toBeNull();
   });
 });
+
+describe('decimalUsdToNanoUsd: unidades', () => {
+  it.each([0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY, Number.MAX_SAFE_INTEGER + 1])(
+    'rejeita units que não é inteiro positivo seguro: %s',
+    (units) => {
+      expect(() => decimalUsdToNanoUsd('0.000001', units)).toThrow(RangeError);
+    },
+  );
+});
