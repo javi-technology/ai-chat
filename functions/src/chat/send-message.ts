@@ -545,13 +545,24 @@ export function sendMessage({
       const image = body.attachments[index];
       if (!converter || !image) break;
       const stageKey = { uid, requestId: stage.requestId };
+      // Mesmo padrão do stream final: o generationId vai à reserva da etapa
+      // no primeiro chunk, e o custo só fecha depois dessa gravação.
+      let stageGenerationRecorded: Promise<void> = Promise.resolve();
       const outcome = await converter.describer
         .describe({
           model: { openrouterId: converter.model.openrouterId, tier: converter.model.tier },
           dataUrl: image.dataUrl,
           signal: upstream.signal,
+          onGenerationId: (generationId) => {
+            stageGenerationRecorded = recordGenerationId(db, { ...stageKey, generationId }).catch(
+              () => {
+                logger.error('chat.generation_id_not_recorded', { requestId: stage.requestId });
+              },
+            );
+          },
         })
         .catch(() => FAILED_DESCRIPTION);
+      await stageGenerationRecorded;
       if (outcome.aborted) {
         await closeCost(db, stageKey, outcome);
         await releaseFrom(index + 1);

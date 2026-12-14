@@ -22,10 +22,13 @@ export function describedImage(overrides: Partial<ImageDescription> = {}): Image
 
 /**
  * Conversor que devolve os resultados em ordem. `'throw'` lança; `'hang'`
- * espera o abort do cliente e devolve a conversão cancelada.
+ * espera o abort do cliente e devolve a conversão cancelada; `'generation-hang'`
+ * avisa o `generationId` (primeiro chunk) e então espera o abort.
  */
 export function fakeImageDescriber(
-  results: readonly (ImageDescription | 'throw' | 'hang')[] = [describedImage()],
+  results: readonly (ImageDescription | 'throw' | 'hang' | 'generation-hang')[] = [
+    describedImage(),
+  ],
 ) {
   const calls: Omit<DescribeImageInput, 'signal'>[] = [];
   let next = 0;
@@ -34,7 +37,8 @@ export function fakeImageDescriber(
     const result = results[next] ?? describedImage();
     next += 1;
     if (result === 'throw') return Promise.reject(new Error('modelo de visão fora do ar'));
-    if (result !== 'hang') return Promise.resolve(result);
+    if (result !== 'hang' && result !== 'generation-hang') return Promise.resolve(result);
+    if (result === 'generation-hang') input.onGenerationId?.('gen-vision');
     return new Promise((resolve) => {
       const cancelled = () => {
         resolve(describedImage({ text: '', usage: null, finishReason: null, aborted: true }));

@@ -60,6 +60,28 @@ describe('openRouterImageDescriber', () => {
     });
   });
 
+  it('avisa o generationId uma vez, assim que o primeiro chunk o traz', async () => {
+    const fetch = vi.fn<typeof globalThis.fetch>(() =>
+      Promise.resolve(
+        sseResponse([
+          contentChunk('Placa ', 'gen-v'),
+          contentChunk('PARE.', 'gen-v'),
+          ...usageChunk(0.0000001, { id: 'gen-v' }),
+        ]),
+      ),
+    );
+    const onGenerationId = vi.fn();
+
+    await describer(fetch).describe({
+      model: MODEL,
+      dataUrl: IMAGE,
+      signal: new AbortController().signal,
+      onGenerationId,
+    });
+
+    expect(onGenerationId).toHaveBeenCalledExactlyOnceWith('gen-v');
+  });
+
   it('erro do provedor antes do stream vira falha, sem custo suposto', async () => {
     const fetch = vi.fn<typeof globalThis.fetch>(() =>
       Promise.resolve(new Response('{}', { status: 500 })),

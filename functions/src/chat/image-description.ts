@@ -99,6 +99,11 @@ export interface DescribeImageInput {
   dataUrl: string;
   /** Abort do cliente: cancela a conversão. */
   signal: AbortSignal;
+  /**
+   * Chamado uma vez com o `generationId` do primeiro chunk, para gravá-lo na
+   * reserva da etapa: se a instância cair, a reconciliação acha a geração.
+   */
+  onGenerationId?: (generationId: string) => void;
 }
 
 /**
@@ -130,7 +135,7 @@ export function openRouterImageDescriber({
   timeoutMs = IMAGE_DESCRIPTION_TIMEOUT_MS,
 }: OpenRouterImageDescriberOptions): ImageDescriber {
   return {
-    async describe({ model, dataUrl, signal }) {
+    async describe({ model, dataUrl, signal, onGenerationId }) {
       const result: ImageDescription = {
         text: '',
         generationId: null,
@@ -162,7 +167,10 @@ export function openRouterImageDescriber({
           { apiKey: apiKey(), signal: call.signal, ...(fetchFn ? { fetch: fetchFn } : {}) },
         );
         for await (const chunk of readChatStream(stream)) {
-          result.generationId ??= chunk.generationId;
+          if (result.generationId === null && chunk.generationId !== null) {
+            result.generationId = chunk.generationId;
+            onGenerationId?.(chunk.generationId);
+          }
           result.servedModel = chunk.model ?? result.servedModel;
           result.finishReason = chunk.finishReason ?? result.finishReason;
           result.usage = chunk.usage ?? result.usage;

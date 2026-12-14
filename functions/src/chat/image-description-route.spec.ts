@@ -499,4 +499,49 @@ describe('cancelamento durante a conversão (#85)', () => {
       server.close();
     }
   });
+
+  it('grava o generationId na reserva da etapa no primeiro chunk, com a conversão em andamento', async () => {
+    const ctx = await setup();
+    const { app: target } = app(fakeOpenRouter(), ['generation-hang']);
+    const server = target.listen(0);
+    const { port } = server.address() as AddressInfo;
+    const requestId = randomUUID();
+    const client = new AbortController();
+
+    try {
+      const sent = globalThis
+        .fetch(`http://127.0.0.1:${String(port)}/conversations/${ctx.conversationId}/messages`, {
+          method: 'POST',
+          headers: {
+            Authorization: ctx.auth,
+            'Content-Type': 'application/json',
+            'User-Agent': BROWSER_UA,
+          },
+          body: JSON.stringify({
+            requestId,
+            modelId: ctx.modelId,
+            content: 'Olá',
+            images: [testImage()],
+          }),
+          signal: client.signal,
+        })
+        .catch(() => undefined);
+
+      // Se a instância cair agora, a reconciliação acha a geração da etapa.
+      const stage = await waitFor(
+        () => reservation(ctx.uid, imageStageRequestId(requestId, 0)),
+        (data) => data?.['generationId'] === 'gen-vision',
+      );
+      expect(stage).toMatchObject({ status: 'open', generationId: 'gen-vision' });
+
+      client.abort();
+      await sent;
+      await waitFor(
+        () => reservation(ctx.uid, imageStageRequestId(requestId, 0)),
+        (data) => data?.['status'] === 'pending_cost',
+      );
+    } finally {
+      server.close();
+    }
+  });
 });
