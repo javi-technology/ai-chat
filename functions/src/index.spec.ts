@@ -57,6 +57,10 @@ describe('reconcileReservations', () => {
       expect.objectContaining({ key: 'OPENROUTER_API_KEY' }),
     ]);
   });
+
+  it('roda em no máximo uma instância, para as rodadas não se sobreporem', () => {
+    expect(reconcileReservations.__endpoint).toMatchObject({ maxInstances: 1, concurrency: 1 });
+  });
 });
 
 describe('completeAccountDeletions', () => {

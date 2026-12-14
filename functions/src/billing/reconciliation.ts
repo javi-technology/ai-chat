@@ -86,8 +86,10 @@ const BATCH_SIZE = 100;
 
 /**
  * Soma uma tentativa à reserva ainda pendente. Relê a reserva na transação:
- * rodadas sobrepostas não perdem nem repetem a contagem, e reserva que outra
- * rodada já acertou não ganha tentativa. Devolve `null` nesse caso.
+ * rodadas sobrepostas não perdem incremento, e reserva que outra rodada já
+ * acertou ou liberou não ganha tentativa (devolve `null`). A transação não
+ * impede que duas rodadas sobrepostas contem, cada uma, uma tentativa pela
+ * mesma reserva; por isso a função agendada roda com `maxInstances: 1`.
  */
 async function countAttempt(
   db: Firestore,
