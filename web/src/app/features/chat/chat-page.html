@@ -315,19 +315,21 @@
               <span aria-hidden="true">✕</span>
             </button>
           </div>
+        } @else if (attaching()) {
+          <p class="px-3.5 pt-3 text-xs text-text-muted">Preparando a imagem…</p>
+        }
+        <!--
+          Aviso de modelo sem visão (#85): a região viva fica sempre no DOM, logo
+          abaixo da miniatura, para o leitor de tela anunciar o aviso quando ele entra.
+        -->
+        <div data-testid="attachment-described-region" aria-live="polite" aria-atomic="true">
           @if (attachmentDescribed()) {
-            <p
-              data-testid="attachment-described"
-              aria-live="polite"
-              class="px-3.5 pt-2 text-xs text-text-muted"
-            >
+            <p data-testid="attachment-described" class="px-3.5 pt-2 text-xs text-text-muted">
               Este modelo não vê imagens. Ele vai receber uma descrição em texto da imagem, gerada
               automaticamente, com custo extra cobrado no envio.
             </p>
           }
-        } @else if (attaching()) {
-          <p class="px-3.5 pt-3 text-xs text-text-muted">Preparando a imagem…</p>
-        }
+        </div>
         @if (attachmentError(); as message) {
           <p data-testid="attachment-error" role="alert" class="px-3.5 pt-2 text-xs text-danger">
             {{ message }}

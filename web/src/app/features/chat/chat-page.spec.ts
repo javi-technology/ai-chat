@@ -1954,6 +1954,11 @@ describe('ChatPage', () => {
     it('imagem com modelo sem visão: aviso fixo da descrição em texto, anunciado, e envio liberado (#85)', async () => {
       withEncoder();
       const { root, update } = await render();
+      // Região viva persistente: o aviso entra numa região que já existe, e o
+      // leitor de tela anuncia a inserção.
+      const region = query(root, '[data-testid="attachment-described-region"]');
+      expect(region.getAttribute('aria-live')).toBe('polite');
+      expect(region.getAttribute('aria-atomic')).toBe('true');
       paste(root, [imageFile()]);
       await update();
       expect(root.querySelector('[data-testid="attachment-described"]')).toBeNull();
@@ -1964,9 +1969,10 @@ describe('ChatPage', () => {
       expect(notice.textContent.trim()).toBe(
         'Este modelo não vê imagens. Ele vai receber uma descrição em texto da imagem, gerada automaticamente, com custo extra cobrado no envio.',
       );
-      expect(notice.getAttribute('aria-live')).toBe('polite');
+      expect(query(root, '[data-testid="attachment-described-region"]')).toBe(region);
+      expect(region.contains(notice)).toBe(true);
       // Logo abaixo da miniatura da imagem anexada.
-      expect(required(preview(root)).nextElementSibling).toBe(notice);
+      expect(required(preview(root)).nextElementSibling).toBe(region);
       expect(root.querySelector('[data-testid="attachment-unsupported"]')).toBeNull();
       expect(sendButton(root).disabled).toBe(false);
     });
