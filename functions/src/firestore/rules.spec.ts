@@ -26,6 +26,7 @@ const OWNER_DOCUMENTS = [
   'users/ana/ledger/req-1_usage',
   'conversations/c1',
   'conversations/c1/messages/m1',
+  'conversations/c1/attachments/a1',
 ] as const;
 
 /** Início da conta atual: o ledger de uma conta excluída antes fica oculto. */
@@ -67,6 +68,9 @@ beforeEach(async () => {
     await setDoc(doc(db, 'conversionRates/2026-12'), { pointsPerUsd: 1 });
     await setDoc(doc(db, 'conversations/c1'), { uid: 'ana', updatedAt: ACCOUNT_EPOCH });
     await setDoc(doc(db, 'conversations/c1/messages/m1'), { role: 'user', position: 0 });
+    await setDoc(doc(db, 'conversations/c1/attachments/a1'), {
+      dataUrl: 'data:image/jpeg;base64,',
+    });
     await setDoc(doc(db, 'conversations/c2'), { uid: 'bia', updatedAt: ACCOUNT_EPOCH });
   });
 });

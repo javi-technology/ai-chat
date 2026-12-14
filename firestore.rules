@@ -39,6 +39,13 @@ service cloud.firestore {
           && get(/databases/$(database)/documents/conversations/$(conversationId)).data.uid == request.auth.uid;
         allow write: if false;
       }
+
+      // Imagens anexadas (#83): mesma regra das mensagens.
+      match /attachments/{attachmentId} {
+        allow read: if request.auth != null
+          && get(/databases/$(database)/documents/conversations/$(conversationId)).data.uid == request.auth.uid;
+        allow write: if false;
+      }
     }
 
     match /{document=**} {
