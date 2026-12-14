@@ -1,6 +1,11 @@
 import type { RequestListener } from 'node:http';
 import request from 'supertest';
-import { chatApi, completeAccountDeletions, reconcileReservations } from './index';
+import {
+  chatApi,
+  completeAccountDeletions,
+  reconcileReservations,
+  sincronizarModelos,
+} from './index';
 
 /** A `chatApi` como servidor HTTP do supertest (o Express completa o `req`). */
 const chatApiServer: RequestListener = (req, res) => {
@@ -73,5 +78,24 @@ describe('completeAccountDeletions', () => {
       timeZone: 'America/Sao_Paulo',
     });
     expect(completeAccountDeletions.__endpoint.region).toEqual(['us-central1']);
+  });
+});
+
+describe('sincronizarModelos', () => {
+  it('roda todo dia às 03:00 de Brasília em us-central1, sem segredo (GET /models é público)', () => {
+    expect(sincronizarModelos.__endpoint.scheduleTrigger).toMatchObject({
+      schedule: '0 3 * * *',
+      timeZone: 'America/Sao_Paulo',
+    });
+    expect(sincronizarModelos.__endpoint.region).toEqual(['us-central1']);
+    expect(sincronizarModelos.__endpoint.secretEnvironmentVariables).toBeUndefined();
+  });
+
+  it('roda em uma instância por vez e tenta de novo depois de falha, com intervalo', () => {
+    expect(sincronizarModelos.__endpoint).toMatchObject({ maxInstances: 1, concurrency: 1 });
+    expect(sincronizarModelos.__endpoint.scheduleTrigger?.retryConfig).toMatchObject({
+      retryCount: 3,
+      minBackoffSeconds: 600,
+    });
   });
 });
