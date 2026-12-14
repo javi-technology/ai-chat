@@ -36,13 +36,35 @@ describe('createApp', () => {
     const response = await request(createApp(deps))
       .post('/conversations/c1/messages')
       .set('Content-Type', 'application/json')
-      .send(JSON.stringify({ content: 'a'.repeat(1_100_000) }));
+      .send(JSON.stringify({ content: 'a'.repeat(2_100_000) }));
 
     expect(response.status).toBe(413);
     expect(response.body).toEqual({
       code: 'MESSAGE_TOO_LONG',
       message: 'Sua mensagem passou de 100.000 caracteres. Encurte e tente de novo.',
     });
+  });
+
+  it.each(['/messages', '/conversations/c1/messages'])(
+    'POST %s aceita corpo de até 2 MB (imagem de 700 KB em base64 + texto, #83)',
+    async (path) => {
+      const response = await request(createApp(deps))
+        .post(path)
+        .set('Content-Type', 'application/json')
+        .send(JSON.stringify({ content: 'a'.repeat(1_900_000) }));
+
+      // Passa do parser e para na autenticação.
+      expect(response.status).toBe(401);
+    },
+  );
+
+  it('as outras rotas seguem com o limite de 1 MB', async () => {
+    const response = await request(createApp(deps))
+      .post('/me')
+      .set('Content-Type', 'application/json')
+      .send(JSON.stringify({ content: 'a'.repeat(1_100_000) }));
+
+    expect(response.status).toBe(413);
   });
 
   it('responde o preflight de CORS das origens configuradas', async () => {
