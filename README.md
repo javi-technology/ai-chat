@@ -112,7 +112,8 @@ OpenRouter (público, sem chave). Código em `functions/src/catalog/sync.ts` e
   fora da curadoria só aparecem no log `catalog.sync_uncurated_models`. Para
   liberar um modelo novo, crie o documento à mão com `openrouterId`, `name`,
   `tier` e os preços (a próxima execução corrige preço, contexto e
-  modalidades). Documento sem `openrouterId` é ignorado.
+  modalidades). Documento sem `openrouterId` (ou com ele vazio) é rascunho:
+  é ignorado e nunca ocultado.
 - **Campos sincronizados:** `promptNanoUsdPerMTokens` e
   `completionNanoUsdPerMTokens` (`pricing.prompt`/`completion` × 1 milhão),
   `contextTokens` (`context_length`), `inputModalities`
@@ -134,13 +135,16 @@ OpenRouter (público, sem chave). Código em `functions/src/catalog/sync.ts` e
   modelo curado, o documento fica intacto (`catalog.sync_invalid_model`), sem
   ser ocultado.
 - **Falha não grava nada.** Timeout (30 s), HTTP fora de 2xx, rede, payload
-  inválido ou resposta sem nenhum dos modelos curados mantêm o catálogo como
+  inválido (inclusive quando todos os curados vêm inválidos:
+  `invalid_payload`) ou resposta sem nenhum dos modelos curados
+  (`missing_curated`) mantêm o catálogo como
   está e registram `catalog.sync_failed` com o motivo. A função então lança,
   e o Cloud Scheduler tenta de novo até 3 vezes, com pelo menos 10 minutos
   entre as tentativas; depois disso, fica para o dia seguinte.
 - **Escrita em lote único**, só depois de validar tudo, com precondição de
   `updateTime` por documento: se alguém editar um modelo durante a execução,
-  o lote inteiro é recusado (`write_conflict`) e nada muda. Documento sem
+  o lote inteiro é recusado (`write_conflict`) e nada muda; outro erro do
+  Firestore vira `write_failed`, com o código gRPC no log. Documento sem
   mudança não é regravado. O resumo vai em `catalog.sync_done` (atualizados,
   ocultados, reexibidos, sem mudança, inválidos e fora da curadoria).
 - **Rodar à mão:** `gcloud scheduler jobs run firebase-schedule-sincronizarModelos-us-central1 --location us-central1 --project aichat-a7bbe`

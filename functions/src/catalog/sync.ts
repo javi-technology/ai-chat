@@ -1,5 +1,10 @@
 import { isDeepStrictEqual } from 'node:util';
-import { FieldValue, type DocumentData, type Firestore } from 'firebase-admin/firestore';
+import {
+  FieldValue,
+  type DocumentData,
+  type Firestore,
+  type QueryDocumentSnapshot,
+} from 'firebase-admin/firestore';
 import { logger } from 'firebase-functions';
 import { fetchOpenRouterModels, type OpenRouterModel } from '../openrouter/models';
 
@@ -32,8 +37,16 @@ export type SyncResult =
   | {
       kind: 'failed';
       reason:
-        'network' | 'timeout' | 'http' | 'invalid_payload' | 'missing_curated' | 'write_conflict';
+        | 'network'
+        | 'timeout'
+        | 'http'
+        | 'invalid_payload'
+        | 'missing_curated'
+        | 'write_conflict'
+        | 'write_failed';
       status?: number;
+      /** Código gRPC do erro de escrita (só em `write_failed`). */
+      code?: number | string;
     };
 
 export interface SyncOptions {
@@ -55,7 +68,7 @@ export interface SyncOptions {
  */
 export async function syncModels(db: Firestore, options: SyncOptions = {}): Promise<SyncResult> {
   const docs = (await db.collection('models').get()).docs.filter(
-    (doc) => typeof doc.get('openrouterId') === 'string',
+    (doc) => curatedId(doc.get('openrouterId')) !== null,
   );
   const summary: SyncSummary = {
     kind: 'synced',
@@ -82,15 +95,19 @@ export async function syncModels(db: Firestore, options: SyncOptions = {}): Prom
 
   const available = new Map(fetched.models.map((model) => [model.openrouterId, model]));
   const invalidIds = new Set(fetched.invalidIds);
-  const curatedIds = new Set(docs.map((doc) => doc.get('openrouterId') as string));
-  if (![...curatedIds].some((id) => available.has(id) || invalidIds.has(id))) {
-    return fail({ reason: 'missing_curated' });
+  const curatedIds = new Set(docs.map(openrouterIdOf));
+  // Exige ao menos um curado válido: só inválidos é payload quebrado, não
+  // catálogo; nenhum curado presente é resposta parcial. Item inválido
+  // isolado continua tolerado quando há curado válido.
+  if (![...curatedIds].some((id) => available.has(id))) {
+    const anyInvalid = [...curatedIds].some((id) => invalidIds.has(id));
+    return fail({ reason: anyInvalid ? 'invalid_payload' : 'missing_curated' });
   }
 
   const batch = db.batch();
   let writes = 0;
   for (const doc of docs) {
-    const openrouterId = doc.get('openrouterId') as string;
+    const openrouterId = openrouterIdOf(doc);
     if (invalidIds.has(openrouterId) && !available.has(openrouterId)) {
       logger.warn('catalog.sync_invalid_model', { modelId: doc.id });
       summary.invalid++;
@@ -119,15 +136,30 @@ export async function syncModels(db: Firestore, options: SyncOptions = {}): Prom
     try {
       await batch.commit();
     } catch (error) {
+      const code = (error as { code?: unknown }).code;
       // FAILED_PRECONDITION: documento alterado entre a leitura e o lote.
-      logger.warn('catalog.sync_write_error', {
-        code: (error as { code?: unknown }).code ?? null,
+      if (code === FAILED_PRECONDITION) return fail({ reason: 'write_conflict' });
+      return fail({
+        reason: 'write_failed',
+        ...(typeof code === 'number' || typeof code === 'string' ? { code } : {}),
       });
-      return fail({ reason: 'write_conflict' });
     }
   }
   logger.info('catalog.sync_done', { ...summary });
   return summary;
+}
+
+/** Código gRPC de precondição falha (`lastUpdateTime` diferente). */
+const FAILED_PRECONDITION = 9;
+
+/** Slug curado do documento; vazio ou só espaços é rascunho (`null`). */
+function curatedId(value: unknown): string | null {
+  return typeof value === 'string' && value.trim() !== '' ? value.trim() : null;
+}
+
+/** Slug de um documento já filtrado como curado. */
+function openrouterIdOf(doc: QueryDocumentSnapshot): string {
+  return curatedId(doc.get('openrouterId')) ?? '';
 }
 
 /** Mudanças no documento de um modelo presente na OpenRouter. */

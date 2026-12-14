@@ -1,4 +1,4 @@
-import type { DocumentSnapshot } from 'firebase-admin/firestore';
+import { WriteBatch, type DocumentSnapshot } from 'firebase-admin/firestore';
 import { logger } from 'firebase-functions';
 import { MODELS_TIMEOUT_MS } from '../openrouter/models';
 import { testDb } from '../testing/firestore';
@@ -320,5 +320,81 @@ describe('runModelSync', () => {
     await expect(runModelSync(db, { fetch: fakeFetch })).rejects.toThrow(
       'sincronizarModelos falhou: http.',
     );
+  });
+});
+
+describe('syncModels: revisão do PR #88', () => {
+  async function curatedState() {
+    return (await models.get()).docs.map((d) => [d.id, d.data(), d.updateTime]);
+  }
+
+  it('falha com invalid_payload quando todos os curados vieram inválidos (nenhum válido)', async () => {
+    await models.doc('gpt-4o-mini').set(curated());
+    await models.doc('llama').set(curated({ openrouterId: 'meta-llama/llama-3.1-8b-instruct' }));
+    const before = await curatedState();
+
+    const result = await syncModels(db, {
+      fetch: openrouter(
+        item('openai/gpt-4o-mini', { context_length: null }),
+        item('meta-llama/llama-3.1-8b-instruct', { pricing: { prompt: '-1', completion: '-1' } }),
+        item('outro/modelo'),
+      ),
+    });
+
+    expect(result).toMatchObject({ kind: 'failed', reason: 'invalid_payload' });
+    expect(await curatedState()).toEqual(before);
+    expect(logger.error).toHaveBeenCalledWith('catalog.sync_failed', {
+      reason: 'invalid_payload',
+    });
+  });
+
+  it('lança na rodada agendada quando nenhum curado veio válido', async () => {
+    await models.doc('gpt-4o-mini').set(curated());
+
+    await expect(
+      runModelSync(db, {
+        fetch: openrouter(item('openai/gpt-4o-mini', { context_length: null })),
+      }),
+    ).rejects.toThrow('sincronizarModelos falhou: invalid_payload.');
+  });
+
+  it.each(['', '   '])(
+    'ignora documento com openrouterId vazio (%j), sem ocultá-lo',
+    async (openrouterId) => {
+      await models.doc('gpt-4o-mini').set(curated());
+      await models.doc('rascunho').set({ name: 'Rascunho', openrouterId });
+
+      const result = await syncModels(db, { fetch: openrouter(item('openai/gpt-4o-mini')) });
+
+      expect(result).toMatchObject({ kind: 'synced', hidden: 0 });
+      expect((await snapshot('rascunho')).data()).toEqual({ name: 'Rascunho', openrouterId });
+    },
+  );
+
+  it('registra o conflito de escrita (FAILED_PRECONDITION) como write_conflict', async () => {
+    await models.doc('gpt-4o-mini').set(curated());
+    vi.spyOn(WriteBatch.prototype, 'commit').mockRejectedValue(
+      Object.assign(new Error('precondição'), { code: 9 }),
+    );
+
+    const result = await syncModels(db, { fetch: openrouter(item('openai/gpt-4o-mini')) });
+
+    expect(result).toEqual({ kind: 'failed', reason: 'write_conflict' });
+    expect(logger.error).toHaveBeenCalledWith('catalog.sync_failed', { reason: 'write_conflict' });
+  });
+
+  it('distingue outro erro de escrita (write_failed, com o código) do conflito', async () => {
+    await models.doc('gpt-4o-mini').set(curated());
+    vi.spyOn(WriteBatch.prototype, 'commit').mockRejectedValue(
+      Object.assign(new Error('indisponível'), { code: 14 }),
+    );
+
+    const result = await syncModels(db, { fetch: openrouter(item('openai/gpt-4o-mini')) });
+
+    expect(result).toEqual({ kind: 'failed', reason: 'write_failed', code: 14 });
+    expect(logger.error).toHaveBeenCalledWith('catalog.sync_failed', {
+      reason: 'write_failed',
+      code: 14,
+    });
   });
 });
