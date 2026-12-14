@@ -10,6 +10,7 @@ import {
   type QueryConstraint,
 } from 'firebase/firestore';
 import {
+  attachmentDataUrlOf,
   availableMicropoints,
   ChatData,
   toConversation,
@@ -110,6 +111,20 @@ export class FirestoreChatData extends ChatData {
         `wallets/${uid}`,
         (data) => {
           subscriber.next(freeQuotaDayOf(data));
+        },
+        (error) => {
+          subscriber.error(error);
+        },
+      ),
+    );
+  }
+
+  attachment(conversationId: string, attachmentId: string): Observable<string | null> {
+    return new Observable((subscriber) =>
+      this.reads.watchDoc(
+        `conversations/${conversationId}/attachments/${attachmentId}`,
+        (data) => {
+          subscriber.next(attachmentDataUrlOf(data));
         },
         (error) => {
           subscriber.error(error);

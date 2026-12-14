@@ -48,6 +48,19 @@ describe('FirestoreChatData', () => {
     });
   });
 
+  it('anexo: lê o data URL da imagem em conversations/{id}/attachments/{id} (#83)', async () => {
+    const reads = fakeReads();
+    reads.watchDoc.mockImplementation((path, next) => {
+      expect(path).toBe('conversations/c1/attachments/a1');
+      next({ dataUrl: 'data:image/png;base64,iVBO' });
+      return () => undefined;
+    });
+
+    const url = await firstValueFrom(new FirestoreChatData(reads).attachment('c1', 'a1'));
+
+    expect(url).toBe('data:image/png;base64,iVBO');
+  });
+
   it('saldo: carteira ausente é null e a atualização chega em tempo real', async () => {
     const reads = fakeReads();
     reads.watchDoc.mockImplementation((path, next) => {

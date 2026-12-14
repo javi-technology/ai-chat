@@ -1,6 +1,6 @@
 import { TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
-import { Subject } from 'rxjs';
+import { of, Subject } from 'rxjs';
 import type { CatalogResponse, SendMessageRequest, StreamEvent } from '@ai-chat/shared';
 import { ApiRequestError } from '../../core/api/account-api';
 import { APP_VERSION } from '../../core/app-version';
@@ -69,6 +69,8 @@ class FakeChatData extends ChatData {
   balance = vi.fn(() => this.balance$.asObservable());
   readonly freeQuotaDay$ = new Subject<string | null>();
   freeQuotaDay = vi.fn(() => this.freeQuotaDay$.asObservable());
+  readonly attachments = new Map<string, string>();
+  attachment = vi.fn((_conversationId: string, id: string) => of(this.attachments.get(id) ?? null));
 }
 
 /** Dia de hoje em São Paulo (`AAAA-MM-DD`), como as Functions marcam a cota. */

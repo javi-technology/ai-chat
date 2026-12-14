@@ -8,11 +8,20 @@ export interface ConversationSummary {
 
 export type MessageStatus = 'complete' | 'interrupted' | 'error';
 
+/** Imagem anexada à mensagem (#83); o dado vem à parte, por `ChatData.attachment`. */
+export interface AttachmentView {
+  id: string;
+  width: number;
+  height: number;
+}
+
 export interface ChatMessageView {
   id: string;
   role: 'user' | 'assistant';
   content: string;
   status: MessageStatus;
+  /** Só nas mensagens com imagem. */
+  attachments?: AttachmentView[];
 }
 
 type Data = Readonly<Record<string, unknown>>;
@@ -36,11 +45,27 @@ export function toConversation(id: string, data: Data): ConversationSummary {
 
 const STATUSES: readonly string[] = ['complete', 'interrupted', 'error'];
 
+function isPositiveInt(value: unknown): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && value > 0;
+}
+
+function toAttachment(value: unknown): AttachmentView | null {
+  if (!value || typeof value !== 'object') return null;
+  const { id, width, height } = value as Data;
+  if (typeof id !== 'string' || id === '' || !isPositiveInt(width) || !isPositiveInt(height)) {
+    return null;
+  }
+  return { id, width, height };
+}
+
 /** Mensagem gravada pelas Functions; fora do formato, `null` (não aparece). */
 export function toMessage(id: string, data: Data): ChatMessageView | null {
-  const { role, content, status } = data;
+  const { role, content, status, attachments } = data;
   if (role !== 'user' && role !== 'assistant') return null;
   if (typeof content !== 'string') return null;
+  const images = Array.isArray(attachments)
+    ? attachments.map(toAttachment).filter((attachment) => attachment !== null)
+    : [];
   return {
     id,
     role,
@@ -49,7 +74,14 @@ export function toMessage(id: string, data: Data): ChatMessageView | null {
       typeof status === 'string' && STATUSES.includes(status)
         ? (status as MessageStatus)
         : 'complete',
+    ...(images.length > 0 ? { attachments: images } : {}),
   };
+}
+
+/** Data URL do anexo; só aceita imagem (`data:image/`), nunca outro esquema. */
+export function attachmentDataUrlOf(data: Data | undefined): string | null {
+  const dataUrl = data?.['dataUrl'];
+  return typeof dataUrl === 'string' && dataUrl.startsWith('data:image/') ? dataUrl : null;
 }
 
 /**
@@ -93,4 +125,6 @@ export abstract class ChatData {
   abstract balance(uid: string): Observable<number | null>;
   /** Dia da cota do Free do assinante que zerou (bloco 2); `null` sem cota. */
   abstract freeQuotaDay(uid: string): Observable<string | null>;
+  /** Data URL da imagem anexada (#83); `null` sem dado. */
+  abstract attachment(conversationId: string, attachmentId: string): Observable<string | null>;
 }
