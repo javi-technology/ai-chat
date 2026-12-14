@@ -320,6 +320,21 @@ describe('POST /conversations/:id/messages com imagem (#83)', () => {
     ]);
   });
 
+  it('anexo do histórico que sumiu do Firestore vira o marcador "[imagem]", nunca texto vazio', async () => {
+    const ctx = await setup();
+    const openRouter = fakeOpenRouter();
+    const { app: target } = app(openRouter, ['allow', 'allow']);
+
+    await send(target, ctx, { content: '', images: [testImage()] });
+    const attachments = await db
+      .collection(`conversations/${ctx.conversationId}/attachments`)
+      .get();
+    await Promise.all(attachments.docs.map((doc) => doc.ref.delete()));
+    await send(target, ctx, { content: 'E agora?' });
+
+    expect(openRouter.bodies[1]?.messages[1]).toEqual({ role: 'user', content: '[imagem]' });
+  });
+
   it('com modelo sem visão, a imagem do histórico vira o texto "[imagem]"', async () => {
     const ctx = await setup();
     const textModel = `model-text-${randomUUID()}`;

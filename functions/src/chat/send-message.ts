@@ -140,7 +140,9 @@ async function buildContext(
   const toMessage = ({ role, content, attachments = [] }: StoredMessage): ContextMessage => {
     if (!vision) return { role, content: withMarkers(content, attachments.length) };
     const images = attachments.flatMap((a) => urls.get(a.id) ?? []);
-    return images.length === 0 ? { role, content } : { role, content, images };
+    // Anexo que sumiu do Firestore vira o marcador: nunca mensagem vazia.
+    const text = withMarkers(content, attachments.length - images.length);
+    return images.length === 0 ? { role, content: text } : { role, content: text, images };
   };
   return [
     ...history
