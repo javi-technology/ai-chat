@@ -13,6 +13,12 @@ import type { Tier } from '../openrouter/provider';
 
 /** `max_tokens` da chamada de visão (decisão do dono, #85). */
 export const IMAGE_DESCRIPTION_MAX_TOKENS = 800;
+/**
+ * Prazo próprio da conversão (decisão técnica da revisão, #85): modelo de
+ * visão travado não segura o envio até o timeout da `chatApi`; estourado,
+ * vale como falha (estorno e `422`), não como cancelamento do cliente.
+ */
+export const IMAGE_DESCRIPTION_TIMEOUT_MS = 60_000;
 /** Teto, em caracteres, da descrição que entra no contexto (decisão do dono, #85). */
 export const IMAGE_DESCRIPTION_MAX_CHARS = 2400;
 
@@ -108,6 +114,8 @@ export interface OpenRouterImageDescriberOptions {
   /** Chave da OpenRouter (`OPENROUTER_API_KEY`), lida só na hora da chamada. */
   apiKey: () => string;
   fetch?: typeof fetch;
+  /** Prazo da conversão; padrão `IMAGE_DESCRIPTION_TIMEOUT_MS`. */
+  timeoutMs?: number;
 }
 
 /**
@@ -119,6 +127,7 @@ export interface OpenRouterImageDescriberOptions {
 export function openRouterImageDescriber({
   apiKey,
   fetch: fetchFn,
+  timeoutMs = IMAGE_DESCRIPTION_TIMEOUT_MS,
 }: OpenRouterImageDescriberOptions): ImageDescriber {
   return {
     async describe({ model, dataUrl, signal }) {
@@ -131,6 +140,17 @@ export function openRouterImageDescriber({
         failed: false,
         aborted: false,
       };
+      // Prazo próprio, ligado ao cancelamento do cliente: qualquer um dos
+      // dois aborta a chamada, e o `catch` separa um do outro.
+      const call = new AbortController();
+      const cancel = () => {
+        call.abort();
+      };
+      signal.addEventListener('abort', cancel);
+      if (signal.aborted) cancel();
+      // `setTimeout` em vez de `AbortSignal.timeout`: controlável pelos fake
+      // timers dos testes, como no `/generation`.
+      const timer = setTimeout(cancel, timeoutMs);
       try {
         const stream = await openChatStream(
           chatCompletionBody({
@@ -139,7 +159,7 @@ export function openRouterImageDescriber({
             maxTokens: IMAGE_DESCRIPTION_MAX_TOKENS,
             messages: [{ role: 'user', content: IMAGE_DESCRIPTION_PROMPT, images: [dataUrl] }],
           }),
-          { apiKey: apiKey(), signal, ...(fetchFn ? { fetch: fetchFn } : {}) },
+          { apiKey: apiKey(), signal: call.signal, ...(fetchFn ? { fetch: fetchFn } : {}) },
         );
         for await (const chunk of readChatStream(stream)) {
           result.generationId ??= chunk.generationId;
@@ -150,8 +170,16 @@ export function openRouterImageDescriber({
           result.text += chunk.text;
         }
       } catch {
+        // Cancelamento do cliente é abort (cobrado como no chat); estouro do
+        // prazo ou erro do provedor é falha (estornada).
         if (signal.aborted) result.aborted = true;
-        else result.failed = true;
+        else {
+          result.failed = true;
+          if (call.signal.aborted) logger.warn('chat.image_description_timeout', { timeoutMs });
+        }
+      } finally {
+        clearTimeout(timer);
+        signal.removeEventListener('abort', cancel);
       }
       return result;
     },

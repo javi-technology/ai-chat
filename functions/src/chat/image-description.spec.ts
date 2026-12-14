@@ -2,6 +2,7 @@ import { contentChunk, controlledSse, sseResponse, usageChunk } from '../testing
 import { jpegDataUrl } from '../testing/images';
 import {
   IMAGE_DESCRIPTION_MAX_TOKENS,
+  IMAGE_DESCRIPTION_TIMEOUT_MS,
   IMAGE_DESCRIPTION_PROMPT,
   openRouterImageDescriber,
 } from './image-description';
@@ -107,5 +108,78 @@ describe('openRouterImageDescriber', () => {
 
     expect(result).toMatchObject({ generationId: 'gen-v', usage: null, aborted: true });
     expect(upstream?.aborted).toBe(true);
+  });
+
+  describe('prazo próprio da conversão', () => {
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    });
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it('o prazo padrão é de 60 s', () => {
+      expect(IMAGE_DESCRIPTION_TIMEOUT_MS).toBe(60_000);
+    });
+
+    it('resposta que não abre no prazo vira falha (não cancelamento) e aborta a chamada', async () => {
+      let upstreamSignal: AbortSignal | undefined;
+      const fetch = vi.fn<typeof globalThis.fetch>(
+        (_url, init) =>
+          new Promise<Response>((_resolve, reject) => {
+            upstreamSignal = init?.signal ?? undefined;
+            init?.signal?.addEventListener('abort', () => {
+              reject(new DOMException('aborted', 'AbortError'));
+            });
+          }),
+      );
+      const client = new AbortController();
+
+      const pending = describer(fetch).describe({
+        model: MODEL,
+        dataUrl: IMAGE,
+        signal: client.signal,
+      });
+      await vi.advanceTimersByTimeAsync(IMAGE_DESCRIPTION_TIMEOUT_MS);
+      const result = await pending;
+
+      expect(result).toMatchObject({ failed: true, aborted: false, usage: null });
+      expect(upstreamSignal?.aborted).toBe(true);
+      expect(client.signal.aborted).toBe(false);
+    });
+
+    it('stream que para no meio estoura o prazo: falha com o generationId recebido', async () => {
+      let upstream: ReturnType<typeof controlledSse> | undefined;
+      const fetch = vi.fn<typeof globalThis.fetch>((_url, init) => {
+        upstream = controlledSse(init?.signal);
+        upstream.push(contentChunk('Pla', 'gen-v'));
+        return Promise.resolve(upstream.response);
+      });
+
+      const pending = openRouterImageDescriber({
+        apiKey: () => 'sk-test',
+        fetch,
+        timeoutMs: 5_000,
+      }).describe({ model: MODEL, dataUrl: IMAGE, signal: new AbortController().signal });
+      await vi.advanceTimersByTimeAsync(5_000);
+      const result = await pending;
+
+      expect(result).toMatchObject({ generationId: 'gen-v', failed: true, aborted: false });
+      expect(upstream?.aborted).toBe(true);
+    });
+
+    it('conversão que termina no prazo limpa o temporizador', async () => {
+      const fetch = vi.fn<typeof globalThis.fetch>(() =>
+        Promise.resolve(sseResponse([contentChunk('Ok', 'gen-v'), ...usageChunk(0.0000001)])),
+      );
+
+      await describer(fetch).describe({
+        model: MODEL,
+        dataUrl: IMAGE,
+        signal: new AbortController().signal,
+      });
+
+      expect(vi.getTimerCount()).toBe(0);
+    });
   });
 });
