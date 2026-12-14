@@ -11,6 +11,8 @@
   [seção própria](#atualização-projeto-firebase-próprio-aichat-a7bbe)
 - **Atualização da região das Functions:** 2026-12-03 (issue #41); ver
   [seção própria](#atualização-região-das-functions-41)
+- **Atualização da periodicidade das rodadas agendadas:** 2026-12-14 (issue
+  #87); ver [seção própria](#atualização-periodicidade-das-rodadas-agendadas-87)
 
 ## Contexto
 
@@ -121,7 +123,8 @@ Consequências da escolha do Firebase Auth:
   repositório tente apagar a função `api` que já existe no projeto. Funções:
   - `chatApi` (`onRequest`, app Express): envio de mensagem com SSE, renomear e
     apagar conversa, catálogo de modelos com custo indicativo;
-  - `reconcileReservations` (`onSchedule`, a cada minuto);
+  - `reconcileReservations` (`onSchedule`, a cada minuto; diária desde a
+    #87);
   - `sincronizarModelos` (`onSchedule`, diário);
   - `conferirLedger` (`onSchedule`, diário).
 - **Contrato:** schemas `zod` em `shared/`, usados pelo `web` e embutidos no
@@ -278,7 +281,7 @@ Run pode estrangular a CPU da instância, então trabalho em segundo plano não
 é confiável. O acerto fica para a reconciliação.
 
 **Reconciliação das reservas pendentes** (`reconcileReservations`, a cada
-minuto): busca reservas `pending_cost` e `open` com `expiresAt` vencido
+minuto; diária desde a [#87](#atualização-periodicidade-das-rodadas-agendadas-87)): busca reservas `pending_cost` e `open` com `expiresAt` vencido
 (índice composto `status` + `expiresAt`), consulta
 `GET /api/v1/generation?id=...` e acerta pelo custo real. A OpenRouter leva
 alguns segundos para consolidar o custo; sem dado, incrementa `attempts` e
@@ -503,7 +506,7 @@ só se confirma ao criar o site (`firebase hosting:sites:create ai-chat`).
 - O streaming não passa pelo Hosting: a API tem origem própria, CORS e token
   no cabeçalho.
 - Saldo de um cancelamento fica bloqueado por um a dois minutos até a
-  reconciliação.
+  reconciliação (até um dia desde a #87).
 - Imutabilidade do ledger depende de rules (cliente) e de disciplina de
   código (backend), com conferência diária.
 - Projeto compartilhado: usuários do Auth, template de e-mail, cota do Cloud
@@ -733,3 +736,32 @@ região das Functions; o destino aprovado para elas é `us-central1`.
 - **Publicação:** esta atualização só prepara o código. Nenhum deploy, migração
   ou exclusão de Functions já publicadas acompanha a #41; uma função publicada
   em `southamerica-east1` continua lá até ser removida na operação.
+
+## Atualização: periodicidade das rodadas agendadas (#87)
+
+Em 2026-12-14 o dono decidiu reduzir a frequência das duas rodadas agendadas,
+para diminuir as invocações em produção. As regras de negócio de cada rodada
+(reconciliação da #79, billing e fluxo de exclusão) não mudam.
+
+- **Configuração:** em `functions/src/index.ts`, `reconcileReservations` roda
+  uma vez por dia (`0 4 * * *`, 04:00) e `completeAccountDeletions` uma vez por
+  semana (`30 4 * * 0`, domingo às 04:30), ambas com
+  `timeZone: 'America/Sao_Paulo'`. A madrugada de Brasília fica fora do horário
+  de uso e não coincide com a `sincronizarModelos` (03:00, #86).
+  `reconcileReservations` mantém `maxInstances: 1`, `concurrency: 1` e o
+  segredo da OpenRouter.
+- **Reconciliação diária:** reserva `pending_cost` ou `open` vencida pode
+  deixar o saldo bloqueado (`heldMicropoints`) por até um dia, e o custo real
+  de um cancelamento ou de uma resposta sem `usage` entra na carteira com até
+  um dia de atraso. Cada rodada trata no máximo 100 reservas `pending_cost` e
+  100 `open` vencidas (#79); o resto fica para o dia seguinte, então um pico
+  de reservas presas pode levar vários dias para zerar. O limite
+  `MAX_RECONCILIATION_ATTEMPTS = 10` não muda: 10 tentativas sem custo no
+  `/generation` passam a cobrir 10 dias antes do alerta
+  `billing.reconciliation_without_cost`.
+- **Exclusão semanal:** quando a exclusão falha depois da transação, o
+  marcador `accountDeletions/{uid}` pode ficar até uma semana antes de a
+  rodada concluir a limpeza; nesse tempo o recadastro e o chat respondem
+  `409 ACCOUNT_DELETION_PENDING`. Repetir a exclusão conclui na hora.
+- **Histórico:** as menções a "a cada minuto" e "um a dois minutos" nas seções
+  anteriores ficam como registro da decisão da época.
