@@ -211,6 +211,19 @@ export function imageNotSupportedError(): HttpError {
   );
 }
 
+/**
+ * A conversão da imagem em texto para o modelo sem visão falhou, expirou ou
+ * voltou vazia (#85). 4xx de propósito: a mensagem decidida chega ao
+ * usuário (o `errorHandler` mascara as de 5xx).
+ */
+export function imageDescriptionFailedError(): HttpError {
+  return new HttpError(
+    422,
+    'IMAGE_DESCRIPTION_FAILED',
+    'Não foi possível ler a imagem. Tente de novo ou escolha um modelo com visão.',
+  );
+}
+
 /** Contexto da conversa acima do limite efetivo: sugere novo chat (bloco 1). */
 export function contextTooLongError(): HttpError {
   return new HttpError(
