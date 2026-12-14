@@ -7,6 +7,7 @@ import { createApp } from './app';
 import { completePendingDeletions } from './account/deletion';
 import { adminAuthDeps, adminOobSender } from './auth/admin';
 import { reconcileReservations as reconcile } from './billing/reconciliation';
+import { runModelSync } from './catalog/sync';
 import { getDb } from './firestore/db';
 import { fetchGenerationCost } from './openrouter/generation';
 import { deploymentProtectedValues } from './safety/deployment-values';
@@ -108,5 +109,25 @@ export const completeAccountDeletions = onSchedule(
   { schedule: '30 4 * * 0', timeZone: SCHEDULE_TIME_ZONE },
   async () => {
     await completePendingDeletions(getDb());
+  },
+);
+
+/**
+ * Sincronização diária do catálogo com o `GET /api/v1/models` da OpenRouter
+ * (bloco 3, #86), às 03:00 de Brasília. O endpoint é público: sem segredo.
+ * Uma rodada por vez; falha não grava nada e lança, e o agendador tenta de
+ * novo até 3 vezes, com pelo menos 10 minutos entre as tentativas.
+ */
+export const sincronizarModelos = onSchedule(
+  {
+    schedule: '0 3 * * *',
+    timeZone: SCHEDULE_TIME_ZONE,
+    maxInstances: 1,
+    concurrency: 1,
+    retryCount: 3,
+    minBackoffSeconds: 600,
+  },
+  async () => {
+    await runModelSync(getDb());
   },
 );

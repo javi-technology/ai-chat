@@ -27,7 +27,10 @@ const priceSchema = z.object({
   completionNanoUsdPerMTokens: nonNegativeInt,
 });
 
-/** `models/{id}` (bloco 3), criado na operação até existir a `sincronizarModelos`. */
+/**
+ * `models/{id}` (bloco 3): criado e curado na operação; preço, contexto e
+ * modalidades atualizados pela `sincronizarModelos` (#86, `catalog/sync.ts`).
+ */
 const modelSchema = priceSchema.extend({
   /** Slug da OpenRouter (ex.: `openai/gpt-4o-mini`); o id do documento não aceita `/`. */
   openrouterId: z.string().min(1),

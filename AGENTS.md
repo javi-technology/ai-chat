@@ -107,6 +107,17 @@ seção CI/CD).
 PLAN_UNAVAILABLE`/`MODEL_UNAVAILABLE`. No emulador, `npm run seed:emulator
 -w functions`. A franquia do período entra em `GET /catalog` e no envio
   (`ensureAllowance`); o valor por plano ainda é pendente do bloco 3.
+- **Sincronização do catálogo (desde a #86)**: `sincronizarModelos`
+  (`onSchedule` às 03:00 de `America/Sao_Paulo`, `maxInstances: 1`) chama
+  `runModelSync` (`functions/src/catalog/sync.ts`), que lê o
+  `GET /api/v1/models` (`functions/src/openrouter/models.ts`) e só atualiza os
+  `models/{id}` existentes (por `openrouterId`): preço, `contextTokens`,
+  `inputModalities` e `imageNanoUsdPerImage`. Não cria modelo nem mexe em
+  `name`, `tier`, `overrides` ou `hidden` manual; modelo ausente vira
+  `hidden` + `hiddenBySync` e volta sozinho. Falha não grava nada e lança
+  (retry do agendador). Preço da OpenRouter (string em USD) vira nano-USD só
+  por `decimalUsdToNanoUsd`, arredondando para cima. Nos testes, `fetch`
+  simulado; o `sync.spec.ts` limpa a coleção `models` antes de cada teste.
 - **Testes do chat**: a OpenRouter é sempre simulada
   (`functions/src/testing/openrouter.ts` e `testing/chat.ts`); o `createApp`
   recebe `openrouterFetch`. Nunca chamar a API real nos testes.
