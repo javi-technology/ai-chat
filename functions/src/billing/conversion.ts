@@ -42,3 +42,40 @@ export function usdToNanoUsd(usd: unknown): number | null {
   }
   return Math.ceil(nano);
 }
+
+/** Decimal sem sinal, com notação científica opcional (`0.00000002`, `2e-8`). */
+const DECIMAL = /^(\d+)(?:\.(\d+))?(?:[eE]([-+]?\d+))?$/;
+
+/** Expoente além do qual um valor não nulo já passa do maior inteiro seguro. */
+const MAX_DECIMAL_EXPONENT = 32;
+
+/**
+ * Converte um preço em USD escrito em decimal (os preços de
+ * `GET /api/v1/models` da OpenRouter vêm em USD por token, como string) em
+ * nano-USD inteiros por `units` (ex.: 1.000.000 para "por milhão de tokens").
+ *
+ * Aritmética inteira sobre os dígitos da string, sem ponto flutuante, e
+ * arredondamento para cima: o preço gravado nunca fica abaixo do real.
+ * Negativo (a OpenRouter usa `-1` em roteadores), inválido ou acima do
+ * maior inteiro seguro devolve `null` ("sem dado"), nunca zero.
+ */
+export function decimalUsdToNanoUsd(usd: unknown, units: number): number | null {
+  if (typeof usd !== 'string') return null;
+  const match = DECIMAL.exec(usd);
+  if (!match) return null;
+  const [, integer = '', fraction = '', exponent = '0'] = match;
+  const digits = BigInt(integer + fraction);
+  if (digits === 0n) return 0;
+  // valor = digits × 10^power USD; em nano-USD por `units`, × 10^9 × units.
+  const power = Number(exponent) - fraction.length + 9;
+  if (power > MAX_DECIMAL_EXPONENT) return null;
+  const scaled = digits * BigInt(units);
+  // Divisor com mais dígitos que o dividendo: a fração positiva vira 1 nUSD.
+  if (-power > scaled.toString().length) return 1;
+  const nano = power >= 0 ? scaled * 10n ** BigInt(power) : ceilDiv(scaled, 10n ** BigInt(-power));
+  return nano > BigInt(Number.MAX_SAFE_INTEGER) ? null : Number(nano);
+}
+
+function ceilDiv(dividend: bigint, divisor: bigint): bigint {
+  return (dividend + divisor - 1n) / divisor;
+}
