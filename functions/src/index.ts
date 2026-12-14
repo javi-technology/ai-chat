@@ -23,8 +23,17 @@ const ipHashSecret = defineSecret('IP_HASH_SECRET');
  */
 const safetyApiKey = defineSecret('OPENROUTER_SAFETY_API_KEY');
 
-/** Tentativas (uma por minuto) sem custo no `/generation` antes do alerta. */
+/**
+ * Tentativas sem custo no `/generation` antes do alerta. Com uma rodada por
+ * dia (#87), 10 tentativas cobrem até 10 dias.
+ */
 const MAX_RECONCILIATION_ATTEMPTS = 10;
+
+/**
+ * Fuso das rodadas agendadas (#87): madrugada de Brasília, fora do horário de
+ * uso e sem coincidir com a `sincronizarModelos` (03:00, #86).
+ */
+const SCHEDULE_TIME_ZONE = 'America/Sao_Paulo';
 
 /** Site `ai-chat-javi` do Hosting; no emulador, também o `ng serve` local. */
 const HOSTING_ORIGINS = ['https://ai-chat-javi.web.app', 'https://ai-chat-javi.firebaseapp.com'];
@@ -66,15 +75,17 @@ export const chatApi = onRequest(
 );
 
 /**
- * Uma rodada por vez: uma instância (`maxInstances`) que atende uma
- * requisição por vez (`concurrency`; o padrão da 2ª geração é 80). Rodadas
- * sobrepostas repetiriam a consulta e a tentativa da mesma reserva
- * (`countAttempt`); o disparo que chega com a anterior ainda rodando é
- * recusado e a próxima rodada, um minuto depois, segue a fila.
+ * Uma rodada por dia, às 04:00 de Brasília (#87). Uma rodada por vez: uma
+ * instância (`maxInstances`) que atende uma requisição por vez (`concurrency`;
+ * o padrão da 2ª geração é 80). Rodadas sobrepostas repetiriam a consulta e a
+ * tentativa da mesma reserva (`countAttempt`); o disparo que chega com a
+ * anterior ainda rodando é recusado e a próxima rodada, no dia seguinte, segue
+ * a fila.
  */
 export const reconcileReservations = onSchedule(
   {
-    schedule: 'every 1 minutes',
+    schedule: '0 4 * * *',
+    timeZone: SCHEDULE_TIME_ZONE,
     secrets: [openrouterApiKey],
     maxInstances: 1,
     concurrency: 1,
@@ -89,10 +100,17 @@ export const reconcileReservations = onSchedule(
   },
 );
 
-/** Conclui exclusões de conta que falharam depois da transação (marcador). */
-export const completeAccountDeletions = onSchedule({ schedule: 'every 10 minutes' }, async () => {
-  await completePendingDeletions(getDb());
-});
+/**
+ * Conclui exclusões de conta que falharam depois da transação (marcador). Uma
+ * rodada por semana, domingo às 04:30 de Brasília (#87); repetir a exclusão
+ * conclui antes.
+ */
+export const completeAccountDeletions = onSchedule(
+  { schedule: '30 4 * * 0', timeZone: SCHEDULE_TIME_ZONE },
+  async () => {
+    await completePendingDeletions(getDb());
+  },
+);
 
 /**
  * Sincronização diária do catálogo com o `GET /api/v1/models` da OpenRouter
@@ -103,7 +121,7 @@ export const completeAccountDeletions = onSchedule({ schedule: 'every 10 minutes
 export const sincronizarModelos = onSchedule(
   {
     schedule: '0 3 * * *',
-    timeZone: 'America/Sao_Paulo',
+    timeZone: SCHEDULE_TIME_ZONE,
     maxInstances: 1,
     concurrency: 1,
     retryCount: 3,

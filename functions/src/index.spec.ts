@@ -55,8 +55,11 @@ describe('chatApi', () => {
 });
 
 describe('reconcileReservations', () => {
-  it('roda a cada minuto em us-central1 com a chave da OpenRouter', () => {
-    expect(reconcileReservations.__endpoint.scheduleTrigger?.schedule).toBe('every 1 minutes');
+  it('roda uma vez por dia, às 04:00 de Brasília, em us-central1 com a chave da OpenRouter', () => {
+    expect(reconcileReservations.__endpoint.scheduleTrigger).toMatchObject({
+      schedule: '0 4 * * *',
+      timeZone: 'America/Sao_Paulo',
+    });
     expect(reconcileReservations.__endpoint.region).toEqual(['us-central1']);
     expect(reconcileReservations.__endpoint.secretEnvironmentVariables).toEqual([
       expect.objectContaining({ key: 'OPENROUTER_API_KEY' }),
@@ -69,8 +72,11 @@ describe('reconcileReservations', () => {
 });
 
 describe('completeAccountDeletions', () => {
-  it('conclui as exclusões pendentes a cada 10 minutos em us-central1', () => {
-    expect(completeAccountDeletions.__endpoint.scheduleTrigger?.schedule).toBe('every 10 minutes');
+  it('conclui as exclusões pendentes uma vez por semana, domingo às 04:30 de Brasília, em us-central1', () => {
+    expect(completeAccountDeletions.__endpoint.scheduleTrigger).toMatchObject({
+      schedule: '30 4 * * 0',
+      timeZone: 'America/Sao_Paulo',
+    });
     expect(completeAccountDeletions.__endpoint.region).toEqual(['us-central1']);
   });
 });
