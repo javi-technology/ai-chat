@@ -2,7 +2,14 @@ import { randomUUID } from 'node:crypto';
 import { logger } from 'firebase-functions';
 import { HttpError } from '../errors';
 import { testDb } from '../testing/firestore';
-import { acceptsImages, indicativeNanoUsd, listModels, readModel, readPlan } from './catalog';
+import {
+  acceptsImages,
+  indicativeNanoUsd,
+  listModels,
+  modelPrice,
+  readModel,
+  readPlan,
+} from './catalog';
 
 const db = testDb();
 
@@ -116,6 +123,22 @@ describe('acceptsImages', () => {
     vi.spyOn(logger, 'warn').mockImplementation(() => undefined);
     const id = `m-${randomUUID()}`;
     await db.doc(`models/${id}`).set(model({ inputModalities: 'image' }));
+    await expect(readModel(db, id)).rejects.toMatchObject({ code: 'MODEL_UNAVAILABLE' });
+  });
+});
+
+describe('modelPrice', () => {
+  it('repassa o preço por imagem do modelo (imageNanoUsdPerImage) ao pior caso (#83)', async () => {
+    const id = `m-${randomUUID()}`;
+    await db.doc(`models/${id}`).set(model({ imageNanoUsdPerImage: 1_445_000 }));
+    expect(modelPrice(await readModel(db, id))).toMatchObject({ imageNanoUsdPerImage: 1_445_000 });
+    expect(modelPrice({ id: 'm', ...model() } as never)).not.toHaveProperty('imageNanoUsdPerImage');
+  });
+
+  it('preço por imagem negativo invalida o modelo', async () => {
+    vi.spyOn(logger, 'warn').mockImplementation(() => undefined);
+    const id = `m-${randomUUID()}`;
+    await db.doc(`models/${id}`).set(model({ imageNanoUsdPerImage: -1 }));
     await expect(readModel(db, id)).rejects.toMatchObject({ code: 'MODEL_UNAVAILABLE' });
   });
 });

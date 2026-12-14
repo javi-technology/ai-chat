@@ -9,6 +9,8 @@ export interface ModelPrice extends PricePerMillion {
   modelId: string;
   /** Preço que vale quando a entrada passa de `minPromptTokens`. */
   overrides?: readonly (PricePerMillion & { minPromptTokens: number })[];
+  /** Preço por imagem de entrada (`pricing.image` da OpenRouter), quando o modelo cobra (#83). */
+  imageNanoUsdPerImage?: number;
 }
 
 export interface WorstCaseInput {
@@ -18,6 +20,8 @@ export interface WorstCaseInput {
   maxTokens: number;
   /** Modelo pedido e fallbacks (`models`); vale o mais caro. */
   models: readonly ModelPrice[];
+  /** Imagens de entrada (#83); os tokens delas já vêm em `inputTokens`. */
+  images?: number;
 }
 
 const TOKENS_PER_MILLION = 1_000_000n;
@@ -41,27 +45,39 @@ function effectivePrice(model: ModelPrice, inputTokens: number): PricePerMillion
   return effective;
 }
 
-function costNanoUsd(model: ModelPrice, inputTokens: bigint, maxTokens: bigint): bigint {
+function costNanoUsd(
+  model: ModelPrice,
+  inputTokens: bigint,
+  maxTokens: bigint,
+  images: bigint,
+): bigint {
   const price = effectivePrice(model, Number(inputTokens));
   const prompt = requireNonNegativeInteger(price.promptNanoUsdPerMTokens, 'Preço de entrada');
   const completion = requireNonNegativeInteger(price.completionNanoUsdPerMTokens, 'Preço de saída');
+  const perImage = requireNonNegativeInteger(model.imageNanoUsdPerImage ?? 0, 'Preço por imagem');
   const total = inputTokens * prompt + maxTokens * completion;
-  return (total + TOKENS_PER_MILLION - 1n) / TOKENS_PER_MILLION;
+  return (total + TOKENS_PER_MILLION - 1n) / TOKENS_PER_MILLION + images * perImage;
 }
 
 /**
  * Custo de pior caso de uma mensagem, em nano-USD, arredondado para cima:
- * entrada estimada + `max_tokens` (com raciocínio) pelo preço do modelo mais
- * caro da lista. Preço ausente nunca vira zero: lança erro.
+ * entrada estimada + `max_tokens` (com raciocínio) + imagens pelo preço do
+ * modelo mais caro da lista. Preço ausente nunca vira zero: lança erro.
  */
-export function worstCaseNanoUsd({ inputTokens, maxTokens, models }: WorstCaseInput): number {
+export function worstCaseNanoUsd({
+  inputTokens,
+  maxTokens,
+  models,
+  images = 0,
+}: WorstCaseInput): number {
   const input = requireNonNegativeInteger(inputTokens, 'Tokens de entrada');
   const output = requireNonNegativeInteger(maxTokens, 'max_tokens');
+  const imageCount = requireNonNegativeInteger(images, 'Imagens');
   if (models.length === 0) {
     throw new RangeError('A lista de modelos precisa ter ao menos um modelo.');
   }
   const highest = models
-    .map((model) => costNanoUsd(model, input, output))
+    .map((model) => costNanoUsd(model, input, output, imageCount))
     .reduce((a, b) => (b > a ? b : a));
   if (highest > BigInt(Number.MAX_SAFE_INTEGER)) {
     throw new RangeError('Pior caso acima do maior inteiro seguro.');

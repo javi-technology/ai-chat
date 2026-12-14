@@ -41,6 +41,8 @@ const modelSchema = priceSchema.extend({
    * OpenRouter), criado na operação (#83). Ausente: só texto.
    */
   inputModalities: z.array(z.string().min(1)).optional(),
+  /** Preço por imagem de entrada (`pricing.image` da OpenRouter), quando o modelo cobra (#83). */
+  imageNanoUsdPerImage: nonNegativeInt.optional(),
 });
 
 export type CatalogEntry = z.infer<typeof modelSchema> & { id: string };
@@ -85,12 +87,14 @@ export function acceptsImages(model: CatalogEntry): boolean {
 
 /** Preço do modelo no formato do cálculo de pior caso. */
 export function modelPrice(model: CatalogEntry): ModelPrice {
-  const { promptNanoUsdPerMTokens, completionNanoUsdPerMTokens, overrides } = model;
+  const { promptNanoUsdPerMTokens, completionNanoUsdPerMTokens, overrides, imageNanoUsdPerImage } =
+    model;
   return {
     modelId: model.id,
     promptNanoUsdPerMTokens,
     completionNanoUsdPerMTokens,
     ...(overrides ? { overrides } : {}),
+    ...(imageNanoUsdPerImage === undefined ? {} : { imageNanoUsdPerImage }),
   };
 }
 

@@ -18,6 +18,27 @@ describe('worstCaseNanoUsd', () => {
     expect(worstCaseNanoUsd({ inputTokens: 2000, maxTokens: 512, models: [basic] })).toBe(65_600);
   });
 
+  it('soma o preço por imagem do modelo (pricing.image) a cada imagem (#83)', () => {
+    const vision: ModelPrice = { ...basic, imageNanoUsdPerImage: 1_000_000 };
+    expect(
+      worstCaseNanoUsd({ inputTokens: 2000, maxTokens: 512, images: 2, models: [vision] }),
+    ).toBe(65_600 + 2_000_000);
+  });
+
+  it('sem imagens ou sem preço por imagem, o pior caso não muda', () => {
+    const vision: ModelPrice = { ...basic, imageNanoUsdPerImage: 1_000_000 };
+    expect(worstCaseNanoUsd({ inputTokens: 2000, maxTokens: 512, models: [vision] })).toBe(65_600);
+    expect(
+      worstCaseNanoUsd({ inputTokens: 2000, maxTokens: 512, images: 3, models: [basic] }),
+    ).toBe(65_600);
+  });
+
+  it('recusa número de imagens que não é inteiro não negativo', () => {
+    expect(() =>
+      worstCaseNanoUsd({ inputTokens: 1, maxTokens: 1, images: -1, models: [basic] }),
+    ).toThrow(RangeError);
+  });
+
   it('usa o modelo mais caro da lista de fallback', () => {
     expect(worstCaseNanoUsd({ inputTokens: 21, maxTokens: 64, models: [basic, expensive] })).toBe(
       21 * 8_000 + 64 * 40_000,
