@@ -80,7 +80,16 @@ async function requestGenerationCost(
     throw new Error(`GET /generation respondeu ${String(response.status)}.`);
   }
 
-  const body = (await response.json()) as { data?: Record<string, unknown> };
+  let body: { data?: Record<string, unknown> };
+  try {
+    body = (await response.json()) as typeof body;
+  } catch (error) {
+    // Corpo que não é JSON é resposta inesperada: lança, como o 401. Prazo
+    // estourado ou conexão caída no meio do corpo é falha de rede: sem dado.
+    if (error instanceof SyntaxError) throw error;
+    logger.warn('openrouter.generation_network_error', { generationId });
+    return NO_DATA;
+  }
   const data = body.data ?? {};
   const costNanoUsd = usdToNanoUsd(data['total_cost']);
   const model = data['model'];
