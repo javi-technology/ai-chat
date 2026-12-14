@@ -400,6 +400,54 @@ describe('imagem para modelo sem visão (#85)', () => {
   });
 });
 
+describe('alternativas do 402 com imagem no histórico (#85)', () => {
+  const VISION = { inputModalities: ['text', 'image'] };
+
+  async function newModel(model: object): Promise<string> {
+    const id = `model-${randomUUID()}`;
+    await db.doc(`models/${id}`).set(model);
+    return id;
+  }
+
+  it('pedido com visão e imagem só no histórico: modelo sem visão é avaliado sem conversão', async () => {
+    const ctx = await setup(testModel(VISION));
+    const { app: target } = app(fakeOpenRouter());
+    await send(target, ctx, { content: 'Veja', images: [testImage()] });
+    // Conversão caríssima: se fosse somada, o modelo sem visão não caberia.
+    await seedImageDescription(db, visionDescriptionModel({ promptNanoUsdPerMTokens: 1e12 }));
+    const expensive = await newModel(testModel({ ...VISION, imageNanoUsdPerImage: 5_000_000 }));
+    const textCheap = await newModel(testModel());
+
+    const response = await send(target, { ...ctx, modelId: expensive }, { content: 'E agora?' });
+
+    expect(response.status).toBe(402);
+    const { alternativeModels } = response.body as { alternativeModels: string[] };
+    expect(alternativeModels).toContain(textCheap);
+    expect(alternativeModels).not.toContain(expensive);
+  });
+
+  it('pedido sem visão: modelo com visão é avaliado com as imagens do histórico e a nova', async () => {
+    const ctx = await setup();
+    const { app: target } = app(fakeOpenRouter(), [describedImage(), describedImage()]);
+    await send(target, ctx, { content: 'Veja', images: [testImage()] });
+    const expensive = await newModel(testModel({ completionNanoUsdPerMTokens: 2e13 }));
+    // Franquia de teste de 1.000.000 nUSD: duas imagens a 300 mil cabem, a 600 mil não.
+    const visionFits = await newModel(testModel({ ...VISION, imageNanoUsdPerImage: 300_000 }));
+    const visionTooDear = await newModel(testModel({ ...VISION, imageNanoUsdPerImage: 600_000 }));
+
+    const response = await send(
+      target,
+      { ...ctx, modelId: expensive },
+      { content: 'E esta?', images: [testImage()] },
+    );
+
+    expect(response.status).toBe(402);
+    const { alternativeModels } = response.body as { alternativeModels: string[] };
+    expect(alternativeModels).toContain(visionFits);
+    expect(alternativeModels).not.toContain(visionTooDear);
+  });
+});
+
 describe('conversor padrão do app (#85)', () => {
   it('sem conversor injetado, o app converte pela OpenRouter com o modelo de config/imageDescription', async () => {
     const ctx = await setup();

@@ -155,7 +155,7 @@ async function buildContext(
   conversationId: string | null,
   current: { content: string; images: readonly string[] },
   vision: boolean,
-): Promise<ContextMessage[]> {
+): Promise<{ context: ContextMessage[]; historyImages: number }> {
   const history = conversationId === null ? [] : await listMessages(db, conversationId);
   const ids = history.flatMap((m) => (m.attachments ?? []).map((a) => a.id));
   const urls =
@@ -176,7 +176,7 @@ async function buildContext(
     const text = withMarkers(content, attachments.length - images.length);
     return images.length === 0 ? { role, content: text } : { role, content: text, images };
   };
-  return [
+  const context: ContextMessage[] = [
     ...history
       .filter((message) => message.content !== '' || (message.attachments?.length ?? 0) > 0)
       .map(toMessage),
@@ -184,6 +184,8 @@ async function buildContext(
       ? { role: 'user', content: current.content }
       : { role: 'user', content: current.content, images: current.images },
   ];
+
+  return { context, historyImages: ids.length };
 }
 
 function imageCount(context: readonly ContextMessage[]): number {
@@ -205,7 +207,10 @@ function safetyTurns(context: readonly ContextMessage[]) {
  */
 interface MessageShape {
   textTokens: number;
-  images: number;
+  /** Imagens que iriam direto a um modelo com visão: as do histórico e as novas. */
+  visionImages: number;
+  /** Imagens novas, que um modelo sem visão recebe convertidas (as do histórico já são texto). */
+  newImages: number;
   /** Pior caso da conversão de uma imagem; `null` sem conversão disponível. */
   conversionNanoUsd: () => Promise<number | null>;
 }
@@ -217,24 +222,25 @@ interface MessageShape {
 async function messageWorstCase(
   model: CatalogEntry,
   maxTokens: number,
-  { textTokens, images, conversionNanoUsd }: MessageShape,
+  { textTokens, visionImages, newImages, conversionNanoUsd }: MessageShape,
 ): Promise<number | null> {
-  if (images === 0 || acceptsImages(model)) {
+  if (acceptsImages(model)) {
     return worstCaseNanoUsd({
-      inputTokens: textTokens + estimateImageTokens(images),
+      inputTokens: textTokens + estimateImageTokens(visionImages),
       maxTokens,
       models: [modelPrice(model)],
-      images,
+      images: visionImages,
     });
   }
-  const conversion = await conversionNanoUsd();
-  if (conversion === null) return null;
   const answer = worstCaseNanoUsd({
-    inputTokens: textTokens + images * IMAGE_DESCRIPTION_TOKENS,
+    inputTokens: textTokens + newImages * IMAGE_DESCRIPTION_TOKENS,
     maxTokens,
     models: [modelPrice(model)],
   });
-  return answer + images * conversion;
+  if (newImages === 0) return answer;
+  const conversion = await conversionNanoUsd();
+  if (conversion === null) return null;
+  return answer + newImages * conversion;
 }
 
 /** Modelos do plano que caberiam no saldo, para a sugestão do `402`. */
@@ -441,7 +447,7 @@ export function sendMessage({
         .then(conversionWorstCase)
         .catch(() => null));
 
-    const context = await buildContext(
+    const { context, historyImages } = await buildContext(
       db,
       conversationId,
       {
@@ -472,7 +478,8 @@ export function sendMessage({
 
     const shape: MessageShape = {
       textTokens,
-      images: images + pendingImages,
+      visionImages: historyImages + body.attachments.length,
+      newImages: body.attachments.length,
       conversionNanoUsd: imageDescriber ? conversionNanoUsd : () => Promise.resolve(null),
     };
     await ensureAllowance(db, uid, planId, plan, now());
