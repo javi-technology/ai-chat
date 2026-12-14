@@ -202,15 +202,6 @@ export function imageTooLargeError(): HttpError {
   );
 }
 
-/** Imagem enviada a um modelo sem entrada de imagem no catálogo (#83). */
-export function imageNotSupportedError(): HttpError {
-  return new HttpError(
-    422,
-    'IMAGE_NOT_SUPPORTED',
-    'O modelo escolhido não aceita imagens. Escolha um modelo com visão ou remova a imagem.',
-  );
-}
-
 /**
  * A conversão da imagem em texto para o modelo sem visão falhou, expirou ou
  * voltou vazia (#85). 4xx de propósito: a mensagem decidida chega ao
