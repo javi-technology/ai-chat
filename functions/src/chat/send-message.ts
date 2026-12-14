@@ -60,8 +60,8 @@ import {
 import { validateImage, type ValidatedImage } from './images';
 import { ensureAllowance, ensureFreeQuota } from './allowance';
 import {
+  clampDescription,
   describedImageText,
-  IMAGE_DESCRIPTION_MAX_CHARS,
   IMAGE_DESCRIPTION_MAX_TOKENS,
   IMAGE_DESCRIPTION_PROMPT,
   IMAGE_DESCRIPTION_TOKENS,
@@ -575,7 +575,7 @@ export function sendMessage({
         await releaseFrom(index + 1);
         return;
       }
-      const text = outcome.text.trim().slice(0, IMAGE_DESCRIPTION_MAX_CHARS);
+      const text = clampDescription(outcome.text);
       if (outcome.failed || text === '') {
         logger.warn('chat.image_description_failed', { requestId: body.requestId });
         await refundStage(db, stageKey, outcome);

@@ -1,11 +1,23 @@
 import { contentChunk, controlledSse, sseResponse, usageChunk } from '../testing/openrouter';
 import { jpegDataUrl } from '../testing/images';
 import {
+  clampDescription,
+  IMAGE_DESCRIPTION_MAX_CHARS,
   IMAGE_DESCRIPTION_MAX_TOKENS,
   IMAGE_DESCRIPTION_TIMEOUT_MS,
   IMAGE_DESCRIPTION_PROMPT,
   openRouterImageDescriber,
 } from './image-description';
+
+/** UTF-16 bem formado: `encodeURIComponent` lança com substituto solto. */
+function isWellFormed(text: string): boolean {
+  try {
+    encodeURIComponent(text);
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 /** Conversor real (#85) sobre uma OpenRouter simulada: nenhum teste chama a API. */
 const MODEL = { openrouterId: 'google/gemini-2.5-flash-lite', tier: 'basic' as const };
@@ -203,5 +215,46 @@ describe('openRouterImageDescriber', () => {
 
       expect(vi.getTimerCount()).toBe(0);
     });
+  });
+});
+
+describe('clampDescription', () => {
+  const MAX = IMAGE_DESCRIPTION_MAX_CHARS;
+
+  it('emoji exatamente na fronteira sai inteiro, sem deixar substituto solto', () => {
+    const result = clampDescription(`${'a'.repeat(MAX - 1)}😀`);
+
+    expect(result).toBe('a'.repeat(MAX - 1));
+    expect(isWellFormed(result)).toBe(true);
+  });
+
+  it('emoji logo antes da fronteira é preservado', () => {
+    const result = clampDescription(`${'a'.repeat(MAX - 2)}😀b`);
+
+    expect(result).toBe(`${'a'.repeat(MAX - 2)}😀`);
+    expect(result).toHaveLength(MAX);
+    expect(isWellFormed(result)).toBe(true);
+  });
+
+  it('texto curto só perde os espaços das pontas', () => {
+    expect(clampDescription('  Placa PARE.  ')).toBe('Placa PARE.');
+  });
+
+  it('substituto solto na entrada vira o caractere de substituição', () => {
+    const result = clampDescription('\uD800abc\uDC00');
+
+    expect(result).toBe('\uFFFDabc\uFFFD');
+    expect(isWellFormed(result)).toBe(true);
+  });
+
+  it('espaço que sobra no fim depois do corte sai', () => {
+    expect(clampDescription(`${'a'.repeat(MAX - 1)} ${'b'.repeat(10)}`)).toBe('a'.repeat(MAX - 1));
+  });
+
+  it('nunca passa do teto em unidades UTF-16', () => {
+    const result = clampDescription('😀'.repeat(MAX));
+
+    expect(result.length).toBeLessThanOrEqual(MAX);
+    expect(isWellFormed(result)).toBe(true);
   });
 });

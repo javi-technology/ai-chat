@@ -29,6 +29,16 @@ import {
   type ImageDescription,
 } from './image-description';
 
+/** UTF-16 bem formado: `encodeURIComponent` lança com substituto solto. */
+function isWellFormed(text: string): boolean {
+  try {
+    encodeURIComponent(text);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Imagem para modelo sem visão (#85): o backend converte a imagem em texto
  * com o modelo de visão de `config/imageDescription` (simulado) e manda a
@@ -194,6 +204,28 @@ describe('imagem para modelo sem visão (#85)', () => {
 
     const cut = 'a'.repeat(IMAGE_DESCRIPTION_MAX_CHARS);
     expect(openRouter.bodies[0]?.messages.at(-1)?.content).toBe(`Leia\n${describedImageText(cut)}`);
+  });
+
+  it('corte com emoji na fronteira grava e envia texto bem formado', async () => {
+    const ctx = await setup();
+    const openRouter = fakeOpenRouter();
+    const text = `${'a'.repeat(IMAGE_DESCRIPTION_MAX_CHARS - 1)}😀`;
+
+    await send(app(openRouter, [describedImage({ text })]).app, ctx, {
+      content: 'Leia',
+      images: [testImage()],
+    });
+
+    const [user] = await messages(ctx.conversationId);
+    const [attachment] = user?.['attachments'] as { id: string }[];
+    const stored = await db
+      .doc(`conversations/${ctx.conversationId}/attachments/${attachment?.id ?? ''}`)
+      .get();
+    const description = stored.get('description') as string;
+    expect(description).toBe('a'.repeat(IMAGE_DESCRIPTION_MAX_CHARS - 1));
+    expect(isWellFormed(description)).toBe(true);
+    const sent = openRouter.bodies[0]?.messages.at(-1)?.content as string;
+    expect(isWellFormed(sent)).toBe(true);
   });
 
   it('reserva a conversão como etapa própria e acerta pelo usage dela', async () => {
