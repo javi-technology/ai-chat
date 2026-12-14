@@ -47,6 +47,7 @@ describe('fetchOpenRouterModels', () => {
           imageNanoUsdPerImage: 217_000,
         },
       ],
+      invalidIds: [],
     });
     const [url, init] = fakeFetch.mock.calls[0] ?? [];
     expect(url).toBe('https://openrouter.ai/api/v1/models');
@@ -89,6 +90,13 @@ describe('fetchOpenRouterModels', () => {
     });
     expect(warn).toHaveBeenCalledWith('openrouter.models_invalid_item', { openrouterId: null });
     expect(warn).toHaveBeenCalledTimes(5);
+    // O modelo curado com item inválido fica intacto, não é tratado como ausente.
+    expect(result.kind === 'ok' && result.invalidIds).toEqual([
+      'roteador/auto',
+      'sem/contexto',
+      'sem/modalidades',
+      'imagem/negativa',
+    ]);
   });
 
   it.each([

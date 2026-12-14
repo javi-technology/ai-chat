@@ -25,7 +25,8 @@ export interface OpenRouterModel {
 }
 
 export type ModelsResult =
-  | { kind: 'ok'; models: OpenRouterModel[] }
+  /** `invalidIds`: slugs de itens presentes, mas inválidos (ignorados). */
+  | { kind: 'ok'; models: OpenRouterModel[]; invalidIds: string[] }
   | { kind: 'failed'; reason: 'network' | 'timeout' | 'invalid_payload' }
   | { kind: 'failed'; reason: 'http'; status: number };
 
@@ -82,16 +83,19 @@ async function requestModels(fetchFn: typeof fetch, signal: AbortSignal): Promis
   }
   const envelope = envelopeSchema.safeParse(body);
   if (!envelope.success) return { kind: 'failed', reason: 'invalid_payload' };
-  return { kind: 'ok', models: envelope.data.data.flatMap(toModel) };
-}
-
-function toModel(raw: unknown): OpenRouterModel[] {
-  const model = parseItem(raw);
-  if (!model) {
-    logger.warn('openrouter.models_invalid_item', { openrouterId: rawId(raw) });
-    return [];
+  const models: OpenRouterModel[] = [];
+  const invalidIds: string[] = [];
+  for (const raw of envelope.data.data) {
+    const model = parseItem(raw);
+    if (model) {
+      models.push(model);
+      continue;
+    }
+    const openrouterId = rawId(raw);
+    logger.warn('openrouter.models_invalid_item', { openrouterId });
+    if (openrouterId !== null) invalidIds.push(openrouterId);
   }
-  return [model];
+  return { kind: 'ok', models, invalidIds };
 }
 
 function parseItem(raw: unknown): OpenRouterModel | null {
