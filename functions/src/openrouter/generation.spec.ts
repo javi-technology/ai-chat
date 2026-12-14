@@ -1,4 +1,4 @@
-import { fetchGenerationCost } from './generation';
+import { fetchGenerationCost, GENERATION_TIMEOUT_MS } from './generation';
 
 function jsonResponse(status: number, body: unknown): Response {
   return new Response(JSON.stringify(body), {
@@ -74,6 +74,44 @@ describe('fetchGenerationCost', () => {
 
     expect(await fetchGenerationCost('gen-1', { apiKey: 'k', fetch: fakeFetch })).toEqual({
       kind: 'no_data',
+    });
+  });
+
+  describe('consulta pendurada', () => {
+    beforeEach(() => {
+      vi.useFakeTimers();
+    });
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    /** `fetch` que só termina quando o sinal da requisição aborta. */
+    const hangingFetch = vi.fn<typeof fetch>(
+      (_url, init) =>
+        new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener('abort', () => {
+            reject(new DOMException('This operation was aborted', 'AbortError'));
+          });
+        }),
+    );
+
+    it('desiste no prazo e devolve sem dado, nunca custo zero', async () => {
+      let settled = false;
+      const result = fetchGenerationCost('gen-1', { apiKey: 'k', fetch: hangingFetch }).finally(
+        () => {
+          settled = true;
+        },
+      );
+
+      await vi.advanceTimersByTimeAsync(GENERATION_TIMEOUT_MS - 1);
+      expect(settled).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+
+      expect(await result).toEqual({ kind: 'no_data' });
+    });
+
+    it('usa um prazo de 10 s', () => {
+      expect(GENERATION_TIMEOUT_MS).toBe(10_000);
     });
   });
 
