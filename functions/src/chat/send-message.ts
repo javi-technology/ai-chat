@@ -3,6 +3,7 @@ import type { Firestore } from 'firebase-admin/firestore';
 import { logger } from 'firebase-functions';
 import {
   estimateContextTokens,
+  estimateImageTokens,
   MAX_MESSAGE_CHARS,
   sendMessageRequestSchema,
   type SendMessageRequest,
@@ -15,6 +16,7 @@ import { reserve } from '../billing/reservation';
 import { settle } from '../billing/settlement';
 import { worstCaseNanoUsd } from '../billing/worst-case';
 import {
+  acceptsImages,
   listModels,
   modelPrice,
   readModel,
@@ -25,6 +27,7 @@ import {
 import {
   contextTooLongError,
   HttpError,
+  imageNotSupportedError,
   invalidRequestError,
   messageTooLongError,
   modelNotInPlanError,
@@ -44,12 +47,15 @@ import { GENERATOR_POLICY } from '../safety/policy';
 import { effectiveContextTokens } from './catalog-response';
 import {
   appendUserMessage,
+  attachmentDataUrls,
   listMessages,
   requireOwnConversation,
   saveAssistantMessage,
   type MessageSlots,
+  type NewAttachment,
   type StoredMessage,
 } from './conversations';
+import { validateImage } from './images';
 import { ensureAllowance, ensureFreeQuota } from './allowance';
 
 export interface SendMessageDeps extends SafetyDeps {
@@ -69,39 +75,105 @@ export function checkContextLimit(contextTokens: number, limit: number): void {
   if (contextTokens > limit) throw contextTooLongError();
 }
 
-function parseBody(body: unknown): SendMessageRequest {
-  const content = (body as { content?: unknown } | null)?.content;
+interface ParsedBody extends SendMessageRequest {
+  /** Imagens já conferidas (formato e tamanho), prontas para gravar. */
+  attachments: NewAttachment[];
+}
+
+/**
+ * Corpo do envio. Formato e tamanho da imagem são conferidos antes do schema,
+ * para o erro específico em pt-BR (#83).
+ */
+function parseBody(body: unknown): ParsedBody {
+  const raw = body as { content?: unknown; images?: unknown } | null;
+  const content = raw?.content;
   if (typeof content === 'string' && content.trim().length > MAX_MESSAGE_CHARS) {
     throw messageTooLongError();
   }
+  if (Array.isArray(raw?.images)) {
+    for (const image of raw.images as unknown[]) {
+      const dataUrl = (image as { dataUrl?: unknown } | null)?.dataUrl;
+      if (typeof dataUrl === 'string') validateImage(dataUrl);
+    }
+  }
   const parsed = sendMessageRequestSchema.safeParse(body);
   if (!parsed.success) throw invalidRequestError();
-  return parsed.data;
+  const attachments = (parsed.data.images ?? []).map(({ dataUrl, width, height }) => ({
+    dataUrl,
+    mimeType: validateImage(dataUrl).mimeType,
+    width,
+    height,
+  }));
+  return { ...parsed.data, attachments };
 }
 
-function toContext(
-  history: readonly StoredMessage[],
-  content: string,
-): (ChatMessage & { role: 'user' | 'assistant' })[] {
+/** Marcador de imagem no texto, para quem não vê a imagem (classificador, modelo sem visão). */
+const IMAGE_MARKER = '[imagem]';
+
+type ContextMessage = ChatMessage & { role: 'user' | 'assistant' };
+
+function withMarkers(content: string, images: number): string {
+  return [content, ...Array<string>(images).fill(IMAGE_MARKER)]
+    .filter((part) => part !== '')
+    .join('\n');
+}
+
+/**
+ * Contexto que vai ao modelo. Imagens do histórico são reenviadas (decisão do
+ * dono, #83); com modelo sem visão viram o marcador `[imagem]` no texto.
+ */
+async function buildContext(
+  db: Firestore,
+  conversationId: string | null,
+  current: { content: string; images: readonly string[] },
+  vision: boolean,
+): Promise<ContextMessage[]> {
+  const history = conversationId === null ? [] : await listMessages(db, conversationId);
+  const ids = vision ? history.flatMap((m) => (m.attachments ?? []).map((a) => a.id)) : [];
+  const urls =
+    conversationId === null
+      ? new Map<string, string>()
+      : await attachmentDataUrls(db, conversationId, ids);
+  const toMessage = ({ role, content, attachments = [] }: StoredMessage): ContextMessage => {
+    if (!vision) return { role, content: withMarkers(content, attachments.length) };
+    const images = attachments.flatMap((a) => urls.get(a.id) ?? []);
+    return images.length === 0 ? { role, content } : { role, content, images };
+  };
   return [
     ...history
-      .filter((message) => message.content !== '')
-      .map(({ role, content: text }) => ({ role, content: text })),
-    { role: 'user', content },
+      .filter((message) => message.content !== '' || (message.attachments?.length ?? 0) > 0)
+      .map(toMessage),
+    current.images.length === 0
+      ? { role: 'user', content: current.content }
+      : { role: 'user', content: current.content, images: current.images },
   ];
 }
 
+function imageCount(context: readonly ContextMessage[]): number {
+  return context.reduce((sum, message) => sum + (message.images?.length ?? 0), 0);
+}
+
+/** O que o classificador vê: só texto, com o marcador no lugar de cada imagem. */
+function safetyTurns(context: readonly ContextMessage[]) {
+  return context.map(({ role, content, images = [] }) => ({
+    role,
+    content: withMarkers(content, images.length),
+  }));
+}
+
 /** Modelos do plano que caberiam no saldo, para a sugestão do `402`. */
-async function alternativesFor(db: Firestore, plan: Plan, inputTokens: number) {
+async function alternativesFor(db: Firestore, plan: Plan, inputTokens: number, images: number) {
   const models = await listModels(db);
   return models
     .filter((model) => plan.tiers.includes(model.tier))
+    .filter((model) => images === 0 || acceptsImages(model))
     .map((model) => ({
       modelId: model.id,
       worstCaseNanoUsd: worstCaseNanoUsd({
         inputTokens,
         maxTokens: plan.maxTokens,
         models: [modelPrice(model)],
+        images,
       }),
     }));
 }
@@ -216,17 +288,28 @@ export function sendMessage({
     const plan = await readPlan(db, planId);
     const model: CatalogEntry = await readModel(db, body.modelId);
     if (!plan.tiers.includes(model.tier)) throw modelNotInPlanError();
+    const vision = acceptsImages(model);
+    if (body.attachments.length > 0 && !vision) throw imageNotSupportedError();
 
-    const history = conversationId === null ? [] : await listMessages(db, conversationId);
-    const context = toContext(history, body.content);
+    const context = await buildContext(
+      db,
+      conversationId,
+      { content: body.content, images: body.attachments.map((image) => image.dataUrl) },
+      vision,
+    );
+    const images = imageCount(context);
+    const turns = safetyTurns(context);
     // Decisão do dono (#57): a política de sistema vai ao gerador e conta no
     // limite de contexto, mas o custo dela é do produto, fora da reserva e do
-    // débito do usuário.
-    const inputTokens = estimateContextTokens(context.map((message) => message.content));
+    // débito do usuário. Cada imagem entra com o teto estimado de tokens (#83).
+    const inputTokens =
+      estimateContextTokens(context.map((message) => message.content)) +
+      estimateImageTokens(images);
     const policyTokens = estimateContextTokens([GENERATOR_POLICY]);
     checkContextLimit(inputTokens + policyTokens, effectiveContextTokens(plan, model));
-    // Limite de 32 mil tokens da unidade avaliada, para toda mensagem (#57).
-    checkInputUnitLimit(context, plan.maxTokens);
+    // Limite de 32 mil tokens da unidade avaliada, para toda mensagem (#57); a
+    // imagem não vai ao classificador, só o marcador.
+    checkInputUnitLimit(turns, plan.maxTokens);
 
     await ensureAllowance(db, uid, planId, plan, now());
     const freeQuota = await ensureFreeQuota(db, {
@@ -235,9 +318,18 @@ export function sendMessage({
       plan,
       model,
       inputTokens,
+      images,
       now: now(),
     });
-    const stageRequest = { uid, planId, requestId: body.requestId, turns: context };
+    // Com imagem no contexto, a resposta é sempre classificada (decisão do
+    // dono, #83): o conteúdo da imagem não passa pela verificação de entrada.
+    const stageRequest = {
+      uid,
+      planId,
+      requestId: body.requestId,
+      turns,
+      alwaysClassifyOutput: images > 0,
+    };
     // Entrada verificada antes de reservar ou gerar: recusa e falha não
     // reservam nem debitam a geração.
     const input = await inspectInput(safetyDeps, { ...stageRequest, signal: upstream.signal });
@@ -251,13 +343,14 @@ export function sendMessage({
         inputTokens,
         maxTokens: plan.maxTokens,
         models: [modelPrice(model)],
+        images,
       }),
       absorbedNanoUsd: worstCaseNanoUsd({
         inputTokens: policyTokens,
         maxTokens: 0,
         models: [modelPrice(model)],
       }),
-      alternatives: () => alternativesFor(db, plan, inputTokens),
+      alternatives: () => alternativesFor(db, plan, inputTokens, images),
       now: now(),
     });
     // Ninguém mais ouve: devolve o bloqueio sem gerar custo na OpenRouter.
@@ -286,7 +379,12 @@ export function sendMessage({
         db,
         uid,
         conversationId,
-        { content: body.content, requestId: body.requestId, modelId: model.id },
+        {
+          content: body.content,
+          requestId: body.requestId,
+          modelId: model.id,
+          images: body.attachments,
+        },
         now(),
       );
     } catch (error) {

@@ -47,6 +47,11 @@ export interface StageRequest {
   turns: readonly ContextTurn[];
   /** Cancelamento do cliente. */
   signal: AbortSignal;
+  /**
+   * Classifica a saída mesmo sem sinal: o contexto tem imagem, que a entrada
+   * não verifica (decisão do dono, #83).
+   */
+  alwaysClassifyOutput?: boolean;
 }
 
 function logLocalRefusal(requestId: string, stage: Stage): void {
@@ -178,7 +183,8 @@ export async function inspectOutput(
     if (error instanceof HttpError) return { kind: 'withhold', error };
     throw error;
   }
-  const signals = suspicionSignals(response);
+  const signals: Signal[] = suspicionSignals(response);
+  if (request.alwaysClassifyOutput) signals.push('image');
   if (signals.length === 0) return { kind: 'deliver' };
   let verdict: Verdict;
   try {

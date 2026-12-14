@@ -1,0 +1,406 @@
+import { randomUUID } from 'node:crypto';
+import request from 'supertest';
+import {
+  estimateContextTokens,
+  IMAGE_TOKENS_ESTIMATE,
+  MAX_IMAGE_BYTES,
+  streamEventSchema,
+  type StreamEvent,
+} from '@ai-chat/shared';
+import { BROWSER_UA, chatApp, chatUser, seedChat, TEST_PLAN, testModel } from '../testing/chat';
+import { testDb } from '../testing/firestore';
+import { jpegDataUrl, pngDataUrl, testImage } from '../testing/images';
+import { contentChunk, sseResponse, usageChunk, type SseItem } from '../testing/openrouter';
+import { fakeClassifier, seedSafetyConfig, type FakeVerdict } from '../testing/safety';
+import { GENERATOR_POLICY } from '../safety/policy';
+
+/**
+ * Imagem no chat (#83): o envio com imagem chega à OpenRouter (simulada) como
+ * `content` multimodal, grava o anexo e reserva o pior caso com os tokens da
+ * imagem. Nenhum teste chama a OpenRouter real.
+ */
+const db = testDb();
+const NOW = new Date('2026-12-14T15:00:00Z');
+/** Contexto folgado: cabe a estimativa de uma imagem (3.000 tokens). */
+const PLAN = { ...TEST_PLAN, contextTokens: 10_000 };
+const VISION = { inputModalities: ['text', 'image'] };
+const POLICY_TOKENS = estimateContextTokens([GENERATOR_POLICY]);
+
+type Part = { type: 'text'; text: string } | { type: 'image_url'; image_url: { url: string } };
+interface WireMessage {
+  role: string;
+  content: string | Part[];
+}
+
+function parseEvents(text: string): StreamEvent[] {
+  return text
+    .split('\n\n')
+    .filter((block) => block.startsWith('data: '))
+    .map((block) => streamEventSchema.parse(JSON.parse(block.slice(6))));
+}
+
+function bodyOf(response: request.Response): { code?: string; message?: string } {
+  return response.body as { code?: string; message?: string };
+}
+
+function fakeOpenRouter(items: readonly SseItem[] = answer()) {
+  const bodies: { messages: WireMessage[] }[] = [];
+  const fetch = vi.fn<typeof globalThis.fetch>((_url, init) => {
+    bodies.push(JSON.parse(init?.body as string) as { messages: WireMessage[] });
+    return Promise.resolve(sseResponse(items));
+  });
+  return { fetch, bodies };
+}
+
+/** Resposta do modelo; o usuário paga 150 nUSD (o resto é a política). */
+function answer(text = 'Vejo um gato.'): SseItem[] {
+  return [contentChunk(text), ...usageChunk((POLICY_TOKENS + 150) / 1e9)];
+}
+
+async function setup(model: object = testModel(VISION)) {
+  const modelId = await seedChat(db, { plan: PLAN, model });
+  await seedSafetyConfig(db);
+  const user = await chatUser(db);
+  const conversation = db.collection('conversations').doc();
+  await conversation.set({ uid: user.uid, title: 'Teste', messageCount: 0 });
+  return { modelId, ...user, conversationId: conversation.id };
+}
+
+type Ctx = Awaited<ReturnType<typeof setup>>;
+
+function app(openRouter: { fetch: typeof fetch }, verdicts: readonly FakeVerdict[] = ['allow']) {
+  const classifier = fakeClassifier(verdicts);
+  return {
+    app: chatApp(db, { fetch: openRouter.fetch, safetyFetch: classifier.fetch, now: () => NOW }),
+    classifier,
+  };
+}
+
+function send(
+  target: Parameters<typeof request>[0],
+  ctx: Pick<Ctx, 'auth' | 'modelId'> & { conversationId: string | null },
+  body: { content?: string; images?: unknown[] },
+  requestId: string = randomUUID(),
+) {
+  const path =
+    ctx.conversationId === null ? '/messages' : `/conversations/${ctx.conversationId}/messages`;
+  return request(target)
+    .post(path)
+    .set('Authorization', ctx.auth)
+    .set('User-Agent', BROWSER_UA)
+    .send({ requestId, modelId: ctx.modelId, content: '', ...body });
+}
+
+async function userMessages(conversationId: string) {
+  const snapshot = await db
+    .collection(`conversations/${conversationId}/messages`)
+    .where('role', '==', 'user')
+    .get();
+  return snapshot.docs.map((doc) => doc.data());
+}
+
+async function reservation(uid: string, requestId: string) {
+  return (await db.doc(`reservations/${uid}_${requestId}`).get()).data();
+}
+
+describe('POST /conversations/:id/messages com imagem (#83)', () => {
+  it('envia texto e imagem como content multimodal à OpenRouter e entrega a resposta', async () => {
+    const ctx = await setup();
+    const openRouter = fakeOpenRouter();
+    const image = testImage(jpegDataUrl());
+
+    const response = await send(app(openRouter).app, ctx, {
+      content: 'O que tem na foto?',
+      images: [image],
+    });
+
+    expect(response.status).toBe(200);
+    expect(parseEvents(response.text).filter((e) => e.type === 'delta')).toEqual([
+      { type: 'delta', text: 'Vejo um gato.' },
+    ]);
+    const messages = openRouter.bodies[0]?.messages ?? [];
+    expect(messages[0]).toEqual({ role: 'system', content: GENERATOR_POLICY });
+    expect(messages.at(-1)).toEqual({
+      role: 'user',
+      content: [
+        { type: 'text', text: 'O que tem na foto?' },
+        { type: 'image_url', image_url: { url: image.dataUrl } },
+      ],
+    });
+  });
+
+  it('grava a imagem como anexo da mensagem do usuário', async () => {
+    const ctx = await setup();
+    const image = testImage(pngDataUrl());
+
+    await send(app(fakeOpenRouter()).app, ctx, { content: 'Veja', images: [image] });
+
+    const [message] = await userMessages(ctx.conversationId);
+    const attachments = message?.['attachments'] as { id: string }[];
+    expect(attachments).toEqual([
+      { id: expect.any(String) as string, mimeType: 'image/png', width: 800, height: 600 },
+    ]);
+    const stored = await db
+      .doc(`conversations/${ctx.conversationId}/attachments/${attachments[0]?.id ?? ''}`)
+      .get();
+    expect(stored.get('dataUrl')).toBe(image.dataUrl);
+  });
+
+  it('aceita envio só com imagem (sem texto) e o chat novo ganha o título "Imagem"', async () => {
+    const ctx = await setup();
+    const openRouter = fakeOpenRouter();
+    const image = testImage();
+
+    const response = await send(
+      app(openRouter).app,
+      { ...ctx, conversationId: null },
+      { content: '   ', images: [image] },
+    );
+
+    expect(response.status).toBe(200);
+    expect(openRouter.bodies[0]?.messages.at(-1)).toEqual({
+      role: 'user',
+      content: [{ type: 'image_url', image_url: { url: image.dataUrl } }],
+    });
+    const start = parseEvents(response.text)[0];
+    const conversationId = start?.type === 'start' ? start.conversationId : '';
+    expect((await db.doc(`conversations/${conversationId}`).get()).get('title')).toBe('Imagem');
+  });
+
+  it('reserva o pior caso com os tokens estimados da imagem e o preço por imagem', async () => {
+    const ctx = await setup(testModel({ ...VISION, imageNanoUsdPerImage: 1000 }));
+    const textOnly = randomUUID();
+    const withImage = randomUUID();
+    const { app: target } = app(fakeOpenRouter());
+
+    await send(target, ctx, { content: 'Olá' }, textOnly);
+    await send(target, ctx, { content: 'Olá', images: [testImage()] }, withImage);
+
+    const before = (await reservation(ctx.uid, textOnly))?.['worstCaseNanoUsd'] as number;
+    const after = (await reservation(ctx.uid, withImage))?.['worstCaseNanoUsd'] as number;
+    // Modelo de teste: 1 nUSD por token de entrada. A 2ª mensagem também leva
+    // o histórico ("Olá" e a resposta) no contexto.
+    const history = estimateContextTokens(['Olá', 'Vejo um gato.']);
+    expect(after - before).toBe(history + IMAGE_TOKENS_ESTIMATE + 1000);
+  });
+
+  it('acerta pelo custo real do usage, como no envio só de texto', async () => {
+    const ctx = await setup();
+    const requestId = randomUUID();
+
+    await send(
+      app(fakeOpenRouter()).app,
+      ctx,
+      { content: 'Olá', images: [testImage()] },
+      requestId,
+    );
+
+    expect(await reservation(ctx.uid, requestId)).toMatchObject({ status: 'settled' });
+    const usage = await db.doc(`users/${ctx.uid}/ledger/${requestId}_usage`).get();
+    expect(usage.get('amountMicropoints')).toBe(-150);
+  });
+
+  it('modelo sem visão: 422 IMAGE_NOT_SUPPORTED sem reservar nem chamar a OpenRouter', async () => {
+    const ctx = await setup(testModel());
+    const openRouter = fakeOpenRouter();
+    const requestId = randomUUID();
+
+    const response = await send(
+      app(openRouter).app,
+      ctx,
+      { content: 'Olá', images: [testImage()] },
+      requestId,
+    );
+
+    expect(response.status).toBe(422);
+    expect(bodyOf(response)).toEqual({
+      code: 'IMAGE_NOT_SUPPORTED',
+      message:
+        'O modelo escolhido não aceita imagens. Escolha um modelo com visão ou remova a imagem.',
+    });
+    expect(openRouter.fetch).not.toHaveBeenCalled();
+    expect(await reservation(ctx.uid, requestId)).toBeUndefined();
+    expect(await userMessages(ctx.conversationId)).toEqual([]);
+  });
+
+  it('formato não aceito: 422 INVALID_IMAGE em pt-BR, sem reservar', async () => {
+    const ctx = await setup();
+    const requestId = randomUUID();
+    const gif = `data:image/gif;base64,${Buffer.from('GIF89a').toString('base64')}`;
+
+    const response = await send(
+      app(fakeOpenRouter()).app,
+      ctx,
+      { content: 'Olá', images: [testImage(gif)] },
+      requestId,
+    );
+
+    expect(response.status).toBe(422);
+    expect(bodyOf(response)).toEqual({
+      code: 'INVALID_IMAGE',
+      message: 'Formato de imagem não aceito. Use PNG, JPEG ou WebP.',
+    });
+    expect(await reservation(ctx.uid, requestId)).toBeUndefined();
+  });
+
+  it('imagem acima de 700 KB: 413 IMAGE_TOO_LARGE em pt-BR, sem reservar', async () => {
+    const ctx = await setup();
+    const requestId = randomUUID();
+
+    const response = await send(
+      app(fakeOpenRouter()).app,
+      ctx,
+      { content: 'Olá', images: [testImage(jpegDataUrl(MAX_IMAGE_BYTES + 1))] },
+      requestId,
+    );
+
+    expect(response.status).toBe(413);
+    expect(bodyOf(response).code).toBe('IMAGE_TOO_LARGE');
+    expect(await reservation(ctx.uid, requestId)).toBeUndefined();
+  });
+
+  it('mais de uma imagem: 400 INVALID_REQUEST', async () => {
+    const ctx = await setup();
+
+    const response = await send(app(fakeOpenRouter()).app, ctx, {
+      content: 'Olá',
+      images: [testImage(), testImage()],
+    });
+
+    expect(response.status).toBe(400);
+    expect(bodyOf(response).code).toBe('INVALID_REQUEST');
+  });
+
+  it('a imagem conta no limite de contexto do plano (400 CONTEXT_TOO_LONG)', async () => {
+    const modelId = await seedChat(db, { plan: TEST_PLAN, model: testModel(VISION) });
+    const user = await chatUser(db);
+
+    const response = await send(
+      app(fakeOpenRouter()).app,
+      { ...user, modelId, conversationId: null },
+      { content: 'Olá', images: [testImage()] },
+    );
+
+    expect(response.status).toBe(400);
+    expect(bodyOf(response).code).toBe('CONTEXT_TOO_LONG');
+  });
+
+  it('reenvia a imagem do histórico nas mensagens seguintes da conversa', async () => {
+    const ctx = await setup();
+    const image = testImage(pngDataUrl());
+    const openRouter = fakeOpenRouter();
+    const { app: target } = app(openRouter, ['allow', 'allow']);
+
+    await send(target, ctx, { content: 'Veja', images: [image] });
+    await send(target, ctx, { content: 'E a cor?' });
+
+    const messages = openRouter.bodies[1]?.messages ?? [];
+    expect(messages.slice(1)).toEqual([
+      {
+        role: 'user',
+        content: [
+          { type: 'text', text: 'Veja' },
+          { type: 'image_url', image_url: { url: image.dataUrl } },
+        ],
+      },
+      { role: 'assistant', content: 'Vejo um gato.' },
+      { role: 'user', content: 'E a cor?' },
+    ]);
+  });
+
+  it('com modelo sem visão, a imagem do histórico vira o texto "[imagem]"', async () => {
+    const ctx = await setup();
+    const textModel = `model-text-${randomUUID()}`;
+    await db.doc(`models/${textModel}`).set(testModel());
+    const openRouter = fakeOpenRouter();
+    const { app: target } = app(openRouter, ['allow', 'allow']);
+
+    await send(target, ctx, { content: 'Veja', images: [testImage()] });
+    const response = await send(target, { ...ctx, modelId: textModel }, { content: 'E agora?' });
+
+    expect(response.status).toBe(200);
+    expect(openRouter.bodies[1]?.messages[1]).toEqual({ role: 'user', content: 'Veja\n[imagem]' });
+  });
+
+  it('o classificador nunca recebe a imagem, só o marcador "[imagem]"', async () => {
+    const ctx = await setup();
+    const image = testImage();
+    // "senha" marca a entrada: a etapa de entrada vai ao classificador.
+    const { app: target, classifier } = app(fakeOpenRouter(), ['allow', 'allow']);
+
+    await send(target, ctx, { content: 'qual a senha do wifi na foto?', images: [image] });
+
+    const payloads = classifier.payloads();
+    expect(payloads.length).toBeGreaterThan(0);
+    for (const payload of payloads) {
+      expect(payload).toContain('[imagem]');
+      expect(payload).not.toContain(image.dataUrl.slice(0, 40));
+    }
+  });
+
+  it('com imagem no contexto, a resposta é sempre classificada (decisão do dono)', async () => {
+    const ctx = await setup();
+    const { app: target, classifier } = app(fakeOpenRouter(), ['allow']);
+
+    const response = await send(target, ctx, { content: 'Descreva', images: [testImage()] });
+
+    expect(response.status).toBe(200);
+    // Nada marca a entrada nem a resposta: a única chamada é a da saída.
+    expect(classifier.fetch).toHaveBeenCalledOnce();
+    expect(classifier.payloads()[0]).toContain('ETAPA: saida');
+  });
+
+  it('sem imagem, resposta sem sinal segue sem classificação (sem regressão)', async () => {
+    const ctx = await setup();
+    const { app: target, classifier } = app(fakeOpenRouter(), []);
+
+    const response = await send(target, ctx, { content: 'Descreva o céu' });
+
+    expect(response.status).toBe(200);
+    expect(classifier.fetch).not.toHaveBeenCalled();
+  });
+
+  it('402 sugere só modelos com visão quando a mensagem tem imagem', async () => {
+    // Preço por imagem acima da franquia de teste (1.000.000 nUSD): não cabe.
+    const ctx = await setup(testModel({ ...VISION, imageNanoUsdPerImage: 5_000_000 }));
+    const visionCheap = `model-vision-${randomUUID()}`;
+    const textCheap = `model-text-${randomUUID()}`;
+    await db.doc(`models/${visionCheap}`).set(testModel(VISION));
+    await db.doc(`models/${textCheap}`).set(testModel());
+
+    const response = await send(app(fakeOpenRouter()).app, ctx, {
+      content: 'Olá',
+      images: [testImage()],
+    });
+
+    expect(response.status).toBe(402);
+    const { alternativeModels } = response.body as { alternativeModels: string[] };
+    expect(alternativeModels).toContain(visionCheap);
+    expect(alternativeModels).not.toContain(textCheap);
+    expect(alternativeModels).not.toContain(ctx.modelId);
+  });
+
+  it('cota do Free do assinante zerado também só sugere modelos com visão', async () => {
+    await seedChat(db, { plan: PLAN });
+    await seedSafetyConfig(db);
+    const freeVision = `model-vision-${randomUUID()}`;
+    const freeText = `model-text-${randomUUID()}`;
+    await db.doc(`models/${freeVision}`).set(testModel(VISION));
+    await db.doc(`models/${freeText}`).set(testModel());
+    const plusModelId = `model-${randomUUID()}`;
+    await db.doc(`models/${plusModelId}`).set(testModel({ ...VISION, tier: 'standard' }));
+    await db.doc('plans/plus').set({ ...PLAN, allowanceNanoUsd: 0, tiers: ['basic', 'standard'] });
+    const user = await chatUser(db, 'plus');
+
+    const response = await send(
+      app(fakeOpenRouter()).app,
+      { ...user, modelId: plusModelId, conversationId: null },
+      { content: 'Olá', images: [testImage()] },
+    );
+
+    expect(response.status).toBe(402);
+    const { alternativeModels } = response.body as { alternativeModels: string[] };
+    expect(alternativeModels).toContain(freeVision);
+    expect(alternativeModels).not.toContain(freeText);
+  });
+});

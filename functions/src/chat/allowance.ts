@@ -5,7 +5,14 @@ import { grantFreeQuota } from '../billing/free-quota';
 import { allowancePeriodId } from '../billing/period';
 import type { ReservationInput } from '../billing/reservation';
 import { worstCaseNanoUsd } from '../billing/worst-case';
-import { listModels, modelPrice, readPlan, type CatalogEntry, type Plan } from '../catalog/catalog';
+import {
+  acceptsImages,
+  listModels,
+  modelPrice,
+  readPlan,
+  type CatalogEntry,
+  type Plan,
+} from '../catalog/catalog';
 
 /**
  * Credita a franquia do período (diária no Free, mensal nos pagos), só o que
@@ -39,6 +46,7 @@ export async function ensureFreeQuota(
     plan,
     model,
     inputTokens,
+    images = 0,
     now,
   }: {
     uid: string;
@@ -46,6 +54,8 @@ export async function ensureFreeQuota(
     plan: Plan;
     model: CatalogEntry;
     inputTokens: number;
+    /** Imagens no contexto (#83): só modelos com visão servem de alternativa. */
+    images?: number;
     now: Date;
   },
 ): Promise<ReservationInput['freeQuota']> {
@@ -60,12 +70,14 @@ export async function ensureFreeQuota(
   }
   const alternatives = (await listModels(db))
     .filter((entry) => free.tiers.includes(entry.tier))
+    .filter((entry) => images === 0 || acceptsImages(entry))
     .map((entry) => ({
       modelId: entry.id,
       worstCaseNanoUsd: worstCaseNanoUsd({
         inputTokens,
         maxTokens: plan.maxTokens,
         models: [modelPrice(entry)],
+        images,
       }),
     }));
   const cheapest =
