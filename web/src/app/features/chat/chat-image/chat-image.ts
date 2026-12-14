@@ -13,6 +13,9 @@ import { toObservable, toSignal } from '@angular/core/rxjs-interop';
 import { of, startWith, switchMap } from 'rxjs';
 import { ChatData } from '../../../core/chat/chat-data';
 
+const FOCUSABLE =
+  'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
 /**
  * Imagem de uma mensagem (#83): miniatura que abre a imagem em tamanho real
  * num diálogo. Lê o anexo do Firestore pela conversa ou usa `src` direto
@@ -21,7 +24,7 @@ import { ChatData } from '../../../core/chat/chat-data';
 @Component({
   selector: 'app-chat-image',
   templateUrl: './chat-image.html',
-  host: { '(document:keydown.escape)': 'close()' },
+  host: { '(document:keydown)': 'onKeydown($event)' },
 })
 export class ChatImage {
   readonly src = input<string | null>(null);
@@ -34,6 +37,7 @@ export class ChatImage {
   private readonly injector = inject(Injector);
   private readonly thumbnail = viewChild<ElementRef<HTMLButtonElement>>('thumbnail');
   private readonly closeButton = viewChild<ElementRef<HTMLButtonElement>>('closeButton');
+  private readonly dialog = viewChild<ElementRef<HTMLElement>>('dialog');
 
   private readonly target = computed(() => {
     const conversationId = this.conversationId();
@@ -68,6 +72,32 @@ export class ChatImage {
     if (!this.open()) return;
     this.open.set(false);
     this.focusAfterRender(() => this.thumbnail());
+  }
+
+  /** Aberto: Escape fecha e o Tab fica preso no diálogo, como no `ConfirmDialog`. */
+  protected onKeydown(event: KeyboardEvent): void {
+    if (!this.open()) return;
+    if (event.key === 'Escape') this.close();
+    else if (event.key === 'Tab') this.trapTab(event);
+  }
+
+  private trapTab(event: KeyboardEvent): void {
+    const dialog = this.dialog()?.nativeElement;
+    if (!dialog) return;
+    const focusable = Array.from(dialog.querySelectorAll<HTMLElement>(FOCUSABLE));
+    const first = focusable.at(0);
+    const last = focusable.at(-1);
+    const active = dialog.ownerDocument.activeElement;
+    if (!first || !last) {
+      event.preventDefault();
+      dialog.focus();
+      return;
+    }
+    const outside = !(active instanceof Node) || !dialog.contains(active);
+    if (outside || (event.shiftKey ? active === first : active === last)) {
+      event.preventDefault();
+      (event.shiftKey ? last : first).focus();
+    }
   }
 
   private focusAfterRender(target: () => ElementRef<HTMLElement> | undefined): void {

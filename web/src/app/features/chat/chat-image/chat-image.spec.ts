@@ -96,4 +96,52 @@ describe('ChatImage', () => {
 
     expect(root.querySelector('[role="dialog"]')).toBeNull();
   });
+
+  describe('foco preso no visualizador', () => {
+    function tab(shiftKey = false): KeyboardEvent {
+      const event = new KeyboardEvent('keydown', {
+        key: 'Tab',
+        shiftKey,
+        bubbles: true,
+        cancelable: true,
+      });
+      (document.activeElement ?? document.body).dispatchEvent(event);
+      return event;
+    }
+
+    async function openViewer() {
+      const { root, update } = await render({ src: URL });
+      query(root, 'button[aria-label="Abrir imagem em tamanho real"]').click();
+      await update();
+      return { root, close: query(root, 'button[aria-label="Fechar imagem"]') };
+    }
+
+    it.each([false, true])('Tab (shift: %s) não sai do diálogo', async (shiftKey) => {
+      const { close } = await openViewer();
+      expect(document.activeElement).toBe(close);
+
+      const event = tab(shiftKey);
+
+      expect(event.defaultPrevented).toBe(true);
+      expect(document.activeElement).toBe(close);
+    });
+
+    it('com o foco fora do diálogo, Tab volta para ele', async () => {
+      const { close } = await openViewer();
+      const outside = document.createElement('button');
+      document.body.append(outside);
+      outside.focus();
+
+      const event = tab();
+
+      expect(event.defaultPrevented).toBe(true);
+      expect(document.activeElement).toBe(close);
+    });
+
+    it('fechado, Tab segue o padrão da página', async () => {
+      await render({ src: URL });
+
+      expect(tab().defaultPrevented).toBe(false);
+    });
+  });
 });
