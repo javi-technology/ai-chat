@@ -1,6 +1,6 @@
 import { logger } from 'firebase-functions';
 import type { GenerationResult } from '../openrouter/generation';
-import { testDb, seedConversionRate, testUid } from '../testing/firestore';
+import { clearReservations, testDb, seedConversionRate, testUid } from '../testing/firestore';
 import { creditTopUp, readWallet } from './credits';
 import {
   markPendingCost,
@@ -16,6 +16,9 @@ const NOW = new Date('2026-12-02T12:00:00Z');
 const MAX_ATTEMPTS = 10;
 
 beforeEach(async () => {
+  // A reconciliação varre a coleção `reservations` inteira; sem isto o teste
+  // depende das sobras dos outros arquivos no emulador compartilhado.
+  await clearReservations(db);
   await seedConversionRate(db, 'rate-1000', 1000);
 });
 

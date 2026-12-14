@@ -20,6 +20,15 @@ export function testUid(): string {
   return `test-${randomUUID()}`;
 }
 
+/**
+ * Apaga a coleção global `reservations`. O emulador é compartilhado pela
+ * suíte inteira e a reconciliação varre a coleção toda, então o teste que
+ * a chama precisa começar sem as reservas deixadas pelos outros arquivos.
+ */
+export async function clearReservations(db: Firestore): Promise<void> {
+  await db.recursiveDelete(db.collection('reservations'));
+}
+
 /** Grava um fator pontos/USD e o marca como vigente. */
 export async function seedConversionRate(
   db: Firestore,
