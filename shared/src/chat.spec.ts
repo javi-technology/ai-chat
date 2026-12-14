@@ -81,13 +81,33 @@ describe('catalogResponseSchema', () => {
           tier: 'basic',
           available: true,
           models: [
-            { id: 'm1', name: 'Modelo 1', indicativeMicropoints: 1_000_000, contextTokens: 8000 },
+            {
+              id: 'm1',
+              name: 'Modelo 1',
+              indicativeMicropoints: 1_000_000,
+              contextTokens: 8000,
+              acceptsImages: true,
+            },
           ],
         },
         { tier: 'premium', available: false, models: [] },
       ],
     };
     expect(catalogResponseSchema.parse(catalog)).toEqual(catalog);
+  });
+
+  it('exige acceptsImages em cada modelo (#83)', () => {
+    const catalog = {
+      planId: 'free',
+      tiers: [
+        {
+          tier: 'basic',
+          available: true,
+          models: [{ id: 'm1', name: 'M', indicativeMicropoints: 1, contextTokens: 8000 }],
+        },
+      ],
+    };
+    expect(catalogResponseSchema.safeParse(catalog).success).toBe(false);
   });
 });
 

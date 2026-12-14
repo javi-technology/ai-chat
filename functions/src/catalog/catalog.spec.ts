@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { logger } from 'firebase-functions';
 import { HttpError } from '../errors';
 import { testDb } from '../testing/firestore';
-import { indicativeNanoUsd, listModels, readModel, readPlan } from './catalog';
+import { acceptsImages, indicativeNanoUsd, listModels, readModel, readPlan } from './catalog';
 
 const db = testDb();
 
@@ -93,5 +93,29 @@ describe('indicativeNanoUsd', () => {
   it('é o custo da mensagem típica: 1.000 tokens de entrada e 500 de saída', () => {
     // 1000 × 20 nUSD + 500 × 50 nUSD por token = 45.000 nUSD.
     expect(indicativeNanoUsd({ id: 'm', ...model() } as never)).toBe(45_000);
+  });
+});
+
+describe('acceptsImages', () => {
+  it('lê inputModalities de models/{id} (cópia de architecture.input_modalities)', async () => {
+    const id = `m-${randomUUID()}`;
+    await db.doc(`models/${id}`).set(model({ inputModalities: ['text', 'image'] }));
+    const entry = await readModel(db, id);
+    expect(entry.inputModalities).toEqual(['text', 'image']);
+    expect(acceptsImages(entry)).toBe(true);
+  });
+
+  it('falha fechado: sem inputModalities ou sem "image", o modelo é só texto', () => {
+    expect(acceptsImages({ id: 'm', ...model() } as never)).toBe(false);
+    expect(acceptsImages({ id: 'm', ...model({ inputModalities: ['text'] }) } as never)).toBe(
+      false,
+    );
+  });
+
+  it('inputModalities fora do formato invalida o modelo (503 MODEL_UNAVAILABLE)', async () => {
+    vi.spyOn(logger, 'warn').mockImplementation(() => undefined);
+    const id = `m-${randomUUID()}`;
+    await db.doc(`models/${id}`).set(model({ inputModalities: 'image' }));
+    await expect(readModel(db, id)).rejects.toMatchObject({ code: 'MODEL_UNAVAILABLE' });
   });
 });

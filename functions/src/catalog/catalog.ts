@@ -36,6 +36,11 @@ const modelSchema = priceSchema.extend({
   contextTokens: positiveInt,
   overrides: z.array(priceSchema.extend({ minPromptTokens: nonNegativeInt })).optional(),
   hidden: z.boolean().optional(),
+  /**
+   * Modalidades de entrada (cópia de `architecture.input_modalities` da
+   * OpenRouter), criado na operação (#83). Ausente: só texto.
+   */
+  inputModalities: z.array(z.string().min(1)).optional(),
 });
 
 export type CatalogEntry = z.infer<typeof modelSchema> & { id: string };
@@ -71,6 +76,11 @@ export async function readModel(db: Firestore, modelId: string): Promise<Catalog
 export async function listModels(db: Firestore): Promise<CatalogEntry[]> {
   const snapshot = await db.collection('models').get();
   return snapshot.docs.map(toEntry).filter((entry) => entry !== null);
+}
+
+/** O modelo aceita imagem na entrada; sem `inputModalities`, falha fechado (só texto). */
+export function acceptsImages(model: CatalogEntry): boolean {
+  return model.inputModalities?.includes('image') ?? false;
 }
 
 /** Preço do modelo no formato do cálculo de pior caso. */

@@ -75,6 +75,8 @@ export const catalogModelSchema = z.object({
   indicativeMicropoints: z.number().int().nonnegative(),
   /** Contexto efetivo: o menor entre o do plano e o do modelo. */
   contextTokens: z.number().int().positive(),
+  /** O modelo aceita imagem na entrada (#83); `false` quando o catálogo não diz. */
+  acceptsImages: z.boolean(),
 });
 
 export type CatalogModel = z.infer<typeof catalogModelSchema>;
