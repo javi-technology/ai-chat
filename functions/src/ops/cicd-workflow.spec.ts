@@ -79,8 +79,8 @@ describe('pipeline de CI/CD', () => {
     expect(existsSync(`${WORKFLOWS}deploy.yml`)).toBe(false);
   });
 
-  it('roda em PR e em push na main, sem disparo manual paralelo', () => {
-    expect(Object.keys(workflow.on).sort()).toEqual(['pull_request', 'push']);
+  it('roda em PR, em push na main e por disparo manual', () => {
+    expect(Object.keys(workflow.on).sort()).toEqual(['pull_request', 'push', 'workflow_dispatch']);
     expect(workflow.on['push']).toEqual({ branches: ['main'] });
   });
 
