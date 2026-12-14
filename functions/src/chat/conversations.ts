@@ -2,7 +2,7 @@ import { Timestamp, type Firestore, type Transaction } from 'firebase-admin/fire
 import { CONVERSATIONS } from '../account/deletion';
 import { accountDeletionRef } from '../account/deletion-marker';
 import { profileRef } from '../account/profile';
-import { titleFromFirstMessage } from '@ai-chat/shared';
+import { titleFromFirstMessage, type AcceptedImageType } from '@ai-chat/shared';
 import { accountDeletionPendingError, HttpError, profileRequiredError } from '../errors';
 
 /**
@@ -24,7 +24,25 @@ export interface StoredMessage {
   requestId: string;
   /** Modelo do catálogo pedido. */
   modelId: string;
+  /** Imagens da mensagem do usuário (#83): só a referência; o dado fica em `attachments`. */
+  attachments?: StoredAttachment[];
   createdAt: Timestamp;
+}
+
+/** Referência a `conversations/{id}/attachments/{attachmentId}` na mensagem. */
+export interface StoredAttachment {
+  id: string;
+  mimeType: AcceptedImageType;
+  width: number;
+  height: number;
+}
+
+/** Imagem já validada, pronta para gravar. */
+export interface NewAttachment {
+  dataUrl: string;
+  mimeType: AcceptedImageType;
+  width: number;
+  height: number;
 }
 
 export function conversationNotFoundError(): HttpError {
@@ -37,6 +55,32 @@ function conversationRef(db: Firestore, id: string) {
 
 function messagesOf(db: Firestore, conversationId: string) {
   return conversationRef(db, conversationId).collection('messages');
+}
+
+/**
+ * Imagens da conversa (#83), uma por documento (data URL abaixo de 1 MiB).
+ * Ficam sob a conversa: apagar a conversa ou a conta (`recursiveDelete`)
+ * apaga junto.
+ */
+function attachmentsOf(db: Firestore, conversationId: string) {
+  return conversationRef(db, conversationId).collection('attachments');
+}
+
+/** Data URLs dos anexos pedidos; anexo que não existe fica de fora do mapa. */
+export async function attachmentDataUrls(
+  db: Firestore,
+  conversationId: string,
+  ids: readonly string[],
+): Promise<Map<string, string>> {
+  if (ids.length === 0) return new Map();
+  const collection = attachmentsOf(db, conversationId);
+  const docs = await db.getAll(...ids.map((id) => collection.doc(id)));
+  const urls = new Map<string, string>();
+  for (const doc of docs) {
+    const dataUrl: unknown = doc.get('dataUrl');
+    if (doc.exists && typeof dataUrl === 'string') urls.set(doc.id, dataUrl);
+  }
+  return urls;
 }
 
 /**
@@ -107,7 +151,10 @@ export async function appendUserMessage(
   db: Firestore,
   uid: string,
   conversationId: string | null,
-  message: { content: string; requestId: string; modelId: string },
+  {
+    images = [],
+    ...message
+  }: { content: string; requestId: string; modelId: string; images?: readonly NewAttachment[] },
   now: Date,
 ): Promise<MessageSlots> {
   const conversation =
@@ -118,6 +165,10 @@ export async function appendUserMessage(
   const user = messages.doc();
   const assistant = messages.doc();
   const at = Timestamp.fromDate(now);
+  const attachments = images.map((image) => ({
+    ref: conversation.collection('attachments').doc(),
+    image,
+  }));
   return db.runTransaction(async (tx) => {
     await requireActiveAccount(tx, db, uid);
     let position = 0;
@@ -132,8 +183,21 @@ export async function appendUserMessage(
       position,
       createdAt: at,
       ...message,
+      ...(attachments.length === 0
+        ? {}
+        : {
+            attachments: attachments.map(({ ref, image: { mimeType, width, height } }) => ({
+              id: ref.id,
+              mimeType,
+              width,
+              height,
+            })),
+          }),
     };
     tx.create(user, stored);
+    for (const { ref, image } of attachments) {
+      tx.create(ref, { ...image, messageId: user.id, createdAt: at });
+    }
     if (conversationId === null) {
       tx.create(conversation, {
         uid,
