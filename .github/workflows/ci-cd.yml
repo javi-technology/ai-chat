@@ -2,13 +2,15 @@ name: CI/CD
 
 # PR: só a CI (versão prevista, auditoria, lint, build e testes). Push na main:
 # a CI, a tag vX.Y.Z do commit validado e o deploy, que espera a aprovação do
-# dono no environment `production`. Merge, push ou CI verde não autorizam a
-# publicação; só a aprovação na execução autoriza. As invariantes deste arquivo
-# são conferidas em functions/src/ops/cicd-workflow.spec.ts.
+# dono no environment `production`. Disparo manual (workflow_dispatch): só a CI;
+# tag e deploy continuam restritos a push na main. Merge, push ou CI verde não
+# autorizam a publicação; só a aprovação na execução autoriza. As invariantes
+# deste arquivo são conferidas em functions/src/ops/cicd-workflow.spec.ts.
 on:
   pull_request:
   push:
     branches: [main]
+  workflow_dispatch:
 
 # Nada por padrão; cada job declara o que usa.
 permissions: {}
