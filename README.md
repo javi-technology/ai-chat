@@ -80,24 +80,71 @@ está no `.gitignore`).
 O código não grava valores de negócio por seed: sem estes documentos no banco
 padrão `(default)` do projeto `aichat-a7bbe`, a rota correspondente falha fechado com `503`.
 
-| Documento               | Campos                                                                                                                                                                                                                                                                                                                                                         | Sem ele                                                                   |
-| ----------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
-| `config/legal`          | `termsVersion`, `privacyVersion` (strings)                                                                                                                                                                                                                                                                                                                     | `503 TERMS_VERSION_UNAVAILABLE` no cadastro                               |
-| `config/billing`        | `conversionRateId` (string)                                                                                                                                                                                                                                                                                                                                    | `503 CONVERSION_RATE_UNAVAILABLE`                                         |
-| `conversionRates/{id}`  | `pointsPerUsd` (inteiro > 0; valor decidido: 2857)                                                                                                                                                                                                                                                                                                             | `503 CONVERSION_RATE_UNAVAILABLE`                                         |
-| `plans/{free,plus,pro}` | `maxTokens`, `contextTokens` (inteiros > 0), `allowanceNanoUsd` (inteiro ≥ 0, franquia diária no Free e mensal nos pagos), `tiers` (faixas liberadas: `basic`, `standard`, `advanced`, `premium`)                                                                                                                                                              | `503 PLAN_UNAVAILABLE` no catálogo e no envio                             |
-| `models/{id}`           | `openrouterId` (slug da OpenRouter), `name`, `tier`, `contextTokens`, `promptNanoUsdPerMTokens` e `completionNanoUsdPerMTokens` (nano-USD por milhão de tokens), opcionais `overrides`, `hidden`, `inputModalities` (cópia de `architecture.input_modalities`; sem `image`, o modelo não aceita imagem) e `imageNanoUsdPerImage` (`pricing.image` em nano-USD) | o modelo some do catálogo; pedido direto responde `503 MODEL_UNAVAILABLE` |
-| `config/rateLimits`     | opcional (bloco 6)                                                                                                                                                                                                                                                                                                                                             | vale o padrão do código                                                   |
-| `config/safety`         | `promptNanoUsdPerMTokens` e `completionNanoUsdPerMTokens` (preço do classificador `gpt-oss-safeguard-20b`), `providerKeyDailyLimitUsd` (limite configurado na chave dedicada, até 10)                                                                                                                                                                          | mensagem suspeita falha com `503 SAFETY_UNAVAILABLE`; as demais seguem    |
+| Documento               | Campos                                                                                                                                                                                                                                                                                                                                                                                                           | Sem ele                                                                   |
+| ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
+| `config/legal`          | `termsVersion`, `privacyVersion` (strings)                                                                                                                                                                                                                                                                                                                                                                       | `503 TERMS_VERSION_UNAVAILABLE` no cadastro                               |
+| `config/billing`        | `conversionRateId` (string)                                                                                                                                                                                                                                                                                                                                                                                      | `503 CONVERSION_RATE_UNAVAILABLE`                                         |
+| `conversionRates/{id}`  | `pointsPerUsd` (inteiro > 0; valor decidido: 2857)                                                                                                                                                                                                                                                                                                                                                               | `503 CONVERSION_RATE_UNAVAILABLE`                                         |
+| `plans/{free,plus,pro}` | `maxTokens`, `contextTokens` (inteiros > 0), `allowanceNanoUsd` (inteiro ≥ 0, franquia diária no Free e mensal nos pagos), `tiers` (faixas liberadas: `basic`, `standard`, `advanced`, `premium`)                                                                                                                                                                                                                | `503 PLAN_UNAVAILABLE` no catálogo e no envio                             |
+| `models/{id}`           | `openrouterId` (slug da OpenRouter), `name`, `tier`, `contextTokens`, `promptNanoUsdPerMTokens` e `completionNanoUsdPerMTokens` (nano-USD por milhão de tokens), opcionais `overrides`, `hidden`, `inputModalities` (cópia de `architecture.input_modalities`; sem `image`, o modelo não aceita imagem) e `imageNanoUsdPerImage` (`pricing.image` em nano-USD), `hiddenBySync` (só a `sincronizarModelos` grava) | o modelo some do catálogo; pedido direto responde `503 MODEL_UNAVAILABLE` |
+| `config/rateLimits`     | opcional (bloco 6)                                                                                                                                                                                                                                                                                                                                                                                               | vale o padrão do código                                                   |
+| `config/safety`         | `promptNanoUsdPerMTokens` e `completionNanoUsdPerMTokens` (preço do classificador `gpt-oss-safeguard-20b`), `providerKeyDailyLimitUsd` (limite configurado na chave dedicada, até 10)                                                                                                                                                                                                                            | mensagem suspeita falha com `503 SAFETY_UNAVAILABLE`; as demais seguem    |
 
 Os valores de `plans/*` (`max_tokens`, contexto e franquia) ainda estão
 pendentes no bloco 3; o id do documento em `models/` não aceita `/`, por isso o
-slug fica em `openrouterId`. Até existir a `sincronizarModelos`, o catálogo é
-mantido à mão. Os segredos `OPENROUTER_API_KEY`, `OPENROUTER_SAFETY_API_KEY`
+slug fica em `openrouterId`. A curadoria (quais modelos existem, `name`,
+`tier`, `overrides`) é feita à mão; preço, contexto e modalidades vêm da
+`sincronizarModelos` (abaixo). Os segredos `OPENROUTER_API_KEY`, `OPENROUTER_SAFETY_API_KEY`
 e `IP_HASH_SECRET` ficam no Secret Manager. A `OPENROUTER_SAFETY_API_KEY` é uma
 chave da OpenRouter **só do classificador**, com limite de crédito de US$ 10 por
 dia configurado no provedor (ver [guardrails](docs/guardrails-seguranca.md)).
 Nunca use a chave sem limite de desenvolvimento em produção.
+
+### Sincronização do catálogo (`sincronizarModelos`)
+
+Função agendada (#86) que roda todo dia às **03:00 de Brasília**
+(`America/Sao_Paulo`), uma instância por vez, e lê o `GET /api/v1/models` da
+OpenRouter (público, sem chave). Código em `functions/src/catalog/sync.ts` e
+`functions/src/openrouter/models.ts`.
+
+- **Só modelos curados.** Sincroniza os documentos `models/{id}` que já
+  existem, casados pelo `openrouterId`. Não cria modelo: os slugs da OpenRouter
+  fora da curadoria só aparecem no log `catalog.sync_uncurated_models`. Para
+  liberar um modelo novo, crie o documento à mão com `openrouterId`, `name`,
+  `tier` e os preços (a próxima execução corrige preço, contexto e
+  modalidades). Documento sem `openrouterId` é ignorado.
+- **Campos sincronizados:** `promptNanoUsdPerMTokens` e
+  `completionNanoUsdPerMTokens` (`pricing.prompt`/`completion` × 1 milhão),
+  `contextTokens` (`context_length`), `inputModalities`
+  (`architecture.input_modalities`) e `imageNanoUsdPerImage` (`pricing.image`;
+  o campo é removido quando o preço some ou é `0`). A conversão USD → nano-USD
+  é feita sobre a string decimal, em inteiros, com arredondamento para cima
+  (`decimalUsdToNanoUsd` em `billing/conversion.ts`): o preço gravado nunca
+  fica abaixo do da OpenRouter.
+- **Campos editoriais preservados:** `name`, `tier`, `overrides`, o `hidden`
+  manual e qualquer outro campo fora da lista acima. A faixa não é derivada do
+  preço: muda só à mão.
+- **Modelo que sai da OpenRouter** fica `hidden: true` com
+  `hiddenBySync: true`; quando volta, a sincronização tira os dois campos e ele
+  reaparece. Um `hidden: true` sem `hiddenBySync` é manual e nunca é desfeito.
+  Para ocultar à mão um modelo que a sincronização ocultou, apague o
+  `hiddenBySync` e mantenha `hidden: true`.
+- **Item inválido** da OpenRouter (ex.: preço `-1` dos roteadores, contexto
+  ausente) é ignorado com aviso `openrouter.models_invalid_item`; se for de um
+  modelo curado, o documento fica intacto (`catalog.sync_invalid_model`), sem
+  ser ocultado.
+- **Falha não grava nada.** Timeout (30 s), HTTP fora de 2xx, rede, payload
+  inválido ou resposta sem nenhum dos modelos curados mantêm o catálogo como
+  está e registram `catalog.sync_failed` com o motivo. A função então lança,
+  e o Cloud Scheduler tenta de novo até 3 vezes, com pelo menos 10 minutos
+  entre as tentativas; depois disso, fica para o dia seguinte.
+- **Escrita em lote único**, só depois de validar tudo, com precondição de
+  `updateTime` por documento: se alguém editar um modelo durante a execução,
+  o lote inteiro é recusado (`write_conflict`) e nada muda. Documento sem
+  mudança não é regravado. O resumo vai em `catalog.sync_done` (atualizados,
+  ocultados, reexibidos, sem mudança, inválidos e fora da curadoria).
+- **Rodar à mão:** `gcloud scheduler jobs run firebase-schedule-sincronizarModelos-us-central1 --location us-central1 --project aichat-a7bbe`
+  (ou "Forçar execução" no console do Cloud Scheduler).
 
 ## Testar
 

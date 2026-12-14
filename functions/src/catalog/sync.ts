@@ -49,7 +49,7 @@ export interface SyncOptions {
  * - Modelo curado que sai da OpenRouter fica `hidden: true` com
  *   `hiddenBySync: true`; só esse marcador é desfeito quando ele volta. O
  *   `hidden` manual (sem o marcador) nunca é desfeito.
- * - Qualquer falha da API grava nada: o catálogo fica como estava e a
+ * - Qualquer falha da API não grava nada: o catálogo fica como estava e a
  *   próxima execução tenta de novo. A escrita é um lote único, com
  *   precondição de `updateTime`: documento editado no meio derruba o lote.
  */
