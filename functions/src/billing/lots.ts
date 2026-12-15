@@ -173,7 +173,10 @@ export function creditLot({ lots, allowance, accumulation, lot }: CreditLotInput
   forgiven: number;
 } {
   const forgiven = lots.reduce((sum, l) => sum + Math.max(-l.micropoints, 0), 0);
-  const cleared = lots.map((l) => (l.micropoints < 0 ? { ...l, micropoints: 0 } : l));
+  // Saldo `legacy` zerado (ou perdoado aqui) não tem mais o que guardar: sai.
+  const cleared = lots
+    .map((l) => (l.micropoints < 0 ? { ...l, micropoints: 0 } : l))
+    .filter((l) => !(l.id === LEGACY_LOT_ID && l.micropoints === 0));
   const credit =
     accumulation === null
       ? allowance

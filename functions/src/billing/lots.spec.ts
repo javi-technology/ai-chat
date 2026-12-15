@@ -193,6 +193,26 @@ describe('creditLot', () => {
     expect(lotsTotal(result.lots)).toBe(9_030);
   });
 
+  it('saldo legacy zerado (ou perdoado) sai do array, sem ficar guardado para sempre', () => {
+    const result = creditLot({
+      lots: [lot('legacy', -100, null, 'legacy'), lot('2026-11', 200, NOW + 60 * DAY)],
+      allowance: MONTHLY,
+      accumulation: ACCUMULATES,
+      lot: { id: '2026-12', kind: 'monthly', expiresAtMs: NOW + 90 * DAY },
+    });
+
+    expect(result.forgiven).toBe(100);
+    expect(result.lots.map((l) => l.id)).toEqual(['2026-11', '2026-12']);
+    expect(
+      creditLot({
+        lots: [lot('legacy', 0, null, 'legacy')],
+        allowance: 30,
+        accumulation: null,
+        lot: { id: '2026-12-14', kind: 'daily', expiresAtMs: NOW + DAY },
+      }).lots.map((l) => l.id),
+    ).toEqual(['2026-12-14']);
+  });
+
   it('perdoa o saldo negativo ao conceder o pacote novo', () => {
     const result = creditLot({
       lots: [lot('2026-11', -100, NOW + 60 * DAY)],
