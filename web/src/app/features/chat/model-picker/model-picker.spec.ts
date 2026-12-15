@@ -187,22 +187,6 @@ describe('ModelPicker', () => {
     expect(required(listbox()).contains(note)).toBe(false);
   });
 
-  it('com a sobra paga nos modelos do Free, avisa na lista e no nome acessível do botão (#92)', async () => {
-    const { root, host, combobox, update } = await render();
-
-    host.freeModels.set('paid_leftover');
-    await update();
-    const describedBy = required(combobox.getAttribute('aria-describedby'));
-    expect(root.querySelector(`#${describedBy}`)?.textContent).toContain(
-      'Usando os modelos do Free com o saldo restante',
-    );
-    combobox.click();
-    await update();
-    const note = query(root, '[data-testid="free-quota-note"]');
-    expect(note.textContent).toContain('Saldo abaixo dos modelos do plano: usando os do Free.');
-    expect(root.textContent).not.toContain('cota diária do Free');
-  });
-
   it('escolhe com clique, fecha e devolve o foco ao combobox', async () => {
     const { host, combobox, listbox, option, update } = await render();
 

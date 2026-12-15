@@ -49,22 +49,14 @@ export class ModelPicker implements ControlValueAccessor {
   /** Por que os modelos são os do Free (#92); `null` nos do próprio plano. */
   readonly freeModels = input<FreeModelsReason | null>(null);
   /** Aviso do motivo: nome acessível do botão e linha visível na lista. */
-  protected readonly freeNote = computed(() => {
-    switch (this.freeModels()) {
-      case 'free_quota':
-        return {
+  protected readonly freeNote = computed(() =>
+    this.freeModels() === 'free_quota'
+      ? {
           spoken: 'Usando a cota diária do Free',
           shown: 'Sem pontos do plano: usando a cota diária do Free.',
-        };
-      case 'paid_leftover':
-        return {
-          spoken: 'Usando os modelos do Free com o saldo restante',
-          shown: 'Saldo abaixo dos modelos do plano: usando os do Free.',
-        };
-      default:
-        return null;
-    }
-  });
+        }
+      : null,
+  );
   /** A lista abriu (a página fecha o painel de conversas no celular). */
   readonly opened = output();
 

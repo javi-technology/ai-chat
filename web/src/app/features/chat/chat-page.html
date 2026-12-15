@@ -217,14 +217,6 @@
             Seu saldo do plano acabou. Você está usando a cota diária do Free, que só paga modelos
             do Free e renova todo dia.
           </p>
-        } @else if (paidLeftoverNotice()) {
-          <p
-            data-testid="paid-leftover"
-            class="rounded-lg border border-border-subtle bg-surface-raised px-3 py-2 text-sm text-text-muted"
-          >
-            Seu saldo não cobre mais os modelos do seu plano. Os modelos do Free seguem disponíveis
-            com o saldo restante e a cota diária do Free.
-          </p>
         }
         @if (activeId() === null && !pending()) {
           <div data-testid="empty-chat" class="flex flex-col items-center gap-1 py-16 text-center">

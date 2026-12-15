@@ -7,7 +7,6 @@ import {
   indicativeNanoUsd,
   listModels,
   modelPrice,
-  planModelIds,
   readModel,
   readPlan,
 } from './catalog';
@@ -109,12 +108,6 @@ describe('readPlan', () => {
     const plan = await readPlan(db, 'plus');
     expect(plan.models).toEqual({ gpt: 'm-gpt' });
     expect(plan).not.toHaveProperty('tiers');
-  });
-});
-
-describe('planModelIds (#92)', () => {
-  it('lista os ids do mapeamento na ordem Claude, GPT e Gemini', () => {
-    expect(planModelIds({ ...PLAN, models: { gemini: 'g', claude: 'c' } })).toEqual(['c', 'g']);
   });
 });
 

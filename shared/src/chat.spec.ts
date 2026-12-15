@@ -148,7 +148,7 @@ describe('catalogResponseSchema', () => {
   });
   const balance = { availableMicropoints: 0, nextExpiration: null };
 
-  it('aceita uma entrada por marca do plano, com custo indicativo em micropontos (#92)', () => {
+  it('aceita os modelos do plano por marca, com custo indicativo em micropontos (#92)', () => {
     const catalog = {
       planId: 'free',
       freeModels: null,
@@ -183,15 +183,16 @@ describe('catalogResponseSchema', () => {
     expect(parsed).not.toHaveProperty('name');
   });
 
-  it('exige freeModels: null no próprio plano ou o motivo dos modelos do Free (#92)', () => {
+  it('exige freeModels: null com o saldo do plano ou free_quota na cota do Free (#102)', () => {
     const catalog = { planId: 'plus', models: [model('gpt')], balance };
     expect(catalogResponseSchema.safeParse(catalog).success).toBe(false);
-    for (const freeModels of [null, 'paid_leftover', 'free_quota'] as const) {
+    for (const freeModels of [null, 'free_quota'] as const) {
       expect(catalogResponseSchema.parse({ ...catalog, freeModels }).freeModels).toBe(freeModels);
     }
-    expect(catalogResponseSchema.safeParse({ ...catalog, freeModels: 'outro' }).success).toBe(
-      false,
-    );
+    // O rebaixamento com sobra paga acabou: não há mais esse motivo.
+    for (const freeModels of ['paid_leftover', 'outro']) {
+      expect(catalogResponseSchema.safeParse({ ...catalog, freeModels }).success).toBe(false);
+    }
   });
 
   it('recusa marca fora de Claude, GPT e Gemini (#92)', () => {
@@ -199,14 +200,14 @@ describe('catalogResponseSchema', () => {
     expect(catalogResponseSchema.safeParse(catalog).success).toBe(false);
   });
 
-  it('recusa duas entradas da mesma marca (#92)', () => {
-    const catalog = {
-      planId: 'free',
-      freeModels: null,
-      models: [model('gpt', 'a'), model('gpt', 'b')],
-      balance,
-    };
-    expect(catalogResponseSchema.safeParse(catalog).success).toBe(false);
+  it('aceita vários modelos na mesma marca, sem repetir o mesmo modelo nela (#102)', () => {
+    const catalog = { planId: 'plus', freeModels: null, balance };
+    const models = [model('gpt', 'a'), model('gpt', 'b')];
+    expect(catalogResponseSchema.parse({ ...catalog, models }).models).toEqual(models);
+    expect(
+      catalogResponseSchema.safeParse({ ...catalog, models: [...models, model('gpt', 'a')] })
+        .success,
+    ).toBe(false);
   });
 
   it('exige acceptsImages em cada modelo (#83)', () => {

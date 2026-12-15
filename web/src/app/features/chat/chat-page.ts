@@ -122,10 +122,6 @@ export class ChatPage {
   protected readonly freeQuotaNotice = computed(
     () => this.onFreeQuota() || this.catalog()?.freeModels === 'free_quota',
   );
-  /** Aviso da sobra paga nos modelos do Free; some quando a cota entra (#92). */
-  protected readonly paidLeftoverNotice = computed(
-    () => !this.freeQuotaNotice() && this.catalog()?.freeModels === 'paid_leftover',
-  );
   /** Próxima expiração de pacote mensal (#91); `null` sem pacote mensal vigente. */
   protected readonly nextExpiration = signal<NextExpiration | null>(null);
   /** Detalhe da próxima expiração aberto (fica atrás de um botão na pílula). */

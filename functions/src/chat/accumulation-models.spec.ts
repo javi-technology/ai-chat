@@ -19,7 +19,7 @@ import { resolveActiveModels } from './active-models';
 
 /**
  * Combinação da #91 (pacotes acumulativos, FIFO e teto 2×) com a #92 (modelos
- * por marca e conjunto do Free para quem não cobre a menor mensagem do plano).
+ * por marca) e a #102 (cota do Free só para quem não cobre nenhuma mensagem acessível).
  * Fator 1000 (`seedChat`): 1 nUSD = 1 microponto. Modelo de teste: 1 nUSD por
  * token de entrada e 2 por token de saída.
  */
@@ -56,6 +56,8 @@ async function proSubscriber({
   await db
     .doc('plans/free')
     .set({ ...TEST_PLAN, maxTokens: 100, allowanceNanoUsd: freeAllowance, models: free });
+  // Plus sem modelo visível: só os do Pro e do Free contam aqui (#102).
+  await db.doc('plans/plus').set({ ...TEST_PLAN, models: { gpt: 'plus-ausente' } });
   await db.doc('plans/pro').set({
     ...TEST_PLAN,
     maxTokens: 1000,
@@ -98,7 +100,7 @@ async function balances(uid: string) {
 }
 
 describe('pacotes acumulativos (#91) e conjunto de modelos ativo (#92)', () => {
-  it('Pro com pacotes acumulados abaixo do pior caso mínimo do plano cai no paid_leftover', async () => {
+  it('Pro com pacotes acumulados abaixo do pior caso mínimo do plano entra no conjunto do Free', async () => {
     const ctx = await proSubscriber({ proAllowance: 1000 });
     await catalog(ctx.auth, DEC);
 
@@ -109,7 +111,7 @@ describe('pacotes acumulativos (#91) e conjunto de modelos ativo (#92)', () => {
       availableMicropoints: 2000,
       nextExpiration: { micropoints: 1000, expiresAt: '2027-03-05T15:00:00.000Z' },
     });
-    expect(result.freeModels).toBe('paid_leftover');
+    expect(result.freeModels).toBe('free_quota');
     expect(result.models.map((m) => m.id)).toEqual([
       ctx.free.claude,
       ctx.free.gpt,
@@ -164,8 +166,12 @@ describe('pacotes acumulativos (#91) e conjunto de modelos ativo (#92)', () => {
       now: JAN_10,
     });
 
-    expect(active).toMatchObject({ mode: 'free_quota', reason: 'paid_leftover' });
-    expect(active.models).toEqual(ctx.free);
+    expect(active.mode).toBe('free_quota');
+    expect(active.models.map((m) => m.id)).toEqual([
+      ctx.free.claude,
+      ctx.free.gpt,
+      ctx.free.gemini,
+    ]);
   });
 
   it('downgrade de Pro para Free com pacotes: modelos do Free e consumo cota diária, FIFO e recarga', async () => {

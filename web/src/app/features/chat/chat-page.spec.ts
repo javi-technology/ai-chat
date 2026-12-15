@@ -209,27 +209,15 @@ describe('ChatPage', () => {
         'Seu saldo do plano acabou. Você está usando a cota diária do Free, que só paga modelos do Free e renova todo dia.',
       );
       expect(liveRegionsOf(notice)).toEqual([query(root, '[aria-label="Mensagens"]')]);
-      expect(root.querySelector('[data-testid="paid-leftover"]')).toBeNull();
     });
 
-    it('avisa que a sobra paga segue nos modelos do Free (#92)', async () => {
-      const { data, root, update } = await render((api) => {
-        api.catalog.mockResolvedValue({ ...CATALOG, planId: 'pro', freeModels: 'paid_leftover' });
+    it('com o saldo do plano, nenhum aviso de troca de modelos (#102)', async () => {
+      const { root } = await render((api) => {
+        api.catalog.mockResolvedValue({ ...CATALOG, planId: 'pro' });
       });
-      const notice = () => root.querySelector('[data-testid="paid-leftover"]');
 
-      expect(required(notice()).textContent.replace(/\s+/g, ' ').trim()).toBe(
-        'Seu saldo não cobre mais os modelos do seu plano. Os modelos do Free seguem disponíveis com o saldo restante e a cota diária do Free.',
-      );
-      // Anunciado uma vez só, pela região viva do log.
-      expect(liveRegionsOf(required(notice()))).toEqual([query(root, '[aria-label="Mensagens"]')]);
       expect(root.querySelector('[data-testid="free-quota"]')).toBeNull();
-
-      // A sobra acabou e a cota do dia entrou: vale o aviso da cota.
-      data.freeQuotaDay$.next(todayInSaoPaulo());
-      await update();
-      expect(notice()).toBeNull();
-      expect(root.querySelector('[data-testid="free-quota"]')).not.toBeNull();
+      expect(query(root, '[aria-label="Mensagens"]').textContent).not.toContain('Free');
     });
 
     it('mostra o saldo em pontos e "sem dado" quando a carteira não existe', async () => {
