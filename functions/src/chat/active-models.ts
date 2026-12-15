@@ -39,7 +39,18 @@ export type ActiveModels =
  */
 export async function resolveActiveModels(
   db: Firestore,
-  { uid, planId, plan }: { uid: string; planId: PlanId; plan: Plan },
+  {
+    uid,
+    planId,
+    plan,
+    catalog,
+  }: {
+    uid: string;
+    planId: PlanId;
+    plan: Plan;
+    /** Modelos e fator já lidos por quem chama (o `GET /catalog`), sem reler. */
+    catalog?: { models: readonly CatalogEntry[]; pointsPerUsd: number };
+  },
 ): Promise<ActiveModels> {
   if (planId === 'free') return { mode: 'plan', models: plan.models };
   let free: Plan;
@@ -49,12 +60,13 @@ export async function resolveActiveModels(
     return { mode: 'unknown', models: plan.models };
   }
   const [entries, { paid, pointsPerUsd }] = await Promise.all([
-    listModels(db),
+    catalog?.models ?? listModels(db),
     db.runTransaction(
       async (tx) => {
         const wallet = await readWalletInTransaction(tx, db, uid);
-        const rate = await readCurrentConversionRate(tx, db);
-        return { paid: availableBalance(wallet), pointsPerUsd: rate.pointsPerUsd };
+        const rate =
+          catalog?.pointsPerUsd ?? (await readCurrentConversionRate(tx, db)).pointsPerUsd;
+        return { paid: availableBalance(wallet), pointsPerUsd: rate };
       },
       { readOnly: true },
     ),

@@ -52,12 +52,17 @@ export function chatRoutes({
     const plan = await readPlan(db, planId);
     // A franquia entra antes de a tela ler o saldo, não só no primeiro envio.
     await ensureAllowance(db, uid, planId, plan, now());
-    const [models, rate, active] = await Promise.all([
+    const [models, { pointsPerUsd }] = await Promise.all([
       listModels(db),
       db.runTransaction((tx) => readCurrentConversionRate(tx, db), { readOnly: true }),
-      resolveActiveModels(db, { uid, planId, plan }),
     ]);
-    res.json(buildCatalog(planId, plan, models, rate.pointsPerUsd, active));
+    const active = await resolveActiveModels(db, {
+      uid,
+      planId,
+      plan,
+      catalog: { models, pointsPerUsd },
+    });
+    res.json(buildCatalog(planId, plan, models, pointsPerUsd, active));
   });
 
   router.patch('/conversations/:id', ...chatUser, async (req, res) => {
