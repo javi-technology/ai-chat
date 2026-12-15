@@ -133,6 +133,22 @@ describe('FirestoreChatData', () => {
     expect(await firstValueFrom(new FirestoreChatData(reads).balance('ana'))).toBe(2_000);
   });
 
+  it('saldo, expiração e cota do Free dividem uma única leitura da carteira', () => {
+    const reads = fakeReads();
+    const data = new FirestoreChatData(reads);
+
+    const subscriptions = [
+      data.balance('ana').subscribe(),
+      data.nextExpiration('ana').subscribe(),
+      data.freeQuotaDay('ana').subscribe(),
+    ];
+
+    expect(reads.watchDoc).toHaveBeenCalledTimes(1);
+    subscriptions.forEach((s) => {
+      s.unsubscribe();
+    });
+  });
+
   it('cota do Free: lê o dia da marca na carteira, null sem marca ou sem carteira', async () => {
     const reads = fakeReads();
     reads.watchDoc.mockImplementation((path, next) => {

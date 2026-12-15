@@ -1,4 +1,4 @@
-import { Observable } from 'rxjs';
+import { map, Observable, shareReplay } from 'rxjs';
 import {
   collection,
   doc,
@@ -93,30 +93,41 @@ export class FirestoreChatData extends ChatData {
     );
   }
 
+  /**
+   * Uma única leitura de `wallets/{uid}` dividida entre saldo, expiração e
+   * cota do Free; o listener sai quando o último inscrito sai.
+   */
+  private readonly walletDocs = new Map<string, Observable<Data | undefined>>();
+
+  private wallet(uid: string): Observable<Data | undefined> {
+    let wallet$ = this.walletDocs.get(uid);
+    if (!wallet$) {
+      wallet$ = new Observable<Data | undefined>((subscriber) =>
+        this.reads.watchDoc(
+          `wallets/${uid}`,
+          (data) => {
+            subscriber.next(data);
+          },
+          (error) => {
+            subscriber.error(error);
+          },
+        ),
+      ).pipe(shareReplay({ bufferSize: 1, refCount: true }));
+      this.walletDocs.set(uid, wallet$);
+    }
+    return wallet$;
+  }
+
   balance(uid: string): Observable<number | null> {
-    return this.watchWallet(uid, (data) => availableMicropoints(data, Date.now()));
+    return this.wallet(uid).pipe(map((data) => availableMicropoints(data, Date.now())));
   }
 
   nextExpiration(uid: string): Observable<NextExpiration | null> {
-    return this.watchWallet(uid, (data) => nextExpirationOf(data, Date.now()));
+    return this.wallet(uid).pipe(map((data) => nextExpirationOf(data, Date.now())));
   }
 
   freeQuotaDay(uid: string): Observable<string | null> {
-    return this.watchWallet(uid, (data) => freeQuotaDayOf(data));
-  }
-
-  private watchWallet<T>(uid: string, read: (data: Data | undefined) => T): Observable<T> {
-    return new Observable((subscriber) =>
-      this.reads.watchDoc(
-        `wallets/${uid}`,
-        (data) => {
-          subscriber.next(read(data));
-        },
-        (error) => {
-          subscriber.error(error);
-        },
-      ),
-    );
+    return this.wallet(uid).pipe(map((data) => freeQuotaDayOf(data)));
   }
 
   attachment(conversationId: string, attachmentId: string): Observable<string | null> {
