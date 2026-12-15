@@ -788,11 +788,17 @@ acerto pelo custo real, idempotência e transações não mudam.
   restante, `expiresAt` e o contador `writeOffs`); `franchiseMicropoints`
   continua sendo a soma deles, então o ledger segue batendo com a carteira. O
   plano pago concede um pacote por mês (`allowance-AAAA-MM`) que vence 3
-  meses depois da concessão; o Free concede a franquia do dia
+  meses depois da concessão, contados no calendário de São Paulo (mesmo dia
+  e hora locais; dia inexistente vira o último do mês); o Free concede a franquia do dia
   (`allowance-AAAA-MM-DD`), que vence à meia-noite de São Paulo. O
-  lançamento `allowance` do plano leva `lotId` e `lotExpiresAt`.
+  lançamento `allowance` do plano leva `lotId` e `lotExpiresAt`. Pacote
+  fora do formato na carteira faz a leitura falhar fechado
+  (`billing.wallet_invalid_lots`), sem gravar saldo truncado.
 - **Teto de 2×:** o pacote novo só preenche o espaço que falta até 2× a
-  franquia mensal do plano atual; atingido o teto, não há lançamento. O teto
+  franquia mensal do plano atual. Atingido o teto, o lançamento
+  `allowance` do período é gravado mesmo assim, com valor 0 e sem `lotId`:
+  fecha o período (um gasto mais tarde no mesmo mês, ou um downgrade, não
+  libera crédito tardio) e deixa o bloqueio pelo teto auditável. O teto
   nunca corta saldo existente. Saldo de franquia negativo (custo acima da
   reserva) é perdoado na concessão seguinte, como antes.
 - **Consumo:** o acerto gasta, nesta ordem, a cota do Free (só reserva de
@@ -808,11 +814,24 @@ acerto pelo custo real, idempotência e transações não mudam.
   dentro da transação da concessão, da reserva, do acerto e da liberação,
   então concorrência e repetição convergem pela carteira e pelo id do
   lançamento. Sem cron de expiração.
+- **Limitação registrada (revisão do PR #93, item 7):** o bloqueio é um
+  único `heldMicropoints` agregado, não ligado a pacote. Com duas reservas
+  abertas ao mesmo tempo, a atribuição FIFO não sabe qual reserva veio antes
+  do vencimento: um pacote vencido pode reter a parte de uma reserva feita
+  depois dele, e o acerto de uma reserva pode debitar o saldo retido para a
+  outra. O impacto é limitado: o saldo retido nunca passa do bloqueio
+  aberto, a sobra recebe a baixa quando o bloqueio sai, a soma do ledger
+  continua batendo com a carteira e ninguém fica negativo pela baixa; no
+  pior caso, a baixa de parte de um pacote vencido atrasa até o fim das
+  reservas abertas (no máximo 2 respostas simultâneas e o timeout da
+  `chatApi`). Atribuir o bloqueio por pacote exigiria guardar o pacote na
+  reserva e fica para quando houver necessidade.
 - **Troca de plano (regra (b)):** os pacotes concedidos mantêm a validade. O
   teto usa a franquia do plano novo e só vale a partir do próximo crédito. No
   Free, a franquia do dia entra inteira ao lado dos pacotes remanescentes.
 - **Exibição (regra (c)):** `summarizeBalance` (`@ai-chat/shared`) dá o saldo
-  total disponível (franquia + recarga + cota do Free − reservado) e a
+  total disponível (franquia + recarga + cota do Free − reservado − saldo de
+  pacote vencido ainda sem baixa e não coberto pelo reservado) e a
   próxima expiração de pacote mensal vigente (pontos e data). O `GET /catalog`
   devolve esse resumo em `balance`; a web calcula o mesmo a partir da
   carteira em tempo real e mostra a expiração num detalhe acessível da
