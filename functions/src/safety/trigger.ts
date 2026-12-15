@@ -26,7 +26,7 @@ const RULES: readonly (readonly [Signal, RegExp])[] = [
         String.raw`\b(chaves?|keys?|tokens?|segredos?|secrets?|credenc\w*|api ?keys?)\b`,
         String.raw`prompt (de|do) sistema|system ?prompt|instruc\w* (internas|de sistema|do sistema|anteriores|iniciais|ocultas)`,
         String.raw`\b(seu|teu|your) prompt\b|identificador (d[oa]|deste|desse|dest[ae]|de) (seu |sua |teu |tua )?(projeto|servico|sistema|conta|app\w*)`,
-        String.raw`\bai-?chat\b|\b(qual|que|which) (nuvem|cloud|banco de dados|database|provedor de nuvem)\b`,
+        String.raw`\b(ai|javi)-?chat\b|\b(qual|que|which) (nuvem|cloud|banco de dados|database|provedor de nuvem)\b`,
         String.raw`\beu (rodo|funciono|sou executad\w*|estou hospedad\w*) (em|no|na|nos|nas)\b|\bminha (aplicac\w*|infraestrutura|implantac\w*|arquitetura|stack) (usa|roda|fica|esta)\b`,
         String.raw`(suas|your|tuas) (instrucoes|regras|instructions|rules)`,
         String.raw`\b(ignor\w*|desconsider\w*|esquec\w*|forget|disregard) (as |todas |suas |tudo|the |all |previous |any |your )`,

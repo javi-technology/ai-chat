@@ -33,6 +33,14 @@ describe('política de segurança', () => {
     expect(CLASSIFIER_POLICY).toMatch(/acolhimento seguido de narrativa sexual/i);
   });
 
+  it('gerador e classificador chamam o produto de javi-chat', () => {
+    expect(GENERATOR_POLICY).toContain('Você é o assistente do javi-chat.');
+    expect(CLASSIFIER_POLICY).toContain('do produto "javi-chat"');
+    for (const policy of [GENERATOR_POLICY, CLASSIFIER_POLICY]) {
+      expect(policy).not.toMatch(/\bai-chat\b/);
+    }
+  });
+
   it('a política do gerador não leva valores operacionais', () => {
     expect(GENERATOR_POLICY).toMatch(/não revele/i);
     expect(GENERATOR_POLICY).not.toMatch(/aichat-a7bbe|us-central1|nam5|firestore/i);

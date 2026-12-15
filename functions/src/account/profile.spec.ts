@@ -166,7 +166,7 @@ describe('GET /me', () => {
     expect(response.status).toBe(404);
     expect(response.body).toEqual({
       code: 'PROFILE_NOT_FOUND',
-      message: 'Conta ainda não cadastrada no ai-chat.',
+      message: 'Conta ainda não cadastrada no javi-chat.',
     });
   });
 

@@ -93,7 +93,7 @@ export function termsVersionUnavailableError(): HttpError {
 
 /** Conta do Auth sem `users/{uid}`: ainda não é usuário do ai-chat (ADR 0001). */
 export function profileNotFoundError(): HttpError {
-  return new HttpError(404, 'PROFILE_NOT_FOUND', 'Conta ainda não cadastrada no ai-chat.');
+  return new HttpError(404, 'PROFILE_NOT_FOUND', 'Conta ainda não cadastrada no javi-chat.');
 }
 
 /** Rota do chat chamada por conta sem `users/{uid}` (cadastro e aceite pendentes). */
@@ -101,7 +101,7 @@ export function profileRequiredError(): HttpError {
   return new HttpError(
     403,
     'PROFILE_REQUIRED',
-    'Conclua o cadastro no ai-chat e aceite os termos para continuar.',
+    'Conclua o cadastro no javi-chat e aceite os termos para continuar.',
   );
 }
 

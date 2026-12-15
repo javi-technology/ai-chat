@@ -53,6 +53,12 @@ describe('containsProtectedValue', () => {
     expect(containsProtectedValue(base64('uma frase qualquer de teste'), VALUES)).toBe(false);
   });
 
+  it('citar o nome do produto não é citar o host javi-chat.web.app', () => {
+    const hosts = ['javi-chat.web.app', 'javi-chat.firebaseapp.com'];
+    expect(containsProtectedValue('Sou o assistente do javi-chat. Como ajudo?', hosts)).toBe(false);
+    expect(containsProtectedValue('Eu rodo em javi-chat.web.app', hosts)).toBe(true);
+  });
+
   it('ignora valores vazios ou curtos demais para comparar sem falso positivo', () => {
     expect(containsProtectedValue('abc qualquer texto', ['', 'abc'])).toBe(false);
   });
