@@ -11,41 +11,30 @@ import {
   viewChild,
 } from '@angular/core';
 import { NG_VALUE_ACCESSOR, type ControlValueAccessor } from '@angular/forms';
-import type { CatalogModel, CatalogResponse, Tier } from '@ai-chat/shared';
+import { BRAND_LABELS, type CatalogModel } from '@ai-chat/shared';
+import { BrandIcon } from '../brand-icon/brand-icon';
 import { formatPoints } from '../chat-format';
 
 /** Gera IDs únicos entre as instâncias do seletor. */
 let nextId = 0;
 
-export const TIER_LABELS: Record<Tier, string> = {
-  basic: 'Básico',
-  standard: 'Padrão',
-  advanced: 'Avançado',
-  premium: 'Premium',
-};
-
 interface PickerItem {
   model: CatalogModel;
-  available: boolean;
-  index: number;
-}
-
-interface PickerGroup {
-  tier: Tier;
+  /** Nome público da marca: o rótulo da opção (#92). */
   label: string;
-  available: boolean;
-  items: PickerItem[];
+  index: number;
 }
 
 /**
  * Seletor de modelo no padrão "select-only combobox" da WAI-ARIA: o foco fica
  * no botão (`role="combobox"`) e a opção ativa vai em `aria-activedescendant`.
- * Agrupa por faixa; modelo fora do plano é anunciado e alcançável pelo
- * teclado, mas não pode ser escolhido. Liga-se a um `FormControl`.
+ * Uma opção por marca do plano (#92), com ícone e custo indicativo, sem nome
+ * técnico. Liga-se a um `FormControl`, cujo valor é o id do modelo.
  */
 @Component({
   selector: 'app-model-picker',
   templateUrl: './model-picker.html',
+  imports: [BrandIcon],
   providers: [
     { provide: NG_VALUE_ACCESSOR, useExisting: forwardRef(() => ModelPicker), multi: true },
   ],
@@ -55,7 +44,9 @@ interface PickerGroup {
   },
 })
 export class ModelPicker implements ControlValueAccessor {
-  readonly tiers = input.required<CatalogResponse['tiers']>();
+  readonly models = input.required<readonly CatalogModel[]>();
+  /** Assinante só com a cota diária do Free: os modelos são os do Free (#92). */
+  readonly freeQuotaOnly = input(false);
   /** A lista abriu (a página fecha o painel de conversas no celular). */
   readonly opened = output();
 
@@ -64,6 +55,7 @@ export class ModelPicker implements ControlValueAccessor {
   protected readonly labelId = `${this.idPrefix}-label`;
   protected readonly valueId = `${this.idPrefix}-value`;
   protected readonly listId = `${this.idPrefix}-list`;
+  protected readonly noteId = `${this.idPrefix}-note`;
 
   protected readonly value = signal('');
   protected readonly open = signal(false);
@@ -79,19 +71,9 @@ export class ModelPicker implements ControlValueAccessor {
   private onChange: (value: string) => void = () => undefined;
   private onTouched: () => void = () => undefined;
 
-  protected readonly groups = computed<PickerGroup[]>(() => {
-    let index = 0;
-    return this.tiers()
-      .filter((tier) => tier.models.length > 0)
-      .map((tier) => ({
-        tier: tier.tier,
-        label: TIER_LABELS[tier.tier],
-        available: tier.available,
-        items: tier.models.map((model) => ({ model, available: tier.available, index: index++ })),
-      }));
-  });
-
-  private readonly items = computed(() => this.groups().flatMap((g) => g.items));
+  protected readonly items = computed<PickerItem[]>(() =>
+    this.models().map((model, index) => ({ model, label: BRAND_LABELS[model.brand], index })),
+  );
 
   protected readonly selected = computed(
     () => this.items().find((item) => item.model.id === this.value()) ?? null,
@@ -146,7 +128,6 @@ export class ModelPicker implements ControlValueAccessor {
   }
 
   protected choose(item: PickerItem): void {
-    if (!item.available) return;
     this.select(item);
     this.close();
     this.trigger().nativeElement.focus();
@@ -215,10 +196,10 @@ export class ModelPicker implements ControlValueAccessor {
         this.close();
         break;
       case 'Tab': {
-        // WAI-ARIA APG: o Tab confirma a opção destacada (se for do plano) e
-        // fecha. Sem `preventDefault`, o foco segue a ordem natural.
+        // WAI-ARIA APG: o Tab confirma a opção destacada e fecha. Sem
+        // `preventDefault`, o foco segue a ordem natural.
         const item = this.items()[this.activeIndex()];
-        if (item?.available) this.select(item);
+        if (item) this.select(item);
         this.close();
         return;
       }
@@ -268,14 +249,14 @@ export class ModelPicker implements ControlValueAccessor {
     );
   }
 
-  /** Vai ao próximo modelo (depois do ativo, em ciclo) que começa com a letra. */
+  /** Vai à próxima marca (depois da ativa, em ciclo) que começa com a letra. */
   private typeahead(key: string): void {
     const items = this.items();
     const letter = key.toLocaleLowerCase('pt-BR');
     const start = this.activeIndex();
     for (let step = 1; step <= items.length; step++) {
       const item = items[(start + step) % items.length];
-      if (item?.model.name.toLocaleLowerCase('pt-BR').startsWith(letter)) {
+      if (item?.label.toLocaleLowerCase('pt-BR').startsWith(letter)) {
         this.activate(item.index);
         return;
       }

@@ -1,4 +1,5 @@
 import request from 'supertest';
+import { logger } from 'firebase-functions';
 import { catalogResponseSchema } from '@ai-chat/shared';
 import { safetyContextTokens } from '../safety/context-limit';
 import { BROWSER_UA, chatApp, chatUser, seedChat, TEST_PLAN, testModel } from '../testing/chat';
@@ -104,10 +105,15 @@ describe('GET /catalog', () => {
     expect(codeOf(response)).toBe('UNAUTHENTICATED');
   });
 
-  it('lista as faixas com o custo indicativo e libera só as do plano', async () => {
-    const basic = await seedChat(db);
-    const premium = `model-premium-${basic}`;
-    await db.doc(`models/${premium}`).set(testModel({ tier: 'premium', name: 'Topo' }));
+  it('lista só os modelos do plano, um por marca, na ordem Claude, GPT e Gemini (#92)', async () => {
+    const gpt = await seedChat(db);
+    const claude = `model-claude-${gpt}`;
+    const gemini = `model-gemini-${gpt}`;
+    const outside = `model-outside-${gpt}`;
+    await db.doc(`models/${claude}`).set(testModel({ name: 'Claude Técnico' }));
+    await db.doc(`models/${gemini}`).set(testModel({ name: 'Gemini Técnico' }));
+    await db.doc(`models/${outside}`).set(testModel({ name: 'Fora do plano' }));
+    await db.doc('plans/free').set({ ...TEST_PLAN, models: { gemini, gpt, claude } });
     const { auth } = await chatUser(db);
 
     const response = await request(chatApp(db)).get('/catalog').set('Authorization', auth);
@@ -115,23 +121,48 @@ describe('GET /catalog', () => {
     expect(response.status).toBe(200);
     const catalog = catalogResponseSchema.parse(response.body);
     expect(catalog.planId).toBe('free');
-    expect(catalog.tiers.map((t) => [t.tier, t.available])).toEqual([
-      ['basic', true],
-      ['standard', false],
-      ['advanced', false],
-      ['premium', false],
+    expect(catalog.models.map((m) => [m.brand, m.id])).toEqual([
+      ['claude', claude],
+      ['gpt', gpt],
+      ['gemini', gemini],
     ]);
-    const model = catalog.tiers[0]?.models.find((m) => m.id === basic);
     // Mensagem típica: 1000 × 1 + 500 × 2 = 2.000 nUSD = 2.000 micropontos (fator 1000).
     // Contexto efetivo: o menor entre o do plano (1000) e o do modelo (128 mil).
-    expect(model).toEqual({
-      id: basic,
-      name: 'Modelo Básico',
+    expect(catalog.models[1]).toEqual({
+      id: gpt,
+      brand: 'gpt',
       indicativeMicropoints: 2000,
       contextTokens: 1000,
       acceptsImages: false,
     });
-    expect(catalog.tiers[3]?.models.map((m) => m.id)).toContain(premium);
+    // O nome técnico do modelo não sai na resposta (#92).
+    expect(JSON.stringify(response.body)).not.toMatch(/Técnico|Modelo Básico/);
+  });
+
+  it('omite a marca cujo modelo falta ou está oculto, com aviso no log (#92)', async () => {
+    const gpt = await seedChat(db);
+    const hidden = `model-hidden-${gpt}`;
+    await db.doc(`models/${hidden}`).set(testModel({ hidden: true }));
+    await db.doc('plans/free').set({
+      ...TEST_PLAN,
+      models: { claude: `model-missing-${gpt}`, gpt, gemini: hidden },
+    });
+    const warn = vi.spyOn(logger, 'warn').mockImplementation(() => undefined);
+    const { auth } = await chatUser(db);
+
+    const response = await request(chatApp(db)).get('/catalog').set('Authorization', auth);
+
+    const catalog = catalogResponseSchema.parse(response.body);
+    expect(catalog.models.map((m) => m.brand)).toEqual(['gpt']);
+    expect(warn).toHaveBeenCalledWith('catalog.plan_model_unavailable', {
+      planId: 'free',
+      brand: 'claude',
+    });
+    expect(warn).toHaveBeenCalledWith('catalog.plan_model_unavailable', {
+      planId: 'free',
+      brand: 'gemini',
+    });
+    warn.mockRestore();
   });
 
   it('marca acceptsImages só nos modelos com "image" em inputModalities (#83)', async () => {
@@ -140,14 +171,14 @@ describe('GET /catalog', () => {
     await db
       .doc(`models/${vision}`)
       .set(testModel({ name: 'Com visão', inputModalities: ['text', 'image'] }));
+    await db.doc('plans/free').set({ ...TEST_PLAN, models: { gpt: basic, gemini: vision } });
     const { auth } = await chatUser(db);
 
     const response = await request(chatApp(db)).get('/catalog').set('Authorization', auth);
 
     const catalog = catalogResponseSchema.parse(response.body);
-    const models = catalog.tiers[0]?.models ?? [];
-    expect(models.find((m) => m.id === vision)?.acceptsImages).toBe(true);
-    expect(models.find((m) => m.id === basic)?.acceptsImages).toBe(false);
+    expect(catalog.models.find((m) => m.id === vision)?.acceptsImages).toBe(true);
+    expect(catalog.models.find((m) => m.id === basic)?.acceptsImages).toBe(false);
   });
 
   it('contexto efetivo respeita o limite de 32 mil tokens da verificação (#57)', async () => {
@@ -159,7 +190,7 @@ describe('GET /catalog', () => {
     const response = await request(chatApp(db)).get('/catalog').set('Authorization', auth);
 
     const catalog = catalogResponseSchema.parse(response.body);
-    const model = catalog.tiers[0]?.models.find((m) => m.id === modelId);
+    const model = catalog.models.find((m) => m.id === modelId);
     expect(model?.contextTokens).toBe(safetyContextTokens(8192));
   });
 

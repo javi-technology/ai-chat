@@ -21,8 +21,6 @@ describe('seedEmulator', () => {
     for (const planId of ['free', 'plus', 'pro'] as const) {
       await expect(readPlan(db, planId)).resolves.toBeTruthy();
     }
-    const ids = (await listModels(db)).map((model) => model.id);
-    expect(ids).toEqual(expect.arrayContaining(['dev-llama-3-1-8b', 'dev-gpt-4o-mini']));
     expect((await db.doc('config/billing').get()).get('conversionRateId')).toBe('dev');
     expect((await db.doc('conversionRates/dev').get()).get('pointsPerUsd')).toBe(2857);
     expect((await db.doc('config/legal').get()).data()).toEqual({
@@ -37,12 +35,67 @@ describe('seedEmulator', () => {
     });
   });
 
-  it('tem um modelo sem visão e modelos com visão para testar imagem (#83)', async () => {
+  it('mapeia cada plano para as três marcas com os modelos decididos na #92', async () => {
     await seedEmulator(db, { FIRESTORE_EMULATOR_HOST: '127.0.0.1:8080' });
 
-    expect(acceptsImages(await readModel(db, 'dev-llama-3-1-8b'))).toBe(false);
-    expect(acceptsImages(await readModel(db, 'dev-gpt-4o-mini'))).toBe(true);
-    expect(acceptsImages(await readModel(db, 'dev-gemini-2-5-flash'))).toBe(true);
+    const slugs: Record<string, Record<string, string>> = {};
+    for (const planId of ['free', 'plus', 'pro'] as const) {
+      const { models } = await readPlan(db, planId);
+      slugs[planId] = {};
+      for (const [brand, id] of Object.entries(models)) {
+        slugs[planId][brand] = (await readModel(db, id)).openrouterId;
+      }
+    }
+    expect(slugs).toEqual({
+      free: {
+        claude: 'anthropic/claude-haiku-5.5',
+        gpt: 'openai/gpt-4.1-nano',
+        gemini: 'google/gemini-2.5-flash-lite',
+      },
+      plus: {
+        claude: 'anthropic/claude-haiku-5.5',
+        gpt: 'openai/gpt-4.1-mini',
+        gemini: 'google/gemini-3.1-flash-lite',
+      },
+      // Decisão do Vinicius: o GPT-6.3 Astra no lugar do 6.2, com o mesmo preço.
+      pro: {
+        claude: 'anthropic/claude-opus-5.5',
+        gpt: 'openai/gpt-6.3-astra',
+        gemini: 'google/gemini-4-neon',
+      },
+    });
+  });
+
+  it('todos os modelos dos planos aceitam imagem, com o preço da OpenRouter em nano-USD', async () => {
+    await seedEmulator(db, { FIRESTORE_EMULATOR_HOST: '127.0.0.1:8080' });
+
+    const models = await listModels(db);
+    const bySlug = new Map(models.map((model) => [model.openrouterId, model]));
+    // Preços conferidos em GET /api/v1/models (US$ 1/M = 1e9 nUSD por milhão).
+    const expected = {
+      'anthropic/claude-haiku-5.5': [100_000_000, 500_000_000, undefined],
+      'anthropic/claude-opus-5.5': [4_000_000_000, 20_000_000_000, undefined],
+      'openai/gpt-4.1-nano': [100_000_000, 400_000_000, undefined],
+      'openai/gpt-4.1-mini': [400_000_000, 1_600_000_000, undefined],
+      'openai/gpt-6.3-astra': [8_000_000_000, 40_000_000_000, undefined],
+      'google/gemini-2.5-flash-lite': [100_000_000, 400_000_000, 100],
+      'google/gemini-3.1-flash-lite': [250_000_000, 1_500_000_000, 250],
+      'google/gemini-4-neon': [3_000_000_000, 15_000_000_000, 3000],
+    };
+    for (const [slug, [prompt, completion, image]] of Object.entries(expected)) {
+      const model = bySlug.get(slug);
+      expect(model, slug).toBeDefined();
+      if (!model) continue;
+      expect(acceptsImages(model), slug).toBe(true);
+      expect(
+        [
+          model.promptNanoUsdPerMTokens,
+          model.completionNanoUsdPerMTokens,
+          model.imageNanoUsdPerImage,
+        ],
+        slug,
+      ).toEqual([prompt, completion, image]);
+    }
   });
 
   it('usa os limites do bloco 3: max_tokens e contexto por plano', async () => {

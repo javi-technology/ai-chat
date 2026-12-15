@@ -208,10 +208,7 @@ describe('POST /conversations/:id/messages', () => {
   /** Envia pela rota com um modelo da faixa e devolve o aviso e o ledger. */
   async function sendInTier(tier: (typeof ALL_TIERS)[number], reasoningTokens: number | null) {
     const warn = vi.spyOn(logger, 'warn').mockImplementation(() => undefined);
-    const ctx = await setup({
-      plan: { ...TEST_PLAN, tiers: [...ALL_TIERS] },
-      model: testModel({ tier }),
-    });
+    const ctx = await setup({ model: testModel({ tier }) });
     const requestId = randomUUID();
     const response = await send(
       chatApp(db, { fetch: fakeOpenRouter(reasoningUsage(reasoningTokens)).fetch }),
@@ -419,13 +416,29 @@ describe('POST /conversations/:id/messages', () => {
     expect((await readWallet(db, ctx.uid)).heldMicropoints).toBe(0);
   });
 
-  it('modelo de faixa fora do plano: 403 MODEL_NOT_IN_PLAN', async () => {
-    const ctx = await setup({ model: testModel({ tier: 'premium' }) });
+  it('modelo fora do mapeamento do plano: 403 MODEL_NOT_IN_PLAN sem reservar (#92)', async () => {
+    const ctx = await setup();
+    const outside = `model-outside-${randomUUID()}`;
+    await db.doc(`models/${outside}`).set(testModel());
+    const fetch = vi.fn<typeof globalThis.fetch>();
 
-    const response = await send(chatApp(db, { fetch: vi.fn() }), ctx);
+    const response = await send(chatApp(db, { fetch }), { ...ctx, modelId: outside });
 
     expect(response.status).toBe(403);
     expect(codeOf(response)).toBe('MODEL_NOT_IN_PLAN');
+    expect(fetch).not.toHaveBeenCalled();
+    expect((await readWallet(db, ctx.uid)).heldMicropoints).toBe(0);
+  });
+
+  it('a faixa do modelo não decide mais o plano: premium no mapeamento é aceito (#92)', async () => {
+    const ctx = await setup({ model: testModel({ tier: 'premium' }) });
+
+    const response = await send(
+      chatApp(db, { fetch: fakeOpenRouter(reasoningUsage(null)).fetch }),
+      ctx,
+    );
+
+    expect(response.status).toBe(200);
   });
 
   it('conversa de outro usuário: 404 CONVERSATION_NOT_FOUND', async () => {

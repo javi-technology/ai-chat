@@ -120,9 +120,27 @@ export function isLongConversation(contextTokens: number, contextLimit: number):
   return contextTokens >= contextLimit * LONG_CONVERSATION_RATIO;
 }
 
+/**
+ * Marcas da lista pública do chat (#92), na ordem da tela. A interface mostra
+ * só a marca, nunca o nome técnico do modelo.
+ */
+export const BRANDS = ['claude', 'gpt', 'gemini'] as const;
+
+export const brandSchema = z.enum(BRANDS);
+
+export type Brand = z.infer<typeof brandSchema>;
+
+/** Nome público de cada marca: é o nome acessível da opção no seletor. */
+export const BRAND_LABELS: Record<Brand, string> = {
+  claude: 'Claude',
+  gpt: 'GPT',
+  gemini: 'Gemini',
+};
+
 export const catalogModelSchema = z.object({
+  /** Id do `models/{id}`: vai no envio, nunca aparece na tela. */
   id: z.string().min(1),
-  name: z.string().min(1),
+  brand: brandSchema,
   /** Custo indicativo de uma mensagem típica, em micropontos. */
   indicativeMicropoints: z.number().int().nonnegative(),
   /** Contexto efetivo: o menor entre o do plano e o do modelo. */
@@ -133,12 +151,22 @@ export const catalogModelSchema = z.object({
 
 export type CatalogModel = z.infer<typeof catalogModelSchema>;
 
-/** `GET /catalog`: faixas do catálogo; as que o plano não libera vêm com `available: false`. */
+/**
+ * `GET /catalog` (#92): só os modelos do plano do usuário, no máximo um por
+ * marca, na ordem de `BRANDS`. Não há itens de planos superiores.
+ */
 export const catalogResponseSchema = z.object({
   planId: planIdSchema,
-  tiers: z.array(
-    z.object({ tier: tierSchema, available: z.boolean(), models: z.array(catalogModelSchema) }),
-  ),
+  /**
+   * Assinante sem saldo do plano nem de recarga, só com a cota diária do
+   * Free: `models` traz os modelos do Free, os únicos que a cota paga.
+   */
+  freeQuotaOnly: z.boolean(),
+  models: z
+    .array(catalogModelSchema)
+    .refine((models) => new Set(models.map((m) => m.brand)).size === models.length, {
+      error: 'Uma entrada por marca.',
+    }),
 });
 
 export type CatalogResponse = z.infer<typeof catalogResponseSchema>;

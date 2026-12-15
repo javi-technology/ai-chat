@@ -11,7 +11,6 @@ export const TEST_PLAN = {
   maxTokens: 100,
   contextTokens: 1000,
   allowanceNanoUsd: 1_000_000,
-  tiers: ['basic'],
 };
 
 /** Modelo de teste: 1 nUSD por token de entrada e 2 por token de saída. */
@@ -37,15 +36,16 @@ export function userCostUsd(chargedNanoUsd: number): number {
 
 /**
  * Fator 1000 pontos/USD (1 nUSD = 1 microponto), plano Free de teste e um
- * modelo novo. Devolve o id do modelo.
+ * modelo novo. Sem `models` no plano, o modelo novo é o GPT do plano (#92).
+ * Devolve o id do modelo.
  */
 export async function seedChat(
   db: Firestore,
   { plan = TEST_PLAN, model = testModel() }: { plan?: object; model?: object } = {},
 ): Promise<string> {
   await seedConversionRate(db, 'rate-chat', 1000);
-  await db.doc('plans/free').set(plan);
   const modelId = `model-${randomUUID()}`;
+  await db.doc('plans/free').set('models' in plan ? plan : { ...plan, models: { gpt: modelId } });
   await db.doc(`models/${modelId}`).set(model);
   return modelId;
 }

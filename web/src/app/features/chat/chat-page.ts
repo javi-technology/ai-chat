@@ -16,6 +16,7 @@ import { FormControl, ReactiveFormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
 import { of, switchMap } from 'rxjs';
 import {
+  BRAND_LABELS,
   ACCEPTED_IMAGE_TYPES,
   estimateContextTokens,
   estimateImageTokens,
@@ -26,6 +27,7 @@ import {
   type StreamEvent,
 } from '@ai-chat/shared';
 import { APP_VERSION, versionLabel } from '../../core/app-version';
+import { ApiRequestError } from '../../core/api/account-api';
 import { AuthGateway } from '../../core/auth/auth-gateway';
 import { ChatApi } from '../../core/chat/chat-api';
 import {
@@ -146,14 +148,9 @@ export class ChatPage {
   protected readonly deleteTarget = signal<ConversationSummary | null>(null);
   protected readonly deleting = signal(false);
 
-  protected readonly selectedModel = computed<CatalogModel | null>(() => {
-    const id = this.selectedModelId();
-    for (const tier of this.catalog()?.tiers ?? []) {
-      const model = tier.models.find((m) => m.id === id);
-      if (model) return model;
-    }
-    return null;
-  });
+  protected readonly selectedModel = computed<CatalogModel | null>(
+    () => this.catalog()?.models.find((m) => m.id === this.selectedModelId()) ?? null,
+  );
 
   /** O modelo escolhido aceita imagem (`acceptsImages` do catálogo). */
   protected readonly acceptsImages = computed(() => this.selectedModel()?.acceptsImages ?? false);
@@ -194,11 +191,9 @@ export class ChatPage {
     return isLongConversation(tokens, model.contextTokens);
   });
 
+  /** Nome público da marca de cada modelo do catálogo, para as mensagens de erro (#92). */
   private readonly modelNames = computed(
-    () =>
-      new Map(
-        (this.catalog()?.tiers ?? []).flatMap((tier) => tier.models.map((m) => [m.id, m.name])),
-      ),
+    () => new Map((this.catalog()?.models ?? []).map((m) => [m.id, BRAND_LABELS[m.brand]])),
   );
 
   constructor() {
@@ -299,8 +294,10 @@ export class ChatPage {
     try {
       const catalog = await this.api.catalog();
       this.catalog.set(catalog);
-      const first = catalog.tiers.find((t) => t.available)?.models[0];
-      if (first && this.modelId.value === '') this.modelId.setValue(first.id);
+      // Sem escolha, ou com uma que saiu do conjunto (#92), vale a primeira marca.
+      const first = catalog.models[0];
+      const kept = catalog.models.some((m) => m.id === this.modelId.value);
+      if (first && !kept) this.modelId.setValue(first.id);
     } catch {
       this.catalogFailed.set(true);
     }
@@ -459,6 +456,11 @@ export class ChatPage {
     } catch (error) {
       this.pending.set(null);
       this.error.set(chatErrorMessage(error, this.modelNames()));
+      // O conjunto de modelos muda com o saldo (#92): o assinante que zerou
+      // passa aos do Free e volta aos do plano com crédito ou recarga.
+      if (error instanceof ApiRequestError && error.code === 'MODEL_NOT_IN_PLAN') {
+        await this.loadCatalog();
+      }
     } finally {
       this.controller = null;
       this.sending.set(false);

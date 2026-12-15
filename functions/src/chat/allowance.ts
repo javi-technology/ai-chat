@@ -5,14 +5,8 @@ import { grantFreeQuota } from '../billing/free-quota';
 import { allowancePeriodId } from '../billing/period';
 import type { ReservationInput } from '../billing/reservation';
 import { worstCaseNanoUsd } from '../billing/worst-case';
-import {
-  acceptsImages,
-  listModels,
-  modelPrice,
-  readPlan,
-  type CatalogEntry,
-  type Plan,
-} from '../catalog/catalog';
+import { acceptsImages, listModels, modelPrice, type Plan } from '../catalog/catalog';
+import { activeModelIds, type ActiveModels } from './active-models';
 
 /**
  * Credita a franquia do período (diária no Free, mensal nos pagos), só o que
@@ -33,43 +27,40 @@ export async function ensureAllowance(
 }
 
 /**
- * Assinante que zerou recebe a cota diária do Free (bloco 2), que só paga
- * modelos das faixas do Free. Concede quando o gatilho vale e devolve a regra
- * da cota para a reserva. No Free, nada muda; sem `plans/free` legível, só o
- * saldo pago vale.
+ * Assinante que zerou recebe a cota diária do Free (bloco 2), que só paga os
+ * modelos do Free. Só no modo `free_quota` do conjunto ativo (#92), em que o
+ * envio já recusou modelo de fora dele: concede quando o gatilho vale e
+ * devolve a regra da cota para a reserva. No modo `plan` a cota não entra;
+ * sem `plans/free` legível (`unknown`), só o saldo pago vale.
  */
 export async function ensureFreeQuota(
   db: Firestore,
   {
     uid,
-    planId,
     plan,
-    model,
+    active,
     inputTokens,
     images = 0,
     now,
   }: {
     uid: string;
-    planId: PlanId;
     plan: Plan;
-    model: CatalogEntry;
+    active: ActiveModels;
     inputTokens: number;
     /** Imagens no contexto (#83): só modelos com visão servem de alternativa. */
     images?: number;
     now: Date;
   },
 ): Promise<ReservationInput['freeQuota']> {
-  if (planId === 'free') return undefined;
-  let free: Plan;
-  try {
-    free = await readPlan(db, 'free');
-  } catch {
+  if (active.mode === 'plan') return undefined;
+  if (active.mode === 'unknown') {
     // Sem como saber o que o Free cobre: nada de cota. A reserva segue só com
     // o saldo pago e, se ele não cobrir, responde 503 em vez de 402.
     return { modelAllowed: false, alternatives: [], eligibilityUnknown: true };
   }
+  const ids = activeModelIds(active);
   const alternatives = (await listModels(db))
-    .filter((entry) => free.tiers.includes(entry.tier))
+    .filter((entry) => ids.includes(entry.id))
     .filter((entry) => images === 0 || acceptsImages(entry))
     .map((entry) => ({
       modelId: entry.id,
@@ -82,12 +73,11 @@ export async function ensureFreeQuota(
     }));
   const cheapest =
     alternatives.length === 0 ? null : Math.min(...alternatives.map((a) => a.worstCaseNanoUsd));
-  const periodId = allowancePeriodId('free', now);
   await grantFreeQuota(db, {
     uid,
-    periodId,
-    allowanceNanoUsd: free.allowanceNanoUsd,
+    periodId: allowancePeriodId('free', now),
+    allowanceNanoUsd: active.free.allowanceNanoUsd,
     cheapestFreeWorstCaseNanoUsd: cheapest,
   });
-  return { modelAllowed: free.tiers.includes(model.tier), alternatives };
+  return { modelAllowed: true, alternatives };
 }

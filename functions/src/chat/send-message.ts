@@ -57,6 +57,7 @@ import {
   type StoredMessage,
 } from './conversations';
 import { validateImage, type ValidatedImage } from './images';
+import { activeModelIds, resolveActiveModels, type ActiveModels } from './active-models';
 import { ensureAllowance, ensureFreeQuota } from './allowance';
 
 export interface SendMessageDeps extends SafetyDeps {
@@ -166,11 +167,18 @@ function safetyTurns(context: readonly ContextMessage[]) {
   }));
 }
 
-/** Modelos do plano que caberiam no saldo, para a sugestão do `402`. */
-async function alternativesFor(db: Firestore, plan: Plan, inputTokens: number, images: number) {
+/** Modelos do conjunto ativo que caberiam no saldo, para a sugestão do `402`. */
+async function alternativesFor(
+  db: Firestore,
+  plan: Plan,
+  active: ActiveModels,
+  inputTokens: number,
+  images: number,
+) {
+  const ids = activeModelIds(active);
   const models = await listModels(db);
   return models
-    .filter((model) => plan.tiers.includes(model.tier))
+    .filter((model) => ids.includes(model.id))
     .filter((model) => images === 0 || acceptsImages(model))
     .map((model) => ({
       modelId: model.id,
@@ -292,7 +300,6 @@ export function sendMessage({
     const planId = await readPlanId(db, uid);
     const plan = await readPlan(db, planId);
     const model: CatalogEntry = await readModel(db, body.modelId);
-    if (!plan.tiers.includes(model.tier)) throw modelNotInPlanError();
     const vision = acceptsImages(model);
     if (body.attachments.length > 0 && !vision) throw imageNotSupportedError();
 
@@ -317,11 +324,14 @@ export function sendMessage({
     checkInputUnitLimit(turns, plan.maxTokens);
 
     await ensureAllowance(db, uid, planId, plan, now());
+    // Só os modelos do conjunto ativo (#92): o do plano ou, para o assinante
+    // que zerou, os do Free. Depois da franquia, que pode trazer saldo novo.
+    const active = await resolveActiveModels(db, { uid, planId, plan });
+    if (!activeModelIds(active).includes(model.id)) throw modelNotInPlanError();
     const freeQuota = await ensureFreeQuota(db, {
       uid,
-      planId,
       plan,
-      model,
+      active,
       inputTokens,
       images,
       now: now(),
@@ -355,7 +365,7 @@ export function sendMessage({
         maxTokens: 0,
         models: [modelPrice(model)],
       }),
-      alternatives: () => alternativesFor(db, plan, inputTokens, images),
+      alternatives: () => alternativesFor(db, plan, active, inputTokens, images),
       now: now(),
     });
     // Ninguém mais ouve: devolve o bloqueio sem gerar custo na OpenRouter.

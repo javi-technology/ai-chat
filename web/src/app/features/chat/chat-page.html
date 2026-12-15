@@ -395,7 +395,8 @@
             </button>
           } @else if (catalog(); as catalog) {
             <app-model-picker
-              [tiers]="catalog.tiers"
+              [models]="catalog.models"
+              [freeQuotaOnly]="catalog.freeQuotaOnly"
               [formControl]="modelId"
               (opened)="conversationsOpen.set(false)"
             />

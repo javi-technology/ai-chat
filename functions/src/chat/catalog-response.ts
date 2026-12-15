@@ -1,7 +1,9 @@
-import { tierSchema, type CatalogResponse, type PlanId } from '@ai-chat/shared';
+import { logger } from 'firebase-functions';
+import { BRANDS, type CatalogResponse, type PlanId } from '@ai-chat/shared';
 import { nanoUsdToMicropoints } from '../billing/conversion';
 import { acceptsImages, indicativeNanoUsd, type CatalogEntry, type Plan } from '../catalog/catalog';
 import { safetyContextTokens } from '../safety/context-limit';
+import type { ActiveModels } from './active-models';
 
 /**
  * Contexto efetivo: o menor entre o do plano, o do modelo (bloco 3) e o que
@@ -12,35 +14,40 @@ export function effectiveContextTokens(plan: Plan, model: CatalogEntry): number 
 }
 
 /**
- * Catálogo da tela: as quatro faixas em ordem, cada modelo com o custo
- * indicativo da mensagem típica pelo fator vigente, do mais barato ao mais
- * caro. Faixas fora do plano vêm com `available: false` (a tela mostra o
- * motivo).
+ * Catálogo da tela (#92): uma entrada por marca, só com os modelos do
+ * conjunto ativo (os do plano ou, para o assinante que zerou, os do Free), na
+ * ordem de `BRANDS`, cada uma com o
+ * custo indicativo da mensagem típica pelo fator vigente. Sem nome técnico;
+ * a marca cujo modelo falta, é inválido ou está oculto fica de fora.
  */
 export function buildCatalog(
   planId: PlanId,
   plan: Plan,
   models: readonly CatalogEntry[],
   pointsPerUsd: number,
+  active: ActiveModels,
 ): CatalogResponse {
+  const byId = new Map(models.map((model) => [model.id, model]));
   return {
     planId,
-    tiers: tierSchema.options.map((tier) => ({
-      tier,
-      available: plan.tiers.includes(tier),
-      models: models
-        .filter((model) => model.tier === tier)
-        .map((model) => ({
-          id: model.id,
-          name: model.name,
+    freeQuotaOnly: active.mode === 'free_quota',
+    models: BRANDS.flatMap((brand) => {
+      const id = active.models[brand];
+      if (id === undefined) return [];
+      const model = byId.get(id);
+      if (!model) {
+        logger.warn('catalog.plan_model_unavailable', { planId, brand });
+        return [];
+      }
+      return [
+        {
+          id,
+          brand,
           indicativeMicropoints: nanoUsdToMicropoints(indicativeNanoUsd(model), pointsPerUsd),
           contextTokens: effectiveContextTokens(plan, model),
           acceptsImages: acceptsImages(model),
-        }))
-        .sort(
-          (a, b) =>
-            a.indicativeMicropoints - b.indicativeMicropoints || a.name.localeCompare(b.name),
-        ),
-    })),
+        },
+      ];
+    }),
   };
 }

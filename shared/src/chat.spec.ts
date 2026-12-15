@@ -1,5 +1,7 @@
 import {
   ACCEPTED_IMAGE_TYPES,
+  BRAND_LABELS,
+  BRANDS,
   catalogResponseSchema,
   conversationTitleSchema,
   estimateContextTokens,
@@ -137,41 +139,63 @@ describe('isLongConversation', () => {
 });
 
 describe('catalogResponseSchema', () => {
-  it('aceita faixas com modelos e custo indicativo em micropontos', () => {
+  const model = (brand: string, id = `m-${brand}`) => ({
+    id,
+    brand,
+    indicativeMicropoints: 1_000_000,
+    contextTokens: 8000,
+    acceptsImages: true,
+  });
+
+  it('aceita uma entrada por marca do plano, com custo indicativo em micropontos (#92)', () => {
     const catalog = {
       planId: 'free',
-      tiers: [
-        {
-          tier: 'basic',
-          available: true,
-          models: [
-            {
-              id: 'm1',
-              name: 'Modelo 1',
-              indicativeMicropoints: 1_000_000,
-              contextTokens: 8000,
-              acceptsImages: true,
-            },
-          ],
-        },
-        { tier: 'premium', available: false, models: [] },
-      ],
+      freeQuotaOnly: false,
+      models: [model('claude'), model('gpt'), model('gemini')],
     };
     expect(catalogResponseSchema.parse(catalog)).toEqual(catalog);
   });
 
-  it('exige acceptsImages em cada modelo (#83)', () => {
+  it('não leva o nome técnico do modelo, só o id e a marca (#92)', () => {
     const catalog = {
       planId: 'free',
-      tiers: [
-        {
-          tier: 'basic',
-          available: true,
-          models: [{ id: 'm1', name: 'M', indicativeMicropoints: 1, contextTokens: 8000 }],
-        },
-      ],
+      freeQuotaOnly: false,
+      models: [{ ...model('gpt'), name: 'GPT-4.1 Nano' }],
     };
+    const [parsed] = catalogResponseSchema.parse(catalog).models;
+    expect(parsed).not.toHaveProperty('name');
+  });
+
+  it('exige freeQuotaOnly: o assinante que zerou vê os modelos do Free (#92)', () => {
+    const catalog = { planId: 'plus', models: [model('gpt')] };
     expect(catalogResponseSchema.safeParse(catalog).success).toBe(false);
+    expect(catalogResponseSchema.parse({ ...catalog, freeQuotaOnly: true }).freeQuotaOnly).toBe(
+      true,
+    );
+  });
+
+  it('recusa marca fora de Claude, GPT e Gemini (#92)', () => {
+    const catalog = { planId: 'free', models: [model('llama')] };
+    expect(catalogResponseSchema.safeParse(catalog).success).toBe(false);
+  });
+
+  it('recusa duas entradas da mesma marca (#92)', () => {
+    const catalog = { planId: 'free', models: [model('gpt', 'a'), model('gpt', 'b')] };
+    expect(catalogResponseSchema.safeParse(catalog).success).toBe(false);
+  });
+
+  it('exige acceptsImages em cada modelo (#83)', () => {
+    const withoutImages: Partial<ReturnType<typeof model>> = model('gpt');
+    delete withoutImages.acceptsImages;
+    const catalog = { planId: 'free', models: [withoutImages] };
+    expect(catalogResponseSchema.safeParse(catalog).success).toBe(false);
+  });
+});
+
+describe('BRANDS (#92)', () => {
+  it('ficam na ordem Claude, GPT e Gemini, com o nome público da marca', () => {
+    expect(BRANDS).toEqual(['claude', 'gpt', 'gemini']);
+    expect(BRANDS.map((brand) => BRAND_LABELS[brand])).toEqual(['Claude', 'GPT', 'Gemini']);
   });
 });
 

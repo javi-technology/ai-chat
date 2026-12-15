@@ -10,6 +10,7 @@ import { readCurrentConversionRate } from '../billing/conversion-rate';
 import { listModels, readPlan } from '../catalog/catalog';
 import { invalidRequestError } from '../errors';
 import { ensureAllowance } from './allowance';
+import { resolveActiveModels } from './active-models';
 import { buildCatalog } from './catalog-response';
 import { sendMessage, type SendMessageDeps } from './send-message';
 import { deleteConversation, renameConversation } from './conversations';
@@ -51,11 +52,12 @@ export function chatRoutes({
     const plan = await readPlan(db, planId);
     // A franquia entra antes de a tela ler o saldo, não só no primeiro envio.
     await ensureAllowance(db, uid, planId, plan, now());
-    const [models, rate] = await Promise.all([
+    const [models, rate, active] = await Promise.all([
       listModels(db),
       db.runTransaction((tx) => readCurrentConversionRate(tx, db), { readOnly: true }),
+      resolveActiveModels(db, { uid, planId, plan }),
     ]);
-    res.json(buildCatalog(planId, plan, models, rate.pointsPerUsd));
+    res.json(buildCatalog(planId, plan, models, rate.pointsPerUsd, active));
   });
 
   router.patch('/conversations/:id', ...chatUser, async (req, res) => {

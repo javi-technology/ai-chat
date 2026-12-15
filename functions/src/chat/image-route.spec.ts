@@ -335,10 +335,37 @@ describe('POST /conversations/:id/messages com imagem (#83)', () => {
     expect(openRouter.bodies[1]?.messages[1]).toEqual({ role: 'user', content: '[imagem]' });
   });
 
+  it('anexo legado com descrição salva (#85) abre e segue: a descrição é ignorada (#92)', async () => {
+    const ctx = await setup();
+    const image = testImage();
+    const openRouter = fakeOpenRouter();
+    const { app: target } = app(openRouter, ['allow', 'allow']);
+    await send(target, ctx, { content: 'Veja', images: [image] });
+    // Campo gravado pela conversão da #85, que não existe mais; nada o migra.
+    const [legacy] = (await db.collection(`conversations/${ctx.conversationId}/attachments`).get())
+      .docs;
+    await legacy?.ref.update({ description: 'DESCRICAO-LEGADA de um gato preto' });
+
+    const response = await send(target, ctx, { content: 'E agora?' });
+
+    expect(response.status).toBe(200);
+    const body = JSON.stringify(openRouter.bodies[1]);
+    expect(body).not.toContain('DESCRICAO-LEGADA');
+    expect(openRouter.bodies[1]?.messages[1]).toEqual({
+      role: 'user',
+      content: [
+        { type: 'text', text: 'Veja' },
+        { type: 'image_url', image_url: { url: image.dataUrl } },
+      ],
+    });
+    expect((await legacy?.ref.get())?.get('description')).toBe('DESCRICAO-LEGADA de um gato preto');
+  });
+
   it('com modelo sem visão, a imagem do histórico vira o texto "[imagem]"', async () => {
     const ctx = await setup();
     const textModel = `model-text-${randomUUID()}`;
     await db.doc(`models/${textModel}`).set(testModel());
+    await db.doc('plans/free').update({ 'models.claude': textModel });
     const openRouter = fakeOpenRouter();
     const { app: target } = app(openRouter, ['allow', 'allow']);
 
@@ -394,6 +421,7 @@ describe('POST /conversations/:id/messages com imagem (#83)', () => {
     const textCheap = `model-text-${randomUUID()}`;
     await db.doc(`models/${visionCheap}`).set(testModel(VISION));
     await db.doc(`models/${textCheap}`).set(testModel());
+    await db.doc('plans/free').update({ 'models.claude': visionCheap, 'models.gemini': textCheap });
 
     const response = await send(app(fakeOpenRouter()).app, ctx, {
       content: 'Olá',
@@ -407,21 +435,28 @@ describe('POST /conversations/:id/messages com imagem (#83)', () => {
     expect(alternativeModels).not.toContain(ctx.modelId);
   });
 
-  it('cota do Free do assinante zerado também só sugere modelos com visão', async () => {
-    await seedChat(db, { plan: PLAN });
+  it('cota do Free do assinante zerado também só sugere modelos com visão (#92)', async () => {
     await seedSafetyConfig(db);
+    // Modelo do Free com preço por imagem acima da cota de teste: não cabe.
+    const freeExpensive = await seedChat(db, {
+      plan: PLAN,
+      model: testModel({ ...VISION, imageNanoUsdPerImage: 5_000_000 }),
+    });
     const freeVision = `model-vision-${randomUUID()}`;
     const freeText = `model-text-${randomUUID()}`;
     await db.doc(`models/${freeVision}`).set(testModel(VISION));
     await db.doc(`models/${freeText}`).set(testModel());
+    await db
+      .doc('plans/free')
+      .set({ ...PLAN, models: { claude: freeVision, gpt: freeExpensive, gemini: freeText } });
     const plusModelId = `model-${randomUUID()}`;
-    await db.doc(`models/${plusModelId}`).set(testModel({ ...VISION, tier: 'standard' }));
-    await db.doc('plans/plus').set({ ...PLAN, allowanceNanoUsd: 0, tiers: ['basic', 'standard'] });
+    await db.doc(`models/${plusModelId}`).set(testModel(VISION));
+    await db.doc('plans/plus').set({ ...PLAN, allowanceNanoUsd: 0, models: { gpt: plusModelId } });
     const user = await chatUser(db, 'plus');
 
     const response = await send(
       app(fakeOpenRouter()).app,
-      { ...user, modelId: plusModelId, conversationId: null },
+      { ...user, modelId: freeExpensive, conversationId: null },
       { content: 'Olá', images: [testImage()] },
     );
 

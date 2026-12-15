@@ -18,41 +18,28 @@ import { ChatPage } from './chat-page';
 
 const CATALOG: CatalogResponse = {
   planId: 'free',
-  tiers: [
+  freeQuotaOnly: false,
+  models: [
     {
-      tier: 'basic',
-      available: true,
-      models: [
-        {
-          id: 'm1',
-          name: 'Modelo Um',
-          indicativeMicropoints: 350_000,
-          contextTokens: 100,
-          acceptsImages: true,
-        },
-        {
-          id: 'm0',
-          name: 'Modelo Barato',
-          indicativeMicropoints: 100_000,
-          contextTokens: 8000,
-          acceptsImages: false,
-        },
-      ],
+      id: 'm1',
+      brand: 'claude',
+      indicativeMicropoints: 350_000,
+      contextTokens: 100,
+      acceptsImages: true,
     },
-    { tier: 'standard', available: false, models: [] },
-    { tier: 'advanced', available: false, models: [] },
     {
-      tier: 'premium',
-      available: false,
-      models: [
-        {
-          id: 'p1',
-          name: 'Topo',
-          indicativeMicropoints: 20_000_000,
-          contextTokens: 8000,
-          acceptsImages: false,
-        },
-      ],
+      id: 'm0',
+      brand: 'gpt',
+      indicativeMicropoints: 100_000,
+      contextTokens: 8000,
+      acceptsImages: false,
+    },
+    {
+      id: 'g1',
+      brand: 'gemini',
+      indicativeMicropoints: 20_000_000,
+      contextTokens: 8000,
+      acceptsImages: true,
     },
   ],
 };
@@ -229,28 +216,73 @@ describe('ChatPage', () => {
       expect(query(root, '[data-testid="balance"]').textContent).toContain('indisponível');
     });
 
-    it('agrupa os modelos por faixa com o custo indicativo e trava as faixas fora do plano', async () => {
+    it('lista as marcas do plano com ícone e custo indicativo, sem nome técnico (#92)', async () => {
       const { root, update } = await render();
 
       const combobox = query(root, '[role="combobox"]');
       expect(root.querySelector('select')).toBeNull();
-      expect(combobox.textContent).toContain('Modelo Um');
+      expect(combobox.textContent).toContain('Claude');
       combobox.click();
       await update();
-      const groups = Array.from(root.querySelectorAll('[role="listbox"] [role="group"]')).map((g) =>
-        root.querySelector(`#${required(g.getAttribute('aria-labelledby'))}`)?.textContent.trim(),
-      );
-      expect(groups).toEqual(['Básico', 'Premium']);
-      const premium = required(
-        Array.from(root.querySelectorAll('[role="option"]')).find((o) =>
-          o.textContent.includes('Topo'),
-        ),
-      );
-      expect(premium.getAttribute('aria-disabled')).toBe('true');
-      expect(premium.textContent).toContain('não incluso no seu plano');
+      const options = Array.from(root.querySelectorAll('[role="option"]'));
+      expect(
+        options.map((o) => o.querySelector('svg[data-brand]')?.getAttribute('data-brand')),
+      ).toEqual(['claude', 'gpt', 'gemini']);
+      expect(root.querySelectorAll('[role="listbox"] [role="group"]')).toHaveLength(0);
       expect(query(root, '[data-testid="indicative-cost"]').textContent).toContain(
         '~0,35 pontos por mensagem',
       );
+    });
+
+    it('repassa ao seletor o aviso de cota diária do Free (#92)', async () => {
+      const { root } = await render((api) => {
+        api.catalog.mockResolvedValue({ ...CATALOG, planId: 'plus', freeQuotaOnly: true });
+      });
+
+      const combobox = query(root, '[role="combobox"]');
+      const note = root.querySelector(`#${combobox.getAttribute('aria-describedby') ?? 'x'}`);
+      expect(note?.textContent).toContain('cota diária do Free');
+    });
+
+    it('403 MODEL_NOT_IN_PLAN recarrega o catálogo e escolhe a primeira marca do novo conjunto (#92)', async () => {
+      const { api, root, update } = await render();
+      const free: CatalogResponse = {
+        planId: 'plus',
+        freeQuotaOnly: true,
+        models: [
+          {
+            id: 'f-claude',
+            brand: 'claude',
+            indicativeMicropoints: 1,
+            contextTokens: 8000,
+            acceptsImages: true,
+          },
+        ],
+      };
+      api.catalog.mockResolvedValueOnce(free);
+      api.sendMessage.mockRejectedValue(
+        new ApiRequestError(
+          'MODEL_NOT_IN_PLAN',
+          'Este modelo não está disponível no seu plano.',
+          403,
+        ),
+      );
+
+      typeDraft(root, 'Oi');
+      await update();
+      sendButton(root).click();
+      await update();
+      await update();
+
+      expect(api.catalog).toHaveBeenCalledTimes(2);
+      expect(query(root, '[data-testid="chat-error"]').textContent).toContain(
+        'Os modelos disponíveis mudaram com o seu saldo. Escolha um e envie de novo.',
+      );
+      typeDraft(root, 'Oi de novo');
+      await update();
+      sendButton(root).click();
+      await update();
+      expect(required(api.sendMessage.mock.calls[1])[1].modelId).toBe('f-claude');
     });
 
     it('trocar o modelo no seletor muda o custo indicativo e o modelo do envio', async () => {
@@ -260,7 +292,7 @@ describe('ChatPage', () => {
       await update();
       required(
         Array.from(root.querySelectorAll<HTMLElement>('[role="option"]')).find((o) =>
-          o.textContent.includes('Modelo Barato'),
+          o.textContent.includes('GPT'),
         ),
       ).click();
       await update();
@@ -395,7 +427,7 @@ describe('ChatPage', () => {
       await update();
 
       expect(query(root, '[data-testid="chat-error"]').textContent).toContain(
-        'Escolha um modelo mais barato: Modelo Barato.',
+        'Escolha um modelo mais barato: GPT.',
       );
     });
 
@@ -1296,7 +1328,7 @@ describe('ChatPage', () => {
       await update();
       buttonByText(root, 'Longa').click();
       await update();
-      // Contexto do Modelo Um: 100 tokens; acima de 50% aparece o aviso de conversa longa.
+      // Contexto do Claude: 100 tokens; acima de 50% aparece o aviso de conversa longa.
       required(data.messages$.get('c1')).next([
         { id: 'm1', role: 'user', content: 'a'.repeat(150), status: 'complete' },
       ]);
@@ -1517,14 +1549,15 @@ describe('ChatPage', () => {
       const aside = required(query(root, 'nav[aria-label="Conversas"]').closest('aside'));
       query(root, '[role="combobox"]').click();
       await update();
-      const listbox = query(root, '[role="listbox"]');
+      // A camada da lista é o contêiner dela com o aviso da cota (#92).
+      const popup = required(query(root, '[role="listbox"]').parentElement);
 
       // A lista (z-30) precisa ficar acima do painel de conversas (z-20): entre
       // ela e o contêiner comum aos dois, nenhum ancestral pode ter z-index.
       const zIndex = /(^|\s)z-/;
-      expect(listbox.className).toMatch(/(^|\s)z-30(\s|$)/);
+      expect(popup.className).toMatch(/(^|\s)z-30(\s|$)/);
       expect(aside.className).toMatch(/(^|\s)z-20(\s|$)/);
-      for (let el = listbox.parentElement; el && !el.contains(aside); el = el.parentElement) {
+      for (let el = popup.parentElement; el && !el.contains(aside); el = el.parentElement) {
         expect(el.className, el.tagName).not.toMatch(zIndex);
       }
     });
@@ -1598,7 +1631,7 @@ describe('ChatPage', () => {
     await update();
     buttonByText(root, 'Longa').click();
     await update();
-    // Contexto efetivo do Modelo Um: 100 tokens; 50% = 50 tokens (~138 caracteres).
+    // Contexto efetivo do Claude: 100 tokens; 50% = 50 tokens (~138 caracteres).
     required(data.messages$.get('c1')).next([
       { id: 'm1', role: 'user', content: 'a'.repeat(150), status: 'complete' },
     ]);
@@ -1940,7 +1973,7 @@ describe('ChatPage', () => {
     it('modelo sem visão: o botão avisa em vez de abrir o seletor', async () => {
       withEncoder();
       const { root, update } = await render();
-      await pickOtherModel(root, update, 'Modelo Barato');
+      await pickOtherModel(root, update, 'GPT');
       const click = vi.spyOn(fileInput(root), 'click').mockImplementation(() => undefined);
 
       expect(attachButton(root).getAttribute('aria-disabled')).toBe('true');
@@ -1959,7 +1992,7 @@ describe('ChatPage', () => {
       paste(root, [imageFile()]);
       await update();
 
-      await pickOtherModel(root, update, 'Modelo Barato');
+      await pickOtherModel(root, update, 'GPT');
 
       expect(query(root, '[data-testid="attachment-unsupported"]').textContent.trim()).toBe(
         'O modelo escolhido não aceita imagens. Escolha um modelo com visão ou remova a imagem.',
@@ -2108,12 +2141,12 @@ describe('ChatPage', () => {
       it('trocar para um modelo com visão limpa o aviso de modelo sem visão', async () => {
         withEncoder();
         const { root, update } = await render();
-        await pickOtherModel(root, update, 'Modelo Barato');
+        await pickOtherModel(root, update, 'GPT');
         attachButton(root).click();
         await update();
         expect(root.querySelector('[data-testid="attachment-error"]')).not.toBeNull();
 
-        await pickOtherModel(root, update, 'Modelo Um');
+        await pickOtherModel(root, update, 'Claude');
 
         expect(root.querySelector('[data-testid="attachment-error"]')).toBeNull();
       });
@@ -2136,12 +2169,12 @@ describe('ChatPage', () => {
       it('com modelo sem visão, as imagens do histórico não contam na conversa longa', async () => {
         withEncoder();
         const { data, root, update } = await render();
-        await pickOtherModel(root, update, 'Modelo Barato');
+        await pickOtherModel(root, update, 'GPT');
         data.conversations$.next([{ id: 'c1', title: 'Foto', updatedAt: null }]);
         await update();
         buttonByText(root, 'Foto').click();
         await update();
-        // Modelo Barato: 8.000 tokens de contexto; duas imagens somariam 6.000 (≥ 50%),
+        // GPT: 8.000 tokens de contexto; duas imagens somariam 6.000 (≥ 50%),
         // mas o modelo sem visão recebe só o marcador.
         required(data.messages$.get('c1')).next([
           {

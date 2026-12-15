@@ -7,6 +7,7 @@ import {
   indicativeNanoUsd,
   listModels,
   modelPrice,
+  planModelIds,
   readModel,
   readPlan,
 } from './catalog';
@@ -17,7 +18,7 @@ const PLAN = {
   maxTokens: 512,
   contextTokens: 8000,
   allowanceNanoUsd: 10_000_000,
-  tiers: ['basic'],
+  models: { claude: 'm-claude', gpt: 'm-gpt', gemini: 'm-gemini' },
 };
 
 function model(overrides: Record<string, unknown> = {}) {
@@ -53,6 +54,32 @@ describe('readPlan', () => {
     const failure: unknown = await readPlan(db, 'plus').catch((e: unknown) => e);
     expect(failure).toBeInstanceOf(HttpError);
     expect(error).toHaveBeenCalledWith('catalog.plan_unavailable', { planId: 'plus' });
+  });
+
+  it('exige o mapeamento models (marca → id do modelo) com ao menos uma marca (#92)', async () => {
+    vi.spyOn(logger, 'error').mockImplementation(() => undefined);
+    const withoutModels: Partial<typeof PLAN> = { ...PLAN };
+    delete withoutModels.models;
+    for (const invalid of [
+      withoutModels,
+      { ...PLAN, models: {} },
+      { ...PLAN, models: { llama: 'm-llama' } },
+      { ...PLAN, models: { gpt: '' } },
+    ]) {
+      await db.doc('plans/plus').set(invalid);
+      await expect(readPlan(db, 'plus')).rejects.toMatchObject({ code: 'PLAN_UNAVAILABLE' });
+    }
+  });
+
+  it('aceita plano com só parte das marcas e ignora o campo legado tiers (#92)', async () => {
+    await db.doc('plans/plus').set({ ...PLAN, models: { gpt: 'm-gpt' }, tiers: ['basic'] });
+    expect(await readPlan(db, 'plus')).toEqual({ ...PLAN, models: { gpt: 'm-gpt' } });
+  });
+});
+
+describe('planModelIds (#92)', () => {
+  it('lista os ids do mapeamento na ordem Claude, GPT e Gemini', () => {
+    expect(planModelIds({ ...PLAN, models: { gemini: 'g', claude: 'c' } })).toEqual(['c', 'g']);
   });
 });
 
