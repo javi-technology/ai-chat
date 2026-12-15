@@ -11,7 +11,7 @@ import {
   testModel,
   userCostUsd,
 } from '../testing/chat';
-import { testDb } from '../testing/firestore';
+import { seedConversionRate, testDb } from '../testing/firestore';
 import { contentChunk, sseResponse, usageChunk } from '../testing/openrouter';
 
 const db = testDb();
@@ -200,5 +200,134 @@ describe('cota diária do Free para o assinante que zerou (bloco 2, #92)', () =>
     const quota = await db.doc(`users/${uid}/ledger/allowance-free-${DAY}_allowance`).get();
     expect(quota.exists).toBe(false);
     expect((await catalog(auth)).freeQuotaOnly).toBe(false);
+  });
+});
+
+/** Preço por milhão de tokens em nano-USD, como no seed do emulador (#92). */
+const REAL = {
+  free: {
+    maxTokens: 1024,
+    models: {
+      claude: [100_000_000, 500_000_000],
+      gpt: [100_000_000, 400_000_000],
+      gemini: [100_000_000, 400_000_000],
+    },
+  },
+  plus: {
+    maxTokens: 2048,
+    models: {
+      claude: [100_000_000, 500_000_000],
+      gpt: [400_000_000, 1_600_000_000],
+      gemini: [250_000_000, 1_500_000_000],
+    },
+  },
+  pro: {
+    maxTokens: 8192,
+    models: {
+      claude: [4_000_000_000, 20_000_000_000],
+      gpt: [8_000_000_000, 40_000_000_000],
+      gemini: [3_000_000_000, 15_000_000_000],
+    },
+  },
+} as const;
+
+/** US$ 0,0005 de custo real: passa da política absorvida e cabe no pior caso do Free. */
+function realReply() {
+  return vi
+    .fn<typeof globalThis.fetch>()
+    .mockResolvedValue(sseResponse([contentChunk('Oi'), ...usageChunk(0.0005)]));
+}
+
+/** Planos e modelos com os valores reais e o fator 2857, sem franquia paga. */
+async function realSubscriber(planId: 'plus' | 'pro') {
+  await seedChat(db);
+  await seedConversionRate(db, 'rate-92-real', 2857);
+  const ids: Record<string, Record<string, string>> = {};
+  for (const key of ['free', planId] as const) {
+    ids[key] = {};
+    for (const [brand, [prompt, completion]] of Object.entries(REAL[key].models)) {
+      const id = `${key}-${brand}-${randomUUID()}`;
+      await db
+        .doc(`models/${id}`)
+        .set(
+          testModel({ promptNanoUsdPerMTokens: prompt, completionNanoUsdPerMTokens: completion }),
+        );
+      ids[key][brand] = id;
+    }
+    await db.doc(`plans/${key}`).set({
+      ...TEST_PLAN,
+      contextTokens: 16_000,
+      maxTokens: REAL[key].maxTokens,
+      allowanceNanoUsd: key === 'free' ? 10_500_525 : 0,
+      models: ids[key],
+    });
+  }
+  const user = await chatUser(db, planId);
+  return { ...user, free: ids['free'] ?? {}, own: ids[planId] ?? {} };
+}
+
+describe('gatilho do conjunto do Free pelo pior caso mínimo do plano (#92, revisão)', () => {
+  // Pior caso mínimo do Pro: Gemini 4 Neon, 5 tokens de entrada e 8.192 de
+  // saída ≈ 351 pontos; do Plus: Claude Haiku 5.5 com 2.048 ≈ 2,93 pontos.
+  it.each([
+    ['pro', 100_000_000],
+    ['plus', 2_000_000],
+  ] as const)(
+    '%s com %i micropontos pagos cai no conjunto do Free e envia',
+    async (planId, paid) => {
+      const ctx = await realSubscriber(planId);
+      await creditTopUp(db, { uid: ctx.uid, eventId: `evt-${randomUUID()}`, micropoints: paid });
+
+      const result = await catalog(ctx.auth);
+      const response = await send(ctx.auth, ctx.free['gpt'] ?? '', realReply());
+
+      expect(result.freeQuotaOnly).toBe(true);
+      expect(result.models.map((m) => m.id)).toEqual([
+        ctx.free['claude'],
+        ctx.free['gpt'],
+        ctx.free['gemini'],
+      ]);
+      expect(response.status).toBe(200);
+    },
+  );
+
+  // Fator 1000; plano com max_tokens 100 e modelo de 1/2 nUSD por token:
+  // pior caso mínimo = 5 × 1 + 100 × 2 = 205 micropontos.
+  it.each([
+    [205, false],
+    [204, true],
+  ])('saldo pago de %i micropontos: conjunto do Free = %s', async (allowance, free) => {
+    const ctx = await subscriber('plus', allowance);
+
+    const result = await catalog(ctx.auth);
+
+    expect(result.freeQuotaOnly).toBe(free);
+    expect(result.models.map((m) => m.id)).toContain(free ? ctx.freeModelId : ctx.planModelId);
+    const response = await send(ctx.auth, free ? ctx.planModelId : ctx.freeModelId);
+    expect(response.status).toBe(403);
+  });
+
+  it('o Pro com 100 pontos volta ao plano depois de uma recarga que cobre o mínimo', async () => {
+    const ctx = await realSubscriber('pro');
+    await creditTopUp(db, {
+      uid: ctx.uid,
+      eventId: `evt-${randomUUID()}`,
+      micropoints: 100_000_000,
+    });
+    expect((await catalog(ctx.auth)).freeQuotaOnly).toBe(true);
+    await creditTopUp(db, {
+      uid: ctx.uid,
+      eventId: `evt-${randomUUID()}`,
+      micropoints: 300_000_000,
+    });
+
+    const result = await catalog(ctx.auth);
+
+    expect(result.freeQuotaOnly).toBe(false);
+    expect(result.models.map((m) => m.id)).toEqual([
+      ctx.own['claude'],
+      ctx.own['gpt'],
+      ctx.own['gemini'],
+    ]);
   });
 });

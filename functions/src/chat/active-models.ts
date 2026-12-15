@@ -1,12 +1,12 @@
 import type { Firestore } from 'firebase-admin/firestore';
-import type { PlanId } from '@ai-chat/shared';
+import { estimateContextTokens, type PlanId } from '@ai-chat/shared';
 import { nanoUsdToMicropoints } from '../billing/conversion';
 import { readCurrentConversionRate } from '../billing/conversion-rate';
-import { shouldGrantFreeQuota } from '../billing/free-quota';
+import { worstCaseNanoUsd } from '../billing/worst-case';
 import { availableBalance, readWalletInTransaction } from '../billing/wallet';
 import {
-  indicativeNanoUsd,
   listModels,
+  modelPrice,
   planModelIds,
   readPlan,
   type CatalogEntry,
@@ -29,10 +29,13 @@ export type ActiveModels =
   | { mode: 'unknown'; models: Plan['models'] };
 
 /**
- * Decisão da Bússola (#92, opção A): o assinante entra na cota do Free quando
- * o saldo pago (plano mais recarga) não cobre a mensagem típica do modelo do
- * Free mais barato, o mesmo gatilho da cota (bloco 2). Com crédito do plano ou
- * recarga, volta aos modelos do plano. No Free, valem sempre os do plano.
+ * Decisão da Bússola (#92, opção A, corrigida na revisão): o assinante passa
+ * aos modelos do Free quando o saldo pago (plano mais recarga) não cobre o
+ * pior caso da menor mensagem no modelo mais barato do próprio plano, com o
+ * `max_tokens` do plano. A sobra paga segue nos modelos do Free até ficar
+ * abaixo do pior caso deles, e então entra a cota diária (bloco 2). Com
+ * crédito do plano ou recarga, volta aos modelos do plano. No Free, valem
+ * sempre os do plano.
  */
 export async function resolveActiveModels(
   db: Firestore,
@@ -56,22 +59,38 @@ export async function resolveActiveModels(
       { readOnly: true },
     ),
   ]);
-  const cheapest = cheapestTypicalMicropoints(entries, planModelIds(free), pointsPerUsd);
-  if (cheapest !== null && shouldGrantFreeQuota(paid, cheapest)) {
+  const planMinimum = minimumMessageMicropoints(entries, plan, pointsPerUsd);
+  if (planMinimum !== null && paid < planMinimum) {
     return { mode: 'free_quota', models: free.models, free };
   }
   return { mode: 'plan', models: plan.models };
 }
 
-/** Custo da mensagem típica no modelo mais barato entre `ids`; `null` sem nenhum visível. */
-function cheapestTypicalMicropoints(
+/** A menor mensagem possível: um caractere (#92). */
+const MINIMUM_INPUT_TOKENS = estimateContextTokens(['.']);
+
+/**
+ * Pior caso da menor mensagem no modelo mais barato do plano, com o
+ * `max_tokens` dele, em micropontos; `null` sem modelo visível no plano.
+ */
+export function minimumMessageMicropoints(
   entries: readonly CatalogEntry[],
-  ids: readonly string[],
+  plan: Pick<Plan, 'models' | 'maxTokens'>,
   pointsPerUsd: number,
 ): number | null {
+  const ids = planModelIds(plan);
   const costs = entries
     .filter((entry) => ids.includes(entry.id))
-    .map((entry) => nanoUsdToMicropoints(indicativeNanoUsd(entry), pointsPerUsd));
+    .map((entry) =>
+      nanoUsdToMicropoints(
+        worstCaseNanoUsd({
+          inputTokens: MINIMUM_INPUT_TOKENS,
+          maxTokens: plan.maxTokens,
+          models: [modelPrice(entry)],
+        }),
+        pointsPerUsd,
+      ),
+    );
   return costs.length === 0 ? null : Math.min(...costs);
 }
 
