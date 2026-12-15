@@ -10,6 +10,12 @@ function json(path: string): unknown {
   return JSON.parse(readFileSync(`${ROOT}${path}`, 'utf8'));
 }
 
+describe('README', () => {
+  it('apresenta o produto como javi-chat', () => {
+    expect(readFileSync(`${ROOT}README.md`, 'utf8').split('\n')[0]).toBe('# javi-chat');
+  });
+});
+
 describe('site público do Hosting', () => {
   it('publica no site javi-chat', () => {
     expect(json('firebase.json')).toMatchObject({ hosting: { site: 'javi-chat' } });

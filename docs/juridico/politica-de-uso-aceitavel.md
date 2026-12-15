@@ -1,4 +1,4 @@
-# Política de uso aceitável do ai-chat
+# Política de uso aceitável do javi-chat
 
 Versão v2, data 2026-12-11
 
@@ -15,7 +15,7 @@ conta (§ 3). A v1 é de 2026-12-08.
 
 ## 1. Conta e responsabilidade no uso
 
-Use sua conta pessoal e intransferível pela interface do ai-chat. São proibidos:
+Use sua conta pessoal e intransferível pela interface do javi-chat. São proibidos:
 
 - Revenda de acesso, empréstimo de conta e compartilhamento de senha.
 - Scripts, bots, automação de navegador e extração automatizada, inclusive
@@ -42,7 +42,7 @@ infantil (CSAM). A decisão do bloco 6 prevê bloqueio sempre e procedimento de
 segurança/obrigação legal, cuja redação e aplicação à conta ficam para análise
 profissional posterior.
 
-Além da moderação da OpenRouter e dos provedores, o ai-chat verifica as
+Além da moderação da OpenRouter e dos provedores, o javi-chat verifica as
 mensagens e as respostas antes da entrega. Toda mensagem passa por regras
 locais. Quando elas marcam o pedido ou a resposta como suspeitos, um
 classificador de segurança externo analisa o conteúdo (ver a seção

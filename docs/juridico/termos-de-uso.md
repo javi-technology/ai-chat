@@ -1,4 +1,4 @@
-# Termos de uso do ai-chat
+# Termos de uso do javi-chat
 
 Versão v1, data 2026-12-08
 
@@ -10,7 +10,7 @@ Consulte as [pendências e fontes](README.md).
 
 ## 1. Serviço e respostas de IA
 
-O ai-chat permite conversar com modelos de inteligência artificial, processados
+O javi-chat permite conversar com modelos de inteligência artificial, processados
 por meio da OpenRouter e de provedores de modelos. **Respostas de IA podem
 errar**, conter informações incompletas, desatualizadas ou inventadas. Verifique
 o conteúdo antes de utilizá-lo e busque avaliação profissional quando a decisão
@@ -29,7 +29,7 @@ não se declara cessão, exclusividade ou garantia de titularidade.
 ## 2. Conta e uso permitido
 
 A conta é pessoal e intransferível. Use o serviço somente pela interface do
-ai-chat. É proibido compartilhar senha, revender acesso, disponibilizar sua
+javi-chat. É proibido compartilhar senha, revender acesso, disponibilizar sua
 conta a terceiros, executar scripts, bots ou extração automatizada, inclusive
 automação para uso pessoal. Não há API pública prevista no MVP.
 

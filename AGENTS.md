@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Diretrizes do projeto ai-chat para pessoas e agentes. Prevalecem sobre
+Diretrizes do projeto javi-chat (repositório `ai-chat`) para pessoas e agentes. Prevalecem sobre
 preferências gerais; a stack é a do
 [ADR 0001](docs/adr/0001-stack-e-arquitetura.md) e não se reabre sem novo ADR.
 
@@ -80,6 +80,13 @@ seção CI/CD).
 
 ## Notas para as próximas issues
 
+- **Nome do produto (desde a #96)**: o usuário vê sempre `javi-chat`, nessa
+  grafia (`web/src/brand.spec.ts` varre a web). Seguem `ai-chat` só os
+  identificadores internos: repositório, pacotes `@ai-chat/*`, `codebase` e
+  projeto `aichat-a7bbe` (`functions/src/ops/product-identifiers.spec.ts`). O
+  site do Hosting é o `javi-chat`; as origens do antigo ficam em
+  `LEGACY_HOSTING_ORIGINS` (`functions/src/index.ts`) até ele ser desativado
+  (`docs/operacao-renomeacao-javi-chat.md`).
 - **Firestore** (desde a #7): projeto Firebase próprio `aichat-a7bbe`
   (`.firebaserc`), banco padrão `(default)` em `nam5` (multirregião EUA; as
   Functions ficam em `us-central1`, perto dele, desde a #41; ver ADR 0001) na seção
