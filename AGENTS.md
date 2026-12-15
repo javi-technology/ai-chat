@@ -117,7 +117,10 @@ PLAN_UNAVAILABLE`/`MODEL_UNAVAILABLE`. No emulador, `npm run seed:emulator
   e o `maxTokens` do plano no modelo mais barato dele) usa os modelos do Free,
   com os limites do Free (`effectivePlan`), e o catálogo leva `freeModels`
   (`paid_leftover` enquanto a sobra paga cobre um modelo do Free,
-  `free_quota` depois; `null` no próprio plano). A cota só paga nesse modo.
+  `free_quota` depois; `null` no próprio plano). O saldo do gatilho é o
+  `summarizeBalance` da #91 sem a cota do Free (desconta o reservado e o
+  pacote vencido sem baixa), lido no mesmo instante da franquia. A cota só
+  paga nesse modo.
   O envio resolve o conjunto logo depois do `readModel`, antes de imagem,
   histórico e contexto. A web mostra um aviso por motivo no log e, no
   `403 MODEL_NOT_IN_PLAN`, recarrega o catálogo mantendo a marca. Ícones em

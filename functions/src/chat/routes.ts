@@ -58,13 +58,16 @@ export function chatRoutes({
       db.runTransaction((tx) => readCurrentConversionRate(tx, db), { readOnly: true }),
       readWallet(db, uid),
     ]);
+    const at = now();
+    // Mesma carteira e mesmo instante no saldo da tela (#91) e no gatilho (#92).
     const active = await resolveActiveModels(db, {
       uid,
       planId,
       plan,
-      catalog: { models, pointsPerUsd },
+      now: at,
+      catalog: { models, pointsPerUsd, wallet },
     });
-    const balance = summarizeBalance(wallet, now().getTime());
+    const balance = summarizeBalance(wallet, at.getTime());
     res.json(buildCatalog(planId, plan, models, pointsPerUsd, active, balance));
   });
 

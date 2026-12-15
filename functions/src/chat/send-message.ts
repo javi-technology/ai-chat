@@ -307,11 +307,13 @@ export function sendMessage({
     const planId = await readPlanId(db, uid);
     const plan = await readPlan(db, planId);
     const model: CatalogEntry = await readModel(db, body.modelId);
-    await ensureAllowance(db, uid, planId, plan, now());
+    // Mesmo instante na franquia (baixa dos vencidos, #91) e no gatilho (#92).
+    const at = now();
+    await ensureAllowance(db, uid, planId, plan, at);
     // Só os modelos do conjunto ativo (#92): o do plano ou, para o assinante
     // que zerou, os do Free. Depois da franquia, que pode trazer saldo novo, e
     // antes de ler histórico e anexos ou conferir imagem e contexto.
-    const active = await resolveActiveModels(db, { uid, planId, plan });
+    const active = await resolveActiveModels(db, { uid, planId, plan, now: at });
     if (!activeModelIds(active).includes(model.id)) throw modelNotInPlanError();
     // No conjunto do Free valem os limites do Free (#92).
     const limits = effectivePlan(plan, active);

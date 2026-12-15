@@ -1,9 +1,14 @@
 import type { Firestore } from 'firebase-admin/firestore';
-import { estimateContextTokens, type FreeModelsReason, type PlanId } from '@ai-chat/shared';
+import {
+  estimateContextTokens,
+  summarizeBalance,
+  type FreeModelsReason,
+  type PlanId,
+} from '@ai-chat/shared';
 import { nanoUsdToMicropoints } from '../billing/conversion';
 import { readCurrentConversionRate } from '../billing/conversion-rate';
 import { worstCaseNanoUsd } from '../billing/worst-case';
-import { availableBalance, readWalletInTransaction } from '../billing/wallet';
+import { readWalletInTransaction, type Wallet } from '../billing/wallet';
 import {
   listModels,
   modelPrice,
@@ -44,13 +49,16 @@ export async function resolveActiveModels(
     uid,
     planId,
     plan,
+    now,
     catalog,
   }: {
     uid: string;
     planId: PlanId;
     plan: Plan;
-    /** Modelos e fator já lidos por quem chama (o `GET /catalog`), sem reler. */
-    catalog?: { models: readonly CatalogEntry[]; pointsPerUsd: number };
+    /** Instante do saldo: pacote vencido até ele não conta (#91). */
+    now: Date;
+    /** Modelos, fator e carteira já lidos por quem chama (o `GET /catalog`), sem reler. */
+    catalog?: { models: readonly CatalogEntry[]; pointsPerUsd: number; wallet: Wallet };
   },
 ): Promise<ActiveModels> {
   if (planId === 'free') return { mode: 'plan', models: plan.models };
@@ -60,18 +68,18 @@ export async function resolveActiveModels(
   } catch {
     return { mode: 'unknown', models: plan.models };
   }
-  const [entries, { paid, pointsPerUsd }] = await Promise.all([
+  const [entries, { wallet, pointsPerUsd }] = await Promise.all([
     catalog?.models ?? listModels(db),
-    db.runTransaction(
-      async (tx) => {
-        const wallet = await readWalletInTransaction(tx, db, uid);
-        const rate =
-          catalog?.pointsPerUsd ?? (await readCurrentConversionRate(tx, db)).pointsPerUsd;
-        return { paid: availableBalance(wallet), pointsPerUsd: rate };
-      },
-      { readOnly: true },
-    ),
+    catalog ??
+      db.runTransaction(
+        async (tx) => ({
+          wallet: await readWalletInTransaction(tx, db, uid),
+          pointsPerUsd: (await readCurrentConversionRate(tx, db)).pointsPerUsd,
+        }),
+        { readOnly: true },
+      ),
   ]);
+  const paid = paidAvailableMicropoints(wallet, now);
   const planMinimum = minimumMessageMicropoints(entries, plan, pointsPerUsd);
   if (planMinimum !== null && paid < planMinimum) {
     const freeMinimum = minimumMessageMicropoints(entries, free, pointsPerUsd);
@@ -79,6 +87,17 @@ export async function resolveActiveModels(
     return { mode: 'free_quota', models: free.models, free, reason };
   }
   return { mode: 'plan', models: plan.models };
+}
+
+/**
+ * Saldo pago disponível do gatilho (#91 com #92): o mesmo `summarizeBalance`
+ * da tela, sem a cota do Free (que só paga modelos do Free). Desconta o
+ * reservado e o pacote vencido ainda sem baixa.
+ */
+function paidAvailableMicropoints(wallet: Wallet, now: Date): number {
+  const paidOnly: Wallet = { ...wallet };
+  delete paidOnly.freeQuotaMicropoints;
+  return summarizeBalance(paidOnly, now.getTime()).availableMicropoints;
 }
 
 /** A menor mensagem possível: um caractere (#92). */
