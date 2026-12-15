@@ -23,7 +23,7 @@ const SAO_PAULO_OFFSET = new Intl.DateTimeFormat('en-US', {
 });
 
 /** Deslocamento de America/Sao_Paulo no instante, em minutos (ex.: -180). */
-function saoPauloOffsetMinutes(ms: number): number {
+export function saoPauloOffsetMinutes(ms: number): number {
   const name = SAO_PAULO_OFFSET.formatToParts(ms).find((p) => p.type === 'timeZoneName')?.value;
   const match = /GMT([+-])(\d{2}):(\d{2})/.exec(name ?? '');
   if (!match) return 0;

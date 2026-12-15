@@ -34,6 +34,28 @@ describe('addMonths', () => {
   });
 });
 
+describe('addMonths no calendário de America/Sao_Paulo', () => {
+  it('concessão às 22:00 BRT de 29/11 vence em 28/02 às 22:00 BRT (29/02 não existe)', () => {
+    // 29/11 22:00 BRT = 30/11 01:00 UTC; no calendário UTC daria 27/02 em BRT.
+    expect(new Date(addMonths(Date.parse('2026-11-30T01:00:00Z'), 3)).toISOString()).toBe(
+      '2027-03-01T01:00:00.000Z',
+    );
+  });
+
+  it('concessão às 23:30 BRT de 30/01 vence em 30/04 às 23:30 BRT', () => {
+    // 30/01 23:30 BRT = 31/01 02:30 UTC; no calendário UTC daria 29/04 em BRT.
+    expect(new Date(addMonths(Date.parse('2027-01-31T02:30:00Z'), 3)).toISOString()).toBe(
+      '2027-05-01T02:30:00.000Z',
+    );
+  });
+
+  it('concessão às 21:00 BRT mantém dia e hora de São Paulo', () => {
+    expect(new Date(addMonths(Date.parse('2026-12-15T00:00:00Z'), 3)).toISOString()).toBe(
+      '2027-03-15T00:00:00.000Z',
+    );
+  });
+});
+
 describe('debitLots (FIFO)', () => {
   it('debita primeiro o pacote que vence antes, depois os seguintes', () => {
     const lots = [lot('2027-01', 5_000, NOW + 60 * DAY), lot('2026-12', 3_000, NOW + 30 * DAY)];

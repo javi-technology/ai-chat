@@ -1,3 +1,5 @@
+import { saoPauloOffsetMinutes } from './period';
+
 /**
  * Pacotes de franquia (#91): cada concessão vira um pacote com validade
  * própria. O saldo de franquia da carteira (`franchiseMicropoints`) é sempre
@@ -33,17 +35,26 @@ export interface FranchiseLot {
 /** Id do saldo sem validade (ver `LotKind`). */
 export const LEGACY_LOT_ID = 'legacy';
 
-/** Soma `months` meses no calendário UTC; dia inexistente vira o último do mês. */
+/**
+ * Soma `months` meses no calendário de America/Sao_Paulo, mantendo a hora
+ * local, como o `allowancePeriodId` e o `nextSaoPauloDayStart`; dia
+ * inexistente no mês de destino vira o último dia do mês.
+ */
 export function addMonths(ms: number, months: number): number {
-  const date = new Date(ms);
-  const target = new Date(ms);
-  target.setUTCDate(1);
-  target.setUTCMonth(target.getUTCMonth() + months);
-  const lastDay = new Date(
-    Date.UTC(target.getUTCFullYear(), target.getUTCMonth() + 1, 0),
-  ).getUTCDate();
-  target.setUTCDate(Math.min(date.getUTCDate(), lastDay));
-  return target.getTime();
+  const local = new Date(ms + saoPauloOffsetMinutes(ms) * 60_000);
+  const year = local.getUTCFullYear();
+  const month = local.getUTCMonth() + months;
+  const lastDay = new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
+  const targetLocal = Date.UTC(
+    year,
+    month,
+    Math.min(local.getUTCDate(), lastDay),
+    local.getUTCHours(),
+    local.getUTCMinutes(),
+    local.getUTCSeconds(),
+    local.getUTCMilliseconds(),
+  );
+  return targetLocal - saoPauloOffsetMinutes(targetLocal) * 60_000;
 }
 
 export function lotsTotal(lots: readonly FranchiseLot[]): number {
