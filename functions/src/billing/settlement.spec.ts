@@ -63,7 +63,7 @@ describe('settle', () => {
 
     await settle(db, settlement(uid, { costNanoUsd: 400 }));
 
-    expect(await readWallet(db, uid)).toEqual({
+    expect(await readWallet(db, uid)).toMatchObject({
       franchiseMicropoints: 0,
       topupMicropoints: 750,
       heldMicropoints: 0,
@@ -91,7 +91,7 @@ describe('settle', () => {
 
     await settle(db, settlement(uid));
 
-    expect(await readWallet(db, uid)).toEqual({
+    expect(await readWallet(db, uid)).toMatchObject({
       franchiseMicropoints: 0,
       topupMicropoints: 600,
       heldMicropoints: 0,
@@ -146,7 +146,7 @@ describe('settle', () => {
 
     await settle(db, settlement(uid, { costNanoUsd: 500 }));
 
-    expect(await readWallet(db, uid)).toEqual({
+    expect(await readWallet(db, uid)).toMatchObject({
       franchiseMicropoints: 0,
       topupMicropoints: 800,
       heldMicropoints: 0,
@@ -164,7 +164,7 @@ describe('settle', () => {
 
     await settle(db, settlement(uid, { costNanoUsd: 150 }));
 
-    expect(await readWallet(db, uid)).toEqual({
+    expect(await readWallet(db, uid)).toMatchObject({
       franchiseMicropoints: -50,
       topupMicropoints: 0,
       heldMicropoints: 0,
@@ -203,7 +203,7 @@ describe('settle', () => {
       settlement(uid, { costNanoUsd: 500, finishReason: 'length', deliveredText: false }),
     );
 
-    expect(await readWallet(db, uid)).toEqual({
+    expect(await readWallet(db, uid)).toMatchObject({
       franchiseMicropoints: 300,
       topupMicropoints: 1_000,
       heldMicropoints: 0,
@@ -273,5 +273,225 @@ describe('settle', () => {
     expect(wallet.franchiseMicropoints + wallet.topupMicropoints).toBe(
       700 + 2_000 - 250 - 600 - 1_300,
     );
+  });
+});
+
+describe('settle com pacotes de franquia (#91)', () => {
+  const ACCUMULATES = { validityMonths: 3, capMultiplier: 2 };
+  const DEC = new Date('2026-12-05T15:00:00Z');
+  const JAN = new Date('2027-01-05T15:00:00Z');
+
+  async function lotsOf(uid: string) {
+    const lots = (await db.doc(`wallets/${uid}`).get()).get('franchiseLots') as {
+      id: string;
+      micropoints: number;
+    }[];
+    return lots.map((l) => [l.id, l.micropoints]);
+  }
+
+  async function paidUser(): Promise<string> {
+    const uid = testUid();
+    await creditAllowance(db, {
+      uid,
+      periodId: '2026-12',
+      allowanceNanoUsd: 1_000,
+      accumulation: ACCUMULATES,
+      now: DEC,
+    });
+    await creditAllowance(db, {
+      uid,
+      periodId: '2027-01',
+      allowanceNanoUsd: 1_000,
+      accumulation: ACCUMULATES,
+      now: JAN,
+    });
+    return uid;
+  }
+
+  async function reserveAt(uid: string, worstCase: number, now: Date, requestId = 'req-1') {
+    await reserve(db, { uid, requestId, worstCaseNanoUsd: worstCase, alternatives: [], now });
+  }
+
+  it('FIFO: consome primeiro o pacote que vence antes, depois o seguinte', async () => {
+    const uid = await paidUser();
+    await reserveAt(uid, 1_500, JAN);
+
+    await settle(db, { ...settlement(uid, { costNanoUsd: 1_200 }), now: JAN });
+
+    expect(await lotsOf(uid)).toEqual([
+      ['2026-12', 0],
+      ['2027-01', 800],
+    ]);
+    const usage = await db.doc(`users/${uid}/ledger/req-1_usage`).get();
+    expect(usage.get('franchiseMicropoints')).toBe(-1_200);
+    expect(await ledgerSum(db, uid)).toBe(800);
+  });
+
+  it('a recarga só é consumida depois de todos os pacotes', async () => {
+    const uid = await paidUser();
+    await creditTopUp(db, { uid, eventId: 'evt-1', micropoints: 500 });
+    await reserveAt(uid, 2_400, JAN);
+
+    await settle(db, { ...settlement(uid, { costNanoUsd: 2_300 }), now: JAN });
+
+    expect(await lotsOf(uid)).toEqual([
+      ['2026-12', 0],
+      ['2027-01', 0],
+    ]);
+    expect(await readWallet(db, uid)).toMatchObject({
+      franchiseMicropoints: 0,
+      topupMicropoints: 200,
+      heldMicropoints: 0,
+    });
+  });
+
+  it('Free com pacotes remanescentes: franquia do dia, depois pacotes em FIFO, depois recarga', async () => {
+    const uid = await paidUser();
+    await creditTopUp(db, { uid, eventId: 'evt-1', micropoints: 500 });
+    const freeDay = new Date('2027-01-20T15:00:00Z');
+    await creditAllowance(db, {
+      uid,
+      periodId: '2027-01-20',
+      allowanceNanoUsd: 30,
+      accumulation: null,
+      now: freeDay,
+    });
+    await reserveAt(uid, 1_200, freeDay);
+
+    await settle(db, { ...settlement(uid, { costNanoUsd: 1_100 }), now: freeDay });
+
+    expect(await lotsOf(uid)).toEqual([
+      ['2026-12', 0],
+      ['2027-01', 930],
+      ['2027-01-20', 0],
+    ]);
+    expect(await readWallet(db, uid)).toMatchObject({ topupMicropoints: 500 });
+  });
+
+  describe('reserva aberta sobre pacote que vence (regra a)', () => {
+    async function reservedBeforeExpiry(): Promise<string> {
+      const uid = testUid();
+      await creditAllowance(db, {
+        uid,
+        periodId: '2026-12',
+        allowanceNanoUsd: 1_000,
+        accumulation: ACCUMULATES,
+        now: DEC,
+      });
+      await reserveAt(uid, 600, new Date('2027-03-05T14:59:00Z'));
+      return uid;
+    }
+
+    const AFTER = new Date('2027-03-05T15:10:00Z');
+
+    it('a expiração durante a chamada só dá baixa no que não está reservado', async () => {
+      const uid = await reservedBeforeExpiry();
+
+      await creditAllowance(db, {
+        uid,
+        periodId: '2027-03',
+        allowanceNanoUsd: 1_000,
+        accumulation: ACCUMULATES,
+        now: AFTER,
+      });
+
+      const writeOff = await db.doc(`users/${uid}/ledger/expiration-2026-12-1_expiration`).get();
+      expect(writeOff.get('amountMicropoints')).toBe(-400);
+      expect(await lotsOf(uid)).toEqual([
+        ['2026-12', 600],
+        ['2027-03', 1_000],
+      ]);
+    });
+
+    it('o acerto debita do pacote vencido e dá baixa na sobra, sem saldo negativo', async () => {
+      const uid = await reservedBeforeExpiry();
+      await creditAllowance(db, {
+        uid,
+        periodId: '2027-03',
+        allowanceNanoUsd: 1_000,
+        accumulation: ACCUMULATES,
+        now: AFTER,
+      });
+
+      await settle(db, { ...settlement(uid, { costNanoUsd: 450 }), now: AFTER });
+
+      expect(await lotsOf(uid)).toEqual([['2027-03', 1_000]]);
+      const second = await db.doc(`users/${uid}/ledger/expiration-2026-12-2_expiration`).get();
+      expect(second.get('amountMicropoints')).toBe(-150);
+      expect(await readWallet(db, uid)).toMatchObject({
+        franchiseMicropoints: 1_000,
+        heldMicropoints: 0,
+      });
+      expect(await ledgerSum(db, uid)).toBe(1_000);
+    });
+
+    it('acerto depois do vencimento sem passe anterior: honra a reserva e dá baixa no resto', async () => {
+      const uid = await reservedBeforeExpiry();
+
+      await settle(db, { ...settlement(uid, { costNanoUsd: 450 }), now: AFTER });
+
+      expect(await lotsOf(uid)).toEqual([]);
+      const usage = await db.doc(`users/${uid}/ledger/req-1_usage`).get();
+      expect(usage.get('franchiseMicropoints')).toBe(-450);
+      const writeOff = await db.doc(`users/${uid}/ledger/expiration-2026-12-1_expiration`).get();
+      expect(writeOff.get('amountMicropoints')).toBe(-550);
+      expect(await readWallet(db, uid)).toMatchObject({
+        franchiseMicropoints: 0,
+        heldMicropoints: 0,
+      });
+      expect(await ledgerSum(db, uid)).toBe(0);
+    });
+
+    it('é idempotente: repetir o acerto e o passe não lança nada de novo', async () => {
+      const uid = await reservedBeforeExpiry();
+      const input = { ...settlement(uid, { costNanoUsd: 450 }), now: AFTER };
+      await settle(db, input);
+
+      await settle(db, input);
+      await creditAllowance(db, {
+        uid,
+        periodId: '2027-03',
+        allowanceNanoUsd: 1_000,
+        accumulation: ACCUMULATES,
+        now: AFTER,
+      });
+
+      const ledger = await db.collection(`users/${uid}/ledger`).get();
+      expect(ledger.docs.map((d) => d.id).sort()).toEqual([
+        'allowance-2026-12_allowance',
+        'allowance-2027-03_allowance',
+        'expiration-2026-12-1_expiration',
+        'req-1_usage',
+      ]);
+      expect(await ledgerSum(db, uid)).toBe(1_000);
+    });
+
+    it('expiração e acerto concorrentes terminam consistentes', async () => {
+      const uid = await reservedBeforeExpiry();
+
+      await Promise.all([
+        settle(db, { ...settlement(uid, { costNanoUsd: 450 }), now: AFTER }),
+        creditAllowance(db, {
+          uid,
+          periodId: '2027-03',
+          allowanceNanoUsd: 1_000,
+          accumulation: ACCUMULATES,
+          now: AFTER,
+        }),
+      ]);
+
+      expect(await lotsOf(uid)).toEqual([['2027-03', 1_000]]);
+      expect(await readWallet(db, uid)).toMatchObject({
+        franchiseMicropoints: 1_000,
+        heldMicropoints: 0,
+      });
+      // Consumo de 450 e baixa total de 550 do pacote vencido, em uma ou duas baixas.
+      expect(await ledgerSum(db, uid)).toBe(1_000);
+      const ledger = await db.collection(`users/${uid}/ledger`).get();
+      const writeOffs = ledger.docs
+        .filter((d) => d.get('type') === 'expiration')
+        .reduce((sum, d) => sum + (d.get('amountMicropoints') as number), 0);
+      expect(writeOffs).toBe(-550);
+    });
   });
 });

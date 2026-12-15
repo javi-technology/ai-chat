@@ -1,6 +1,18 @@
-import { FieldValue, type Firestore, type Transaction } from 'firebase-admin/firestore';
+import {
+  FieldValue,
+  type Firestore,
+  type Timestamp,
+  type Transaction,
+} from 'firebase-admin/firestore';
 
-export type LedgerEntryType = 'allowance' | 'top_up' | 'usage' | 'refund' | 'account_closure';
+export type LedgerEntryType =
+  | 'allowance'
+  | 'top_up'
+  | 'usage'
+  | 'refund'
+  | 'account_closure'
+  /** Baixa do saldo não usado de um pacote de franquia vencido (#91). */
+  | 'expiration';
 
 /**
  * Lançamento do livro-razão. Só inserção (`create()`): correção é um novo
@@ -16,6 +28,10 @@ export interface LedgerEntry {
    * dada ao assinante que zerou (`free_quota`). Só nos lançamentos `allowance`.
    */
   source?: 'plan' | 'free_quota';
+  /** Pacote de franquia criado (`allowance` do plano) ou baixado (`expiration`) (#91). */
+  lotId?: string;
+  /** Validade do pacote criado; só no `allowance` do plano (#91). */
+  lotExpiresAt?: Timestamp;
   /** Valor com sinal, em micropontos; soma de `franchise` e `topup`. */
   amountMicropoints: number;
   /** Parte do valor que mexeu no saldo de franquia. */

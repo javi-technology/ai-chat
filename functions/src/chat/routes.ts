@@ -1,12 +1,13 @@
 import { Router } from 'express';
 import type { Firestore } from 'firebase-admin/firestore';
-import { conversationTitleRequestSchema } from '@ai-chat/shared';
+import { conversationTitleRequestSchema, summarizeBalance } from '@ai-chat/shared';
 import { MemoryRateLimiter } from '../abuse/memory-limiter';
 import { detectAutomation, rateLimitMessages } from '../abuse/rate-limit';
 import { readPlanId } from '../abuse/rate-limit-config';
 import { requireAiChatUser } from '../account/require-user';
 import { currentUser, type VerifyIdToken } from '../auth/authenticate';
 import { readCurrentConversionRate } from '../billing/conversion-rate';
+import { readWallet } from '../billing/credits';
 import { listModels, readPlan } from '../catalog/catalog';
 import { invalidRequestError } from '../errors';
 import { ensureAllowance } from './allowance';
@@ -52,9 +53,10 @@ export function chatRoutes({
     const plan = await readPlan(db, planId);
     // A franquia entra antes de a tela ler o saldo, não só no primeiro envio.
     await ensureAllowance(db, uid, planId, plan, now());
-    const [models, { pointsPerUsd }] = await Promise.all([
+    const [models, { pointsPerUsd }, wallet] = await Promise.all([
       listModels(db),
       db.runTransaction((tx) => readCurrentConversionRate(tx, db), { readOnly: true }),
+      readWallet(db, uid),
     ]);
     const active = await resolveActiveModels(db, {
       uid,
@@ -62,7 +64,8 @@ export function chatRoutes({
       plan,
       catalog: { models, pointsPerUsd },
     });
-    res.json(buildCatalog(planId, plan, models, pointsPerUsd, active));
+    const balance = summarizeBalance(wallet, now().getTime());
+    res.json(buildCatalog(planId, plan, models, pointsPerUsd, active, balance));
   });
 
   router.patch('/conversations/:id', ...chatUser, async (req, res) => {

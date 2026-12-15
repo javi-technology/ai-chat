@@ -243,6 +243,7 @@ async function closeCost(
   db: Firestore,
   key: { uid: string; requestId: string },
   outcome: StreamOutcome,
+  now: Date,
 ): Promise<void> {
   const deliveredText = outcome.text !== '';
   if (outcome.usage && !outcome.aborted) {
@@ -253,6 +254,7 @@ async function closeCost(
         model: outcome.servedModel ?? 'unknown',
         finishReason: outcome.finishReason,
         deliveredText,
+        now,
       });
       return;
     } catch {
@@ -264,7 +266,7 @@ async function closeCost(
     return;
   }
   logger.warn('chat.released_without_generation', { requestId: key.requestId });
-  await releaseReservation(db, key);
+  await releaseReservation(db, { ...key, now });
 }
 
 /**
@@ -378,7 +380,7 @@ export function sendMessage({
     });
     // Ninguém mais ouve: devolve o bloqueio sem gerar custo na OpenRouter.
     if (clientGone()) {
-      await releaseReservation(db, key);
+      await releaseReservation(db, { ...key, now: now() });
       return;
     }
 
@@ -413,7 +415,7 @@ export function sendMessage({
     } catch (error) {
       const wasGone = clientGone();
       upstream.abort();
-      await releaseReservation(db, key);
+      await releaseReservation(db, { ...key, now: now() });
       if (wasGone) return;
       if (error instanceof HttpError) throw error;
       throw modelUnavailableError();
@@ -486,7 +488,7 @@ export function sendMessage({
     // de graça.
     await generationRecorded;
     warnReasoningInLowTier(key.requestId, model, outcome);
-    await closeCost(db, key, outcome);
+    await closeCost(db, key, outcome, now());
 
     const decision =
       outcome.aborted || outcome.failed

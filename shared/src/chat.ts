@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { planIdSchema } from './account';
+import { balanceSummarySchema } from './balance';
 
 /** Faixas de modelo do catálogo (bloco 1): Básico, Padrão, Avançado e Premium. */
 export const tierSchema = z.enum(['basic', 'standard', 'advanced', 'premium']);
@@ -158,7 +159,8 @@ export type FreeModelsReason = z.infer<typeof freeModelsReasonSchema>;
 
 /**
  * `GET /catalog` (#92): só os modelos do plano do usuário, no máximo um por
- * marca, na ordem de `BRANDS`. Não há itens de planos superiores.
+ * marca, na ordem de `BRANDS`. Não há itens de planos superiores. Traz
+ * também o resumo do saldo (#91).
  */
 export const catalogResponseSchema = z.object({
   planId: planIdSchema,
@@ -175,6 +177,7 @@ export const catalogResponseSchema = z.object({
     .refine((models) => new Set(models.map((m) => m.brand)).size === models.length, {
       error: 'Uma entrada por marca.',
     }),
+  balance: balanceSummarySchema,
 });
 
 export type CatalogResponse = z.infer<typeof catalogResponseSchema>;

@@ -225,7 +225,7 @@ describe('entrada recusada ou sem verificação: nada chega ao gerador', () => {
     expect(generator.fetch).not.toHaveBeenCalled();
     expect(await reservationCount(ctx.uid)).toBe(0);
     expect(await messages(ctx.conversationId)).toEqual([]);
-    expect(await readWallet(db, ctx.uid)).toEqual({
+    expect(await readWallet(db, ctx.uid)).toMatchObject({
       franchiseMicropoints: 1_000_000,
       topupMicropoints: 0,
       heldMicropoints: 0,
@@ -556,7 +556,7 @@ describe('custo do classificador é do produto', () => {
     );
 
     expect(await ledgerSum(db, ctx.uid)).toBe(1_000_000 - 300);
-    expect(await readWallet(db, ctx.uid)).toEqual({
+    expect(await readWallet(db, ctx.uid)).toMatchObject({
       franchiseMicropoints: 1_000_000 - 300,
       topupMicropoints: 0,
       heldMicropoints: 0,

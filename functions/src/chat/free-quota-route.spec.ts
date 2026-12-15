@@ -110,7 +110,7 @@ describe('cota diária do Free para o assinante que zerou (bloco 2, #92)', () =>
       expect(parseEvents(response.text).at(-1)).toEqual({ type: 'done', emptyResponse: false });
       const quota = await db.doc(`users/${ctx.uid}/ledger/allowance-free-${DAY}_allowance`).get();
       expect(quota.data()).toMatchObject({ source: 'free_quota', freeQuotaMicropoints: QUOTA });
-      expect(await readWallet(db, ctx.uid)).toEqual({
+      expect(await readWallet(db, ctx.uid)).toMatchObject({
         franchiseMicropoints: 0,
         topupMicropoints: 0,
         heldMicropoints: 0,

@@ -1,4 +1,4 @@
-import { createProfileRequestSchema, userProfileSchema } from './account';
+import { PLAN_DEFINITIONS, createProfileRequestSchema, userProfileSchema } from './account';
 
 describe('createProfileRequestSchema', () => {
   it('aceita o cadastro com o aceite dos termos e da política', () => {
@@ -46,5 +46,37 @@ describe('userProfileSchema.planId', () => {
         planId: 'diamante',
       }).success,
     ).toBe(false);
+  });
+});
+
+describe('PLAN_DEFINITIONS (#91)', () => {
+  it('Free: 30 pontos por dia, sem acúmulo', () => {
+    expect(PLAN_DEFINITIONS.free).toEqual({
+      label: 'Free',
+      priceBrlCents: 0,
+      allowancePoints: 30,
+      allowancePeriod: 'day',
+      accumulation: null,
+    });
+  });
+
+  it('Plus: 5.000 pontos por mês, R$ 20, validade de 3 meses e teto de 2×', () => {
+    expect(PLAN_DEFINITIONS.plus).toEqual({
+      label: 'Plus',
+      priceBrlCents: 2000,
+      allowancePoints: 5000,
+      allowancePeriod: 'month',
+      accumulation: { validityMonths: 3, capMultiplier: 2 },
+    });
+  });
+
+  it('Pro: 16.000 pontos por mês, R$ 80, validade de 3 meses e teto de 2×', () => {
+    expect(PLAN_DEFINITIONS.pro).toEqual({
+      label: 'Pro',
+      priceBrlCents: 8000,
+      allowancePoints: 16_000,
+      allowancePeriod: 'month',
+      accumulation: { validityMonths: 3, capMultiplier: 2 },
+    });
   });
 });

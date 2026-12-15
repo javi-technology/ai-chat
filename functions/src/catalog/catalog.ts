@@ -1,7 +1,15 @@
 import type { DocumentSnapshot, Firestore } from 'firebase-admin/firestore';
 import { logger } from 'firebase-functions';
 import { z } from 'zod';
-import { BRANDS, brandSchema, tierSchema, type PlanId } from '@ai-chat/shared';
+import {
+  BRANDS,
+  brandSchema,
+  PLAN_DEFINITIONS,
+  planAccumulationSchema,
+  tierSchema,
+  type PlanAccumulation,
+  type PlanId,
+} from '@ai-chat/shared';
 import { worstCaseNanoUsd, type ModelPrice } from '../billing/worst-case';
 import { modelUnavailableError, planUnavailableError } from '../errors';
 
@@ -11,7 +19,8 @@ const nonNegativeInt = z.number().int().nonnegative();
 /**
  * `plans/{planId}` (bloco 3), criado na operação: os valores (`max_tokens`,
  * contexto, franquia) e os modelos do plano ficam no documento, não no código.
- * O campo antigo `tiers` é ignorado (#92).
+ * O campo antigo `tiers` é ignorado (#92). Rótulo, preço de exibição e acúmulo
+ * (#91) vêm de `PLAN_DEFINITIONS` quando o documento não os traz.
  */
 const planSchema = z.object({
   maxTokens: positiveInt,
@@ -25,9 +34,18 @@ const planSchema = z.object({
   models: z
     .partialRecord(brandSchema, z.string().min(1))
     .refine((models) => Object.keys(models).length > 0),
+  label: z.string().min(1).optional(),
+  priceBrlCents: nonNegativeInt.optional(),
+  accumulation: planAccumulationSchema.nullable().optional(),
 });
 
-export type Plan = z.infer<typeof planSchema>;
+export type Plan = Omit<z.infer<typeof planSchema>, 'label' | 'priceBrlCents' | 'accumulation'> & {
+  label: string;
+  /** Só exibição; sem cobrança antes do gateway (#10). */
+  priceBrlCents: number;
+  /** Validade e teto dos pacotes mensais; `null` sem acúmulo (Free). */
+  accumulation: PlanAccumulation | null;
+};
 
 const priceSchema = z.object({
   promptNanoUsdPerMTokens: nonNegativeInt,
@@ -69,7 +87,14 @@ export async function readPlan(db: Firestore, planId: PlanId): Promise<Plan> {
     logger.error('catalog.plan_unavailable', { planId });
     throw planUnavailableError();
   }
-  return parsed.data;
+  const defaults = PLAN_DEFINITIONS[planId];
+  const { label, priceBrlCents, accumulation, ...rest } = parsed.data;
+  return {
+    ...rest,
+    label: label ?? defaults.label,
+    priceBrlCents: priceBrlCents ?? defaults.priceBrlCents,
+    accumulation: accumulation === undefined ? defaults.accumulation : accumulation,
+  };
 }
 
 function toEntry(doc: DocumentSnapshot): CatalogEntry | null {

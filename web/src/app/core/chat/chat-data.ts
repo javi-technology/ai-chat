@@ -1,4 +1,10 @@
 import type { Observable } from 'rxjs';
+import {
+  parseWallet,
+  summarizeBalance,
+  WalletFormatError,
+  type ParsedWallet,
+} from '@ai-chat/shared';
 
 export interface ConversationSummary {
   id: string;
@@ -87,28 +93,56 @@ export function attachmentDataUrlOf(data: Data | undefined): string | null {
   return typeof dataUrl === 'string' && ATTACHMENT_DATA_URL.test(dataUrl) ? dataUrl : null;
 }
 
+/** Validade gravada em ms: `null` para `null`; o que não é `Timestamp`, inválido. */
+function timestampMillis(value: unknown): number | null | undefined {
+  if (value === null) return null;
+  return dateOf(value)?.getTime();
+}
+
 /**
- * Saldo livre da carteira em micropontos. Carteira ausente ou fora do
- * formato é "sem dado" (`null`): a tela mostra ausente, nunca zero.
+ * Carteira no formato estrito do `parseWallet` (o mesmo das Functions, #91).
+ * Ausente ou fora do formato é "sem dado" (`null`): nenhum saldo derivado de
+ * valor malformado chega à tela.
  */
-export function availableMicropoints(data: Data | undefined): number | null {
+function walletOf(data: Data | undefined): ParsedWallet | null {
   if (!data) return null;
-  const { franchiseMicropoints, topupMicropoints, heldMicropoints } = data;
-  if (
-    typeof franchiseMicropoints !== 'number' ||
-    typeof topupMicropoints !== 'number' ||
-    typeof heldMicropoints !== 'number'
-  ) {
-    return null;
+  try {
+    return parseWallet(data, timestampMillis);
+  } catch (error) {
+    if (error instanceof WalletFormatError) return null;
+    throw error;
   }
-  // Cota diária do Free (assinante que zerou): saldo à parte, só para o Free.
-  const quota = data['freeQuotaMicropoints'];
-  return (
-    franchiseMicropoints +
-    topupMicropoints +
-    (typeof quota === 'number' ? quota : 0) -
-    heldMicropoints
-  );
+}
+
+/**
+ * Saldo livre da carteira em micropontos, pela regra do `summarizeBalance`
+ * (a mesma do `GET /catalog`, #91): franquia + recarga + cota do Free −
+ * reservado − saldo de pacote vencido ainda sem baixa. Carteira ausente ou
+ * fora do formato é "sem dado" (`null`): a tela mostra ausente, nunca zero.
+ */
+export function availableMicropoints(
+  data: Data | undefined,
+  nowMs: number = Date.now(),
+): number | null {
+  const wallet = walletOf(data);
+  return wallet ? summarizeBalance(wallet, nowMs).availableMicropoints : null;
+}
+
+/** Próxima expiração de pacote mensal (#91): pontos que vencem e quando. */
+export interface NextExpiration {
+  micropoints: number;
+  expiresAt: Date;
+}
+
+/**
+ * Próxima expiração dos pacotes mensais da carteira, pela regra do
+ * `summarizeBalance` (a mesma do `GET /catalog`). `null` sem carteira, fora
+ * do formato ou sem pacote mensal vigente com saldo.
+ */
+export function nextExpirationOf(data: Data | undefined, nowMs: number): NextExpiration | null {
+  const wallet = walletOf(data);
+  const next = wallet ? summarizeBalance(wallet, nowMs).nextExpiration : null;
+  return next ? { micropoints: next.micropoints, expiresAt: new Date(next.expiresAt) } : null;
 }
 
 /** Dia (`AAAA-MM-DD`) da cota do Free marcada na carteira; `null` sem marca. */
@@ -126,6 +160,8 @@ export abstract class ChatData {
   abstract messages(conversationId: string): Observable<ChatMessageView[]>;
   /** Saldo livre em micropontos; `null` sem dado. */
   abstract balance(uid: string): Observable<number | null>;
+  /** Próxima expiração de pacote mensal (#91); `null` sem pacote mensal vigente. */
+  abstract nextExpiration(uid: string): Observable<NextExpiration | null>;
   /** Dia da cota do Free do assinante que zerou (bloco 2); `null` sem cota. */
   abstract freeQuotaDay(uid: string): Observable<string | null>;
   /** Data URL da imagem anexada (#83); `null` sem dado. */

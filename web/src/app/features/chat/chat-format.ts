@@ -22,6 +22,18 @@ export function saoPauloDay(date: Date): string {
   return SAO_PAULO_DAY.format(date);
 }
 
+const SAO_PAULO_DATE = new Intl.DateTimeFormat('pt-BR', {
+  timeZone: 'America/Sao_Paulo',
+  day: '2-digit',
+  month: '2-digit',
+  year: 'numeric',
+});
+
+/** Data `dd/mm/aaaa` em America/Sao_Paulo (validade dos pacotes, #91). */
+export function formatDate(date: Date): string {
+  return SAO_PAULO_DATE.format(date);
+}
+
 const UNAVAILABLE = 'O chat está indisponível no momento. Tente de novo em alguns minutos.';
 const MODEL_UNAVAILABLE = 'Este modelo está indisponível no momento. Escolha outro modelo.';
 const MODEL_NOT_IN_PLAN =

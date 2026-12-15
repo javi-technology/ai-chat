@@ -9,6 +9,7 @@ import {
 import { writeWallet, readWalletInTransaction, availableBalance, freeQuotaBalance } from './wallet';
 import { nanoUsdToMicropoints } from './conversion';
 import { readCurrentConversionRate } from './conversion-rate';
+import { applyExpirations } from './expiration';
 
 export type ReservationStatus = 'open' | 'settled' | 'pending_cost' | 'released';
 
@@ -154,7 +155,7 @@ export async function reserve(db: Firestore, input: ReservationInput): Promise<R
 async function reserveInTransaction(db: Firestore, input: ReservationInput): Promise<Reservation> {
   const { uid, requestId, now } = input;
   return db.runTransaction(async (tx) => {
-    const wallet = await readWalletInTransaction(tx, db, uid);
+    const read = await readWalletInTransaction(tx, db, uid);
     const existing = await readReservationInTransaction(tx, db, uid, requestId);
     const rate = await readCurrentConversionRate(tx, db);
     const open = await tx.get(
@@ -174,6 +175,9 @@ async function reserveInTransaction(db: Firestore, input: ReservationInput): Pro
     ).length;
     if (streaming >= MAX_OPEN_STREAMS) throw tooManyStreamsError();
 
+    // Pacote vencido (#91) sai do saldo livre antes da conta; sem reserva
+    // criada, a transação é desfeita e a baixa fica para o próximo passe.
+    const wallet = applyExpirations(tx, db, uid, read, now) ?? read;
     const worstCase = nanoUsdToMicropoints(input.worstCaseNanoUsd, rate.pointsPerUsd);
     // A cota do Free só entra para modelo do Free: modelo de fora dele usa só
     // o saldo pago, com ou sem marca e em qualquer dia.

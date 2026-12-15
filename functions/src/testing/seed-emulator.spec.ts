@@ -1,4 +1,5 @@
-import { nanoUsdToMicropoints } from '../billing/conversion';
+import { PLAN_DEFINITIONS } from '@ai-chat/shared';
+import { MICROPOINTS_PER_POINT, nanoUsdToMicropoints } from '../billing/conversion';
 import { acceptsImages, listModels, readModel, readPlan } from '../catalog/catalog';
 import { readSafetyConfig } from '../safety/config';
 import { testDb } from './firestore';
@@ -33,6 +34,29 @@ describe('seedEmulator', () => {
       completionNanoUsdPerMTokens: 200_000_000,
       providerKeyDailyLimitUsd: 10,
     });
+  });
+
+  it('planos com a franquia, o rótulo, o preço e o acúmulo da #91', async () => {
+    await seedEmulator(db, { FIRESTORE_EMULATOR_HOST: '127.0.0.1:8080' });
+
+    for (const planId of ['free', 'plus', 'pro'] as const) {
+      const plan = await readPlan(db, planId);
+      const definition = PLAN_DEFINITIONS[planId];
+      // Franquia em pontos pelo fator de desenvolvimento (2857 pontos/USD): o
+      // arredondamento para cima pode passar de no máximo 1 microponto por
+      // nano-USD; nunca fica abaixo da franquia definida.
+      const micropoints = nanoUsdToMicropoints(plan.allowanceNanoUsd, 2857);
+      expect(micropoints).toBeGreaterThanOrEqual(
+        definition.allowancePoints * MICROPOINTS_PER_POINT,
+      );
+      expect(micropoints - definition.allowancePoints * MICROPOINTS_PER_POINT).toBeLessThan(3);
+      expect(plan).toMatchObject({
+        label: definition.label,
+        priceBrlCents: definition.priceBrlCents,
+        accumulation: definition.accumulation,
+      });
+      expect((await db.doc(`plans/${planId}`).get()).get('label')).toBe(definition.label);
+    }
   });
 
   it('mapeia cada plano para as três marcas com os modelos decididos na #92', async () => {

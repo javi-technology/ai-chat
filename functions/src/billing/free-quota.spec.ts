@@ -243,14 +243,21 @@ describe('cota do Free na reserva, no acerto e na renovação', () => {
     const uid = testUid();
     await setWallet(uid, { freeQuotaMicropoints: 7_000_000, freeQuotaPeriodId: DAY });
 
-    await creditAllowance(db, { uid, periodId: '2027-01', allowanceNanoUsd: 500_000_000 });
+    await creditAllowance(db, {
+      uid,
+      periodId: '2027-01',
+      allowanceNanoUsd: 500_000_000,
+      accumulation: { validityMonths: 3, capMultiplier: 2 },
+    });
 
-    expect(await readWallet(db, uid)).toEqual({
+    const wallet = await readWallet(db, uid);
+    expect(wallet).toMatchObject({
       franchiseMicropoints: 500_000_000,
       topupMicropoints: 0,
       heldMicropoints: 0,
       freeQuotaMicropoints: 7_000_000,
     });
+    expect(wallet.freeQuotaPeriodId).toBeUndefined();
     const entry = await db.doc(`users/${uid}/ledger/allowance-2027-01_allowance`).get();
     expect(entry.get('source')).toBe('plan');
   });

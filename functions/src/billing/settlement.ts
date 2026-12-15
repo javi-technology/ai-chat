@@ -1,6 +1,15 @@
 import { FieldValue, type Firestore } from 'firebase-admin/firestore';
 import { logger } from 'firebase-functions';
-import { writeWallet, readWalletInTransaction, freeQuotaBalance, type Wallet } from './wallet';
+import {
+  writeWallet,
+  readWalletInTransaction,
+  freeQuotaBalance,
+  walletLots,
+  withLots,
+  type Wallet,
+} from './wallet';
+import { applyExpirations } from './expiration';
+import { addDeficit, debitLots, type FranchiseLot } from './lots';
 import { nanoUsdToMicropoints } from './conversion';
 import { createLedgerEntry, type LedgerEntry } from './ledger';
 import { readReservationInTransaction, reservationRef } from './reservation';
@@ -20,6 +29,8 @@ export interface SettlementInput {
   finishReason: string | null;
   /** Algum texto (não raciocínio) chegou ao usuário. */
   deliveredText: boolean;
+  /** Instante do acerto, para o vencimento dos pacotes (#91). */
+  now?: Date;
 }
 
 /** Raciocínio consumiu todo o `max_tokens` e nenhum texto foi entregue. */
@@ -33,23 +44,26 @@ function negate(value: number): number {
 }
 
 /**
- * Divide o débito. Reserva de modelo do Free gasta primeiro a cota do Free
- * (expira no dia); depois franquia e recarga. O excesso negativa a cota
- * (modelo do Free) ou a franquia. Reserva de outro modelo nunca toca a cota.
+ * Divide o débito (#91). Reserva de modelo do Free gasta primeiro a cota do
+ * Free (expira no dia); depois os pacotes de franquia em FIFO (no Free, a
+ * franquia do dia vence antes dos pacotes mensais que sobraram de um plano
+ * pago, regra (b)) e por último a recarga. O excesso negativa a cota (modelo
+ * do Free) ou a franquia. Reserva de outro modelo nunca toca a cota.
  */
 function splitDebit(wallet: Wallet, micropoints: number, freeQuotaAllowed: boolean) {
   const fromQuota = freeQuotaAllowed
     ? Math.min(micropoints, Math.max(freeQuotaBalance(wallet), 0))
     : 0;
-  const fromAllowance = Math.min(micropoints - fromQuota, Math.max(wallet.franchiseMicropoints, 0));
+  const fromLots = debitLots(walletLots(wallet), micropoints - fromQuota);
   const fromTopUp = Math.min(
-    micropoints - fromQuota - fromAllowance,
+    micropoints - fromQuota - fromLots.debited,
     Math.max(wallet.topupMicropoints, 0),
   );
-  const excess = micropoints - fromQuota - fromAllowance - fromTopUp;
+  const excess = micropoints - fromQuota - fromLots.debited - fromTopUp;
+  const lots: FranchiseLot[] = freeQuotaAllowed ? fromLots.lots : addDeficit(fromLots.lots, excess);
   return freeQuotaAllowed
-    ? { quota: fromQuota + excess, allowance: fromAllowance, topUp: fromTopUp }
-    : { quota: 0, allowance: fromAllowance + excess, topUp: fromTopUp };
+    ? { quota: fromQuota + excess, allowance: fromLots.debited, topUp: fromTopUp, lots }
+    : { quota: 0, allowance: fromLots.debited + excess, topUp: fromTopUp, lots };
 }
 
 /** Parte da cota no lançamento: o campo só aparece quando mexeu nela. */
@@ -59,11 +73,13 @@ function quotaPart(value: number): { freeQuotaMicropoints?: number } {
 
 /**
  * Acerta a reserva pelo custo real, em transação: lançamento `usage`,
- * débito do real (franquia antes da recarga), liberação da reserva e, se a
- * resposta veio vazia, `refund` integral. Idempotente por `requestId`.
+ * débito do real (pacotes de franquia em FIFO antes da recarga), liberação
+ * da reserva, baixa da sobra de pacote vencido e, se a resposta veio vazia,
+ * `refund` integral. Idempotente por `requestId`.
  */
 export async function settle(db: Firestore, input: SettlementInput): Promise<void> {
   const { uid, requestId, costNanoUsd } = input;
+  const now = input.now ?? new Date();
   if (!Number.isSafeInteger(costNanoUsd) || costNanoUsd < 0) {
     throw new RangeError('Custo real precisa ser inteiro não negativo de nano-USD.');
   }
@@ -122,15 +138,24 @@ export async function settle(db: Firestore, input: SettlementInput): Promise<voi
       logger.warn('billing.cost_above_reservation', { requestId });
     }
 
-    writeWallet(tx, db, uid, {
-      ...wallet,
-      franchiseMicropoints: wallet.franchiseMicropoints - (shouldRefund ? 0 : debit.allowance),
-      topupMicropoints: wallet.topupMicropoints - (shouldRefund ? 0 : debit.topUp),
-      ...(debit.quota === 0 || shouldRefund
-        ? {}
-        : { freeQuotaMicropoints: freeQuotaBalance(wallet) - debit.quota }),
+    const debited: Wallet = shouldRefund
+      ? wallet
+      : withLots(
+          {
+            ...wallet,
+            topupMicropoints: wallet.topupMicropoints - debit.topUp,
+            ...(debit.quota === 0
+              ? {}
+              : { freeQuotaMicropoints: freeQuotaBalance(wallet) - debit.quota }),
+          },
+          debit.lots,
+        );
+    const released: Wallet = {
+      ...debited,
       heldMicropoints: wallet.heldMicropoints - reservation.heldMicropoints,
-    });
+    };
+    // Regra (a): com o bloqueio liberado, o pacote vencido dá baixa na sobra.
+    writeWallet(tx, db, uid, applyExpirations(tx, db, uid, released, now) ?? released);
     tx.update(reservationRef(db, uid, requestId), {
       status: 'settled',
       costNanoUsd,

@@ -146,14 +146,30 @@ describe('catalogResponseSchema', () => {
     contextTokens: 8000,
     acceptsImages: true,
   });
+  const balance = { availableMicropoints: 0, nextExpiration: null };
 
   it('aceita uma entrada por marca do plano, com custo indicativo em micropontos (#92)', () => {
     const catalog = {
       planId: 'free',
       freeModels: null,
       models: [model('claude'), model('gpt'), model('gemini')],
+      balance: {
+        availableMicropoints: 5_000_000_000,
+        nextExpiration: { micropoints: 1_000_000, expiresAt: '2027-03-03T15:00:00.000Z' },
+      },
     };
     expect(catalogResponseSchema.parse(catalog)).toEqual(catalog);
+  });
+
+  it('exige o resumo do saldo (#91)', () => {
+    const catalog = { planId: 'free', freeModels: null, models: [model('gpt')] };
+    expect(catalogResponseSchema.safeParse(catalog).success).toBe(false);
+    expect(
+      catalogResponseSchema.safeParse({
+        ...catalog,
+        balance: { availableMicropoints: 0, nextExpiration: null },
+      }).success,
+    ).toBe(true);
   });
 
   it('não leva o nome técnico do modelo, só o id e a marca (#92)', () => {
@@ -161,13 +177,14 @@ describe('catalogResponseSchema', () => {
       planId: 'free',
       freeModels: null,
       models: [{ ...model('gpt'), name: 'GPT-4.1 Nano' }],
+      balance,
     };
     const [parsed] = catalogResponseSchema.parse(catalog).models;
     expect(parsed).not.toHaveProperty('name');
   });
 
   it('exige freeModels: null no próprio plano ou o motivo dos modelos do Free (#92)', () => {
-    const catalog = { planId: 'plus', models: [model('gpt')] };
+    const catalog = { planId: 'plus', models: [model('gpt')], balance };
     expect(catalogResponseSchema.safeParse(catalog).success).toBe(false);
     for (const freeModels of [null, 'paid_leftover', 'free_quota'] as const) {
       expect(catalogResponseSchema.parse({ ...catalog, freeModels }).freeModels).toBe(freeModels);
@@ -178,19 +195,24 @@ describe('catalogResponseSchema', () => {
   });
 
   it('recusa marca fora de Claude, GPT e Gemini (#92)', () => {
-    const catalog = { planId: 'free', models: [model('llama')] };
+    const catalog = { planId: 'free', freeModels: null, models: [model('llama')], balance };
     expect(catalogResponseSchema.safeParse(catalog).success).toBe(false);
   });
 
   it('recusa duas entradas da mesma marca (#92)', () => {
-    const catalog = { planId: 'free', models: [model('gpt', 'a'), model('gpt', 'b')] };
+    const catalog = {
+      planId: 'free',
+      freeModels: null,
+      models: [model('gpt', 'a'), model('gpt', 'b')],
+      balance,
+    };
     expect(catalogResponseSchema.safeParse(catalog).success).toBe(false);
   });
 
   it('exige acceptsImages em cada modelo (#83)', () => {
     const withoutImages: Partial<ReturnType<typeof model>> = model('gpt');
     delete withoutImages.acceptsImages;
-    const catalog = { planId: 'free', models: [withoutImages] };
+    const catalog = { planId: 'free', freeModels: null, models: [withoutImages], balance };
     expect(catalogResponseSchema.safeParse(catalog).success).toBe(false);
   });
 });

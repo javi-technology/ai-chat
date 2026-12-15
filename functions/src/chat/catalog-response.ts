@@ -1,5 +1,5 @@
 import { logger } from 'firebase-functions';
-import { BRANDS, type CatalogResponse, type PlanId } from '@ai-chat/shared';
+import { BRANDS, type BalanceSummary, type CatalogResponse, type PlanId } from '@ai-chat/shared';
 import { nanoUsdToMicropoints } from '../billing/conversion';
 import { acceptsImages, indicativeNanoUsd, type CatalogEntry, type Plan } from '../catalog/catalog';
 import { safetyContextTokens } from '../safety/context-limit';
@@ -18,7 +18,8 @@ export function effectiveContextTokens(plan: Plan, model: CatalogEntry): number 
  * conjunto ativo (os do plano ou, para o assinante que zerou, os do Free), na
  * ordem de `BRANDS`, cada uma com o
  * custo indicativo da mensagem típica pelo fator vigente. Sem nome técnico;
- * a marca cujo modelo falta, é inválido ou está oculto fica de fora.
+ * a marca cujo modelo falta, é inválido ou está oculto fica de fora. O
+ * resumo do saldo (#91) vai junto.
  */
 export function buildCatalog(
   planId: PlanId,
@@ -26,11 +27,13 @@ export function buildCatalog(
   models: readonly CatalogEntry[],
   pointsPerUsd: number,
   active: ActiveModels,
+  balance: BalanceSummary,
 ): CatalogResponse {
   const byId = new Map(models.map((model) => [model.id, model]));
   const limits = effectivePlan(plan, active);
   return {
     planId,
+    balance,
     freeModels: active.mode === 'free_quota' ? active.reason : null,
     models: BRANDS.flatMap((brand) => {
       const id = active.models[brand];

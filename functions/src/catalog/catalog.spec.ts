@@ -38,9 +38,42 @@ afterEach(() => {
 });
 
 describe('readPlan', () => {
-  it('lê plans/{planId}', async () => {
+  it('lê plans/{planId}; rótulo, preço e acúmulo ausentes vêm da definição do código (#91)', async () => {
     await db.doc('plans/free').set(PLAN);
-    expect(await readPlan(db, 'free')).toEqual(PLAN);
+    expect(await readPlan(db, 'free')).toEqual({
+      ...PLAN,
+      label: 'Free',
+      priceBrlCents: 0,
+      accumulation: null,
+    });
+    await db.doc('plans/plus').set(PLAN);
+    expect(await readPlan(db, 'plus')).toMatchObject({
+      label: 'Plus',
+      priceBrlCents: 2000,
+      accumulation: { validityMonths: 3, capMultiplier: 2 },
+    });
+  });
+
+  it('o documento pode sobrescrever rótulo, preço e acúmulo (#91)', async () => {
+    await db.doc('plans/pro').set({
+      ...PLAN,
+      label: 'Pro anual',
+      priceBrlCents: 7000,
+      accumulation: { validityMonths: 2, capMultiplier: 3 },
+    });
+    expect(await readPlan(db, 'pro')).toMatchObject({
+      label: 'Pro anual',
+      priceBrlCents: 7000,
+      accumulation: { validityMonths: 2, capMultiplier: 3 },
+    });
+  });
+
+  it('acúmulo inválido no documento falha fechado (#91)', async () => {
+    vi.spyOn(logger, 'error').mockImplementation(() => undefined);
+    await db
+      .doc('plans/plus')
+      .set({ ...PLAN, accumulation: { validityMonths: 0, capMultiplier: 2 } });
+    await expect(readPlan(db, 'plus')).rejects.toMatchObject({ code: 'PLAN_UNAVAILABLE' });
   });
 
   it('falha fechado com 503 PLAN_UNAVAILABLE quando o plano falta ou é inválido', async () => {
@@ -73,7 +106,9 @@ describe('readPlan', () => {
 
   it('aceita plano com só parte das marcas e ignora o campo legado tiers (#92)', async () => {
     await db.doc('plans/plus').set({ ...PLAN, models: { gpt: 'm-gpt' }, tiers: ['basic'] });
-    expect(await readPlan(db, 'plus')).toEqual({ ...PLAN, models: { gpt: 'm-gpt' } });
+    const plan = await readPlan(db, 'plus');
+    expect(plan.models).toEqual({ gpt: 'm-gpt' });
+    expect(plan).not.toHaveProperty('tiers');
   });
 });
 

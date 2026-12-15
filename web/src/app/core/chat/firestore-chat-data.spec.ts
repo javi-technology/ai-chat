@@ -77,6 +77,84 @@ describe('FirestoreChatData', () => {
     expect(values).toEqual([null, 2_000_000]);
   });
 
+  it('próxima expiração (#91): lê os pacotes da carteira em tempo real', async () => {
+    const reads = fakeReads();
+    reads.watchDoc.mockImplementation((path, next) => {
+      expect(path).toBe('wallets/ana');
+      next(undefined);
+      next({
+        franchiseMicropoints: 1_000,
+        topupMicropoints: 0,
+        heldMicropoints: 0,
+        franchiseLots: [
+          {
+            id: 'p1',
+            kind: 'monthly',
+            micropoints: 1_000,
+            expiresAt: { toDate: () => new Date('2999-03-05T15:00:00Z') },
+            writeOffs: 0,
+          },
+        ],
+      });
+      return () => undefined;
+    });
+
+    const values = await firstValueFrom(
+      new FirestoreChatData(reads).nextExpiration('ana').pipe(take(2), toArray()),
+    );
+
+    expect(values).toEqual([
+      null,
+      { micropoints: 1_000, expiresAt: new Date('2999-03-05T15:00:00Z') },
+    ]);
+  });
+
+  it('saldo (#91): desconta pacote vencido sem baixa pelo relógio atual, como o GET /catalog', async () => {
+    const reads = fakeReads();
+    reads.watchDoc.mockImplementation((_path, next) => {
+      next({
+        franchiseMicropoints: 3_000,
+        topupMicropoints: 0,
+        heldMicropoints: 0,
+        franchiseLots: [
+          {
+            id: 'p2',
+            kind: 'monthly',
+            micropoints: 2_000,
+            expiresAt: { toDate: () => new Date('2999-01-01') },
+            writeOffs: 0,
+          },
+          {
+            id: 'p3',
+            kind: 'monthly',
+            micropoints: 1_000,
+            expiresAt: { toDate: () => new Date('2000-01-01') },
+            writeOffs: 0,
+          },
+        ],
+      });
+      return () => undefined;
+    });
+
+    expect(await firstValueFrom(new FirestoreChatData(reads).balance('ana'))).toBe(2_000);
+  });
+
+  it('saldo, expiração e cota do Free dividem uma única leitura da carteira', () => {
+    const reads = fakeReads();
+    const data = new FirestoreChatData(reads);
+
+    const subscriptions = [
+      data.balance('ana').subscribe(),
+      data.nextExpiration('ana').subscribe(),
+      data.freeQuotaDay('ana').subscribe(),
+    ];
+
+    expect(reads.watchDoc).toHaveBeenCalledTimes(1);
+    subscriptions.forEach((s) => {
+      s.unsubscribe();
+    });
+  });
+
   it('cota do Free: lê o dia da marca na carteira, null sem marca ou sem carteira', async () => {
     const reads = fakeReads();
     reads.watchDoc.mockImplementation((path, next) => {

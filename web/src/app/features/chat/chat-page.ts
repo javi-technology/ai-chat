@@ -34,6 +34,7 @@ import {
   ChatData,
   type ChatMessageView,
   type ConversationSummary,
+  type NextExpiration,
 } from '../../core/chat/chat-data';
 import { ImageEncoder } from '../../core/chat/image-encoder';
 import { ConfirmDialog } from '../../shared/confirm-dialog/confirm-dialog';
@@ -41,7 +42,13 @@ import { ChatImage } from './chat-image/chat-image';
 import { AttachmentError, imageFileFrom, prepareImage } from './image-attachment';
 import { MarkdownView } from './markdown/markdown-view';
 import { ModelPicker } from './model-picker/model-picker';
-import { chatErrorMessage, formatPoints, saoPauloDay, streamErrorMessage } from './chat-format';
+import {
+  chatErrorMessage,
+  formatDate,
+  formatPoints,
+  saoPauloDay,
+  streamErrorMessage,
+} from './chat-format';
 
 /** Gera o ID do painel Conversas, único entre as instâncias da página. */
 let nextPanelId = 0;
@@ -74,7 +81,12 @@ interface PendingReply {
   selector: 'app-chat',
   imports: [ChatImage, ConfirmDialog, MarkdownView, ModelPicker, ReactiveFormsModule, RouterLink],
   templateUrl: './chat-page.html',
-  host: { '(keydown.escape)': 'closeConversations()' },
+  host: {
+    '(keydown.escape)': 'closeConversations()',
+    // Detalhe da expiração (#91): Esc de qualquer ponto e clique fora fecham.
+    '(document:keydown.escape)': 'closeExpiration()',
+    '(document:click)': 'closeExpirationOutside($event)',
+  },
 })
 export class ChatPage {
   private readonly api = inject(ChatApi);
@@ -85,6 +97,7 @@ export class ChatPage {
   /** Versão no ar, no rodapé do painel de conversas (#66). */
   protected readonly appVersion = versionLabel(inject(APP_VERSION));
   protected readonly formatPoints = formatPoints;
+  protected readonly formatDate = formatDate;
 
   protected readonly catalog = signal<CatalogResponse | null>(null);
   protected readonly catalogFailed = signal(false);
@@ -113,6 +126,12 @@ export class ChatPage {
   protected readonly paidLeftoverNotice = computed(
     () => !this.freeQuotaNotice() && this.catalog()?.freeModels === 'paid_leftover',
   );
+  /** Próxima expiração de pacote mensal (#91); `null` sem pacote mensal vigente. */
+  protected readonly nextExpiration = signal<NextExpiration | null>(null);
+  /** Detalhe da próxima expiração aberto (fica atrás de um botão na pílula). */
+  protected readonly expirationOpen = signal(false);
+  /** ID do detalhe da expiração (`aria-controls`). */
+  protected readonly expirationPanelId = `balance-expiration-${String(++nextPanelId)}`;
 
   protected readonly draft = new FormControl('', { nonNullable: true });
   protected readonly sending = signal(false);
@@ -146,6 +165,8 @@ export class ChatPage {
   private readonly conversationsToggle =
     viewChild.required<ElementRef<HTMLButtonElement>>('conversationsToggle');
   private readonly composer = viewChild.required<ElementRef<HTMLFormElement>>('composer');
+  private readonly expirationToggle = viewChild<ElementRef<HTMLButtonElement>>('expirationToggle');
+  private readonly expirationArea = viewChild.required<ElementRef<HTMLElement>>('expirationArea');
   /** Altura do compositor flutuante; `null` sem medida (sem ResizeObserver). */
   private readonly composerHeight = signal<number | null>(null);
   /** Folga do log: o compositor mais um respiro, para nada ficar atrás dele. */
@@ -274,6 +295,20 @@ export class ChatPage {
         },
       });
     this.data
+      .nextExpiration(this.uid)
+      .pipe(takeUntilDestroyed())
+      .subscribe({
+        next: (next) => {
+          this.nextExpiration.set(next);
+          if (next === null) this.expirationOpen.set(false);
+        },
+        // Sem dado de expiração, a pílula mostra só o saldo.
+        error: () => {
+          this.nextExpiration.set(null);
+          this.expirationOpen.set(false);
+        },
+      });
+    this.data
       .freeQuotaDay(this.uid)
       .pipe(takeUntilDestroyed())
       .subscribe({
@@ -336,6 +371,30 @@ export class ChatPage {
     this.notice.set(null);
     this.cancelAttaching();
     this.activeId.set(null);
+  }
+
+  protected toggleExpiration(): void {
+    this.expirationOpen.update((open) => !open);
+  }
+
+  /**
+   * Esc fecha o detalhe da expiração. O foco volta ao botão só se estava na
+   * pílula; quem está digitando em outro lugar não perde o foco.
+   */
+  protected closeExpiration(): void {
+    if (!this.expirationOpen()) return;
+    const area = this.expirationArea().nativeElement;
+    const focusInside = area.contains(document.activeElement);
+    this.expirationOpen.set(false);
+    if (focusInside) this.expirationToggle()?.nativeElement.focus();
+  }
+
+  /** Clique fora da pílula fecha o detalhe da expiração. */
+  protected closeExpirationOutside(event: MouseEvent): void {
+    if (!this.expirationOpen()) return;
+    const target = event.target;
+    if (target instanceof Node && this.expirationArea().nativeElement.contains(target)) return;
+    this.expirationOpen.set(false);
   }
 
   protected toggleConversations(): void {
