@@ -79,7 +79,12 @@ interface PendingReply {
   selector: 'app-chat',
   imports: [ChatImage, ConfirmDialog, MarkdownView, ModelPicker, ReactiveFormsModule, RouterLink],
   templateUrl: './chat-page.html',
-  host: { '(keydown.escape)': 'closeConversations()' },
+  host: {
+    '(keydown.escape)': 'closeConversations()',
+    // Detalhe da expiração (#91): Esc de qualquer ponto e clique fora fecham.
+    '(document:keydown.escape)': 'closeExpiration()',
+    '(document:click)': 'closeExpirationOutside($event)',
+  },
 })
 export class ChatPage {
   private readonly api = inject(ChatApi);
@@ -148,6 +153,7 @@ export class ChatPage {
     viewChild.required<ElementRef<HTMLButtonElement>>('conversationsToggle');
   private readonly composer = viewChild.required<ElementRef<HTMLFormElement>>('composer');
   private readonly expirationToggle = viewChild<ElementRef<HTMLButtonElement>>('expirationToggle');
+  private readonly expirationArea = viewChild.required<ElementRef<HTMLElement>>('expirationArea');
   /** Altura do compositor flutuante; `null` sem medida (sem ResizeObserver). */
   private readonly composerHeight = signal<number | null>(null);
   /** Folga do log: o compositor mais um respiro, para nada ficar atrás dele. */
@@ -362,11 +368,24 @@ export class ChatPage {
     this.expirationOpen.update((open) => !open);
   }
 
-  /** Esc fecha o detalhe da expiração e devolve o foco ao botão. */
+  /**
+   * Esc fecha o detalhe da expiração. O foco volta ao botão só se estava na
+   * pílula; quem está digitando em outro lugar não perde o foco.
+   */
   protected closeExpiration(): void {
     if (!this.expirationOpen()) return;
+    const area = this.expirationArea().nativeElement;
+    const focusInside = area.contains(document.activeElement);
     this.expirationOpen.set(false);
-    this.expirationToggle()?.nativeElement.focus();
+    if (focusInside) this.expirationToggle()?.nativeElement.focus();
+  }
+
+  /** Clique fora da pílula fecha o detalhe da expiração. */
+  protected closeExpirationOutside(event: MouseEvent): void {
+    if (!this.expirationOpen()) return;
+    const target = event.target;
+    if (target instanceof Node && this.expirationArea().nativeElement.contains(target)) return;
+    this.expirationOpen.set(false);
   }
 
   protected toggleConversations(): void {

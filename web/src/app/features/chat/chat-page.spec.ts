@@ -261,6 +261,63 @@ describe('ChatPage', () => {
       expect(document.activeElement).toBe(toggle);
     });
 
+    it('botão da expiração: foco visível e área de toque de 44 px sem alargar a pílula (#91)', async () => {
+      const { data, root, update } = await render();
+      data.nextExpiration$.next({
+        micropoints: 1_000_000_000,
+        expiresAt: new Date('2027-03-05T15:00:00Z'),
+      });
+      await update();
+
+      const classes = query(root, '[data-testid="balance-expiration-toggle"]').classList;
+      for (const name of [
+        'focus-visible:outline-2',
+        'focus-visible:outline-offset-2',
+        'focus-visible:outline-focus',
+        // 24 px visíveis + 2 × 10 px do ::before = 44 px de área de toque.
+        'size-6',
+        'relative',
+        'before:absolute',
+        'before:-inset-2.5',
+        "before:content-['']",
+      ]) {
+        expect(classes.contains(name), name).toBe(true);
+      }
+    });
+
+    it('detalhe aberto fecha com Esc de qualquer ponto e com clique fora (#91)', async () => {
+      const { data, root, update } = await render();
+      data.nextExpiration$.next({
+        micropoints: 1_000_000_000,
+        expiresAt: new Date('2027-03-05T15:00:00Z'),
+      });
+      await update();
+      const toggle = query(root, '[data-testid="balance-expiration-toggle"]') as HTMLButtonElement;
+      const detail = () => root.querySelector('[data-testid="balance-expiration"]');
+
+      // Esc com o foco fora do botão (ex.: no campo de mensagem).
+      toggle.click();
+      await update();
+      const draft = query(root, 'textarea') as HTMLTextAreaElement;
+      draft.focus();
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      await update();
+      expect(detail()).toBeNull();
+      expect(toggle.getAttribute('aria-expanded')).toBe('false');
+      // Quem estava digitando não perde o foco.
+      expect(document.activeElement).toBe(draft);
+
+      // Clique dentro do detalhe não fecha; clique fora fecha.
+      toggle.click();
+      await update();
+      required(detail()).dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      await update();
+      expect(detail()).not.toBeNull();
+      query(root, 'h1').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      await update();
+      expect(detail()).toBeNull();
+    });
+
     it('sem pacote mensal vigente, a pílula não tem detalhe de expiração (#91)', async () => {
       const { data, root, update } = await render();
       data.balance$.next(30_000_000);
