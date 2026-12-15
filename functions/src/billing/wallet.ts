@@ -1,5 +1,6 @@
 import { FieldValue, Timestamp, type Firestore, type Transaction } from 'firebase-admin/firestore';
 import { logger } from 'firebase-functions';
+import { parseWallet, WalletFormatError } from '@ai-chat/shared';
 import { LEGACY_LOT_ID, lotsTotal, type FranchiseLot, type LotKind } from './lots';
 
 /**
@@ -29,12 +30,6 @@ export function walletRef(db: Firestore, uid: string) {
   return db.doc(`wallets/${uid}`);
 }
 
-function numberOrZero(value: unknown): number {
-  return typeof value === 'number' ? value : 0;
-}
-
-const LOT_KINDS: readonly LotKind[] = ['daily', 'monthly', 'legacy'];
-
 /** Pacote gravado no Firestore (validade como `Timestamp`). */
 interface StoredLot {
   id: string;
@@ -44,19 +39,10 @@ interface StoredLot {
   writeOffs: number;
 }
 
-function toLot(value: unknown): FranchiseLot | null {
-  if (typeof value !== 'object' || value === null) return null;
-  const { id, kind, micropoints, expiresAt, writeOffs } = value as Partial<StoredLot>;
-  if (typeof id !== 'string' || typeof micropoints !== 'number') return null;
-  if (!LOT_KINDS.includes(kind as LotKind)) return null;
-  if (expiresAt !== null && !(expiresAt instanceof Timestamp)) return null;
-  return {
-    id,
-    kind: kind as LotKind,
-    micropoints,
-    expiresAtMs: expiresAt === null ? null : expiresAt.toMillis(),
-    writeOffs: typeof writeOffs === 'number' ? writeOffs : 0,
-  };
+/** Validade gravada em ms; qualquer coisa que não seja `Timestamp` ou `null` é inválida. */
+function timestampMillis(value: unknown): number | null | undefined {
+  if (value instanceof Timestamp) return value.toMillis();
+  return value === null ? null : undefined;
 }
 
 function toStoredLot(lot: FranchiseLot): StoredLot {
@@ -70,44 +56,24 @@ function toStoredLot(lot: FranchiseLot): StoredLot {
 }
 
 /**
- * Pacotes gravados na carteira. Ausentes, `undefined` (carteira anterior à
- * #91). Fora do formato, falha fechado com log estruturado: descartar um
- * pacote truncaria o saldo, que a próxima escrita gravaria.
+ * Carteira inexistente é saldo zero de verdade: o ledger dela está vazio.
+ * Fora do formato estrito (`parseWallet`), falha fechado com log estruturado,
+ * sem uid nem valor: trocar um campo por zero, descartar um pacote ou aceitar
+ * fração mudaria o saldo, que a próxima escrita gravaria.
  */
-function lotsFromStore(stored: unknown): FranchiseLot[] | undefined {
-  if (stored === undefined) return undefined;
-  if (!Array.isArray(stored)) {
-    logger.error('billing.wallet_invalid_lots', { reason: 'not_array' });
-    throw new Error('Carteira com pacotes de franquia fora do formato.');
-  }
-  return stored.map((value: unknown, index) => {
-    const lot = toLot(value);
-    if (lot === null) {
-      logger.error('billing.wallet_invalid_lots', { reason: 'invalid_lot', index });
-      throw new Error('Carteira com pacotes de franquia fora do formato.');
-    }
-    return lot;
-  });
-}
-
-/** Carteira inexistente é saldo zero de verdade: o ledger dela está vazio. */
 export async function readWalletInTransaction(
   tx: Transaction,
   db: Firestore,
   uid: string,
 ): Promise<Wallet> {
   const doc = await tx.get(walletRef(db, uid));
-  const freeQuotaPeriodId: unknown = doc.get('freeQuotaPeriodId');
-  const freeQuotaMicropoints: unknown = doc.get('freeQuotaMicropoints');
-  const franchiseLots = lotsFromStore(doc.get('franchiseLots'));
-  return {
-    franchiseMicropoints: numberOrZero(doc.get('franchiseMicropoints')),
-    topupMicropoints: numberOrZero(doc.get('topupMicropoints')),
-    heldMicropoints: numberOrZero(doc.get('heldMicropoints')),
-    ...(franchiseLots ? { franchiseLots } : {}),
-    ...(typeof freeQuotaMicropoints === 'number' ? { freeQuotaMicropoints } : {}),
-    ...(typeof freeQuotaPeriodId === 'string' ? { freeQuotaPeriodId } : {}),
-  };
+  try {
+    return parseWallet(doc.data(), timestampMillis);
+  } catch (error) {
+    if (!(error instanceof WalletFormatError)) throw error;
+    logger.error('billing.wallet_invalid_lots', error.logFields());
+    throw new Error('Carteira fora do formato.', { cause: error });
+  }
 }
 
 export function writeWallet(tx: Transaction, db: Firestore, uid: string, wallet: Wallet): void {

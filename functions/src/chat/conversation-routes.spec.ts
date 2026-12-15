@@ -1,4 +1,5 @@
 import request from 'supertest';
+import { logger } from 'firebase-functions';
 import { catalogResponseSchema } from '@ai-chat/shared';
 import { safetyContextTokens } from '../safety/context-limit';
 import { BROWSER_UA, chatApp, chatUser, seedChat, TEST_PLAN, testModel } from '../testing/chat';
@@ -191,6 +192,37 @@ describe('GET /catalog', () => {
       nextExpiration: { micropoints: 1_000_000, expiresAt: '2027-03-03T15:00:00.000Z' },
     });
   });
+
+  it.each<[string, Record<string, unknown>]>([
+    ['pacote mensal com expiresAt null (Lupa 1)', { expiresAt: null }],
+    ['pacote com micropoints 1.5 (Lupa 2)', { micropoints: 1.5 }],
+    ['pacote com writeOffs em texto (Lupa 3)', { writeOffs: 'texto' }],
+  ])(
+    'carteira com %s: falha fechado, sem saldo na resposta e sem gravar (#91)',
+    async (_name, patch) => {
+      vi.spyOn(logger, 'error').mockImplementation(() => undefined);
+      await seedChat(db);
+      await db.doc('plans/plus').set(TEST_PLAN);
+      const { uid, auth } = await chatUser(db, 'plus');
+      const app = chatApp(db, { now: () => NOW });
+      await request(app).get('/catalog').set('Authorization', auth);
+      const ref = db.doc(`wallets/${uid}`);
+      const data = (await ref.get()).data() ?? {};
+      const [lot] = data['franchiseLots'] as Record<string, unknown>[];
+      await ref.set({ ...data, franchiseLots: [{ ...lot, ...patch }] });
+      const before = await ref.get();
+
+      const response = await request(app).get('/catalog').set('Authorization', auth);
+
+      expect(response.status).toBe(500);
+      expect(response.body).not.toHaveProperty('balance');
+      const after = await ref.get();
+      expect(after.data()).toEqual(before.data());
+      expect(after.updateTime?.toMillis()).toBe(before.updateTime?.toMillis());
+      expect(after.updateTime?.nanoseconds).toBe(before.updateTime?.nanoseconds);
+      vi.restoreAllMocks();
+    },
+  );
 
   it('no Free, a franquia do dia não aparece como próxima expiração (#91)', async () => {
     await seedChat(db);

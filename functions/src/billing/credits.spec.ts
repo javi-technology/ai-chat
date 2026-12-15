@@ -363,7 +363,11 @@ describe('creditAllowance com pacotes (#91)', () => {
     await paid(uid, '2026-12', DEC);
     await db.doc(`wallets/${uid}`).update({
       franchiseMicropoints: -1_000,
-      franchiseLots: (await lotsOf(uid)).map((l) => ({ ...l, micropoints: -1_000 })),
+      // Estado do déficit (addDeficit): pacote datado zerado e o legacy negativo.
+      franchiseLots: [
+        ...(await lotsOf(uid)).map((l) => ({ ...l, micropoints: 0 })),
+        { id: 'legacy', kind: 'legacy', micropoints: -1_000, expiresAt: null, writeOffs: 0 },
+      ],
     });
 
     await paid(uid, '2027-01', JAN);
