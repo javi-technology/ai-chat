@@ -24,7 +24,7 @@ export interface FranchiseLot {
   /** Período da concessão (`AAAA-MM` ou `AAAA-MM-DD`) ou `legacy`. */
   id: string;
   kind: LotKind;
-  /** Saldo restante do pacote, em micropontos (negativo só por débito acima da reserva). */
+  /** Saldo restante do pacote, em micropontos (negativo só no `legacy`, por débito acima da reserva). */
   micropoints: number;
   /** Fim da validade em ms desde a época; `null` só no `legacy`. */
   expiresAtMs: number | null;
@@ -96,19 +96,26 @@ export function debitLots(
 
 /**
  * Débito acima da reserva (custo real maior que o pior caso, já alertado no
- * acerto) que nem pacotes nem recarga cobrem: negativa o pacote que vence por
- * último ou, sem pacote, o saldo `legacy`. A próxima concessão perdoa.
+ * acerto) que nem pacotes nem recarga cobrem: vai sempre para o saldo
+ * `legacy` (sem validade), o único que pode ficar negativo; pacote com
+ * validade nunca fica negativo. Se o `legacy` já existe (inclusive com
+ * validade dada pela concessão e já zerado, porque o débito consumiu todos os
+ * pacotes antes), o déficit soma a ele e a contagem de baixas continua. A
+ * próxima concessão perdoa.
  */
 export function addDeficit(lots: FranchiseLot[], deficit: number): FranchiseLot[] {
   if (deficit <= 0) return lots;
-  const last = fifo(lots).at(-1);
-  if (!last) {
+  const legacy = lots.find((lot) => lot.id === LEGACY_LOT_ID);
+  if (!legacy) {
     return [
+      ...lots,
       { id: LEGACY_LOT_ID, kind: 'legacy', micropoints: -deficit, expiresAtMs: null, writeOffs: 0 },
     ];
   }
   return lots.map((lot) =>
-    lot === last ? { ...lot, micropoints: lot.micropoints - deficit } : lot,
+    lot === legacy
+      ? { ...lot, kind: 'legacy', expiresAtMs: null, micropoints: lot.micropoints - deficit }
+      : lot,
   );
 }
 

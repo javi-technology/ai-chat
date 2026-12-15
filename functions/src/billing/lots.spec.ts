@@ -253,10 +253,26 @@ describe('creditLot', () => {
 });
 
 describe('addDeficit (débito acima da reserva)', () => {
-  it('negativa o pacote que vence por último', () => {
+  it('põe o déficit no saldo legacy, sem negativar pacote com validade', () => {
     const lots = [lot('a', 0, NOW + DAY), lot('b', 0, NOW + 30 * DAY)];
 
-    expect(addDeficit(lots, 120)).toEqual([lot('a', 0, NOW + DAY), lot('b', -120, NOW + 30 * DAY)]);
+    expect(addDeficit(lots, 120)).toEqual([
+      lot('a', 0, NOW + DAY),
+      lot('b', 0, NOW + 30 * DAY),
+      lot('legacy', -120, null, 'legacy'),
+    ]);
+  });
+
+  it('soma ao saldo legacy que já existe, mantendo a contagem de baixas', () => {
+    const datedLegacy = { ...lot('legacy', 0, NOW + DAY), writeOffs: 2 };
+
+    expect(addDeficit([datedLegacy, lot('b', 0, NOW + 30 * DAY)], 120)).toEqual([
+      { ...lot('legacy', -120, null, 'legacy'), writeOffs: 2 },
+      lot('b', 0, NOW + 30 * DAY),
+    ]);
+    expect(addDeficit([lot('legacy', -30, null, 'legacy')], 120)).toEqual([
+      lot('legacy', -150, null, 'legacy'),
+    ]);
   });
 
   it('sem pacote, cria o saldo legacy negativo (perdoado na próxima concessão)', () => {
