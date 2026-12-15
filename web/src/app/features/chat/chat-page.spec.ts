@@ -9,6 +9,7 @@ import { ChatApi } from '../../core/chat/chat-api';
 import {
   ChatData,
   type ChatMessageView,
+  type NextExpiration,
   type ConversationSummary,
 } from '../../core/chat/chat-data';
 import { ImageEncoder, type EncodedImage } from '../../core/chat/image-encoder';
@@ -18,6 +19,7 @@ import { ChatPage } from './chat-page';
 
 const CATALOG: CatalogResponse = {
   planId: 'free',
+  balance: { availableMicropoints: 0, nextExpiration: null },
   tiers: [
     {
       tier: 'basic',
@@ -68,6 +70,8 @@ class FakeChatData extends ChatData {
     return required(this.messages$.get(id)).asObservable();
   });
   balance = vi.fn(() => this.balance$.asObservable());
+  readonly nextExpiration$ = new Subject<NextExpiration | null>();
+  nextExpiration = vi.fn(() => this.nextExpiration$.asObservable());
   readonly freeQuotaDay$ = new Subject<string | null>();
   freeQuotaDay = vi.fn(() => this.freeQuotaDay$.asObservable());
   readonly attachments = new Map<string, string>();
@@ -220,6 +224,107 @@ describe('ChatPage', () => {
       const balance = query(root, '[data-testid="balance"]').textContent;
       expect(balance).toContain('sem dado');
       expect(balance).not.toMatch(/\b0 pontos/);
+    });
+
+    it('próxima expiração num detalhe acessível por teclado e leitor de tela (#91)', async () => {
+      const { data, root, update } = await render();
+      data.balance$.next(5_000_000_000);
+      data.nextExpiration$.next({
+        micropoints: 1_000_000_000,
+        expiresAt: new Date('2027-03-05T15:00:00Z'),
+      });
+      await update();
+
+      // A pílula continua compacta: o detalhe fica atrás de um botão.
+      const toggle = query(root, '[data-testid="balance-expiration-toggle"]') as HTMLButtonElement;
+      expect(toggle.tagName).toBe('BUTTON');
+      expect(toggle.type).toBe('button');
+      expect(toggle.getAttribute('aria-label')).toBe('Próxima expiração do saldo');
+      expect(toggle.getAttribute('aria-expanded')).toBe('false');
+      expect(root.querySelector('[data-testid="balance-expiration"]')).toBeNull();
+
+      toggle.click();
+      await update();
+      expect(toggle.getAttribute('aria-expanded')).toBe('true');
+      const detail = query(root, '[data-testid="balance-expiration"]');
+      expect(toggle.getAttribute('aria-controls')).toBe(detail.id);
+      expect(detail.textContent.replace(/\s+/g, ' ').trim()).toBe(
+        '1.000 pontos vencem em 05/03/2027.',
+      );
+
+      // Esc (com o foco no botão, onde o clique o deixa) fecha o detalhe.
+      toggle.focus();
+      toggle.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      await update();
+      expect(root.querySelector('[data-testid="balance-expiration"]')).toBeNull();
+      expect(toggle.getAttribute('aria-expanded')).toBe('false');
+      expect(document.activeElement).toBe(toggle);
+    });
+
+    it('botão da expiração: foco visível e área de toque de 44 px sem alargar a pílula (#91)', async () => {
+      const { data, root, update } = await render();
+      data.nextExpiration$.next({
+        micropoints: 1_000_000_000,
+        expiresAt: new Date('2027-03-05T15:00:00Z'),
+      });
+      await update();
+
+      const classes = query(root, '[data-testid="balance-expiration-toggle"]').classList;
+      for (const name of [
+        'focus-visible:outline-2',
+        'focus-visible:outline-offset-2',
+        'focus-visible:outline-focus',
+        // 24 px visíveis + 2 × 10 px do ::before = 44 px de área de toque.
+        'size-6',
+        'relative',
+        'before:absolute',
+        'before:-inset-2.5',
+        "before:content-['']",
+      ]) {
+        expect(classes.contains(name), name).toBe(true);
+      }
+    });
+
+    it('detalhe aberto fecha com Esc de qualquer ponto e com clique fora (#91)', async () => {
+      const { data, root, update } = await render();
+      data.nextExpiration$.next({
+        micropoints: 1_000_000_000,
+        expiresAt: new Date('2027-03-05T15:00:00Z'),
+      });
+      await update();
+      const toggle = query(root, '[data-testid="balance-expiration-toggle"]') as HTMLButtonElement;
+      const detail = () => root.querySelector('[data-testid="balance-expiration"]');
+
+      // Esc com o foco fora do botão (ex.: no campo de mensagem).
+      toggle.click();
+      await update();
+      const draft = query(root, 'textarea') as HTMLTextAreaElement;
+      draft.focus();
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      await update();
+      expect(detail()).toBeNull();
+      expect(toggle.getAttribute('aria-expanded')).toBe('false');
+      // Quem estava digitando não perde o foco.
+      expect(document.activeElement).toBe(draft);
+
+      // Clique dentro do detalhe não fecha; clique fora fecha.
+      toggle.click();
+      await update();
+      required(detail()).dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      await update();
+      expect(detail()).not.toBeNull();
+      query(root, 'h1').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      await update();
+      expect(detail()).toBeNull();
+    });
+
+    it('sem pacote mensal vigente, a pílula não tem detalhe de expiração (#91)', async () => {
+      const { data, root, update } = await render();
+      data.balance$.next(30_000_000);
+      data.nextExpiration$.next(null);
+      await update();
+
+      expect(root.querySelector('[data-testid="balance-expiration-toggle"]')).toBeNull();
     });
 
     it('falha ao ler o saldo aparece como indisponível, não como zero', async () => {

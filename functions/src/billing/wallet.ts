@@ -1,11 +1,20 @@
-import { FieldValue, type Firestore, type Transaction } from 'firebase-admin/firestore';
+import { FieldValue, Timestamp, type Firestore, type Transaction } from 'firebase-admin/firestore';
+import { logger } from 'firebase-functions';
+import { parseWallet, WalletFormatError } from '@ai-chat/shared';
+import { LEGACY_LOT_ID, lotsTotal, type FranchiseLot, type LotKind } from './lots';
 
 /**
  * `wallets/{uid}`: materialização do saldo e documento de serialização do
  * usuário. Toda mutação de dinheiro começa lendo a carteira na transação.
  */
 export interface Wallet {
+  /** Soma dos pacotes de franquia (`franchiseLots`), quando eles existem. */
   franchiseMicropoints: number;
+  /**
+   * Pacotes de franquia com validade (#91). Ausente em carteira anterior à
+   * #91: o saldo de franquia vira um pacote `legacy` (ver `walletLots`).
+   */
+  franchiseLots?: FranchiseLot[];
   topupMicropoints: number;
   heldMicropoints: number;
   /**
@@ -21,30 +30,83 @@ export function walletRef(db: Firestore, uid: string) {
   return db.doc(`wallets/${uid}`);
 }
 
-function numberOrZero(value: unknown): number {
-  return typeof value === 'number' ? value : 0;
+/** Pacote gravado no Firestore (validade como `Timestamp`). */
+interface StoredLot {
+  id: string;
+  kind: LotKind;
+  micropoints: number;
+  expiresAt: Timestamp | null;
+  writeOffs: number;
 }
 
-/** Carteira inexistente é saldo zero de verdade: o ledger dela está vazio. */
+/** Validade gravada em ms; qualquer coisa que não seja `Timestamp` ou `null` é inválida. */
+function timestampMillis(value: unknown): number | null | undefined {
+  if (value instanceof Timestamp) return value.toMillis();
+  return value === null ? null : undefined;
+}
+
+function toStoredLot(lot: FranchiseLot): StoredLot {
+  return {
+    id: lot.id,
+    kind: lot.kind,
+    micropoints: lot.micropoints,
+    expiresAt: lot.expiresAtMs === null ? null : Timestamp.fromMillis(lot.expiresAtMs),
+    writeOffs: lot.writeOffs,
+  };
+}
+
+/**
+ * Carteira inexistente é saldo zero de verdade: o ledger dela está vazio.
+ * Fora do formato estrito (`parseWallet`), falha fechado com log estruturado,
+ * sem uid nem valor: trocar um campo por zero, descartar um pacote ou aceitar
+ * fração mudaria o saldo, que a próxima escrita gravaria.
+ */
 export async function readWalletInTransaction(
   tx: Transaction,
   db: Firestore,
   uid: string,
 ): Promise<Wallet> {
   const doc = await tx.get(walletRef(db, uid));
-  const freeQuotaPeriodId: unknown = doc.get('freeQuotaPeriodId');
-  const freeQuotaMicropoints: unknown = doc.get('freeQuotaMicropoints');
-  return {
-    franchiseMicropoints: numberOrZero(doc.get('franchiseMicropoints')),
-    topupMicropoints: numberOrZero(doc.get('topupMicropoints')),
-    heldMicropoints: numberOrZero(doc.get('heldMicropoints')),
-    ...(typeof freeQuotaMicropoints === 'number' ? { freeQuotaMicropoints } : {}),
-    ...(typeof freeQuotaPeriodId === 'string' ? { freeQuotaPeriodId } : {}),
-  };
+  try {
+    return parseWallet(doc.data(), timestampMillis);
+  } catch (error) {
+    if (!(error instanceof WalletFormatError)) throw error;
+    logger.error('billing.wallet_invalid_lots', error.logFields());
+    throw new Error('Carteira fora do formato.', { cause: error });
+  }
 }
 
 export function writeWallet(tx: Transaction, db: Firestore, uid: string, wallet: Wallet): void {
-  tx.set(walletRef(db, uid), { ...wallet, updatedAt: FieldValue.serverTimestamp() });
+  const { franchiseLots, ...rest } = wallet;
+  tx.set(walletRef(db, uid), {
+    ...rest,
+    ...(franchiseLots ? { franchiseLots: franchiseLots.map(toStoredLot) } : {}),
+    updatedAt: FieldValue.serverTimestamp(),
+  });
+}
+
+/**
+ * Pacotes da carteira. Carteira anterior à #91 (sem `franchiseLots`) com
+ * saldo de franquia vira um pacote `legacy` sem validade, que ganha validade
+ * na próxima concessão (`creditAllowance`).
+ */
+export function walletLots(wallet: Wallet): FranchiseLot[] {
+  if (wallet.franchiseLots) return wallet.franchiseLots;
+  if (wallet.franchiseMicropoints === 0) return [];
+  return [
+    {
+      id: LEGACY_LOT_ID,
+      kind: 'legacy',
+      micropoints: wallet.franchiseMicropoints,
+      expiresAtMs: null,
+      writeOffs: 0,
+    },
+  ];
+}
+
+/** Carteira com os pacotes dados; o saldo de franquia passa a ser a soma deles. */
+export function withLots(wallet: Wallet, lots: FranchiseLot[]): Wallet {
+  return { ...wallet, franchiseLots: lots, franchiseMicropoints: lotsTotal(lots) };
 }
 
 /**

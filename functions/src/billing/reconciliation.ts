@@ -2,7 +2,8 @@ import { FieldValue, Timestamp, type Firestore } from 'firebase-admin/firestore'
 import { logger } from 'firebase-functions';
 import type { GenerationResult } from '../openrouter/generation';
 import { settle } from './settlement';
-import { writeWallet, readWalletInTransaction } from './wallet';
+import { applyExpirations } from './expiration';
+import { writeWallet, readWalletInTransaction, type Wallet } from './wallet';
 import { readReservationInTransaction, reservationRef, type Reservation } from './reservation';
 
 interface ReservationKey {
@@ -54,20 +55,24 @@ export async function recordGenerationId(
   });
 }
 
-/** Devolve o bloqueio de uma reserva sem custo (a chamada nem gerou nada). */
+/**
+ * Devolve o bloqueio de uma reserva sem custo (a chamada nem gerou nada). O
+ * saldo que o bloqueio retinha em pacote vencido recebe a baixa (#91).
+ */
 export async function releaseReservation(
   db: Firestore,
-  { uid, requestId }: ReservationKey,
+  { uid, requestId, now = new Date() }: ReservationKey & { now?: Date },
 ): Promise<void> {
   await db.runTransaction(async (tx) => {
     const wallet = await readWalletInTransaction(tx, db, uid);
     const reservation = await readReservationInTransaction(tx, db, uid, requestId);
     if (!reservation) throw reservationNotFound();
     if (reservation.status !== 'open' && reservation.status !== 'pending_cost') return;
-    writeWallet(tx, db, uid, {
+    const released: Wallet = {
       ...wallet,
       heldMicropoints: wallet.heldMicropoints - reservation.heldMicropoints,
-    });
+    };
+    writeWallet(tx, db, uid, applyExpirations(tx, db, uid, released, now) ?? released);
     tx.update(reservationRef(db, uid, requestId), {
       status: 'released',
       releasedAt: FieldValue.serverTimestamp(),
@@ -107,7 +112,7 @@ async function reconcileOne(
   db: Firestore,
   reservation: Reservation,
   generationId: string,
-  { lookup, maxAttempts }: ReconciliationOptions,
+  { lookup, maxAttempts, now }: ReconciliationOptions,
 ): Promise<void> {
   const { uid, requestId } = reservation;
   const result = await lookup(generationId);
@@ -122,6 +127,7 @@ async function reconcileOne(
       finishReason: result.finishReason,
       // Sem registro do que foi entregue, não se presume resposta vazia.
       deliveredText: reservation.deliveredText ?? true,
+      now,
     });
     return;
   }
@@ -168,7 +174,7 @@ async function reconcileSafely(
 ): Promise<void> {
   try {
     if (reservation.generationId === null) {
-      await releaseReservation(db, reservation);
+      await releaseReservation(db, { ...reservation, now: options.now });
     } else {
       await reconcileOne(db, reservation, reservation.generationId, options);
     }

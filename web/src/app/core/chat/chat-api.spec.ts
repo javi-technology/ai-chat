@@ -9,6 +9,7 @@ import { CHAT_FETCH, ChatApi } from './chat-api';
 
 const CATALOG = {
   planId: 'free',
+  balance: { availableMicropoints: 0, nextExpiration: null },
   tiers: [
     {
       tier: 'basic',

@@ -7,8 +7,8 @@ import type { ReservationInput } from '../billing/reservation';
 import { listModels, readPlan, type CatalogEntry, type Plan } from '../catalog/catalog';
 
 /**
- * Credita a franquia do período (diária no Free, mensal nos pagos), só o que
- * falta para completá-la (bloco 2). Idempotente por período.
+ * Credita a franquia do período (diária no Free, mensal nos pagos) como
+ * pacote com validade e dá baixa nos vencidos (#91). Idempotente por período.
  */
 export async function ensureAllowance(
   db: Firestore,
@@ -21,6 +21,8 @@ export async function ensureAllowance(
     uid,
     periodId: allowancePeriodId(planId, now),
     allowanceNanoUsd: plan.allowanceNanoUsd,
+    accumulation: plan.accumulation,
+    now,
   });
 }
 

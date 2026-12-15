@@ -1,4 +1,9 @@
-import { tierSchema, type CatalogResponse, type PlanId } from '@ai-chat/shared';
+import {
+  tierSchema,
+  type BalanceSummary,
+  type CatalogResponse,
+  type PlanId,
+} from '@ai-chat/shared';
 import { nanoUsdToMicropoints } from '../billing/conversion';
 import { acceptsImages, indicativeNanoUsd, type CatalogEntry, type Plan } from '../catalog/catalog';
 import { safetyContextTokens } from '../safety/context-limit';
@@ -15,16 +20,18 @@ export function effectiveContextTokens(plan: Plan, model: CatalogEntry): number 
  * Catálogo da tela: as quatro faixas em ordem, cada modelo com o custo
  * indicativo da mensagem típica pelo fator vigente, do mais barato ao mais
  * caro. Faixas fora do plano vêm com `available: false` (a tela mostra o
- * motivo).
+ * motivo). O resumo do saldo (#91) vai junto.
  */
 export function buildCatalog(
   planId: PlanId,
   plan: Plan,
   models: readonly CatalogEntry[],
   pointsPerUsd: number,
+  balance: BalanceSummary,
 ): CatalogResponse {
   return {
     planId,
+    balance,
     tiers: tierSchema.options.map((tier) => ({
       tier,
       available: plan.tiers.includes(tier),

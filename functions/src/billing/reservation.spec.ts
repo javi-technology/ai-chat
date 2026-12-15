@@ -1,6 +1,6 @@
 import type { Timestamp } from 'firebase-admin/firestore';
 import { testDb, seedConversionRate, testUid } from '../testing/firestore';
-import { creditTopUp, readWallet } from './credits';
+import { creditAllowance, creditTopUp, readWallet } from './credits';
 import { HttpError } from '../errors';
 import { markPendingCost, releaseReservation } from './reconciliation';
 import { reserve } from './reservation';
@@ -378,7 +378,7 @@ describe('reserve com etapas (#85)', () => {
       deliveredText: true,
     });
 
-    expect(await readWallet(db, uid)).toEqual({
+    expect(await readWallet(db, uid)).toMatchObject({
       franchiseMicropoints: 0,
       topupMicropoints: 880,
       heldMicropoints: 600,
@@ -386,5 +386,79 @@ describe('reserve com etapas (#85)', () => {
     const usage = await db.doc(`users/${uid}/ledger/req-1-image-0_usage`).get();
     expect(usage.data()).toMatchObject({ amountMicropoints: -120, model: 'vendor/vision' });
     expect((await db.doc(`reservations/${uid}_req-1`).get()).get('status')).toBe('open');
+  });
+});
+
+describe('pacotes de franquia vencidos na reserva e na liberação (#91)', () => {
+  const ACCUMULATES = { validityMonths: 3, capMultiplier: 2 };
+  const DEC = new Date('2026-12-05T15:00:00Z');
+  const JAN = new Date('2027-01-05T15:00:00Z');
+  const AFTER_DEC_EXPIRY = new Date('2027-03-06T15:00:00Z');
+
+  async function grant(uid: string, periodId: string, now: Date) {
+    await creditAllowance(db, {
+      uid,
+      periodId,
+      allowanceNanoUsd: 1_000,
+      accumulation: ACCUMULATES,
+      now,
+    });
+  }
+
+  it('pacote vencido não conta como saldo livre, mesmo sem passe anterior', async () => {
+    const uid = testUid();
+    await grant(uid, '2026-12', DEC);
+
+    await expect(
+      reserve(db, {
+        uid,
+        requestId: 'req-1',
+        worstCaseNanoUsd: 600,
+        alternatives: [],
+        now: AFTER_DEC_EXPIRY,
+      }),
+    ).rejects.toMatchObject({ status: 402, code: 'INSUFFICIENT_BALANCE' });
+  });
+
+  it('a reserva dá baixa no pacote vencido e bloqueia sobre os vigentes', async () => {
+    const uid = testUid();
+    await grant(uid, '2026-12', DEC);
+    await grant(uid, '2027-01', JAN);
+
+    await reserve(db, {
+      uid,
+      requestId: 'req-1',
+      worstCaseNanoUsd: 600,
+      alternatives: [],
+      now: AFTER_DEC_EXPIRY,
+    });
+
+    const writeOff = await db.doc(`users/${uid}/ledger/expiration-2026-12-1_expiration`).get();
+    expect(writeOff.get('amountMicropoints')).toBe(-1_000);
+    expect(await readWallet(db, uid)).toMatchObject({
+      franchiseMicropoints: 1_000,
+      heldMicropoints: 600,
+    });
+  });
+
+  it('a liberação depois do vencimento dá baixa no que estava retido', async () => {
+    const uid = testUid();
+    await grant(uid, '2026-12', DEC);
+    await reserve(db, {
+      uid,
+      requestId: 'req-1',
+      worstCaseNanoUsd: 600,
+      alternatives: [],
+      now: new Date('2027-03-05T14:00:00Z'),
+    });
+
+    await releaseReservation(db, { uid, requestId: 'req-1', now: AFTER_DEC_EXPIRY });
+
+    expect(await readWallet(db, uid)).toMatchObject({
+      franchiseMicropoints: 0,
+      heldMicropoints: 0,
+    });
+    const writeOff = await db.doc(`users/${uid}/ledger/expiration-2026-12-1_expiration`).get();
+    expect(writeOff.get('amountMicropoints')).toBe(-1_000);
   });
 });

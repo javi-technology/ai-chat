@@ -17,24 +17,38 @@ const DOCUMENTS: Readonly<Record<string, Record<string, unknown>>> = {
     completionNanoUsdPerMTokens: 200_000_000,
     providerKeyDailyLimitUsd: 10,
   },
-  // Free: 30 pontos por dia (ceil(10.500.525 × 2857 / 1000) = 30.000.000 micropontos).
+  // Planos da #91 (definições em PLAN_DEFINITIONS, `@ai-chat/shared`). A
+  // franquia em nano-USD é a menor que dá os pontos do plano pelo fator 2857:
+  // Free 30 pts/dia (ceil(10.500.525 × 2857 / 1000) = 30.000.000 µpts), Plus
+  // 5.000 pts/mês (5.000.000.002 µpts: 5.000 pts exatos não existem nesse
+  // fator) e Pro 16.000 pts/mês (16.000.000.000 µpts). Rótulo e preço são só
+  // exibição; o acúmulo dá validade de 3 meses e teto de 2× aos pagos.
   'plans/free': {
     maxTokens: 1024,
     contextTokens: 4000,
     allowanceNanoUsd: 10_500_525,
     tiers: ['basic'],
+    label: 'Free',
+    priceBrlCents: 0,
+    accumulation: null,
   },
   'plans/plus': {
     maxTokens: 2048,
     contextTokens: 16_000,
-    allowanceNanoUsd: 1_880_000_000,
+    allowanceNanoUsd: 1_750_087_505,
     tiers: ['basic', 'standard'],
+    label: 'Plus',
+    priceBrlCents: 2000,
+    accumulation: { validityMonths: 3, capMultiplier: 2 },
   },
   'plans/pro': {
     maxTokens: 8192,
     contextTokens: 64_000,
-    allowanceNanoUsd: 5_660_000_000,
+    allowanceNanoUsd: 5_600_280_014,
     tiers: ['basic', 'standard', 'advanced', 'premium'],
+    label: 'Pro',
+    priceBrlCents: 8000,
+    accumulation: { validityMonths: 3, capMultiplier: 2 },
   },
   // Preço por milhão de tokens em nano-USD (US$ 1/M = 1e9).
   'models/dev-llama-3-1-8b': {

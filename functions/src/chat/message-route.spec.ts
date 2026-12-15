@@ -126,7 +126,7 @@ describe('POST /conversations/:id/messages', () => {
     ]);
     const reservation = await db.doc(`reservations/${ctx.uid}_${requestId}`).get();
     expect(reservation.get('status')).toBe('settled');
-    expect(await readWallet(db, ctx.uid)).toEqual({
+    expect(await readWallet(db, ctx.uid)).toMatchObject({
       franchiseMicropoints: 1_000_000 - 150,
       topupMicropoints: 0,
       heldMicropoints: 0,
