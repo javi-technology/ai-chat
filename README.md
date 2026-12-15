@@ -105,12 +105,16 @@ chave da OpenRouter **só do classificador**, com limite de crédito de US$ 10 p
 dia configurado no provedor (ver [guardrails](docs/guardrails-seguranca.md)).
 Nunca use a chave sem limite de desenvolvimento em produção.
 
-### Modelos por plano e marcas (#92)
+### Modelos por plano e marcas (#92, #102)
 
 O seletor do chat mostra só marcas (**Claude**, **GPT** e **Gemini**), com o
-ícone de cada uma e o custo indicativo, nunca o nome técnico do modelo. Cada
-plano liga uma marca a um modelo em `plans/{planId}.models`; o `GET /catalog`
-devolve só essas entradas, e o envio recusa outro modelo com
+ícone de cada uma e, dentro da marca, as opções pelo custo indicativo, nunca o
+nome técnico do modelo nem o plano dele. Cada plano liga uma marca a um modelo
+em `plans/{planId}.models`; o assinante escolhe também os dos planos inferiores
+(Pro vê Pro, Plus e Free; Plus vê Plus e Free; Free vê só Free), sem repetir o
+mesmo modelo na marca e do mais caro para o mais barato. Todos são pagos pelo
+saldo do plano, pelo custo real, com o `max_tokens` e o contexto do plano do
+assinante. O envio recusa modelo de plano superior com
 `403 MODEL_NOT_IN_PLAN`. O campo antigo `tiers` dos planos é ignorado; o
 `tier` do modelo continua valendo para a regra de raciocínio.
 
@@ -120,15 +124,15 @@ devolve só essas entradas, e o envio recusa outro modelo com
 | Plus  | `anthropic/claude-haiku-5.5` | `openai/gpt-4.1-mini`  | `google/gemini-3.1-flash-lite` |
 | Pro   | `anthropic/claude-opus-5.5`  | `openai/gpt-6.3-astra` | `google/gemini-4-neon`         |
 
-O assinante Plus ou Pro cujo saldo pago (plano mais recarga) não cobre o pior
-caso da menor mensagem no modelo mais barato do próprio plano, com o
-`max_tokens` do plano, passa a ver e usar os três modelos do Free, com o
-`max_tokens` e o contexto do Free. A sobra paga segue nesses modelos até ficar
-abaixo do pior caso deles; então entra a cota diária do Free. O catálogo diz o
-motivo em `freeModels` (`paid_leftover` ou `free_quota`; `null` nos modelos do
-plano), e a tela mostra um aviso para cada caso. Com crédito do plano ou
-recarga, voltam os modelos do plano. A regra fica em
-`functions/src/chat/active-models.ts`.
+Não há rebaixamento automático: com saldo curto para o modelo escolhido, o
+envio responde `402` com as alternativas acessíveis que cabem. Só quando o
+saldo pago (plano mais recarga) não cobre o pior caso da menor mensagem (5
+tokens de entrada e o `max_tokens` do plano) no mais barato de todos os modelos
+acessíveis, o assinante passa a ver e usar só os modelos do Free, com os limites
+do Free e o aviso da cota diária (`freeModels: 'free_quota'`; `null` fora
+disso). Uma fração de saldo que ainda cubra a mensagem com os limites do Free é
+gasta antes; depois entra a cota. Com crédito do plano ou recarga, volta o
+conjunto inteiro. A regra fica em `functions/src/chat/active-models.ts`.
 
 **Antes do deploy da #92**, na operação: criar os `models/{id}` dos 8 slugs
 acima com `openrouterId`, `name`, `tier`, preço, `contextTokens` e
