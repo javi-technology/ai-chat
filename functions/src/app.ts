@@ -28,7 +28,7 @@ export interface AppDeps {
   /** Valores operacionais reais para o comparador local; nunca saem do servidor. */
   protectedValues?: () => readonly string[];
   now?: () => Date;
-  /** Origens liberadas no CORS (site `ai-chat-javi` do Hosting). */
+  /** Origens liberadas no CORS (site `javi-chat` do Hosting). */
   allowedOrigins?: readonly string[];
 }
 

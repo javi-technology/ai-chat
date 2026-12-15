@@ -1,11 +1,25 @@
 import type { RequestListener } from 'node:http';
 import request from 'supertest';
+import { createApp } from './app';
 import {
   chatApi,
   completeAccountDeletions,
   reconcileReservations,
   sincronizarModelos,
 } from './index';
+
+// O app continua o real; o espião só mostra com que dependências ele nasce.
+vi.mock('./app', async (importOriginal) => {
+  const original = await importOriginal<typeof import('./app')>();
+  return { ...original, createApp: vi.fn(original.createApp) };
+});
+
+/** Lido já na importação: o histórico do espião é limpo antes de cada teste. */
+const chatApiDeps = vi.mocked(createApp).mock.calls[0]?.[0];
+
+const HOSTING_HOSTS = ['javi-chat.web.app', 'javi-chat.firebaseapp.com'];
+/** Saem junto com o `LEGACY_HOSTING_ORIGINS`, quando o site antigo for desativado. */
+const LEGACY_HOSTING_HOSTS = ['ai-chat-javi.web.app', 'ai-chat-javi.firebaseapp.com'];
 
 /** A `chatApi` como servidor HTTP do supertest (o Express completa o `req`). */
 const chatApiServer: RequestListener = (req, res) => {
@@ -35,9 +49,10 @@ describe('chatApi', () => {
     });
   });
 
-  it.each(['https://ai-chat-javi.web.app', 'https://ai-chat-javi.firebaseapp.com'])(
-    'libera o CORS para o site ai-chat-javi do Hosting (%s)',
-    async (origin) => {
+  it.each([...HOSTING_HOSTS, ...LEGACY_HOSTING_HOSTS])(
+    'libera o CORS para o site do Hosting e para o antigo, na transição (%s)',
+    async (host) => {
+      const origin = `https://${host}`;
       const response = await request(chatApiServer).options('/me').set('Origin', origin);
 
       expect(response.status).toBe(204);
@@ -45,7 +60,13 @@ describe('chatApi', () => {
     },
   );
 
-  it('não libera o CORS para o site antigo ai-chat', async () => {
+  it('protege os hosts do Hosting, novos e antigos, nas respostas do chat', () => {
+    expect(chatApiDeps?.protectedValues?.()).toEqual(
+      expect.arrayContaining([...HOSTING_HOSTS, ...LEGACY_HOSTING_HOSTS]),
+    );
+  });
+
+  it('não libera o CORS para um site ai-chat, que não é do projeto', async () => {
     const response = await request(chatApiServer)
       .options('/me')
       .set('Origin', 'https://ai-chat.web.app');

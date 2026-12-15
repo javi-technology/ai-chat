@@ -35,9 +35,23 @@ const MAX_RECONCILIATION_ATTEMPTS = 10;
  */
 const SCHEDULE_TIME_ZONE = 'America/Sao_Paulo';
 
-/** Site `ai-chat-javi` do Hosting; no emulador, também o `ng serve` local. */
-const HOSTING_ORIGINS = ['https://ai-chat-javi.web.app', 'https://ai-chat-javi.firebaseapp.com'];
+/**
+ * Transição da #96: origens do site antigo `ai-chat-javi`, ainda no ar. Saem
+ * quando ele for desativado; basta esvaziar esta lista.
+ */
+const LEGACY_HOSTING_ORIGINS = [
+  'https://ai-chat-javi.web.app',
+  'https://ai-chat-javi.firebaseapp.com',
+];
 
+/** Site `javi-chat` do Hosting, mais o antigo durante a transição. */
+const HOSTING_ORIGINS = [
+  'https://javi-chat.web.app',
+  'https://javi-chat.firebaseapp.com',
+  ...LEGACY_HOSTING_ORIGINS,
+];
+
+/** No emulador, também o `ng serve` local. */
 const ALLOWED_ORIGINS = [
   ...HOSTING_ORIGINS,
   ...(process.env['FUNCTIONS_EMULATOR'] === 'true' ? ['http://localhost:4200'] : []),
