@@ -715,6 +715,37 @@ describe('ChatPage', () => {
       );
     });
 
+    it('com três custos exatos iguais, o 402 diz qual é a mais avançada e qual é a intermediária (#102)', async () => {
+      const { api, root, update } = await render((fake) => {
+        const base = { contextTokens: 8000, acceptsImages: true, brand: 'claude' as const };
+        fake.catalog.mockResolvedValue({
+          ...CATALOG,
+          planId: 'pro',
+          models: [
+            { ...base, id: 'a', indicativeMicropoints: 10_000_000 },
+            { ...base, id: 'b', indicativeMicropoints: 10_000_000 },
+            { ...base, id: 'c', indicativeMicropoints: 10_000_000 },
+          ],
+        });
+      });
+      api.sendMessage.mockRejectedValue(
+        new ApiRequestError('INSUFFICIENT_BALANCE', 'Saldo insuficiente.', 402, {
+          alternativeModels: ['c', 'b', 'a'],
+        }),
+      );
+      const cost = query(root, '[data-testid="indicative-cost"]').textContent;
+      expect(cost.replace(/\s+/g, ' ').trim()).toBe('~10 pontos por mensagem, mais avançada');
+
+      typeDraft(root, 'Oi');
+      await update();
+      sendButton(root).click();
+      await update();
+
+      expect(query(root, '[data-testid="chat-error"]').textContent).toContain(
+        'Claude (~10 pontos), Claude (~10 pontos, intermediária), Claude (~10 pontos, mais avançada).',
+      );
+    });
+
     it('erro no meio do stream aparece em pt-BR', async () => {
       const { api, root, update } = await render();
       api.sendMessage.mockImplementation((_id, _request, onEvent) => {

@@ -343,6 +343,20 @@ describe('ModelPicker', () => {
       expect(textOf(combobox)).toBe('Claude, ~10 pontos por mensagem');
     });
 
+    it('com três opções de custo exato igual, a do meio é a intermediária, na opção e no botão', async () => {
+      const { host, options, combobox, update } = await renderPro();
+      host.models.set(['a', 'b', 'c'].map((id) => model(id, 'gpt', 10_000_000)));
+      host.model.setValue('b');
+      await update();
+
+      expect(options().map((o) => textOf(o))).toEqual([
+        'GPT, ~10 pontos por mensagem, Mais avançada',
+        'GPT, ~10 pontos por mensagem, Intermediária',
+        'GPT, ~10 pontos por mensagem',
+      ]);
+      expect(textOf(combobox)).toBe('GPT, ~10 pontos por mensagem, Intermediária');
+    });
+
     it('os nomes acessíveis são únicos na marca em Pro, Plus e Free, com custos iguais ou quase iguais', async () => {
       const { host, options, update } = await renderPro();
       // Iguais, só iguais no arredondamento e distantes.
@@ -353,8 +367,6 @@ describe('ModelPicker', () => {
         ...costs.flatMap((b) => [[a, b], ...costs.map((c) => [a, b, c])]),
       ]);
       for (const catalog of catalogs) {
-        // Três opções de custo exato igual ainda não têm rótulo decidido.
-        if (catalog.length === 3 && new Set(catalog).size === 1) continue;
         const sorted = [...catalog].sort((a, b) => b - a);
         host.models.set(sorted.map((cost, i) => model(`m${String(i)}`, 'gpt', cost)));
         await update();

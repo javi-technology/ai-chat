@@ -117,8 +117,8 @@ describe('optionLabels (#102)', () => {
     indicativeMicropoints,
   });
   const labels = (...models: ReturnType<typeof option>[]) =>
-    [...optionLabels(models).values()].map(({ points, advanced }) =>
-      advanced ? `${points}*` : points,
+    [...optionLabels(models).values()].map(({ points, qualifier }) =>
+      qualifier ? `${points} ${qualifier}` : points,
     );
 
   it('sem empate na marca, usa o custo de sempre', () => {
@@ -163,7 +163,7 @@ describe('optionLabels (#102)', () => {
 
   it('custo exato igual: só a primeira, do plano mais alto, é a mais avançada', () => {
     expect(labels(option('a', 'claude', 10_000_000), option('b', 'claude', 10_000_000))).toEqual([
-      '10*',
+      '10 Mais avançada',
       '10',
     ]);
   });
@@ -175,6 +175,11 @@ describe('optionLabels (#102)', () => {
         option('b', 'gpt', 9_996_000),
         option('c', 'gpt', 9_996_000),
       ),
-    ).toEqual(['10', '9,996*', '9,996']);
+    ).toEqual(['10', '9,996 Mais avançada', '9,996']);
+  });
+
+  it('três opções de custo exato igual: mais avançada, intermediária e a última sem nada', () => {
+    const tie = ['a', 'b', 'c'].map((id) => option(id, 'gpt', 10_000_000));
+    expect(labels(...tie)).toEqual(['10 Mais avançada', '10 Intermediária', '10']);
   });
 });

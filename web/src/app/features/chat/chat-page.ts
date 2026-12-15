@@ -241,7 +241,7 @@ export class ChatPage {
   protected costText(model: CatalogModel, unit = 'pontos por mensagem'): string {
     const label = this.optionLabels().get(model.id);
     const points = label?.points ?? formatPoints(model.indicativeMicropoints);
-    return `~${points} ${unit}${label?.advanced ? ', mais avançada' : ''}`;
+    return `~${points} ${unit}${label?.qualifier ? `, ${label.qualifier.toLowerCase()}` : ''}`;
   }
 
   constructor() {

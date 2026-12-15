@@ -19,8 +19,8 @@ export function formatPoints(micropoints: number, decimals = POINTS_DECIMALS): s
 export interface OptionLabel {
   /** Custo em pontos, com as casas que o separam dos vizinhos. */
   points: string;
-  /** Primeira (plano mais alto) entre opções de custo exato igual. */
-  advanced: boolean;
+  /** Posição entre opções de custo exato igual; `null` sem empate ou na última. */
+  qualifier: string | null;
 }
 
 type PricedModel = Pick<CatalogModel, 'id' | 'brand' | 'indicativeMicropoints'>;
@@ -39,9 +39,18 @@ function decimalsFor(costs: readonly number[]): number {
 }
 
 /**
+ * Qualificador entre opções de custo exato igual, do plano mais alto para o
+ * mais baixo (no máximo três, uma por plano). A última fica sem nada.
+ */
+function tieQualifier(position: number, total: number): string | null {
+  if (position === total - 1) return null;
+  return position === 0 ? 'Mais avançada' : 'Intermediária';
+}
+
+/**
  * Rótulo de cada opção, por id, na ordem do catálogo. O empate é pelo valor
  * já formatado: custos que só coincidem no arredondamento ganham casas; com o
- * custo exato igual, a primeira é a "Mais avançada" e a outra fica sem nada.
+ * custo exato igual, vale o qualificador de `tieQualifier`.
  */
 export function optionLabels(models: readonly PricedModel[]): Map<string, OptionLabel> {
   return new Map(
@@ -58,7 +67,7 @@ export function optionLabels(models: readonly PricedModel[]): Map<string, Option
         model.id,
         {
           points: formatPoints(cost, decimals),
-          advanced: same.length > 1 && same[0]?.id === model.id,
+          qualifier: tieQualifier(same.indexOf(model), same.length),
         },
       ];
     }),

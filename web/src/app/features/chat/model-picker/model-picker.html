@@ -24,7 +24,9 @@
     @if (selected(); as item) {
       {{ item.label
       }}<span class="sr-only"
-        >, ~{{ item.points }} pontos por mensagem{{ item.advanced ? ', Mais avançada' : '' }}</span
+        >, ~{{ item.points }} pontos por mensagem{{
+          item.qualifier ? ', ' + item.qualifier : ''
+        }}</span
       >
     } @else {
       Escolha o modelo
@@ -110,9 +112,9 @@
                 <span class="block" [class.font-medium]="item.model.id === value()"
                   >~{{ item.points }} pontos por mensagem</span
                 >
-                @if (item.advanced) {
+                @if (item.qualifier) {
                   <span class="sr-only">, </span>
-                  <span class="block text-xs text-text-muted">Mais avançada</span>
+                  <span class="block text-xs text-text-muted">{{ item.qualifier }}</span>
                 } @else if (item.cheapest) {
                   <span class="sr-only">, </span>
                   <span class="block text-xs text-text-muted">Mais econômica</span>

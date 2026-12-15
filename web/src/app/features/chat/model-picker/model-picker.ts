@@ -33,8 +33,8 @@ interface PickerItem {
   index: number;
   /** Custo em pontos que distingue a opção na marca (`optionLabels`). */
   points: string;
-  /** Primeira entre opções da marca com o mesmo custo exato. */
-  advanced: boolean;
+  /** O que a distingue das de mesmo custo exato na marca (`optionLabels`). */
+  qualifier: string | null;
   /** Única mais barata entre as várias opções da marca (#102). */
   cheapest: boolean;
 }
@@ -123,7 +123,7 @@ export class ModelPicker implements ControlValueAccessor {
         label,
         index: index++,
         points: labels.get(model.id)?.points ?? '',
-        advanced: labels.get(model.id)?.advanced ?? false,
+        qualifier: labels.get(model.id)?.qualifier ?? null,
         cheapest: isCheapest(model, models),
       }));
       return [{ brand, label, items }];
