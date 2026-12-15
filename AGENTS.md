@@ -112,10 +112,15 @@ PLAN_UNAVAILABLE`/`MODEL_UNAVAILABLE`. No emulador, `npm run seed:emulator
   o `GET /catalog` devolve só essas entradas (`brand`, sem nome técnico) e o
   envio recusa outro modelo com `403 MODEL_NOT_IN_PLAN`. O `tiers` do plano é
   ignorado; o `tier` do modelo segue só para o raciocínio. O conjunto ativo
-  fica num ponto só (`functions/src/chat/active-models.ts`): o assinante sem
-  saldo pago (mesmo gatilho da cota do Free) usa os modelos do Free e o
-  catálogo leva `freeQuotaOnly: true`; a cota só paga nesse modo. A web
-  recarrega o catálogo no `403 MODEL_NOT_IN_PLAN`. Ícones em
+  fica num ponto só (`functions/src/chat/active-models.ts`): o assinante
+  cujo saldo pago não cobre o pior caso mínimo do plano (5 tokens de entrada
+  e o `maxTokens` do plano no modelo mais barato dele) usa os modelos do Free,
+  com os limites do Free (`effectivePlan`), e o catálogo leva `freeModels`
+  (`paid_leftover` enquanto a sobra paga cobre um modelo do Free,
+  `free_quota` depois; `null` no próprio plano). A cota só paga nesse modo.
+  O envio resolve o conjunto logo depois do `readModel`, antes de imagem,
+  histórico e contexto. A web mostra um aviso por motivo no log e, no
+  `403 MODEL_NOT_IN_PLAN`, recarrega o catálogo mantendo a marca. Ícones em
   `web/src/app/features/chat/brand-icon/` (lobe-icons, MIT; ver README).
   Nos testes, o `seedChat` põe o modelo novo como o `gpt` do plano.
 - **Sincronização do catálogo (desde a #86)**: `sincronizarModelos`

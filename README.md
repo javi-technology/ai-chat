@@ -115,11 +115,15 @@ devolve só essas entradas, e o envio recusa outro modelo com
 | Plus  | `anthropic/claude-haiku-5.5` | `openai/gpt-4.1-mini`  | `google/gemini-3.1-flash-lite` |
 | Pro   | `anthropic/claude-opus-5.5`  | `openai/gpt-6.3-astra` | `google/gemini-4-neon`         |
 
-O assinante Plus ou Pro sem saldo do plano nem de recarga (o saldo pago não
-cobre a mensagem típica do modelo do Free mais barato, o mesmo gatilho da cota)
-passa a ver e usar os três modelos do Free, os únicos que a cota diária paga; o
-catálogo avisa com `freeQuotaOnly: true`. Com crédito do plano ou recarga,
-voltam os modelos do plano. A regra fica em `functions/src/chat/active-models.ts`.
+O assinante Plus ou Pro cujo saldo pago (plano mais recarga) não cobre o pior
+caso da menor mensagem no modelo mais barato do próprio plano, com o
+`max_tokens` do plano, passa a ver e usar os três modelos do Free, com o
+`max_tokens` e o contexto do Free. A sobra paga segue nesses modelos até ficar
+abaixo do pior caso deles; então entra a cota diária do Free. O catálogo diz o
+motivo em `freeModels` (`paid_leftover` ou `free_quota`; `null` nos modelos do
+plano), e a tela mostra um aviso para cada caso. Com crédito do plano ou
+recarga, voltam os modelos do plano. A regra fica em
+`functions/src/chat/active-models.ts`.
 
 **Antes do deploy da #92**, na operação: criar os `models/{id}` dos 8 slugs
 acima com `openrouterId`, `name`, `tier`, preço, `contextTokens` e
