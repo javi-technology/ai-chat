@@ -171,13 +171,21 @@
           Avisos rolam com as mensagens: não disputam altura com o log. Sem papel
           vivo próprio: o log (aria-live) é a única região que os anuncia.
         -->
-        @if (onFreeQuota()) {
+        @if (freeQuotaNotice()) {
           <p
             data-testid="free-quota"
             class="rounded-lg border border-border-subtle bg-surface-raised px-3 py-2 text-sm text-text-muted"
           >
             Seu saldo do plano acabou. Você está usando a cota diária do Free, que só paga modelos
             do Free e renova todo dia.
+          </p>
+        } @else if (paidLeftoverNotice()) {
+          <p
+            data-testid="paid-leftover"
+            class="rounded-lg border border-border-subtle bg-surface-raised px-3 py-2 text-sm text-text-muted"
+          >
+            Seu saldo não cobre mais os modelos do seu plano. Os modelos do Free seguem disponíveis
+            com o saldo restante e a cota diária do Free.
           </p>
         }
         @if (activeId() === null && !pending()) {
@@ -396,7 +404,7 @@
           } @else if (catalog(); as catalog) {
             <app-model-picker
               [models]="catalog.models"
-              [freeQuotaOnly]="catalog.freeQuotaOnly"
+              [freeModels]="catalog.freeModels"
               [formControl]="modelId"
               (opened)="conversationsOpen.set(false)"
             />

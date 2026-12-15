@@ -1,5 +1,5 @@
 import type { Firestore } from 'firebase-admin/firestore';
-import { estimateContextTokens, type PlanId } from '@ai-chat/shared';
+import { estimateContextTokens, type FreeModelsReason, type PlanId } from '@ai-chat/shared';
 import { nanoUsdToMicropoints } from '../billing/conversion';
 import { readCurrentConversionRate } from '../billing/conversion-rate';
 import { worstCaseNanoUsd } from '../billing/worst-case';
@@ -18,14 +18,15 @@ import {
  * únicos que o envio aceita.
  *
  * - `plan`: os do próprio plano.
- * - `free_quota`: assinante sem saldo do plano nem de recarga, só com a cota
- *   diária do Free. Valem os modelos do Free, os únicos que a cota paga.
+ * - `free_quota`: assinante cujo saldo pago não cobre a menor mensagem do
+ *   plano. Valem os modelos do Free; `reason` diz se a sobra paga ainda cobre
+ *   um deles (`paid_leftover`) ou se só resta a cota diária (`free_quota`).
  * - `unknown`: assinante com `plans/free` ilegível. Valem os do plano, e a
  *   cota não entra (a reserva falha fechado se o saldo pago não cobrir).
  */
 export type ActiveModels =
   | { mode: 'plan'; models: Plan['models'] }
-  | { mode: 'free_quota'; models: Plan['models']; free: Plan }
+  | { mode: 'free_quota'; models: Plan['models']; free: Plan; reason: FreeModelsReason }
   | { mode: 'unknown'; models: Plan['models'] };
 
 /**
@@ -73,7 +74,9 @@ export async function resolveActiveModels(
   ]);
   const planMinimum = minimumMessageMicropoints(entries, plan, pointsPerUsd);
   if (planMinimum !== null && paid < planMinimum) {
-    return { mode: 'free_quota', models: free.models, free };
+    const freeMinimum = minimumMessageMicropoints(entries, free, pointsPerUsd);
+    const reason = freeMinimum !== null && paid >= freeMinimum ? 'paid_leftover' : 'free_quota';
+    return { mode: 'free_quota', models: free.models, free, reason };
   }
   return { mode: 'plan', models: plan.models };
 }

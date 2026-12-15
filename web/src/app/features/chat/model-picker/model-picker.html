@@ -1,6 +1,6 @@
 <span [id]="labelId" class="sr-only">Modelo</span>
-@if (freeQuotaOnly()) {
-  <span [id]="noteId" class="sr-only">Usando a cota diária do Free</span>
+@if (freeNote(); as note) {
+  <span [id]="noteId" class="sr-only">{{ note.spoken }}</span>
 }
 <button
   #trigger
@@ -9,7 +9,7 @@
   aria-haspopup="listbox"
   class="inline-flex min-h-11 w-full max-w-[14rem] min-w-0 items-center gap-2 rounded-lg border border-transparent bg-surface-raised px-3 text-left text-sm text-text hover:border-border focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus disabled:opacity-50 sm:min-h-9 sm:max-w-[18rem]"
   [attr.aria-labelledby]="labelId + ' ' + valueId"
-  [attr.aria-describedby]="freeQuotaOnly() ? noteId : null"
+  [attr.aria-describedby]="freeNote() ? noteId : null"
   [attr.aria-expanded]="open()"
   [attr.aria-controls]="open() ? listId : null"
   [attr.aria-activedescendant]="activeId()"
@@ -46,14 +46,14 @@
     class="absolute bottom-full left-0 z-30 mb-2 w-72 max-w-[calc(100vw-1.5rem)] rounded-xl border border-border bg-surface p-1.5 text-text shadow-xl"
     (mousedown)="$event.preventDefault()"
   >
-    @if (freeQuotaOnly()) {
+    @if (freeNote(); as note) {
       <!-- O leitor de tela ouve o aviso pelo aria-describedby do combobox. -->
       <p
         data-testid="free-quota-note"
         aria-hidden="true"
         class="px-3 pt-1.5 pb-1 text-xs text-text-muted"
       >
-        Sem pontos do plano: usando a cota diária do Free.
+        {{ note.shown }}
       </p>
     }
     <div

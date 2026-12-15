@@ -150,7 +150,7 @@ describe('catalogResponseSchema', () => {
   it('aceita uma entrada por marca do plano, com custo indicativo em micropontos (#92)', () => {
     const catalog = {
       planId: 'free',
-      freeQuotaOnly: false,
+      freeModels: null,
       models: [model('claude'), model('gpt'), model('gemini')],
     };
     expect(catalogResponseSchema.parse(catalog)).toEqual(catalog);
@@ -159,18 +159,21 @@ describe('catalogResponseSchema', () => {
   it('não leva o nome técnico do modelo, só o id e a marca (#92)', () => {
     const catalog = {
       planId: 'free',
-      freeQuotaOnly: false,
+      freeModels: null,
       models: [{ ...model('gpt'), name: 'GPT-4.1 Nano' }],
     };
     const [parsed] = catalogResponseSchema.parse(catalog).models;
     expect(parsed).not.toHaveProperty('name');
   });
 
-  it('exige freeQuotaOnly: o assinante que zerou vê os modelos do Free (#92)', () => {
+  it('exige freeModels: null no próprio plano ou o motivo dos modelos do Free (#92)', () => {
     const catalog = { planId: 'plus', models: [model('gpt')] };
     expect(catalogResponseSchema.safeParse(catalog).success).toBe(false);
-    expect(catalogResponseSchema.parse({ ...catalog, freeQuotaOnly: true }).freeQuotaOnly).toBe(
-      true,
+    for (const freeModels of [null, 'paid_leftover', 'free_quota'] as const) {
+      expect(catalogResponseSchema.parse({ ...catalog, freeModels }).freeModels).toBe(freeModels);
+    }
+    expect(catalogResponseSchema.safeParse({ ...catalog, freeModels: 'outro' }).success).toBe(
+      false,
     );
   });
 

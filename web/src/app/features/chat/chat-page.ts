@@ -102,6 +102,17 @@ export class ChatPage {
   protected readonly balance = signal<BalanceView>({ kind: 'loading' });
   /** O assinante zerou e está na cota diária do Free (bloco 2). */
   protected readonly onFreeQuota = signal(false);
+  /**
+   * Aviso da cota diária do Free (#92): pela carteira (cota do dia já
+   * concedida) ou pelo catálogo (sem saldo pago para os modelos do Free).
+   */
+  protected readonly freeQuotaNotice = computed(
+    () => this.onFreeQuota() || this.catalog()?.freeModels === 'free_quota',
+  );
+  /** Aviso da sobra paga nos modelos do Free; some quando a cota entra (#92). */
+  protected readonly paidLeftoverNotice = computed(
+    () => !this.freeQuotaNotice() && this.catalog()?.freeModels === 'paid_leftover',
+  );
 
   protected readonly draft = new FormControl('', { nonNullable: true });
   protected readonly sending = signal(false);

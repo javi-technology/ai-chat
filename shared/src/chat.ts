@@ -151,6 +151,11 @@ export const catalogModelSchema = z.object({
 
 export type CatalogModel = z.infer<typeof catalogModelSchema>;
 
+/** Motivo de o assinante estar nos modelos do Free (#92). */
+export const freeModelsReasonSchema = z.enum(['paid_leftover', 'free_quota']);
+
+export type FreeModelsReason = z.infer<typeof freeModelsReasonSchema>;
+
 /**
  * `GET /catalog` (#92): só os modelos do plano do usuário, no máximo um por
  * marca, na ordem de `BRANDS`. Não há itens de planos superiores.
@@ -158,10 +163,13 @@ export type CatalogModel = z.infer<typeof catalogModelSchema>;
 export const catalogResponseSchema = z.object({
   planId: planIdSchema,
   /**
-   * Assinante sem saldo do plano nem de recarga, só com a cota diária do
-   * Free: `models` traz os modelos do Free, os únicos que a cota paga.
+   * `null`: `models` são os do próprio plano. Senão, o assinante cujo saldo
+   * pago não cobre a menor mensagem do plano usa os modelos do Free, e o
+   * valor diz por quê, para o aviso da tela (decisão da Bússola, #92):
+   * `paid_leftover` quando a sobra paga ainda cobre um modelo do Free;
+   * `free_quota` quando só resta a cota diária do Free.
    */
-  freeQuotaOnly: z.boolean(),
+  freeModels: freeModelsReasonSchema.nullable(),
   models: z
     .array(catalogModelSchema)
     .refine((models) => new Set(models.map((m) => m.brand)).size === models.length, {

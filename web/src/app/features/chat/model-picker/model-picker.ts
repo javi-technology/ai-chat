@@ -11,7 +11,7 @@ import {
   viewChild,
 } from '@angular/core';
 import { NG_VALUE_ACCESSOR, type ControlValueAccessor } from '@angular/forms';
-import { BRAND_LABELS, type CatalogModel } from '@ai-chat/shared';
+import { BRAND_LABELS, type CatalogModel, type FreeModelsReason } from '@ai-chat/shared';
 import { BrandIcon } from '../brand-icon/brand-icon';
 import { formatPoints } from '../chat-format';
 
@@ -45,8 +45,25 @@ interface PickerItem {
 })
 export class ModelPicker implements ControlValueAccessor {
   readonly models = input.required<readonly CatalogModel[]>();
-  /** Assinante só com a cota diária do Free: os modelos são os do Free (#92). */
-  readonly freeQuotaOnly = input(false);
+  /** Por que os modelos são os do Free (#92); `null` nos do próprio plano. */
+  readonly freeModels = input<FreeModelsReason | null>(null);
+  /** Aviso do motivo: nome acessível do botão e linha visível na lista. */
+  protected readonly freeNote = computed(() => {
+    switch (this.freeModels()) {
+      case 'free_quota':
+        return {
+          spoken: 'Usando a cota diária do Free',
+          shown: 'Sem pontos do plano: usando a cota diária do Free.',
+        };
+      case 'paid_leftover':
+        return {
+          spoken: 'Usando os modelos do Free com o saldo restante',
+          shown: 'Saldo abaixo dos modelos do plano: usando os do Free.',
+        };
+      default:
+        return null;
+    }
+  });
   /** A lista abriu (a página fecha o painel de conversas no celular). */
   readonly opened = output();
 

@@ -2,7 +2,7 @@ import { Component, signal } from '@angular/core';
 import { By } from '@angular/platform-browser';
 import { TestBed } from '@angular/core/testing';
 import { FormControl, ReactiveFormsModule } from '@angular/forms';
-import type { CatalogModel } from '@ai-chat/shared';
+import type { CatalogModel, FreeModelsReason } from '@ai-chat/shared';
 import { query, required } from '../../../../testing/dom';
 import { ModelPicker } from './model-picker';
 
@@ -33,13 +33,13 @@ const MODELS: CatalogModel[] = [
 @Component({
   imports: [ModelPicker, ReactiveFormsModule],
   template: `
-    <app-model-picker [models]="models()" [freeQuotaOnly]="freeQuotaOnly()" [formControl]="model" />
+    <app-model-picker [models]="models()" [freeModels]="freeModels()" [formControl]="model" />
     <button type="button" id="outside">fora</button>
   `,
 })
 class Host {
   readonly models = signal(MODELS);
-  readonly freeQuotaOnly = signal(false);
+  readonly freeModels = signal<FreeModelsReason | null>(null);
   readonly model = new FormControl('m1', { nonNullable: true });
 }
 
@@ -172,7 +172,7 @@ describe('ModelPicker', () => {
     const { root, host, combobox, listbox, update } = await render();
     expect(root.textContent).not.toContain('cota diária do Free');
 
-    host.freeQuotaOnly.set(true);
+    host.freeModels.set('free_quota');
     await update();
     const describedBy = required(combobox.getAttribute('aria-describedby'));
     expect(root.querySelector(`#${describedBy}`)?.textContent).toContain(
@@ -185,6 +185,22 @@ describe('ModelPicker', () => {
     expect(note.textContent).toContain('cota diária do Free');
     expect(note.getAttribute('aria-hidden')).toBe('true');
     expect(required(listbox()).contains(note)).toBe(false);
+  });
+
+  it('com a sobra paga nos modelos do Free, avisa na lista e no nome acessível do botão (#92)', async () => {
+    const { root, host, combobox, update } = await render();
+
+    host.freeModels.set('paid_leftover');
+    await update();
+    const describedBy = required(combobox.getAttribute('aria-describedby'));
+    expect(root.querySelector(`#${describedBy}`)?.textContent).toContain(
+      'Usando os modelos do Free com o saldo restante',
+    );
+    combobox.click();
+    await update();
+    const note = query(root, '[data-testid="free-quota-note"]');
+    expect(note.textContent).toContain('Saldo abaixo dos modelos do plano: usando os do Free.');
+    expect(root.textContent).not.toContain('cota diária do Free');
   });
 
   it('escolhe com clique, fecha e devolve o foco ao combobox', async () => {

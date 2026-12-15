@@ -18,7 +18,7 @@ import { ChatPage } from './chat-page';
 
 const CATALOG: CatalogResponse = {
   planId: 'free',
-  freeQuotaOnly: false,
+  freeModels: null,
   models: [
     {
       id: 'm1',
@@ -195,6 +195,39 @@ describe('ChatPage', () => {
       expect(notice()).toBeNull();
     });
 
+    it('avisa da cota diária pelo catálogo, antes de a carteira marcar o dia (#92)', async () => {
+      const { root } = await render((api) => {
+        api.catalog.mockResolvedValue({ ...CATALOG, planId: 'plus', freeModels: 'free_quota' });
+      });
+
+      const notice = query(root, '[data-testid="free-quota"]');
+      expect(notice.textContent.replace(/\s+/g, ' ').trim()).toBe(
+        'Seu saldo do plano acabou. Você está usando a cota diária do Free, que só paga modelos do Free e renova todo dia.',
+      );
+      expect(liveRegionsOf(notice)).toEqual([query(root, '[aria-label="Mensagens"]')]);
+      expect(root.querySelector('[data-testid="paid-leftover"]')).toBeNull();
+    });
+
+    it('avisa que a sobra paga segue nos modelos do Free (#92)', async () => {
+      const { data, root, update } = await render((api) => {
+        api.catalog.mockResolvedValue({ ...CATALOG, planId: 'pro', freeModels: 'paid_leftover' });
+      });
+      const notice = () => root.querySelector('[data-testid="paid-leftover"]');
+
+      expect(required(notice()).textContent.replace(/\s+/g, ' ').trim()).toBe(
+        'Seu saldo não cobre mais os modelos do seu plano. Os modelos do Free seguem disponíveis com o saldo restante e a cota diária do Free.',
+      );
+      // Anunciado uma vez só, pela região viva do log.
+      expect(liveRegionsOf(required(notice()))).toEqual([query(root, '[aria-label="Mensagens"]')]);
+      expect(root.querySelector('[data-testid="free-quota"]')).toBeNull();
+
+      // A sobra acabou e a cota do dia entrou: vale o aviso da cota.
+      data.freeQuotaDay$.next(todayInSaoPaulo());
+      await update();
+      expect(notice()).toBeNull();
+      expect(root.querySelector('[data-testid="free-quota"]')).not.toBeNull();
+    });
+
     it('mostra o saldo em pontos e "sem dado" quando a carteira não existe', async () => {
       const { data, root, update } = await render();
 
@@ -236,7 +269,7 @@ describe('ChatPage', () => {
 
     it('repassa ao seletor o aviso de cota diária do Free (#92)', async () => {
       const { root } = await render((api) => {
-        api.catalog.mockResolvedValue({ ...CATALOG, planId: 'plus', freeQuotaOnly: true });
+        api.catalog.mockResolvedValue({ ...CATALOG, planId: 'plus', freeModels: 'free_quota' });
       });
 
       const combobox = query(root, '[role="combobox"]');
@@ -248,7 +281,7 @@ describe('ChatPage', () => {
       const { api, root, update } = await render();
       const free: CatalogResponse = {
         planId: 'plus',
-        freeQuotaOnly: true,
+        freeModels: 'free_quota',
         models: [
           {
             id: 'f-claude',

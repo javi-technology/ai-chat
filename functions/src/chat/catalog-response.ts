@@ -31,7 +31,7 @@ export function buildCatalog(
   const limits = effectivePlan(plan, active);
   return {
     planId,
-    freeQuotaOnly: active.mode === 'free_quota',
+    freeModels: active.mode === 'free_quota' ? active.reason : null,
     models: BRANDS.flatMap((brand) => {
       const id = active.models[brand];
       if (id === undefined) return [];

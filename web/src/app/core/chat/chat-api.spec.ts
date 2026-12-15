@@ -9,7 +9,7 @@ import { CHAT_FETCH, ChatApi } from './chat-api';
 
 const CATALOG = {
   planId: 'free',
-  freeQuotaOnly: false,
+  freeModels: null,
   models: [
     {
       id: 'm1',
