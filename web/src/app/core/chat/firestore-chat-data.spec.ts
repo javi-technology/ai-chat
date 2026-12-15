@@ -88,9 +88,11 @@ describe('FirestoreChatData', () => {
         heldMicropoints: 0,
         franchiseLots: [
           {
+            id: 'p1',
             kind: 'monthly',
             micropoints: 1_000,
             expiresAt: { toDate: () => new Date('2999-03-05T15:00:00Z') },
+            writeOffs: 0,
           },
         ],
       });
@@ -116,14 +118,18 @@ describe('FirestoreChatData', () => {
         heldMicropoints: 0,
         franchiseLots: [
           {
+            id: 'p2',
             kind: 'monthly',
             micropoints: 2_000,
             expiresAt: { toDate: () => new Date('2999-01-01') },
+            writeOffs: 0,
           },
           {
+            id: 'p3',
             kind: 'monthly',
             micropoints: 1_000,
             expiresAt: { toDate: () => new Date('2000-01-01') },
+            writeOffs: 0,
           },
         ],
       });

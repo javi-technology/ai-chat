@@ -107,8 +107,20 @@ describe('availableMicropoints', () => {
       topupMicropoints: 0,
       heldMicropoints: 400,
       franchiseLots: [
-        { kind: 'monthly', micropoints: 5_000, expiresAt: timestamp('2027-01-14T15:00:00Z') },
-        { kind: 'monthly', micropoints: 1_000, expiresAt: timestamp('2026-12-13T15:00:00Z') },
+        {
+          id: 'p1',
+          kind: 'monthly',
+          micropoints: 5_000,
+          expiresAt: timestamp('2027-01-14T15:00:00Z'),
+          writeOffs: 0,
+        },
+        {
+          id: 'p2',
+          kind: 'monthly',
+          micropoints: 1_000,
+          expiresAt: timestamp('2026-12-13T15:00:00Z'),
+          writeOffs: 0,
+        },
       ],
     };
 
@@ -134,8 +146,20 @@ describe('nextExpirationOf (#91)', () => {
           topupMicropoints: 0,
           heldMicropoints: 0,
           franchiseLots: [
-            { kind: 'monthly', micropoints: 5_000, expiresAt: timestamp('2027-04-05T15:00:00Z') },
-            { kind: 'monthly', micropoints: 3_000, expiresAt: timestamp('2027-03-05T15:00:00Z') },
+            {
+              id: 'p3',
+              kind: 'monthly',
+              micropoints: 5_000,
+              expiresAt: timestamp('2027-04-05T15:00:00Z'),
+              writeOffs: 0,
+            },
+            {
+              id: 'p4',
+              kind: 'monthly',
+              micropoints: 3_000,
+              expiresAt: timestamp('2027-03-05T15:00:00Z'),
+              writeOffs: 0,
+            },
           ],
         },
         NOW,
@@ -163,5 +187,38 @@ describe('nextExpirationOf (#91)', () => {
         NOW,
       ),
     ).toBeNull();
+  });
+});
+
+describe('carteira fora do formato na web (#91, falha fechado)', () => {
+  const NOW = Date.parse('2026-12-14T15:00:00Z');
+  const timestamp = (iso: string) => ({ toDate: () => new Date(iso) });
+  const LOT = {
+    id: '2026-12',
+    kind: 'monthly',
+    micropoints: 1_000,
+    expiresAt: timestamp('2027-03-14T15:00:00Z'),
+    writeOffs: 0,
+  };
+  const wallet = (lot: Record<string, unknown>, extra: Record<string, unknown> = {}) => ({
+    franchiseMicropoints: 1_000,
+    topupMicropoints: 0,
+    heldMicropoints: 0,
+    franchiseLots: [lot],
+    ...extra,
+  });
+
+  it.each<[string, Record<string, unknown>]>([
+    ['pacote mensal com expiresAt null (Lupa 1)', wallet({ ...LOT, expiresAt: null })],
+    ['pacote com micropoints 1.5 (Lupa 2)', wallet({ ...LOT, micropoints: 1.5 })],
+    ['pacote com writeOffs em texto (Lupa 3)', wallet({ ...LOT, writeOffs: 'texto' })],
+    ['pacote com id vazio', wallet({ ...LOT, id: '' })],
+    ['pacote descartável (lixo) na lista', { ...wallet(LOT), franchiseLots: [LOT, 'lixo'] }],
+    ['reservado fracionário', wallet(LOT, { heldMicropoints: 0.5 })],
+    ['cota do Free em texto', wallet(LOT, { freeQuotaMicropoints: '30' })],
+    ['franquia diferente da soma dos pacotes', wallet(LOT, { franchiseMicropoints: 9_000 })],
+  ])('%s: saldo e próxima expiração são sem dado (null)', (_name, data) => {
+    expect(availableMicropoints(data, NOW)).toBeNull();
+    expect(nextExpirationOf(data, NOW)).toBeNull();
   });
 });

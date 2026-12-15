@@ -1,5 +1,10 @@
 import type { Observable } from 'rxjs';
-import { summarizeBalance } from '@ai-chat/shared';
+import {
+  parseWallet,
+  summarizeBalance,
+  WalletFormatError,
+  type ParsedWallet,
+} from '@ai-chat/shared';
 
 export interface ConversationSummary {
   id: string;
@@ -88,6 +93,27 @@ export function attachmentDataUrlOf(data: Data | undefined): string | null {
   return typeof dataUrl === 'string' && ATTACHMENT_DATA_URL.test(dataUrl) ? dataUrl : null;
 }
 
+/** Validade gravada em ms: `null` para `null`; o que não é `Timestamp`, inválido. */
+function timestampMillis(value: unknown): number | null | undefined {
+  if (value === null) return null;
+  return dateOf(value)?.getTime();
+}
+
+/**
+ * Carteira no formato estrito do `parseWallet` (o mesmo das Functions, #91).
+ * Ausente ou fora do formato é "sem dado" (`null`): nenhum saldo derivado de
+ * valor malformado chega à tela.
+ */
+function walletOf(data: Data | undefined): ParsedWallet | null {
+  if (!data) return null;
+  try {
+    return parseWallet(data, timestampMillis);
+  } catch (error) {
+    if (error instanceof WalletFormatError) return null;
+    throw error;
+  }
+}
+
 /**
  * Saldo livre da carteira em micropontos, pela regra do `summarizeBalance`
  * (a mesma do `GET /catalog`, #91): franquia + recarga + cota do Free −
@@ -98,27 +124,8 @@ export function availableMicropoints(
   data: Data | undefined,
   nowMs: number = Date.now(),
 ): number | null {
-  if (!data) return null;
-  const { franchiseMicropoints, topupMicropoints, heldMicropoints } = data;
-  if (
-    typeof franchiseMicropoints !== 'number' ||
-    typeof topupMicropoints !== 'number' ||
-    typeof heldMicropoints !== 'number'
-  ) {
-    return null;
-  }
-  // Cota diária do Free (assinante que zerou): saldo à parte, só para o Free.
-  const quota = data['freeQuotaMicropoints'];
-  return summarizeBalance(
-    {
-      franchiseMicropoints,
-      topupMicropoints,
-      heldMicropoints,
-      ...(typeof quota === 'number' ? { freeQuotaMicropoints: quota } : {}),
-      franchiseLots: lotsOf(data),
-    },
-    nowMs,
-  ).availableMicropoints;
+  const wallet = walletOf(data);
+  return wallet ? summarizeBalance(wallet, nowMs).availableMicropoints : null;
 }
 
 /** Próxima expiração de pacote mensal (#91): pontos que vencem e quando. */
@@ -127,37 +134,14 @@ export interface NextExpiration {
   expiresAt: Date;
 }
 
-/** Pacote da carteira no formato do resumo; fora do formato, descartado. */
-function lotOf(value: unknown) {
-  if (typeof value !== 'object' || value === null) return null;
-  const { kind, micropoints, expiresAt } = value as Data;
-  if (typeof kind !== 'string' || typeof micropoints !== 'number') return null;
-  const date = dateOf(expiresAt);
-  return { kind, micropoints, expiresAtMs: date ? date.getTime() : null };
-}
-
-/** Pacotes da carteira no formato do resumo (fora do formato, descartados). */
-function lotsOf(data: Data) {
-  const lots = data['franchiseLots'];
-  return Array.isArray(lots) ? lots.map(lotOf).filter((lot) => lot !== null) : [];
-}
-
 /**
  * Próxima expiração dos pacotes mensais da carteira, pela regra do
- * `summarizeBalance` (a mesma do `GET /catalog`). `null` sem carteira ou sem
- * pacote mensal vigente com saldo.
+ * `summarizeBalance` (a mesma do `GET /catalog`). `null` sem carteira, fora
+ * do formato ou sem pacote mensal vigente com saldo.
  */
 export function nextExpirationOf(data: Data | undefined, nowMs: number): NextExpiration | null {
-  if (!data || !Array.isArray(data['franchiseLots'])) return null;
-  const next = summarizeBalance(
-    {
-      franchiseMicropoints: 0,
-      topupMicropoints: 0,
-      heldMicropoints: 0,
-      franchiseLots: lotsOf(data),
-    },
-    nowMs,
-  ).nextExpiration;
+  const wallet = walletOf(data);
+  const next = wallet ? summarizeBalance(wallet, nowMs).nextExpiration : null;
   return next ? { micropoints: next.micropoints, expiresAt: new Date(next.expiresAt) } : null;
 }
 
