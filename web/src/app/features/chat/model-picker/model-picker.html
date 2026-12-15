@@ -24,7 +24,7 @@
     @if (selected(); as item) {
       {{ item.label
       }}<span class="sr-only"
-        >, ~{{ formatPoints(item.model.indicativeMicropoints) }} pontos por mensagem</span
+        >, ~{{ item.points }} pontos por mensagem{{ item.advanced ? ', Mais avançada' : '' }}</span
       >
     } @else {
       Escolha o modelo
@@ -108,9 +108,12 @@
                 <!-- Nem todo leitor anuncia o grupo: a marca também vai no nome da opção. -->
                 <span class="sr-only">{{ item.label }}, </span>
                 <span class="block" [class.font-medium]="item.model.id === value()"
-                  >~{{ formatPoints(item.model.indicativeMicropoints) }} pontos por mensagem</span
+                  >~{{ item.points }} pontos por mensagem</span
                 >
-                @if (item.cheapest) {
+                @if (item.advanced) {
+                  <span class="sr-only">, </span>
+                  <span class="block text-xs text-text-muted">Mais avançada</span>
+                } @else if (item.cheapest) {
                   <span class="sr-only">, </span>
                   <span class="block text-xs text-text-muted">Mais econômica</span>
                 }

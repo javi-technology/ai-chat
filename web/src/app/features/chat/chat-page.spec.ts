@@ -656,6 +656,65 @@ describe('ChatPage', () => {
       );
     });
 
+    it('custos que só coincidem no arredondamento saem diferentes no 402 e ao lado do seletor (#102)', async () => {
+      const { api, root, update } = await render((fake) => {
+        const base = { contextTokens: 8000, acceptsImages: true, brand: 'claude' as const };
+        fake.catalog.mockResolvedValue({
+          ...CATALOG,
+          planId: 'plus',
+          models: [
+            { ...base, id: 'a', indicativeMicropoints: 9_999_000 },
+            { ...base, id: 'b', indicativeMicropoints: 9_996_000 },
+          ],
+        });
+      });
+      api.sendMessage.mockRejectedValue(
+        new ApiRequestError('INSUFFICIENT_BALANCE', 'Saldo insuficiente.', 402, {
+          alternativeModels: ['b', 'a'],
+        }),
+      );
+      expect(query(root, '[data-testid="indicative-cost"]').textContent).toContain('~9,999 pontos');
+
+      typeDraft(root, 'Oi');
+      await update();
+      sendButton(root).click();
+      await update();
+
+      expect(query(root, '[data-testid="chat-error"]').textContent).toContain(
+        'Claude (~9,996 pontos), Claude (~9,999 pontos).',
+      );
+    });
+
+    it('com o mesmo custo exato, o 402 e o texto ao lado do seletor dizem qual é a mais avançada (#102)', async () => {
+      const { api, root, update } = await render((fake) => {
+        const base = { contextTokens: 8000, acceptsImages: true, brand: 'claude' as const };
+        fake.catalog.mockResolvedValue({
+          ...CATALOG,
+          planId: 'plus',
+          models: [
+            { ...base, id: 'a', indicativeMicropoints: 10_000_000 },
+            { ...base, id: 'b', indicativeMicropoints: 10_000_000 },
+          ],
+        });
+      });
+      api.sendMessage.mockRejectedValue(
+        new ApiRequestError('INSUFFICIENT_BALANCE', 'Saldo insuficiente.', 402, {
+          alternativeModels: ['b', 'a'],
+        }),
+      );
+      const cost = query(root, '[data-testid="indicative-cost"]').textContent;
+      expect(cost.replace(/\s+/g, ' ').trim()).toBe('~10 pontos por mensagem, mais avançada');
+
+      typeDraft(root, 'Oi');
+      await update();
+      sendButton(root).click();
+      await update();
+
+      expect(query(root, '[data-testid="chat-error"]').textContent).toContain(
+        'Claude (~10 pontos), Claude (~10 pontos, mais avançada).',
+      );
+    });
+
     it('erro no meio do stream aparece em pt-BR', async () => {
       const { api, root, update } = await render();
       api.sendMessage.mockImplementation((_id, _request, onEvent) => {

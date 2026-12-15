@@ -314,6 +314,56 @@ describe('ModelPicker', () => {
       expect(host.model.value).toBe('gpt-4-1-nano');
     });
 
+    it('custos que só coincidem no arredondamento saem diferentes na opção e no botão', async () => {
+      const { host, options, combobox, update } = await renderPro();
+      host.models.set([model('a', 'claude', 10_000_000), model('b', 'claude', 9_996_000)]);
+      host.model.setValue('b');
+      await update();
+
+      expect(options().map((o) => textOf(o))).toEqual([
+        'Claude, ~10 pontos por mensagem',
+        'Claude, ~9,996 pontos por mensagem, Mais econômica',
+      ]);
+      expect(textOf(combobox)).toBe('Claude, ~9,996 pontos por mensagem');
+    });
+
+    it('com o mesmo custo exato, a do plano mais alto é a mais avançada, na opção e no botão', async () => {
+      const { host, options, combobox, update } = await renderPro();
+      host.models.set([model('a', 'claude', 10_000_000), model('b', 'claude', 10_000_000)]);
+      host.model.setValue('a');
+      await update();
+
+      expect(options().map((o) => textOf(o))).toEqual([
+        'Claude, ~10 pontos por mensagem, Mais avançada',
+        'Claude, ~10 pontos por mensagem',
+      ]);
+      expect(textOf(combobox)).toBe('Claude, ~10 pontos por mensagem, Mais avançada');
+      host.model.setValue('b');
+      await update();
+      expect(textOf(combobox)).toBe('Claude, ~10 pontos por mensagem');
+    });
+
+    it('os nomes acessíveis são únicos na marca em Pro, Plus e Free, com custos iguais ou quase iguais', async () => {
+      const { host, options, update } = await renderPro();
+      // Iguais, só iguais no arredondamento e distantes.
+      const costs = [10_000_000, 9_999_999, 9_996_000, 860_000];
+      // Opções por marca: Free 1, Plus até 2 e Pro até 3.
+      const catalogs = costs.flatMap((a) => [
+        [a],
+        ...costs.flatMap((b) => [[a, b], ...costs.map((c) => [a, b, c])]),
+      ]);
+      for (const catalog of catalogs) {
+        // Três opções de custo exato igual ainda não têm rótulo decidido.
+        if (catalog.length === 3 && new Set(catalog).size === 1) continue;
+        const sorted = [...catalog].sort((a, b) => b - a);
+        host.models.set(sorted.map((cost, i) => model(`m${String(i)}`, 'gpt', cost)));
+        await update();
+        const names = options().map((o) => textOf(o));
+        expect(names).toHaveLength(catalog.length);
+        expect(new Set(names).size, names.join(' | ')).toBe(names.length);
+      }
+    });
+
     it('com o mesmo custo, nenhuma é a mais econômica; opção única também não', async () => {
       const { host, options, update } = await renderPro();
       host.models.set([

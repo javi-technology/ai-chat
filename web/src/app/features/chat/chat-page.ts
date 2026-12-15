@@ -46,6 +46,7 @@ import {
   chatErrorMessage,
   formatDate,
   formatPoints,
+  optionLabels,
   saoPauloDay,
   streamErrorMessage,
 } from './chat-format';
@@ -229,11 +230,19 @@ export class ChatPage {
       models.map((m) => {
         const brand = BRAND_LABELS[m.brand];
         const alone = models.filter((other) => other.brand === m.brand).length === 1;
-        const cost = `~${formatPoints(m.indicativeMicropoints)} pontos`;
-        return [m.id, alone ? brand : `${brand} (${cost})`];
+        return [m.id, alone ? brand : `${brand} (${this.costText(m, 'pontos')})`];
       }),
     );
   });
+
+  private readonly optionLabels = computed(() => optionLabels(this.catalog()?.models ?? []));
+
+  /** Custo do modelo com o que o distingue na marca, igual ao do seletor (#102). */
+  protected costText(model: CatalogModel, unit = 'pontos por mensagem'): string {
+    const label = this.optionLabels().get(model.id);
+    const points = label?.points ?? formatPoints(model.indicativeMicropoints);
+    return `~${points} ${unit}${label?.advanced ? ', mais avançada' : ''}`;
+  }
 
   constructor() {
     // Um erro novo fecha a lista no celular (o painel não pode cobrir o

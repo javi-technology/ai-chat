@@ -19,7 +19,7 @@ import {
   type FreeModelsReason,
 } from '@ai-chat/shared';
 import { BrandIcon } from '../brand-icon/brand-icon';
-import { formatPoints } from '../chat-format';
+import { optionLabels } from '../chat-format';
 import { PANEL_WIDTH_PX, panelPlacement, revealScrollTop } from './panel-position';
 
 /** Gera IDs únicos entre as instâncias do seletor. */
@@ -31,6 +31,10 @@ interface PickerItem {
   label: string;
   /** Posição na lista inteira, na ordem da tela. */
   index: number;
+  /** Custo em pontos que distingue a opção na marca (`optionLabels`). */
+  points: string;
+  /** Primeira entre opções da marca com o mesmo custo exato. */
+  advanced: boolean;
   /** Única mais barata entre as várias opções da marca (#102). */
   cheapest: boolean;
 }
@@ -84,7 +88,6 @@ export class ModelPicker implements ControlValueAccessor {
   /** A lista abriu (a página fecha o painel de conversas no celular). */
   readonly opened = output();
 
-  protected readonly formatPoints = formatPoints;
   protected readonly idPrefix = `model-picker-${String(++nextId)}`;
   protected readonly labelId = `${this.idPrefix}-label`;
   protected readonly valueId = `${this.idPrefix}-value`;
@@ -110,6 +113,7 @@ export class ModelPicker implements ControlValueAccessor {
   /** Marcas com opções, na ordem de `BRANDS`; dentro delas, a ordem do catálogo. */
   protected readonly groups = computed<PickerGroup[]>(() => {
     let index = 0;
+    const labels = optionLabels(this.models());
     return BRANDS.flatMap((brand) => {
       const models = this.models().filter((model) => model.brand === brand);
       if (models.length === 0) return [];
@@ -118,6 +122,8 @@ export class ModelPicker implements ControlValueAccessor {
         model,
         label,
         index: index++,
+        points: labels.get(model.id)?.points ?? '',
+        advanced: labels.get(model.id)?.advanced ?? false,
         cheapest: isCheapest(model, models),
       }));
       return [{ brand, label, items }];

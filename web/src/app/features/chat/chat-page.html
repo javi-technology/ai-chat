@@ -440,7 +440,7 @@
             />
             @if (selectedModel(); as model) {
               <span data-testid="indicative-cost" class="text-xs text-text-muted">
-                ~{{ formatPoints(model.indicativeMicropoints) }} pontos por mensagem
+                {{ costText(model) }}
               </span>
             }
           } @else {
