@@ -94,6 +94,16 @@ export function minimumMessageMicropoints(
   return costs.length === 0 ? null : Math.min(...costs);
 }
 
+/**
+ * Limites que valem no envio e no catálogo (#92, decisão da Bússola): no
+ * conjunto do Free, com a sobra paga ou com a cota diária, valem o
+ * `maxTokens` e o `contextTokens` do Free. Fora dele, os do próprio plano.
+ */
+export function effectivePlan(plan: Plan, active: ActiveModels): Plan {
+  if (active.mode !== 'free_quota') return plan;
+  return { ...plan, maxTokens: active.free.maxTokens, contextTokens: active.free.contextTokens };
+}
+
 /** Ids do conjunto ativo, na ordem das marcas. */
 export function activeModelIds(active: ActiveModels): string[] {
   return planModelIds(active);

@@ -3,7 +3,7 @@ import { BRANDS, type CatalogResponse, type PlanId } from '@ai-chat/shared';
 import { nanoUsdToMicropoints } from '../billing/conversion';
 import { acceptsImages, indicativeNanoUsd, type CatalogEntry, type Plan } from '../catalog/catalog';
 import { safetyContextTokens } from '../safety/context-limit';
-import type { ActiveModels } from './active-models';
+import { effectivePlan, type ActiveModels } from './active-models';
 
 /**
  * Contexto efetivo: o menor entre o do plano, o do modelo (bloco 3) e o que
@@ -28,6 +28,7 @@ export function buildCatalog(
   active: ActiveModels,
 ): CatalogResponse {
   const byId = new Map(models.map((model) => [model.id, model]));
+  const limits = effectivePlan(plan, active);
   return {
     planId,
     freeQuotaOnly: active.mode === 'free_quota',
@@ -44,7 +45,7 @@ export function buildCatalog(
           id,
           brand,
           indicativeMicropoints: nanoUsdToMicropoints(indicativeNanoUsd(model), pointsPerUsd),
-          contextTokens: effectiveContextTokens(plan, model),
+          contextTokens: effectiveContextTokens(limits, model),
           acceptsImages: acceptsImages(model),
         },
       ];

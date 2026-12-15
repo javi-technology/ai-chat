@@ -6,7 +6,7 @@ import { allowancePeriodId } from '../billing/period';
 import type { ReservationInput } from '../billing/reservation';
 import { worstCaseNanoUsd } from '../billing/worst-case';
 import { acceptsImages, listModels, modelPrice, type Plan } from '../catalog/catalog';
-import { activeModelIds, type ActiveModels } from './active-models';
+import { activeModelIds, effectivePlan, type ActiveModels } from './active-models';
 
 /**
  * Credita a franquia do período (diária no Free, mensal nos pagos), só o que
@@ -66,7 +66,7 @@ export async function ensureFreeQuota(
       modelId: entry.id,
       worstCaseNanoUsd: worstCaseNanoUsd({
         inputTokens,
-        maxTokens: plan.maxTokens,
+        maxTokens: effectivePlan(plan, active).maxTokens,
         models: [modelPrice(entry)],
         images,
       }),

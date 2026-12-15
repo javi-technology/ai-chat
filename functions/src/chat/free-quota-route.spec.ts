@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import request from 'supertest';
 import { catalogResponseSchema, streamEventSchema, type StreamEvent } from '@ai-chat/shared';
 import { creditTopUp, readWallet } from '../billing/credits';
+import { reservationRef } from '../billing/reservation';
 import {
   BROWSER_UA,
   chatApp,
@@ -329,5 +330,79 @@ describe('gatilho do conjunto do Free pelo pior caso mínimo do plano (#92, revi
       ctx.own['gpt'],
       ctx.own['gemini'],
     ]);
+  });
+});
+
+describe('no conjunto do Free valem os limites do Free (#92, revisão)', () => {
+  /** Free com max_tokens 100 e contexto 1.000; Pro com 1.000 e 64 mil. */
+  async function proAndFreeUsers() {
+    await seedChat(db);
+    const free = await brandModels('free');
+    const own = await brandModels('pro');
+    await db
+      .doc('plans/free')
+      .set({ ...TEST_PLAN, maxTokens: 100, contextTokens: 1000, models: free });
+    await db.doc('plans/pro').set({
+      ...TEST_PLAN,
+      maxTokens: 1000,
+      contextTokens: 64_000,
+      allowanceNanoUsd: 0,
+      models: own,
+    });
+    return { free, pro: await chatUser(db, 'pro'), freeUser: await chatUser(db) };
+  }
+
+  async function sendWith(auth: string, uid: string, modelId: string) {
+    const requestId = randomUUID();
+    const bodies: { max_tokens?: number }[] = [];
+    const fetch = vi.fn<typeof globalThis.fetch>((_url, init) => {
+      bodies.push(JSON.parse(init?.body as string) as { max_tokens?: number });
+      return Promise.resolve(sseResponse([contentChunk('Oi'), ...usageChunk(userCostUsd(150))]));
+    });
+    const response = await request(chatApp(db, { fetch, now: () => NOW }))
+      .post('/messages')
+      .set('Authorization', auth)
+      .set('User-Agent', BROWSER_UA)
+      .send({ requestId, modelId, content: 'Olá' });
+    expect(response.status).toBe(200);
+    const reservation = (await reservationRef(db, uid, requestId).get()).data();
+    return {
+      held: reservation?.['heldMicropoints'] as number,
+      worstCase: reservation?.['worstCaseNanoUsd'] as number,
+      maxTokens: bodies[0]?.max_tokens,
+    };
+  }
+
+  it('a reserva e a chamada do Pro na cota do Free têm o tamanho das do usuário Free', async () => {
+    const ctx = await proAndFreeUsers();
+
+    const asFree = await sendWith(ctx.freeUser.auth, ctx.freeUser.uid, ctx.free.gpt);
+    const asPro = await sendWith(ctx.pro.auth, ctx.pro.uid, ctx.free.gpt);
+
+    expect(asPro).toEqual(asFree);
+    expect(asPro.maxTokens).toBe(100);
+  });
+
+  it('o catálogo do Pro na cota do Free leva o contexto do Free', async () => {
+    const ctx = await proAndFreeUsers();
+
+    const result = await catalog(ctx.pro.auth);
+
+    expect(result.freeQuotaOnly).toBe(true);
+    expect(result.models.map((m) => m.contextTokens)).toEqual([1000, 1000, 1000]);
+  });
+
+  it('o Plus com 2 pontos paga o modelo do Free com a sobra, sem receber a cota', async () => {
+    const ctx = await realSubscriber('plus');
+    await creditTopUp(db, { uid: ctx.uid, eventId: `evt-${randomUUID()}`, micropoints: 2_000_000 });
+
+    const response = await send(ctx.auth, ctx.free['gpt'] ?? '', realReply());
+
+    expect(response.status).toBe(200);
+    const wallet = await readWallet(db, ctx.uid);
+    expect(wallet.topupMicropoints).toBeLessThan(2_000_000);
+    expect(wallet.freeQuotaMicropoints).toBeUndefined();
+    const quota = await db.doc(`users/${ctx.uid}/ledger/allowance-free-${DAY}_allowance`).get();
+    expect(quota.exists).toBe(false);
   });
 });

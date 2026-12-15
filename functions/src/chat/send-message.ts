@@ -57,7 +57,12 @@ import {
   type StoredMessage,
 } from './conversations';
 import { validateImage, type ValidatedImage } from './images';
-import { activeModelIds, resolveActiveModels, type ActiveModels } from './active-models';
+import {
+  activeModelIds,
+  effectivePlan,
+  resolveActiveModels,
+  type ActiveModels,
+} from './active-models';
 import { ensureAllowance, ensureFreeQuota } from './allowance';
 
 export interface SendMessageDeps extends SafetyDeps {
@@ -328,6 +333,8 @@ export function sendMessage({
     // que zerou, os do Free. Depois da franquia, que pode trazer saldo novo.
     const active = await resolveActiveModels(db, { uid, planId, plan });
     if (!activeModelIds(active).includes(model.id)) throw modelNotInPlanError();
+    // No conjunto do Free valem os limites do Free (#92).
+    const limits = effectivePlan(plan, active);
     const freeQuota = await ensureFreeQuota(db, {
       uid,
       plan,
@@ -356,7 +363,7 @@ export function sendMessage({
       ...key,
       worstCaseNanoUsd: worstCaseNanoUsd({
         inputTokens,
-        maxTokens: plan.maxTokens,
+        maxTokens: limits.maxTokens,
         models: [modelPrice(model)],
         images,
       }),
@@ -365,7 +372,7 @@ export function sendMessage({
         maxTokens: 0,
         models: [modelPrice(model)],
       }),
-      alternatives: () => alternativesFor(db, plan, active, inputTokens, images),
+      alternatives: () => alternativesFor(db, limits, active, inputTokens, images),
       now: now(),
     });
     // Ninguém mais ouve: devolve o bloqueio sem gerar custo na OpenRouter.
@@ -381,7 +388,7 @@ export function sendMessage({
         chatCompletionBody({
           model: model.openrouterId,
           tier: model.tier,
-          maxTokens: plan.maxTokens,
+          maxTokens: limits.maxTokens,
           messages: [{ role: 'system', content: GENERATOR_POLICY }, ...context],
         }),
         {
