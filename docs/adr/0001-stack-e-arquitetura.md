@@ -851,3 +851,19 @@ acerto pelo custo real, idempotência e transações não mudam.
   a transação falha sem gravar, com `billing.wallet_invalid_lots` no log (só
   motivo e campo ou índice), o `GET /catalog` responde 500 sem saldo e a web
   mostra o saldo como sem dado.
+
+## Atualização: produto javi-chat e site do Hosting (#96)
+
+Em 2026-12-15 o nome visível do produto passou de `ai-chat` para
+**`javi-chat`**, e o Hosting passou do site `ai-chat-javi` para o
+**`javi-chat`** (`https://javi-chat.web.app`), no mesmo projeto `aichat-a7bbe`.
+As seções anteriores ficam como registro histórico.
+
+- **Não mudam:** repositório, projeto Firebase, `codebase: "ai-chat"`, pacotes
+  `@ai-chat/*` e nomes npm. Trocar o `codebase` faria a CLI tratar as Functions
+  como outro conjunto.
+- **Origens:** o CORS e os valores protegidos do chat aceitam o site novo e, na
+  transição, o antigo (`LEGACY_HOSTING_ORIGINS`).
+- **Em aberto:** redirecionar ou desativar o site antigo, decisão do dono. Os
+  passos manuais estão em
+  [operacao-renomeacao-javi-chat.md](../operacao-renomeacao-javi-chat.md).

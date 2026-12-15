@@ -1,4 +1,4 @@
-# Política de privacidade do ai-chat
+# Política de privacidade do javi-chat
 
 Versão v2, data 2026-12-11
 
@@ -27,7 +27,7 @@ contato ou entidade é presumido neste texto.
 | Conjunto                                                                                                 | Finalidade prevista                                                                       | Processamento/destinatários previstos                                                                                                                                                                                             |
 | -------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Identidade, e-mail, verificação e telefone do Free                                                       | Autenticar, verificar acesso e prevenir abuso de múltiplas contas                         | Firebase Auth e validação na API; detalhes de SMS e premissas de compartilhamento em revisão na #37                                                                                                                               |
-| Perfil, plano, versões e data de aceite                                                                  | Habilitar acesso e registrar aceite                                                       | API e Firestore do ai-chat                                                                                                                                                                                                        |
+| Perfil, plano, versões e data de aceite                                                                  | Habilitar acesso e registrar aceite                                                       | API e Firestore do javi-chat                                                                                                                                                                                                        |
 | Conversas, mensagens e respostas, inclusive histórico necessário ao contexto                             | Manter histórico e gerar respostas                                                        | Armazenamento do app; conteúdo enviado à OpenRouter e ao provedor que processa a resposta                                                                                                                                         |
 | Contadores, identificadores e sinais de uso, IP convertido em HMAC e HMAC de e-mail nos fluxos de e-mail | Limitar requisições, detectar automação e prevenir abuso                                  | API, contadores no Firestore e logs de eventos sem conteúdo; IP não registrado em claro pelo módulo de abuso                                                                                                                      |
 | Ledger de consumo, reservas e acertos                                                                    | Apurar consumo, auditar saldo e tratar disputas                                           | Módulo de billing e Firestore; sem texto de conversa, mas com identificadores, modelo, tokens, valores e datas                                                                                                                    |
@@ -85,7 +85,7 @@ O armazenamento do histórico no app é separado dessas políticas dos provedore
 | Camada                                                  | Decisão ou comportamento identificado                                                                                                                                                                                                                                   | Validações pendentes                                                                                                                                                                                                        |
 | ------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Histórico no app                                        | Armazenamento das conversas no app; exclusão de conversa sem lixeira                                                                                                                                                                                                    | Validar redação final de retenção, sem prometer exclusão automática por inatividade                                                                                                                                         |
-| Perfil, carteira, conversas e mensagens na exclusão     | Bloco 4 e código: exclusão em cascata dos dados do ai-chat; pode haver impedimento temporário ou falha parcial (§ 5)                                                                                                                                                    | Validar redação final e evidências de conclusão; não prometer eliminação simultânea de todas as camadas                                                                                                                     |
+| Perfil, carteira, conversas e mensagens na exclusão     | Bloco 4 e código: exclusão em cascata dos dados do javi-chat; pode haver impedimento temporário ou falha parcial (§ 5)                                                                                                                                                    | Validar redação final e evidências de conclusão; não prometer eliminação simultânea de todas as camadas                                                                                                                     |
 | Cópias de backup                                        | Bloco 4: expiração na janela do PITR, até 7 dias                                                                                                                                                                                                                        | Confirmar configuração efetiva, procedimento de recuperação e tratamento de exclusões em restauração                                                                                                                        |
 | OpenRouter/provedores                                   | Processamento, ZDR e retenção de segurança conforme § 3                                                                                                                                                                                                                 | Conferir contratos, prazos efetivos e exceção CSAM; apagar no app não comprova apagamento imediato nesses sistemas                                                                                                          |
 | Classificador de segurança (provedor)                   | Endpoint de retenção zero da OpenRouter, sem retenção para fins de segurança, executado no Amazon Bedrock (us-east-2), sem fallback. Exceções: triagem de CSAM e registros exigidos por lei, conforme a § 3.                                                            | **[PENDENTE]** Modo de retenção da AWS na conta da OpenRouter (confirmar com a OpenRouter). Cópia contra-assinada do DPA (opcional). Mecanismo de transferência internacional pela LGPD e base legal: análise profissional. |
@@ -96,7 +96,7 @@ O armazenamento do histórico no app é separado dessas políticas dos provedore
 | Contador de recusas da verificação (sem conteúdo)       | Um registro por conta, que vence à meia-noite de Brasília do último dia em que houve verificação paga ou, se for mais tarde, 10 minutos depois da verificação paga mais recente. A exclusão é automática pelo Firestore, normalmente em até 24 horas após o vencimento. | Nenhum.                                                                                                                                                                                                                     |
 | Registros técnicos (logs) da verificação (sem conteúdo) | Guardados por 30 dias no Google Cloud Logging e depois apagados.                                                                                                                                                                                                        | Nenhum. Se o prazo de logs do projeto mudar, este texto tem de mudar junto.                                                                                                                                                 |
 | Ledger e evidências de disputas/segurança               | Ledger imutável preservado sem texto de conversa, ainda associado a identificadores                                                                                                                                                                                     | Definir base legal, campos necessários, prazo, acesso e destinação; não declarar anonimização nem retenção ilimitada de evidências                                                                                          |
-| Identidade, telefone e sessões do Auth                  | Código atual preserva usuário do Auth e não revoga sessões ao excluir dados do ai-chat                                                                                                                                                                                  | Revisão aberta na #37 para Auth dedicado; não prometer preservação ou exclusão futura como decisão já aprovada                                                                                                              |
+| Identidade, telefone e sessões do Auth                  | Código atual preserva usuário do Auth e não revoga sessões ao excluir dados do javi-chat                                                                                                                                                                                  | Revisão aberta na #37 para Auth dedicado; não prometer preservação ou exclusão futura como decisão já aprovada                                                                                                              |
 
 O compromisso de não treino não elimina a retenção descrita acima. Registros
 de acesso por 6 meses e logs técnicos por 30 dias são conjuntos distintos,
@@ -132,10 +132,10 @@ análise profissional.
 
 ## 6. Verificação automática de segurança
 
-O ai-chat verifica as mensagens antes de gerar a resposta e confere a resposta
+O javi-chat verifica as mensagens antes de gerar a resposta e confere a resposta
 inteira antes de mostrá-la a você. A verificação tem duas partes.
 
-1. **Verificação local, dentro do ai-chat.** Todas as mensagens passam por
+1. **Verificação local, dentro do javi-chat.** Todas as mensagens passam por
    regras locais, que rodam na nossa própria infraestrutura e não enviam nada a
    terceiros. Essas regras indicam se a mensagem precisa de uma análise mais
    cuidadosa e conferem se a mensagem ou a resposta contêm dados internos do
@@ -149,7 +149,7 @@ inteira antes de mostrá-la a você. A verificação tem duas partes.
 
 **O que é enviado ao classificador:**
 
-- as instruções de classificação do ai-chat, um texto fixo e igual para todos;
+- as instruções de classificação do javi-chat, um texto fixo e igual para todos;
 - na verificação do pedido, as mensagens da conversa que iriam para o modelo
   que gera a resposta: a mensagem nova e o histórico usado como contexto, com
   as suas mensagens e as respostas anteriores;
@@ -174,7 +174,7 @@ respondida ou a resposta não é entregue.
 
 - A chamada passa pela OpenRouter e é executada no Amazon Bedrock, nos
   Estados Unidos.
-- O ai-chat exige, em toda chamada, um endpoint que a OpenRouter classifica
+- O javi-chat exige, em toda chamada, um endpoint que a OpenRouter classifica
   como de retenção zero: o conteúdo não fica guardado de forma rotineira depois
   do processamento. Exige também que esse endpoint não seja dos que a
   OpenRouter lista com retenção para fins de segurança. Se esse endpoint não
@@ -193,9 +193,9 @@ respondida ou a resposta não é entregue.
     (CSAM) nas entradas e pode guardar o conteúdo sinalizado para revisão e
     para cumprir obrigação legal;
   - registros exigidos por lei também ficam fora da retenção zero.
-- Por isso o ai-chat não promete retenção zero absoluta.
+- Por isso o javi-chat não promete retenção zero absoluta.
 
-**O que o ai-chat guarda da verificação:**
+**O que o javi-chat guarda da verificação:**
 
 - **No banco de dados**, guarda registros de custo sem conteúdo: identificador
   da requisição, etapa (pedido ou resposta), dia, custo reservado e custo
@@ -207,7 +207,7 @@ respondida ou a resposta não é entregue.
   mensagem ou da resposta.
 - Os prazos estão na § 4.
 
-**Custo:** a verificação não é cobrada de você. O ai-chat absorve o custo do
+**Custo:** a verificação não é cobrada de você. O javi-chat absorve o custo do
 classificador e o das instruções de segurança enviadas ao modelo de resposta.
 
 **Base legal:** **[PENDENTE: análise profissional.]** Ainda falta definir a

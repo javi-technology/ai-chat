@@ -39,7 +39,7 @@ describe('requireAiChatUser', () => {
     expect(response.status).toBe(403);
     expect(response.body).toEqual({
       code: 'PROFILE_REQUIRED',
-      message: 'Conclua o cadastro no ai-chat e aceite os termos para continuar.',
+      message: 'Conclua o cadastro no javi-chat e aceite os termos para continuar.',
     });
   });
 

@@ -24,6 +24,19 @@ describe('routes', () => {
     expect(route(path).canActivate).toEqual([guestGuard]);
   });
 
+  it.each([
+    ['', 'javi-chat'],
+    ['account', 'Minha conta · javi-chat'],
+    ['complete-signup', 'Concluir cadastro · javi-chat'],
+    ['verify-phone', 'Confirme seu celular · javi-chat'],
+    ['verify-email', 'Confirme seu e-mail · javi-chat'],
+    ['login', 'Entrar · javi-chat'],
+    ['signup', 'Criar conta · javi-chat'],
+    ['forgot-password', 'Recuperar senha · javi-chat'],
+  ])('mostra o nome do produto no título da aba de %s', (path, title) => {
+    expect(route(path).title).toBe(title);
+  });
+
   it('manda rota desconhecida para o início', () => {
     expect(route('**').redirectTo).toBe('');
   });

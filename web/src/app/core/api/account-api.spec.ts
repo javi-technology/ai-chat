@@ -54,7 +54,7 @@ describe('AccountApi', () => {
     http
       .expectOne('https://api.test/me')
       .flush(
-        { code: 'PROFILE_NOT_FOUND', message: 'Conta ainda não cadastrada no ai-chat.' },
+        { code: 'PROFILE_NOT_FOUND', message: 'Conta ainda não cadastrada no javi-chat.' },
         { status: 404, statusText: 'Not Found' },
       );
 

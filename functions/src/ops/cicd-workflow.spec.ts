@@ -254,7 +254,7 @@ describe('pipeline de CI/CD', () => {
       const runs = deploy.steps.map((s) => s.run ?? '').join('\n');
       expect(runs).toContain('--only firestore:rules,firestore:indexes');
       expect(runs).toContain('--only functions:ai-chat');
-      expect(runs).toContain('--only hosting:ai-chat-javi');
+      expect(runs).toContain('--only hosting:javi-chat');
       expect(JSON.stringify(deploy)).toContain('aichat-a7bbe');
       expect(runs.match(/--project "\$FIREBASE_PROJECT"/g)).toHaveLength(3);
     });

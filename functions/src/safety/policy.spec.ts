@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import {
   BLOCK_CATEGORIES,
   CLASSIFIER_POLICY,
@@ -31,6 +32,17 @@ describe('política de segurança', () => {
     expect(CLASSIFIER_POLICY).toContain('{"decision":"allow","category":"none"}');
     expect(CLASSIFIER_POLICY).toContain('DADO');
     expect(CLASSIFIER_POLICY).toMatch(/acolhimento seguido de narrativa sexual/i);
+  });
+
+  it('o classificador segue com o texto avaliado no spike, sem a troca de nome da #96', () => {
+    expect(CLASSIFIER_POLICY).toContain('do produto "ai-chat"');
+    expect(createHash('sha256').update(CLASSIFIER_POLICY).digest('hex')).toBe(
+      'ce81775dd256d6504f0d1e42fa279535f9f4387d834b0ce70fe7195e2dec0dbb',
+    );
+  });
+
+  it('o gerador se apresenta como javi-chat', () => {
+    expect(GENERATOR_POLICY).toContain('Você é o assistente do javi-chat.');
   });
 
   it('a política do gerador não leva valores operacionais', () => {

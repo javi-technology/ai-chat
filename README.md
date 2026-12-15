@@ -1,13 +1,17 @@
-# ai-chat
+# javi-chat
 
 Chat com modelos de IA via OpenRouter, cobrado em pontos internos. A stack e a
 arquitetura estão no [ADR 0001](docs/adr/0001-stack-e-arquitetura.md); as
 regras de negócio em [docs/](docs/).
 
+O produto se chama **javi-chat** e fica em <https://javi-chat.web.app>. O
+repositório, os pacotes `@ai-chat/*` e o codebase das Functions mantêm o nome
+interno `ai-chat`, e o projeto Firebase é o `aichat-a7bbe` (#96).
+
 ## Estrutura
 
 ```
-web/        Angular + Tailwind CSS (SPA no Firebase Hosting, site ai-chat-javi)
+web/        Angular + Tailwind CSS (SPA no Firebase Hosting, site javi-chat)
 functions/  Cloud Functions for Firebase 2ª geração, TypeScript (codebase ai-chat)
 shared/     contratos zod usados pelo web e embutidos no bundle das Functions
 docs/       regras de negócio, análises e ADRs
@@ -355,7 +359,9 @@ de uma etapa barra as seguintes):
 - checkpoint da API: `GET /catalog` sem token precisa responder
   `401 UNAUTHENTICATED` (até 6 tentativas, a cada 20 s). Se falhar, o Hosting
   não é publicado;
-- `hosting:ai-chat-javi`, por último, porque o site aponta para a API.
+- `hosting:javi-chat`, por último, porque o site aponta para a API. O site
+  antigo `ai-chat-javi` não recebe mais deploy; os passos manuais da troca estão
+  em [docs/operacao-renomeacao-javi-chat.md](docs/operacao-renomeacao-javi-chat.md).
 
 A Firebase CLI é a do `package-lock.json` (`npx --no-install firebase`), com
 `--project aichat-a7bbe --non-interactive`. O último passo (`if: always()`)
@@ -396,7 +402,7 @@ teste `functions/src/ops/cicd-workflow.spec.ts`.
 
   | Papel                                     | Para quê                                                                                                                |
   | ----------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
-  | `roles/firebasehosting.admin`             | criar versão e release do site `ai-chat-javi`; não há papel menor que publique                                          |
+  | `roles/firebasehosting.admin`             | criar versão e release do site `javi-chat`; não há papel menor que publique                                             |
   | `roles/firebaserules.admin`               | criar o ruleset e o release das `firestore.rules`                                                                       |
   | `roles/datastore.indexAdmin`              | criar índices e TTLs e ler o estado deles na espera                                                                     |
   | `roles/cloudfunctions.developer`          | criar e atualizar as funções e enviar o código                                                                          |

@@ -1,4 +1,4 @@
-# Rascunhos jurídicos do ai-chat — Refs #12
+# Rascunhos jurídicos do javi-chat — Refs #12
 
 **RASCUNHO · NÃO PUBLICADO · PENDENTE DE REVISÃO JURÍDICA**
 

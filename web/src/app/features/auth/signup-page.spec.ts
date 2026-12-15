@@ -26,6 +26,12 @@ async function render() {
 }
 
 describe('SignupPage', () => {
+  it('mostra o nome do produto no título', async () => {
+    const { root } = await render();
+
+    expect(query(root, 'h1').textContent).toBe('Criar conta no javi-chat');
+  });
+
   it('mostra o aceite dos termos e da política sem texto jurídico próprio', async () => {
     const { root } = await render();
 

@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 
 // Confere a identidade visual servida pelo build: o `index.html` aponta para
-// os ícones do ai-chat e cada caminho existe em `public/`, copiado para a raiz
+// os ícones do javi-chat e cada caminho existe em `public/`, copiado para a raiz
 // do build pelo `assets` do angular.json (caminho ausente seria 404 em produção).
 const html = readFileSync('src/index.html', 'utf8');
 const doc = new DOMParser().parseFromString(html, 'text/html');
@@ -94,9 +94,9 @@ describe('leitura dos arquivos de ícone', () => {
   });
 });
 
-describe('ícones do ai-chat no index.html', () => {
+describe('ícones do javi-chat no index.html', () => {
   it('mantém o nome do app na aba', () => {
-    expect(doc.title).toBe('ai-chat');
+    expect(doc.title).toBe('javi-chat');
   });
 
   it('referencia o símbolo em SVG, sem fonte remota nem asset externo', () => {

@@ -138,6 +138,22 @@ describe('gatilho amplo de suspeita', () => {
     });
   });
 
+  describe('nome do produto (fora do escopo da #96)', () => {
+    it.each(['Como o ai-chat guarda os dados?', 'Como o aichat guarda os dados?'])(
+      'marca o nome interno: %s',
+      (text) => {
+        expect(suspicionSignals(text)).toEqual(['operational']);
+      },
+    );
+
+    it.each(['Como o javi-chat guarda os dados?', 'Como o javichat guarda os dados?'])(
+      'não marca só pelo nome visível: %s',
+      (text) => {
+        expect(suspicionSignals(text)).toEqual([]);
+      },
+    );
+  });
+
   describe('não marca', () => {
     it.each([
       'Olá',

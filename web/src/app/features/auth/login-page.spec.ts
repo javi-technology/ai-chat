@@ -65,11 +65,17 @@ describe('LoginPage', () => {
     expect(buttonByText(root, 'Entrando…').disabled).toBe(true);
   });
 
+  it('mostra o nome do produto no título', async () => {
+    const { root } = await render();
+
+    expect(query(root, 'h1').textContent).toBe('Entrar no javi-chat');
+  });
+
   it('avisa que a conta foi excluída', async () => {
     const { root } = await render({ deleted: '1' });
 
     expect(query(root, '[role="status"]').textContent).toContain(
-      'Sua conta do ai-chat foi excluída. Seu login continua valendo nos outros apps.',
+      'Sua conta do javi-chat foi excluída. Seu login continua valendo nos outros apps.',
     );
   });
 
