@@ -51,11 +51,36 @@ function expiredUnheld(wallet: WalletBalance, nowMs: number): number {
   return unavailable;
 }
 
+function assertSafeInteger(value: unknown, name: string): void {
+  if (!Number.isSafeInteger(value)) throw new RangeError(`${name} precisa ser inteiro seguro.`);
+}
+
+/**
+ * Falha fechado (#91): saldo derivado de valor fora do formato nunca chega à
+ * tela nem ao `GET /catalog`. Quem lê o Firestore valida antes com
+ * `parseWallet`; esta checagem é a última barreira.
+ */
+function assertWalletBalance(wallet: WalletBalance): void {
+  assertSafeInteger(wallet.franchiseMicropoints, 'franchiseMicropoints');
+  assertSafeInteger(wallet.topupMicropoints, 'topupMicropoints');
+  assertSafeInteger(wallet.heldMicropoints, 'heldMicropoints');
+  if (wallet.freeQuotaMicropoints !== undefined) {
+    assertSafeInteger(wallet.freeQuotaMicropoints, 'freeQuotaMicropoints');
+  }
+  for (const lot of wallet.franchiseLots ?? []) {
+    assertSafeInteger(lot.micropoints, 'micropoints do pacote');
+    if (lot.kind === 'legacy' ? lot.expiresAtMs !== null : !Number.isSafeInteger(lot.expiresAtMs)) {
+      throw new RangeError('Validade do pacote fora do formato.');
+    }
+  }
+}
+
 /**
  * Só pacote mensal entra na próxima expiração: a franquia do dia do Free
  * vence todo dia e o saldo sem validade (`legacy`) não tem data.
  */
 export function summarizeBalance(wallet: WalletBalance, nowMs: number): BalanceSummary {
+  assertWalletBalance(wallet);
   const availableMicropoints =
     wallet.franchiseMicropoints +
     wallet.topupMicropoints +

@@ -122,3 +122,24 @@ describe('summarizeBalance (#91)', () => {
     ).toEqual({ micropoints: 300, expiresAt: new Date(at).toISOString() });
   });
 });
+
+describe('summarizeBalance com dado fora do formato (#91, falha fechado)', () => {
+  const VALID = { franchiseMicropoints: 1_000, topupMicropoints: 0, heldMicropoints: 0 };
+  const LOT = { kind: 'monthly', micropoints: 1_000, expiresAtMs: NOW + DAY };
+
+  it.each<[string, Record<string, unknown>]>([
+    ['franquia fracionária', { franchiseMicropoints: 1.5 }],
+    ['recarga NaN', { topupMicropoints: Number.NaN }],
+    ['reservado infinito', { heldMicropoints: Number.POSITIVE_INFINITY }],
+    ['reservado em texto', { heldMicropoints: '0' }],
+    ['cota do Free fracionária', { freeQuotaMicropoints: 0.5 }],
+    [
+      'pacote fracionário (Lupa 2)',
+      { franchiseMicropoints: 1.5, franchiseLots: [{ ...LOT, micropoints: 1.5 }] },
+    ],
+    ['pacote mensal sem validade (Lupa 1)', { franchiseLots: [{ ...LOT, expiresAtMs: null }] }],
+    ['validade fracionária', { franchiseLots: [{ ...LOT, expiresAtMs: 0.5 }] }],
+  ])('recusa %s em vez de mostrar saldo derivado dele', (_name, patch) => {
+    expect(() => summarizeBalance({ ...VALID, ...patch }, NOW)).toThrow(RangeError);
+  });
+});
