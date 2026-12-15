@@ -342,7 +342,7 @@ describe('ChatPage', () => {
       expect(query(root, '[data-testid="balance"]').textContent).toContain('indisponível');
     });
 
-    it('lista as marcas do plano com ícone e custo indicativo, sem nome técnico (#92)', async () => {
+    it('lista os modelos por marca com ícone e custo indicativo, sem nome técnico (#102)', async () => {
       const { root, update } = await render();
 
       const combobox = query(root, '[role="combobox"]');
@@ -350,11 +350,10 @@ describe('ChatPage', () => {
       expect(combobox.textContent).toContain('Claude');
       combobox.click();
       await update();
-      const options = Array.from(root.querySelectorAll('[role="option"]'));
+      const groups = Array.from(root.querySelectorAll('[role="listbox"] > [role="group"]'));
       expect(
-        options.map((o) => o.querySelector('svg[data-brand]')?.getAttribute('data-brand')),
+        groups.map((g) => g.querySelector('svg[data-brand]')?.getAttribute('data-brand')),
       ).toEqual(['claude', 'gpt', 'gemini']);
-      expect(root.querySelectorAll('[role="listbox"] [role="group"]')).toHaveLength(0);
       expect(query(root, '[data-testid="indicative-cost"]').textContent).toContain(
         '~0,35 pontos por mensagem',
       );
@@ -625,6 +624,35 @@ describe('ChatPage', () => {
 
       expect(query(root, '[data-testid="chat-error"]').textContent).toContain(
         'Escolha um modelo mais barato: GPT.',
+      );
+    });
+
+    it('saldo insuficiente distingue pelo custo os modelos da mesma marca (#102)', async () => {
+      const { api, root, update } = await render((fake) => {
+        const base = { contextTokens: 8000, acceptsImages: true };
+        fake.catalog.mockResolvedValue({
+          ...CATALOG,
+          planId: 'plus',
+          models: [
+            { ...base, id: 'claude-haiku', brand: 'claude', indicativeMicropoints: 1_000_000 },
+            { ...base, id: 'gpt-mini', brand: 'gpt', indicativeMicropoints: 3_430_000 },
+            { ...base, id: 'gpt-nano', brand: 'gpt', indicativeMicropoints: 860_000 },
+          ],
+        });
+      });
+      api.sendMessage.mockRejectedValue(
+        new ApiRequestError('INSUFFICIENT_BALANCE', 'Saldo insuficiente.', 402, {
+          alternativeModels: ['gpt-nano', 'claude-haiku'],
+        }),
+      );
+
+      typeDraft(root, 'Oi');
+      await update();
+      sendButton(root).click();
+      await update();
+
+      expect(query(root, '[data-testid="chat-error"]').textContent).toContain(
+        'Escolha um modelo mais barato: GPT (~0,86 pontos por mensagem), Claude.',
       );
     });
 

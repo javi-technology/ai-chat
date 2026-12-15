@@ -117,7 +117,7 @@ export class ChatPage {
   protected readonly onFreeQuota = signal(false);
   /**
    * Aviso da cota diária do Free (#92): pela carteira (cota do dia já
-   * concedida) ou pelo catálogo (sem saldo pago para os modelos do Free).
+   * concedida) ou pelo catálogo (saldo pago não cobre nenhum modelo, #102).
    */
   protected readonly freeQuotaNotice = computed(
     () => this.onFreeQuota() || this.catalog()?.freeModels === 'free_quota',
@@ -219,10 +219,21 @@ export class ChatPage {
     return isLongConversation(tokens, model.contextTokens);
   });
 
-  /** Nome público da marca de cada modelo do catálogo, para as mensagens de erro (#92). */
-  private readonly modelNames = computed(
-    () => new Map((this.catalog()?.models ?? []).map((m) => [m.id, BRAND_LABELS[m.brand]])),
-  );
+  /**
+   * Nome público de cada modelo do catálogo, para as mensagens de erro: a
+   * marca (#92), com o custo quando ela tem mais de uma opção (#102).
+   */
+  private readonly modelNames = computed(() => {
+    const models = this.catalog()?.models ?? [];
+    return new Map(
+      models.map((m) => {
+        const brand = BRAND_LABELS[m.brand];
+        const alone = models.filter((other) => other.brand === m.brand).length === 1;
+        const cost = `~${formatPoints(m.indicativeMicropoints)} pontos por mensagem`;
+        return [m.id, alone ? brand : `${brand} (${cost})`];
+      }),
+    );
+  });
 
   constructor() {
     // Um erro novo fecha a lista no celular (o painel não pode cobrir o
@@ -525,8 +536,8 @@ export class ChatPage {
     } catch (error) {
       this.pending.set(null);
       this.error.set(chatErrorMessage(error, this.modelNames()));
-      // O conjunto de modelos muda com o saldo (#92): o assinante que zerou
-      // passa aos do Free e volta aos do plano com crédito ou recarga.
+      // O conjunto muda quando o saldo acaba (#102): na cota diária valem só os
+      // do Free, e com crédito ou recarga volta o conjunto do plano.
       if (error instanceof ApiRequestError && error.code === 'MODEL_NOT_IN_PLAN') {
         await this.loadCatalog();
       }

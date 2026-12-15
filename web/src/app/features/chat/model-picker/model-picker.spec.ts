@@ -30,6 +30,33 @@ const MODELS: CatalogModel[] = [
   },
 ];
 
+const model = (
+  id: string,
+  brand: CatalogModel['brand'],
+  indicativeMicropoints: number,
+): CatalogModel => ({
+  id,
+  brand,
+  indicativeMicropoints,
+  contextTokens: 8000,
+  acceptsImages: true,
+});
+
+/** Catálogo do Pro (#102): Pro, Plus e Free em cada marca, do mais caro ao mais barato. */
+const PRO_MODELS: CatalogModel[] = [
+  model('claude-opus-5-5', 'claude', 40_000_000),
+  model('claude-haiku-5-5', 'claude', 1_000_000),
+  model('gpt-6-3-astra', 'gpt', 80_000_000),
+  model('gpt-4-1-mini', 'gpt', 3_430_000),
+  model('gpt-4-1-nano', 'gpt', 860_000),
+  model('gemini-4-neon', 'gemini', 30_000_000),
+  model('gemini-3-1-flash-lite', 'gemini', 2_860_000),
+  model('gemini-2-5-flash-lite', 'gemini', 860_000),
+];
+
+/** Texto lido pelo leitor de tela, sem espaços repetidos. */
+const textOf = (el: Element) => el.textContent.replace(/\s+/g, ' ').replace(/ ,/g, ',').trim();
+
 @Component({
   imports: [ModelPicker, ReactiveFormsModule],
   template: `
@@ -100,13 +127,16 @@ describe('ModelPicker', () => {
     expect(combobox.tagName).toBe('BUTTON');
     expect(combobox.getAttribute('aria-haspopup')).toBe('listbox');
     expect(combobox.getAttribute('aria-expanded')).toBe('false');
-    // O nome acessível é "Modelo" seguido do modelo escolhido.
+    // O nome acessível é "Modelo" seguido da marca e do custo do escolhido (#102).
     const [labelId, valueId, ...rest] = required(combobox.getAttribute('aria-labelledby')).split(
       ' ',
     );
     expect(rest).toEqual([]);
     expect(root.querySelector(`#${required(labelId)}`)?.textContent.trim()).toBe('Modelo');
-    expect(root.querySelector(`#${required(valueId)}`)?.textContent.trim()).toBe('Claude');
+    const value = required(root.querySelector(`#${required(valueId)}`));
+    expect(textOf(value)).toBe('Claude, ~0,35 pontos por mensagem');
+    // O custo já está à vista ao lado do seletor: no botão, só o leitor de tela o ouve.
+    expect(textOf(query(value as HTMLElement, '.sr-only'))).toBe(', ~0,35 pontos por mensagem');
     expect(combobox.contains(root.querySelector(`#${required(valueId)}`))).toBe(true);
     expect(listbox()).toBeNull();
   });
@@ -121,7 +151,7 @@ describe('ModelPicker', () => {
     expect(root.querySelector(`#${labelId}`)?.textContent.trim()).toBe('Modelo');
   });
 
-  it('abre a lista com uma opção por marca, com o escolhido marcado e o custo indicativo (#92)', async () => {
+  it('abre a lista agrupada por marca, com o escolhido marcado e o custo indicativo (#102)', async () => {
     const { root, combobox, listbox, options, option, update } = await render();
 
     combobox.click();
@@ -130,10 +160,7 @@ describe('ModelPicker', () => {
     const list = required(listbox());
     expect(combobox.getAttribute('aria-expanded')).toBe('true');
     expect(combobox.getAttribute('aria-controls')).toBe(list.id);
-    expect(list.querySelectorAll('[role="group"]')).toHaveLength(0);
-    expect(
-      options().map((o) => o.querySelector('[data-testid="brand-name"]')?.textContent.trim()),
-    ).toEqual(['Claude', 'GPT', 'Gemini']);
+    expect(list.querySelectorAll('[role="group"]')).toHaveLength(3);
     expect(options().map((o) => o.getAttribute('aria-selected'))).toEqual([
       'true',
       'false',
@@ -146,20 +173,23 @@ describe('ModelPicker', () => {
     expect(root.textContent).not.toMatch(/m0|m1|g1/);
   });
 
-  it('cada opção e o botão mostram o ícone da marca, decorativo, com o nome como rótulo (#92)', async () => {
-    const { combobox, options, update } = await render();
+  it('o cabeçalho de cada marca e o botão mostram o ícone, decorativo, com o nome como rótulo (#102)', async () => {
+    const { combobox, listbox, options, update } = await render();
     const icon = (el: Element) => required(el.querySelector('svg[data-brand]'));
 
     expect(icon(combobox).getAttribute('data-brand')).toBe('claude');
     combobox.click();
     await update();
 
-    expect(options().map((o) => icon(o).getAttribute('data-brand'))).toEqual([
+    const groups = Array.from(required(listbox()).querySelectorAll('[role="group"]'));
+    expect(groups.map((g) => icon(g).getAttribute('data-brand'))).toEqual([
       'claude',
       'gpt',
       'gemini',
     ]);
-    for (const el of [combobox, ...options()]) {
+    // Um ícone por marca, no cabeçalho; a opção não repete.
+    for (const o of options()) expect(o.querySelector('svg[data-brand]')).toBeNull();
+    for (const el of [combobox, ...groups]) {
       expect(icon(el).getAttribute('aria-hidden')).toBe('true');
       expect(icon(el).getAttribute('focusable')).toBe('false');
       // O SVG herda a cor do texto: funciona nos temas claro e escuro.
@@ -185,6 +215,116 @@ describe('ModelPicker', () => {
     expect(note.textContent).toContain('cota diária do Free');
     expect(note.getAttribute('aria-hidden')).toBe('true');
     expect(required(listbox()).contains(note)).toBe(false);
+  });
+
+  describe('várias opções na mesma marca (#102)', () => {
+    async function renderPro() {
+      const ctx = await render();
+      ctx.host.models.set(PRO_MODELS);
+      ctx.host.model.setValue('gpt-4-1-mini');
+      await ctx.update();
+      ctx.combobox.click();
+      await ctx.update();
+      const groups = () =>
+        Array.from(ctx.root.querySelectorAll<HTMLElement>('[role="listbox"] > [role="group"]'));
+      const nameOf = (group: HTMLElement) =>
+        textOf(query(ctx.root, `#${required(group.getAttribute('aria-labelledby'))}`));
+      return { ...ctx, groups, nameOf };
+    }
+
+    it('agrupa por marca, com o nome da marca no grupo e as opções na ordem do catálogo', async () => {
+      const { groups, nameOf } = await renderPro();
+
+      expect(
+        groups().map((g) => [
+          nameOf(g),
+          Array.from(g.querySelectorAll('[role="option"]')).map((o) => textOf(o)),
+        ]),
+      ).toEqual([
+        [
+          'Claude',
+          ['Claude, ~40 pontos por mensagem', 'Claude, ~1 pontos por mensagem, Mais econômica'],
+        ],
+        [
+          'GPT',
+          [
+            'GPT, ~80 pontos por mensagem',
+            'GPT, ~3,43 pontos por mensagem',
+            'GPT, ~0,86 pontos por mensagem, Mais econômica',
+          ],
+        ],
+        [
+          'Gemini',
+          [
+            'Gemini, ~30 pontos por mensagem',
+            'Gemini, ~2,86 pontos por mensagem',
+            'Gemini, ~0,86 pontos por mensagem, Mais econômica',
+          ],
+        ],
+      ]);
+    });
+
+    it('o cabeçalho não é opção: visível, sem papel próprio e fora da navegação', async () => {
+      const { root, groups } = await renderPro();
+
+      for (const group of groups()) {
+        const header = query(root, `#${required(group.getAttribute('aria-labelledby'))}`);
+        expect(header.getAttribute('role')).toBe('presentation');
+        expect(header.hasAttribute('tabindex')).toBe(false);
+        expect(header.classList).not.toContain('sr-only');
+      }
+    });
+
+    it('não mostra nome técnico, id, plano nem a palavra Free', async () => {
+      const { root } = await renderPro();
+
+      expect(root.textContent).not.toMatch(
+        /free|plus|\bpro\b|opus|haiku|astra|\bmini\b|nano|neon|flash|lite/i,
+      );
+    });
+
+    it('marca só a opção escolhida, e o botão diz o custo dela', async () => {
+      const { combobox, options } = await renderPro();
+
+      expect(options().filter((o) => o.getAttribute('aria-selected') === 'true')).toHaveLength(1);
+      expect(options()[3]?.getAttribute('aria-selected')).toBe('true');
+      expect(textOf(combobox)).toBe('GPT, ~3,43 pontos por mensagem');
+    });
+
+    it('as setas passam de uma marca à outra e o Enter escolhe a opção da marca', async () => {
+      const { host, active, key } = await renderPro();
+
+      await key('Home');
+      await key('ArrowDown');
+      expect(textOf(required(active()))).toContain('Claude, ~1 ');
+      await key('ArrowDown');
+      expect(textOf(required(active()))).toContain('GPT, ~80 ');
+      await key('End');
+      expect(textOf(required(active()))).toContain('Gemini, ~0,86 ');
+      await key('Enter');
+      expect(host.model.value).toBe('gemini-2-5-flash-lite');
+    });
+
+    it('escolhe com clique uma opção mais barata da mesma marca', async () => {
+      const { host, options, update } = await renderPro();
+
+      required(options()[4]).click();
+      await update();
+
+      expect(host.model.value).toBe('gpt-4-1-nano');
+    });
+
+    it('com o mesmo custo, nenhuma é a mais econômica; opção única também não', async () => {
+      const { host, options, update } = await renderPro();
+      host.models.set([
+        model('a', 'claude', 1_000_000),
+        model('b', 'gpt', 2_000_000),
+        model('c', 'gpt', 2_000_000),
+      ]);
+      await update();
+
+      for (const o of options()) expect(o.textContent).not.toContain('econômica');
+    });
   });
 
   it('escolhe com clique, fecha e devolve o foco ao combobox', async () => {
@@ -247,7 +387,7 @@ describe('ModelPicker', () => {
       configurable: true,
       value: scrollIntoView,
     });
-    // Lista de 100 px no topo da tela; opções de 60 px empilhadas.
+    // Lista de 100 px no topo da tela; a primeira opção leva junto o cabeçalho da marca (#102).
     const rect = vi
       .spyOn(HTMLElement.prototype, 'getBoundingClientRect')
       .mockImplementation(function (this: HTMLElement) {
@@ -255,7 +395,12 @@ describe('ModelPicker', () => {
         if (this.getAttribute('role') === 'listbox') return new DOMRect(0, 0, 288, 100);
         if (this.getAttribute('role') === 'option' && list) {
           const index = Array.from(list.querySelectorAll('[role="option"]')).indexOf(this);
-          return new DOMRect(0, index * 60 - list.scrollTop, 288, 60);
+          // Cada grupo (uma opção por marca aqui): cabeçalho de 30 px e opção de 60.
+          return new DOMRect(0, index * 90 + 30 - list.scrollTop, 288, 60);
+        }
+        if (this.getAttribute('role') === 'presentation' && list) {
+          const index = Array.from(list.querySelectorAll('[role="presentation"]')).indexOf(this);
+          return new DOMRect(0, index * 90 - list.scrollTop, 288, 30);
         }
         return new DOMRect();
       });
@@ -274,7 +419,7 @@ describe('ModelPicker', () => {
       await key('Home');
       expect(list.scrollTop).toBe(0);
       await key('End');
-      expect(list.scrollTop).toBe(80);
+      expect(list.scrollTop).toBe(170);
       await key('Home');
       expect(list.scrollTop).toBe(0);
       expect(scrollIntoView).not.toHaveBeenCalled();

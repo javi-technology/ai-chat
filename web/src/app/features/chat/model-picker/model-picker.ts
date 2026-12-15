@@ -11,7 +11,13 @@ import {
   viewChild,
 } from '@angular/core';
 import { NG_VALUE_ACCESSOR, type ControlValueAccessor } from '@angular/forms';
-import { BRAND_LABELS, type CatalogModel, type FreeModelsReason } from '@ai-chat/shared';
+import {
+  BRAND_LABELS,
+  BRANDS,
+  type Brand,
+  type CatalogModel,
+  type FreeModelsReason,
+} from '@ai-chat/shared';
 import { BrandIcon } from '../brand-icon/brand-icon';
 import { formatPoints } from '../chat-format';
 import { PANEL_WIDTH_PX, panelPlacement, revealScrollTop } from './panel-position';
@@ -21,16 +27,34 @@ let nextId = 0;
 
 interface PickerItem {
   model: CatalogModel;
-  /** Nome público da marca: o rótulo da opção (#92). */
+  /** Nome público da marca, no nome acessível da opção (#92). */
   label: string;
+  /** Posição na lista inteira, na ordem da tela. */
   index: number;
+  /** Única mais barata entre as várias opções da marca (#102). */
+  cheapest: boolean;
+}
+
+interface PickerGroup {
+  brand: Brand;
+  label: string;
+  items: PickerItem[];
+}
+
+/** O modelo custa menos que todos os outros da marca; opção única não conta. */
+function isCheapest(model: CatalogModel, siblings: readonly CatalogModel[]): boolean {
+  const others = siblings.filter((other) => other.id !== model.id);
+  return (
+    others.length > 0 &&
+    others.every((other) => model.indicativeMicropoints < other.indicativeMicropoints)
+  );
 }
 
 /**
  * Seletor de modelo no padrão "select-only combobox" da WAI-ARIA: o foco fica
  * no botão (`role="combobox"`) e a opção ativa vai em `aria-activedescendant`.
- * Uma opção por marca do plano (#92), com ícone e custo indicativo, sem nome
- * técnico. Liga-se a um `FormControl`, cujo valor é o id do modelo.
+ * Opções agrupadas por marca (#102), cada uma com o custo indicativo, sem nome
+ * técnico nem plano de origem. Liga-se a um `FormControl`, cujo valor é o id do modelo.
  */
 @Component({
   selector: 'app-model-picker',
@@ -46,7 +70,7 @@ interface PickerItem {
 })
 export class ModelPicker implements ControlValueAccessor {
   readonly models = input.required<readonly CatalogModel[]>();
-  /** Por que os modelos são os do Free (#92); `null` nos do próprio plano. */
+  /** `free_quota` na cota diária do Free (#92); `null` com o saldo do plano. */
   readonly freeModels = input<FreeModelsReason | null>(null);
   /** Aviso do motivo: nome acessível do botão e linha visível na lista. */
   protected readonly freeNote = computed(() =>
@@ -83,9 +107,24 @@ export class ModelPicker implements ControlValueAccessor {
   private onChange: (value: string) => void = () => undefined;
   private onTouched: () => void = () => undefined;
 
-  protected readonly items = computed<PickerItem[]>(() =>
-    this.models().map((model, index) => ({ model, label: BRAND_LABELS[model.brand], index })),
-  );
+  /** Marcas com opções, na ordem de `BRANDS`; dentro delas, a ordem do catálogo. */
+  protected readonly groups = computed<PickerGroup[]>(() => {
+    let index = 0;
+    return BRANDS.flatMap((brand) => {
+      const models = this.models().filter((model) => model.brand === brand);
+      if (models.length === 0) return [];
+      const label = BRAND_LABELS[brand];
+      const items = models.map((model) => ({
+        model,
+        label,
+        index: index++,
+        cheapest: isCheapest(model, models),
+      }));
+      return [{ brand, label, items }];
+    });
+  });
+
+  protected readonly items = computed<PickerItem[]>(() => this.groups().flatMap((g) => g.items));
 
   protected readonly selected = computed(
     () => this.items().find((item) => item.model.id === this.value()) ?? null,
@@ -109,18 +148,28 @@ export class ModelPicker implements ControlValueAccessor {
       // contêiner da página na horizontal.
       const view = list.getBoundingClientRect();
       const item = option.getBoundingClientRect();
+      // A primeira opção da marca traz junto o cabeçalho dela (#102).
+      const header = option.previousElementSibling;
+      const top =
+        header?.getAttribute('role') === 'presentation'
+          ? header.getBoundingClientRect().top
+          : item.top;
       list.scrollTop = revealScrollTop({
         scrollTop: list.scrollTop,
         viewTop: view.top,
         viewHeight: view.height,
-        itemTop: item.top,
-        itemHeight: item.height,
+        itemTop: top,
+        itemHeight: item.bottom - top,
       });
     });
   }
 
   protected optionId(index: number): string {
     return `${this.idPrefix}-option-${String(index)}`;
+  }
+
+  protected groupId(brand: Brand): string {
+    return `${this.idPrefix}-group-${brand}`;
   }
 
   writeValue(value: string | null): void {
@@ -279,7 +328,7 @@ export class ModelPicker implements ControlValueAccessor {
     );
   }
 
-  /** Vai à próxima marca (depois da ativa, em ciclo) que começa com a letra. */
+  /** Vai à próxima opção (depois da ativa, em ciclo) cuja marca começa com a letra. */
   private typeahead(key: string): void {
     const items = this.items();
     const letter = key.toLocaleLowerCase('pt-BR');
