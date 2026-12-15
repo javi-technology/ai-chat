@@ -2,6 +2,8 @@ import { testDb, seedConversionRate, ledgerSum, testUid } from '../testing/fires
 import { HttpError } from '../errors';
 import { Timestamp } from 'firebase-admin/firestore';
 import { creditAllowance, creditTopUp, readWallet } from './credits';
+import { reserve } from './reservation';
+import { settle } from './settlement';
 
 const db = testDb();
 const RATE = 2857;
@@ -175,17 +177,79 @@ describe('creditAllowance com pacotes (#91)', () => {
     expect(await readWallet(db, uid)).toMatchObject({ franchiseMicropoints: 2 * MONTHLY });
   });
 
-  it('teto 2× atingido: não cria lançamento nem pacote, e não corta o saldo', async () => {
+  it('teto 2× atingido: grava o lançamento do período zerado, sem pacote e sem cortar o saldo', async () => {
     const uid = testUid();
     await paid(uid, '2026-12', DEC);
     await paid(uid, '2027-01', JAN);
 
     await paid(uid, '2027-02', FEB);
 
-    expect((await db.doc(`users/${uid}/ledger/allowance-2027-02_allowance`).get()).exists).toBe(
-      false,
-    );
+    const entry = await db.doc(`users/${uid}/ledger/allowance-2027-02_allowance`).get();
+    expect(entry.data()).toMatchObject({
+      type: 'allowance',
+      source: 'plan',
+      amountMicropoints: 0,
+      franchiseMicropoints: 0,
+      topupMicropoints: 0,
+    });
+    expect(entry.get('lotId')).toBeUndefined();
+    expect((await lotsOf(uid)).map((l) => l.id)).toEqual(['2026-12', '2027-01']);
     expect(await readWallet(db, uid)).toMatchObject({ franchiseMicropoints: 2 * MONTHLY });
+    expect(await ledgerSum(db, uid)).toBe(2 * MONTHLY);
+  });
+
+  it('no teto em 01/02, gastar em 02/02 não libera crédito tardio do mesmo período', async () => {
+    const uid = testUid();
+    await paid(uid, '2026-12', DEC);
+    await paid(uid, '2027-01', JAN);
+    await paid(uid, '2027-02', new Date('2027-02-01T15:00:00Z'));
+    const spentAt = new Date('2027-02-02T15:00:00Z');
+    await reserve(db, {
+      uid,
+      requestId: 'gasto',
+      worstCaseNanoUsd: 5_000,
+      alternatives: [],
+      now: spentAt,
+    });
+    await settle(db, {
+      uid,
+      requestId: 'gasto',
+      costNanoUsd: 5_000,
+      model: 'm',
+      tokensIn: 1,
+      tokensOut: 1,
+      finishReason: 'stop',
+      deliveredText: true,
+      now: spentAt,
+    });
+
+    await paid(uid, '2027-02', new Date('2027-02-02T16:00:00Z'));
+
+    expect(await readWallet(db, uid)).toMatchObject({
+      franchiseMicropoints: 2 * MONTHLY - 5_000,
+    });
+    expect(await ledgerSum(db, uid)).toBe(2 * MONTHLY - 5_000);
+  });
+
+  it('downgrade de Pro para Plus no meio do mês não concede de novo o período já fechado pelo teto', async () => {
+    const uid = testUid();
+    const PRO = 3 * MONTHLY;
+    await paid(uid, '2026-12', DEC, PRO);
+    await paid(uid, '2027-01', JAN, PRO);
+    // Pro no teto em fevereiro: o período fecha com lançamento zerado.
+    await paid(uid, '2027-02', new Date('2027-02-01T15:00:00Z'), PRO);
+    // Gasta até ficar abaixo do teto do Plus (2× 5.000 pontos).
+    await db.doc(`wallets/${uid}`).update({
+      franchiseMicropoints: MONTHLY,
+      franchiseLots: (await lotsOf(uid)).map((l, i) => ({
+        ...l,
+        micropoints: i === 0 ? MONTHLY : 0,
+      })),
+    });
+
+    await paid(uid, '2027-02', new Date('2027-02-15T15:00:00Z'), MONTHLY);
+
+    expect(await readWallet(db, uid)).toMatchObject({ franchiseMicropoints: MONTHLY });
   });
 
   it('expira o pacote aos 3 meses com baixa rastreável e idempotente no ledger', async () => {
@@ -258,9 +322,8 @@ describe('creditAllowance com pacotes (#91)', () => {
     await paid(uid, '2027-01', JAN, MONTHLY);
 
     expect(await readWallet(db, uid)).toMatchObject({ franchiseMicropoints: 3 * MONTHLY });
-    expect((await db.doc(`users/${uid}/ledger/allowance-2027-01_allowance`).get()).exists).toBe(
-      false,
-    );
+    const entry = await db.doc(`users/${uid}/ledger/allowance-2027-01_allowance`).get();
+    expect(entry.get('amountMicropoints')).toBe(0);
   });
 
   it('downgrade para o Free: os pacotes mantêm a validade e a franquia do dia entra inteira', async () => {

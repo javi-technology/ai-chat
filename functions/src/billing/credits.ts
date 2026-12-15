@@ -101,24 +101,27 @@ export async function creditAllowance(db: Firestore, input: AllowanceInput): Pro
         lot,
       });
       const amount = granted.credit + granted.forgiven;
+      // Lançamento sempre gravado, mesmo zerado pelo teto: fecha o período
+      // (sem crédito tardio depois de um gasto no mesmo mês) e deixa o
+      // bloqueio pelo teto auditável, sem mudar a soma do ledger.
+      createLedgerEntry(tx, db, {
+        uid,
+        type: 'allowance',
+        source: 'plan',
+        requestId,
+        ...(granted.credit > 0
+          ? { lotId: periodId, lotExpiresAt: Timestamp.fromMillis(expiresAtMs) }
+          : {}),
+        amountMicropoints: amount,
+        franchiseMicropoints: amount,
+        topupMicropoints: 0,
+        costNanoUsd: null,
+        ...rate,
+        model: null,
+        tokensIn: null,
+        tokensOut: null,
+      });
       if (amount > 0) {
-        createLedgerEntry(tx, db, {
-          uid,
-          type: 'allowance',
-          source: 'plan',
-          requestId,
-          ...(granted.credit > 0
-            ? { lotId: periodId, lotExpiresAt: Timestamp.fromMillis(expiresAtMs) }
-            : {}),
-          amountMicropoints: amount,
-          franchiseMicropoints: amount,
-          topupMicropoints: 0,
-          costNanoUsd: null,
-          ...rate,
-          model: null,
-          tokensIn: null,
-          tokensOut: null,
-        });
         // A concessão encerra a cota do Free: a marca da cota (aviso na tela)
         // sai; o saldo da cota fica como está.
         const unmarked = { ...wallet };
