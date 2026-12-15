@@ -1,4 +1,5 @@
 import { FieldValue, Timestamp, type Firestore, type Transaction } from 'firebase-admin/firestore';
+import { logger } from 'firebase-functions';
 import { LEGACY_LOT_ID, lotsTotal, type FranchiseLot, type LotKind } from './lots';
 
 /**
@@ -68,6 +69,27 @@ function toStoredLot(lot: FranchiseLot): StoredLot {
   };
 }
 
+/**
+ * Pacotes gravados na carteira. Ausentes, `undefined` (carteira anterior à
+ * #91). Fora do formato, falha fechado com log estruturado: descartar um
+ * pacote truncaria o saldo, que a próxima escrita gravaria.
+ */
+function lotsFromStore(stored: unknown): FranchiseLot[] | undefined {
+  if (stored === undefined) return undefined;
+  if (!Array.isArray(stored)) {
+    logger.error('billing.wallet_invalid_lots', { reason: 'not_array' });
+    throw new Error('Carteira com pacotes de franquia fora do formato.');
+  }
+  return stored.map((value: unknown, index) => {
+    const lot = toLot(value);
+    if (lot === null) {
+      logger.error('billing.wallet_invalid_lots', { reason: 'invalid_lot', index });
+      throw new Error('Carteira com pacotes de franquia fora do formato.');
+    }
+    return lot;
+  });
+}
+
 /** Carteira inexistente é saldo zero de verdade: o ledger dela está vazio. */
 export async function readWalletInTransaction(
   tx: Transaction,
@@ -77,10 +99,7 @@ export async function readWalletInTransaction(
   const doc = await tx.get(walletRef(db, uid));
   const freeQuotaPeriodId: unknown = doc.get('freeQuotaPeriodId');
   const freeQuotaMicropoints: unknown = doc.get('freeQuotaMicropoints');
-  const storedLots: unknown = doc.get('franchiseLots');
-  const franchiseLots = Array.isArray(storedLots)
-    ? storedLots.map(toLot).filter((lot) => lot !== null)
-    : undefined;
+  const franchiseLots = lotsFromStore(doc.get('franchiseLots'));
   return {
     franchiseMicropoints: numberOrZero(doc.get('franchiseMicropoints')),
     topupMicropoints: numberOrZero(doc.get('topupMicropoints')),
