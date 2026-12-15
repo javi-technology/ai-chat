@@ -172,7 +172,7 @@ function safetyTurns(context: readonly ContextMessage[]) {
   }));
 }
 
-/** Modelos do conjunto ativo que caberiam no saldo, para a sugestão do `402`. */
+/** Modelos liberados (do plano e dos inferiores, #102) que caberiam no saldo, para a sugestão do `402`. */
 async function alternativesFor(
   db: Firestore,
   plan: Plan,
@@ -310,12 +310,12 @@ export function sendMessage({
     // Mesmo instante na franquia (baixa dos vencidos, #91) e no gatilho (#92).
     const at = now();
     await ensureAllowance(db, uid, planId, plan, at);
-    // Só os modelos do conjunto ativo (#92): o do plano ou, para o assinante
-    // que zerou, os do Free. Depois da franquia, que pode trazer saldo novo, e
+    // Só os modelos liberados (#102): os do plano e dos inferiores ou, para o
+    // assinante que zerou, os do Free. Depois da franquia, que pode trazer saldo novo, e
     // antes de ler histórico e anexos ou conferir imagem e contexto.
     const active = await resolveActiveModels(db, { uid, planId, plan, now: at });
     if (!activeModelIds(active).includes(model.id)) throw modelNotInPlanError();
-    // No conjunto do Free valem os limites do Free (#92).
+    // Na cota diária valem os limites do Free; fora dela, os do plano (#102).
     const limits = effectivePlan(plan, active);
     const vision = acceptsImages(model);
     if (body.attachments.length > 0 && !vision) throw imageNotSupportedError();

@@ -1,13 +1,77 @@
+import type { CatalogModel } from '@ai-chat/shared';
 import { ApiRequestError } from '../../core/api/account-api';
 
 const MICROPOINTS_PER_POINT = 1_000_000;
 
-const POINTS = new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 2 });
+/** Casas decimais normais dos pontos e as de um microponto exato. */
+const POINTS_DECIMALS = 2;
+const EXACT_DECIMALS = 6;
+
+const POINTS = new Intl.NumberFormat('pt-BR', { maximumFractionDigits: EXACT_DECIMALS });
 
 /** Micropontos → pontos na tela, com até duas casas, arredondando para cima. */
-export function formatPoints(micropoints: number): string {
-  const hundredths = Math.ceil(micropoints / (MICROPOINTS_PER_POINT / 100));
-  return POINTS.format(hundredths / 100);
+export function formatPoints(micropoints: number, decimals = POINTS_DECIMALS): string {
+  const scale = 10 ** decimals;
+  return POINTS.format(Math.ceil(micropoints / (MICROPOINTS_PER_POINT / scale)) / scale);
+}
+
+/** O que distingue uma opção das outras da mesma marca (#102). */
+export interface OptionLabel {
+  /** Custo em pontos, com as casas que o separam dos vizinhos. */
+  points: string;
+  /** Posição entre opções de custo exato igual; `null` sem empate ou na última. */
+  qualifier: string | null;
+}
+
+type PricedModel = Pick<CatalogModel, 'id' | 'brand' | 'indicativeMicropoints'>;
+
+/** Menor número de casas que separa os custos diferentes que a tela mostraria iguais. */
+function decimalsFor(costs: readonly number[]): number {
+  const distinct = [...new Set(costs)];
+  let decimals = POINTS_DECIMALS;
+  while (
+    decimals < EXACT_DECIMALS &&
+    new Set(distinct.map((cost) => formatPoints(cost, decimals))).size < distinct.length
+  ) {
+    decimals += 1;
+  }
+  return decimals;
+}
+
+/**
+ * Qualificador entre opções de custo exato igual, do plano mais alto para o
+ * mais baixo (no máximo três, uma por plano). A última fica sem nada.
+ */
+function tieQualifier(position: number, total: number): string | null {
+  if (position === total - 1) return null;
+  return position === 0 ? 'Mais avançada' : 'Intermediária';
+}
+
+/**
+ * Rótulo de cada opção, por id, na ordem do catálogo. O empate é pelo valor
+ * já formatado: custos que só coincidem no arredondamento ganham casas; com o
+ * custo exato igual, vale o qualificador de `tieQualifier`.
+ */
+export function optionLabels(models: readonly PricedModel[]): Map<string, OptionLabel> {
+  return new Map(
+    models.map((model) => {
+      const cost = model.indicativeMicropoints;
+      const tied = models.filter(
+        (other) =>
+          other.brand === model.brand &&
+          formatPoints(other.indicativeMicropoints) === formatPoints(cost),
+      );
+      const same = tied.filter((other) => other.indicativeMicropoints === cost);
+      const decimals = decimalsFor(tied.map((other) => other.indicativeMicropoints));
+      return [
+        model.id,
+        {
+          points: formatPoints(cost, decimals),
+          qualifier: tieQualifier(same.indexOf(model), same.length),
+        },
+      ];
+    }),
+  );
 }
 
 const SAO_PAULO_DAY = new Intl.DateTimeFormat('en-CA', {

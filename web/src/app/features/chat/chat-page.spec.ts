@@ -209,27 +209,15 @@ describe('ChatPage', () => {
         'Seu saldo do plano acabou. Você está usando a cota diária do Free, que só paga modelos do Free e renova todo dia.',
       );
       expect(liveRegionsOf(notice)).toEqual([query(root, '[aria-label="Mensagens"]')]);
-      expect(root.querySelector('[data-testid="paid-leftover"]')).toBeNull();
     });
 
-    it('avisa que a sobra paga segue nos modelos do Free (#92)', async () => {
-      const { data, root, update } = await render((api) => {
-        api.catalog.mockResolvedValue({ ...CATALOG, planId: 'pro', freeModels: 'paid_leftover' });
+    it('com o saldo do plano, nenhum aviso de troca de modelos (#102)', async () => {
+      const { root } = await render((api) => {
+        api.catalog.mockResolvedValue({ ...CATALOG, planId: 'pro' });
       });
-      const notice = () => root.querySelector('[data-testid="paid-leftover"]');
 
-      expect(required(notice()).textContent.replace(/\s+/g, ' ').trim()).toBe(
-        'Seu saldo não cobre mais os modelos do seu plano. Os modelos do Free seguem disponíveis com o saldo restante e a cota diária do Free.',
-      );
-      // Anunciado uma vez só, pela região viva do log.
-      expect(liveRegionsOf(required(notice()))).toEqual([query(root, '[aria-label="Mensagens"]')]);
       expect(root.querySelector('[data-testid="free-quota"]')).toBeNull();
-
-      // A sobra acabou e a cota do dia entrou: vale o aviso da cota.
-      data.freeQuotaDay$.next(todayInSaoPaulo());
-      await update();
-      expect(notice()).toBeNull();
-      expect(root.querySelector('[data-testid="free-quota"]')).not.toBeNull();
+      expect(query(root, '[aria-label="Mensagens"]').textContent).not.toContain('Free');
     });
 
     it('mostra o saldo em pontos e "sem dado" quando a carteira não existe', async () => {
@@ -354,7 +342,7 @@ describe('ChatPage', () => {
       expect(query(root, '[data-testid="balance"]').textContent).toContain('indisponível');
     });
 
-    it('lista as marcas do plano com ícone e custo indicativo, sem nome técnico (#92)', async () => {
+    it('lista os modelos por marca com ícone e custo indicativo, sem nome técnico (#102)', async () => {
       const { root, update } = await render();
 
       const combobox = query(root, '[role="combobox"]');
@@ -362,11 +350,10 @@ describe('ChatPage', () => {
       expect(combobox.textContent).toContain('Claude');
       combobox.click();
       await update();
-      const options = Array.from(root.querySelectorAll('[role="option"]'));
+      const groups = Array.from(root.querySelectorAll('[role="listbox"] > [role="group"]'));
       expect(
-        options.map((o) => o.querySelector('svg[data-brand]')?.getAttribute('data-brand')),
+        groups.map((g) => g.querySelector('svg[data-brand]')?.getAttribute('data-brand')),
       ).toEqual(['claude', 'gpt', 'gemini']);
-      expect(root.querySelectorAll('[role="listbox"] [role="group"]')).toHaveLength(0);
       expect(query(root, '[data-testid="indicative-cost"]').textContent).toContain(
         '~0,35 pontos por mensagem',
       );
@@ -637,6 +624,125 @@ describe('ChatPage', () => {
 
       expect(query(root, '[data-testid="chat-error"]').textContent).toContain(
         'Escolha um modelo mais barato: GPT.',
+      );
+    });
+
+    it('saldo insuficiente distingue pelo custo os modelos da mesma marca (#102)', async () => {
+      const { api, root, update } = await render((fake) => {
+        const base = { contextTokens: 8000, acceptsImages: true };
+        fake.catalog.mockResolvedValue({
+          ...CATALOG,
+          planId: 'plus',
+          models: [
+            { ...base, id: 'claude-haiku', brand: 'claude', indicativeMicropoints: 1_000_000 },
+            { ...base, id: 'gpt-mini', brand: 'gpt', indicativeMicropoints: 3_430_000 },
+            { ...base, id: 'gpt-nano', brand: 'gpt', indicativeMicropoints: 860_000 },
+          ],
+        });
+      });
+      api.sendMessage.mockRejectedValue(
+        new ApiRequestError('INSUFFICIENT_BALANCE', 'Saldo insuficiente.', 402, {
+          alternativeModels: ['gpt-nano', 'claude-haiku'],
+        }),
+      );
+
+      typeDraft(root, 'Oi');
+      await update();
+      sendButton(root).click();
+      await update();
+
+      expect(query(root, '[data-testid="chat-error"]').textContent).toContain(
+        'Escolha um modelo mais barato: GPT (~0,86 pontos), Claude.',
+      );
+    });
+
+    it('custos que só coincidem no arredondamento saem diferentes no 402 e ao lado do seletor (#102)', async () => {
+      const { api, root, update } = await render((fake) => {
+        const base = { contextTokens: 8000, acceptsImages: true, brand: 'claude' as const };
+        fake.catalog.mockResolvedValue({
+          ...CATALOG,
+          planId: 'plus',
+          models: [
+            { ...base, id: 'a', indicativeMicropoints: 9_999_000 },
+            { ...base, id: 'b', indicativeMicropoints: 9_996_000 },
+          ],
+        });
+      });
+      api.sendMessage.mockRejectedValue(
+        new ApiRequestError('INSUFFICIENT_BALANCE', 'Saldo insuficiente.', 402, {
+          alternativeModels: ['b', 'a'],
+        }),
+      );
+      expect(query(root, '[data-testid="indicative-cost"]').textContent).toContain('~9,999 pontos');
+
+      typeDraft(root, 'Oi');
+      await update();
+      sendButton(root).click();
+      await update();
+
+      expect(query(root, '[data-testid="chat-error"]').textContent).toContain(
+        'Claude (~9,996 pontos), Claude (~9,999 pontos).',
+      );
+    });
+
+    it('com o mesmo custo exato, o 402 e o texto ao lado do seletor dizem qual é a mais avançada (#102)', async () => {
+      const { api, root, update } = await render((fake) => {
+        const base = { contextTokens: 8000, acceptsImages: true, brand: 'claude' as const };
+        fake.catalog.mockResolvedValue({
+          ...CATALOG,
+          planId: 'plus',
+          models: [
+            { ...base, id: 'a', indicativeMicropoints: 10_000_000 },
+            { ...base, id: 'b', indicativeMicropoints: 10_000_000 },
+          ],
+        });
+      });
+      api.sendMessage.mockRejectedValue(
+        new ApiRequestError('INSUFFICIENT_BALANCE', 'Saldo insuficiente.', 402, {
+          alternativeModels: ['b', 'a'],
+        }),
+      );
+      const cost = query(root, '[data-testid="indicative-cost"]').textContent;
+      expect(cost.replace(/\s+/g, ' ').trim()).toBe('~10 pontos por mensagem, mais avançada');
+
+      typeDraft(root, 'Oi');
+      await update();
+      sendButton(root).click();
+      await update();
+
+      expect(query(root, '[data-testid="chat-error"]').textContent).toContain(
+        'Claude (~10 pontos), Claude (~10 pontos, mais avançada).',
+      );
+    });
+
+    it('com três custos exatos iguais, o 402 diz qual é a mais avançada e qual é a intermediária (#102)', async () => {
+      const { api, root, update } = await render((fake) => {
+        const base = { contextTokens: 8000, acceptsImages: true, brand: 'claude' as const };
+        fake.catalog.mockResolvedValue({
+          ...CATALOG,
+          planId: 'pro',
+          models: [
+            { ...base, id: 'a', indicativeMicropoints: 10_000_000 },
+            { ...base, id: 'b', indicativeMicropoints: 10_000_000 },
+            { ...base, id: 'c', indicativeMicropoints: 10_000_000 },
+          ],
+        });
+      });
+      api.sendMessage.mockRejectedValue(
+        new ApiRequestError('INSUFFICIENT_BALANCE', 'Saldo insuficiente.', 402, {
+          alternativeModels: ['c', 'b', 'a'],
+        }),
+      );
+      const cost = query(root, '[data-testid="indicative-cost"]').textContent;
+      expect(cost.replace(/\s+/g, ' ').trim()).toBe('~10 pontos por mensagem, mais avançada');
+
+      typeDraft(root, 'Oi');
+      await update();
+      sendButton(root).click();
+      await update();
+
+      expect(query(root, '[data-testid="chat-error"]').textContent).toContain(
+        'Claude (~10 pontos), Claude (~10 pontos, intermediária), Claude (~10 pontos, mais avançada).',
       );
     });
 

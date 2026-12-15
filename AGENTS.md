@@ -114,25 +114,31 @@ seção CI/CD).
 PLAN_UNAVAILABLE`/`MODEL_UNAVAILABLE`. No emulador, `npm run seed:emulator
 -w functions`. A franquia do período entra em `GET /catalog` e no envio
   (`ensureAllowance`); o valor por plano ainda é pendente do bloco 3.
-- **Marcas no seletor (desde a #92)**: `plans/{planId}.models` liga cada
-  marca (`claude`, `gpt`, `gemini`, `BRANDS` em `shared`) a um `models/{id}`;
-  o `GET /catalog` devolve só essas entradas (`brand`, sem nome técnico) e o
-  envio recusa outro modelo com `403 MODEL_NOT_IN_PLAN`. O `tiers` do plano é
-  ignorado; o `tier` do modelo segue só para o raciocínio. O conjunto ativo
-  fica num ponto só (`functions/src/chat/active-models.ts`): o assinante
-  cujo saldo pago não cobre o pior caso mínimo do plano (5 tokens de entrada
-  e o `maxTokens` do plano no modelo mais barato dele) usa os modelos do Free,
-  com os limites do Free (`effectivePlan`), e o catálogo leva `freeModels`
-  (`paid_leftover` enquanto a sobra paga cobre um modelo do Free,
-  `free_quota` depois; `null` no próprio plano). O saldo do gatilho é o
-  `summarizeBalance` da #91 sem a cota do Free (desconta o reservado e o
-  pacote vencido sem baixa), lido no mesmo instante da franquia. A cota só
-  paga nesse modo.
+- **Modelos no seletor (#92, #102)**: `plans/{planId}.models` liga cada
+  marca (`claude`, `gpt`, `gemini`, `BRANDS` em `shared`) a um `models/{id}`.
+  O assinante escolhe entre os do plano e os dos planos inferiores; o
+  `GET /catalog` os devolve por marca, sem repetir o mesmo id nela, do mais caro
+  para o mais barato (empate: plano mais alto antes), sem nome técnico nem plano
+  de origem, e o envio recusa outro modelo com `403 MODEL_NOT_IN_PLAN`. Todos
+  usam o saldo e os limites do plano do assinante. O `tiers` do plano é
+  ignorado; o `tier` do modelo segue só para o raciocínio. O conjunto fica num
+  ponto só (`functions/src/chat/active-models.ts`). Não há rebaixamento
+  automático: saldo curto dá `402` com alternativas. Só quando o saldo pago não
+  cobre o pior caso mínimo (5 tokens de entrada e o `maxTokens` do plano) do
+  mais barato dos acessíveis valem só os modelos e os limites do Free
+  (`effectivePlan`), com `freeModels: 'free_quota'` no catálogo. O saldo do
+  gatilho é o `summarizeBalance` da #91 sem a cota do Free (desconta o reservado
+  e o pacote vencido sem baixa), lido no mesmo instante da franquia. A cota só
+  paga nesse modo. Plano inferior ilegível fica de fora; sem `plans/free`, a
+  cota não entra.
   O envio resolve o conjunto logo depois do `readModel`, antes de imagem,
-  histórico e contexto. A web mostra um aviso por motivo no log e, no
-  `403 MODEL_NOT_IN_PLAN`, recarrega o catálogo mantendo a marca. Ícones em
+  histórico e contexto. A web mostra o aviso da cota no log e, no
+  `403 MODEL_NOT_IN_PLAN`, recarrega o catálogo mantendo a marca. O
+  `ModelPicker` agrupa por marca e nunca mostra nome técnico nem o plano do
+  modelo. Ícones em
   `web/src/app/features/chat/brand-icon/` (lobe-icons, MIT; ver README).
-  Nos testes, o `seedChat` põe o modelo novo como o `gpt` do plano.
+  Nos testes, o `seedChat` põe o modelo novo como o `gpt` do plano; teste com
+  Pro também precisa gravar `plans/plus`, que o emulador guarda entre arquivos.
 - **Sincronização do catálogo (desde a #86)**: `sincronizarModelos`
   (`onSchedule` às 03:00 de `America/Sao_Paulo`, `maxInstances: 1`) chama
   `runModelSync` (`functions/src/catalog/sync.ts`), que lê o

@@ -1,47 +1,74 @@
 import type { Firestore } from 'firebase-admin/firestore';
+import { logger } from 'firebase-functions';
 import {
+  BRANDS,
   estimateContextTokens,
   summarizeBalance,
-  type FreeModelsReason,
+  type Brand,
   type PlanId,
 } from '@ai-chat/shared';
 import { nanoUsdToMicropoints } from '../billing/conversion';
 import { readCurrentConversionRate } from '../billing/conversion-rate';
 import { worstCaseNanoUsd } from '../billing/worst-case';
 import { readWalletInTransaction, type Wallet } from '../billing/wallet';
-import {
-  listModels,
-  modelPrice,
-  planModelIds,
-  readPlan,
-  type CatalogEntry,
-  type Plan,
-} from '../catalog/catalog';
+import { listModels, modelPrice, readPlan, type CatalogEntry, type Plan } from '../catalog/catalog';
+
+/** Modelo liberado para o usuário, na marca em que aparece no seletor. */
+export interface ActiveModel {
+  brand: Brand;
+  id: string;
+}
 
 /**
- * Modelos que o usuário pode usar agora (#92): os que o seletor mostra e os
- * únicos que o envio aceita.
+ * Modelos que o usuário pode usar agora: os que o seletor mostra e os únicos
+ * que o envio aceita. Sem repetir modelo na mesma marca; os do próprio plano
+ * vêm antes dos inferiores.
  *
- * - `plan`: os do próprio plano.
- * - `free_quota`: assinante cujo saldo pago não cobre a menor mensagem do
- *   plano. Valem os modelos do Free; `reason` diz se a sobra paga ainda cobre
- *   um deles (`paid_leftover`) ou se só resta a cota diária (`free_quota`).
- * - `unknown`: assinante com `plans/free` ilegível. Valem os do plano, e a
- *   cota não entra (a reserva falha fechado se o saldo pago não cobrir).
+ * - `plan`: os do próprio plano e dos planos inferiores (#102), pagos pelo
+ *   saldo do plano e com os limites dele.
+ * - `free_quota`: assinante cujo saldo pago não cobre nenhuma mensagem de
+ *   nenhum modelo acessível. Valem só os modelos e os limites do Free.
+ * - `unknown`: assinante com `plans/free` ilegível. Valem os demais modelos
+ *   acessíveis, e a cota não entra (a reserva falha fechado se o saldo pago
+ *   não cobrir).
  */
 export type ActiveModels =
-  | { mode: 'plan'; models: Plan['models'] }
-  | { mode: 'free_quota'; models: Plan['models']; free: Plan; reason: FreeModelsReason }
-  | { mode: 'unknown'; models: Plan['models'] };
+  | { mode: 'plan'; models: readonly ActiveModel[] }
+  | { mode: 'free_quota'; models: readonly ActiveModel[]; free: Plan }
+  | { mode: 'unknown'; models: readonly ActiveModel[] };
+
+/** Planos abaixo de cada um, do mais alto para o mais baixo (#102). */
+const LOWER_PLANS: Record<PlanId, readonly PlanId[]> = {
+  free: [],
+  plus: ['free'],
+  pro: ['plus', 'free'],
+};
+
+/** Plano inferior; ilegível, `null`: os modelos dele ficam de fora, sem derrubar o chat. */
+async function readLowerPlan(db: Firestore, planId: PlanId): Promise<Plan | null> {
+  try {
+    return await readPlan(db, planId);
+  } catch {
+    logger.warn('catalog.lower_plan_unavailable', { planId });
+    return null;
+  }
+}
+
+/** Modelos dos planos por marca, sem repetir o mesmo modelo dentro dela. */
+function modelsOf(plans: readonly Plan[]): ActiveModel[] {
+  return BRANDS.flatMap((brand) => {
+    const ids = plans.map((plan) => plan.models[brand]).filter((id) => id !== undefined);
+    return [...new Set(ids)].map((id) => ({ brand, id }));
+  });
+}
 
 /**
- * Decisão da Bússola (#92, opção A, corrigida na revisão): o assinante passa
- * aos modelos do Free quando o saldo pago (plano mais recarga) não cobre o
- * pior caso da menor mensagem no modelo mais barato do próprio plano, com o
- * `max_tokens` do plano. A sobra paga segue nos modelos do Free até ficar
- * abaixo do pior caso deles, e então entra a cota diária (bloco 2). Com
- * crédito do plano ou recarga, volta aos modelos do plano. No Free, valem
- * sempre os do plano.
+ * Modelos acessíveis (#102): o assinante escolhe entre os do próprio plano e
+ * os dos planos inferiores, sem rebaixamento automático. Só quando o saldo
+ * pago (plano mais recarga) não cobre o pior caso da menor mensagem no mais
+ * barato deles, com o `max_tokens` do plano, valem apenas os modelos do Free,
+ * onde entra a cota diária (bloco 2). Com crédito do plano ou recarga, volta o
+ * conjunto inteiro. No Free, valem sempre os do plano.
  */
 export async function resolveActiveModels(
   db: Firestore,
@@ -61,13 +88,12 @@ export async function resolveActiveModels(
     catalog?: { models: readonly CatalogEntry[]; pointsPerUsd: number; wallet: Wallet };
   },
 ): Promise<ActiveModels> {
-  if (planId === 'free') return { mode: 'plan', models: plan.models };
-  let free: Plan;
-  try {
-    free = await readPlan(db, 'free');
-  } catch {
-    return { mode: 'unknown', models: plan.models };
-  }
+  if (planId === 'free') return { mode: 'plan', models: modelsOf([plan]) };
+  const lower = await Promise.all(LOWER_PLANS[planId].map((id) => readLowerPlan(db, id)));
+  const models = modelsOf([plan, ...lower.filter((item) => item !== null)]);
+  // O Free é sempre o último dos inferiores.
+  const free = lower.at(-1) ?? null;
+  if (free === null) return { mode: 'unknown', models };
   const [entries, { wallet, pointsPerUsd }] = await Promise.all([
     catalog?.models ?? listModels(db),
     catalog ??
@@ -79,14 +105,11 @@ export async function resolveActiveModels(
         { readOnly: true },
       ),
   ]);
-  const paid = paidAvailableMicropoints(wallet, now);
-  const planMinimum = minimumMessageMicropoints(entries, plan, pointsPerUsd);
-  if (planMinimum !== null && paid < planMinimum) {
-    const freeMinimum = minimumMessageMicropoints(entries, free, pointsPerUsd);
-    const reason = freeMinimum !== null && paid >= freeMinimum ? 'paid_leftover' : 'free_quota';
-    return { mode: 'free_quota', models: free.models, free, reason };
+  const minimum = minimumMessageMicropoints(entries, models, plan.maxTokens, pointsPerUsd);
+  if (minimum !== null && paidAvailableMicropoints(wallet, now) < minimum) {
+    return { mode: 'free_quota', models: modelsOf([free]), free };
   }
-  return { mode: 'plan', models: plan.models };
+  return { mode: 'plan', models };
 }
 
 /**
@@ -104,22 +127,23 @@ function paidAvailableMicropoints(wallet: Wallet, now: Date): number {
 const MINIMUM_INPUT_TOKENS = estimateContextTokens(['.']);
 
 /**
- * Pior caso da menor mensagem no modelo mais barato do plano, com o
- * `max_tokens` dele, em micropontos; `null` sem modelo visível no plano.
+ * Pior caso da menor mensagem no mais barato dos modelos, com o `max_tokens`
+ * dado, em micropontos; `null` sem modelo visível.
  */
-export function minimumMessageMicropoints(
+function minimumMessageMicropoints(
   entries: readonly CatalogEntry[],
-  plan: Pick<Plan, 'models' | 'maxTokens'>,
+  models: readonly ActiveModel[],
+  maxTokens: number,
   pointsPerUsd: number,
 ): number | null {
-  const ids = planModelIds(plan);
+  const ids = new Set(models.map((model) => model.id));
   const costs = entries
-    .filter((entry) => ids.includes(entry.id))
+    .filter((entry) => ids.has(entry.id))
     .map((entry) =>
       nanoUsdToMicropoints(
         worstCaseNanoUsd({
           inputTokens: MINIMUM_INPUT_TOKENS,
-          maxTokens: plan.maxTokens,
+          maxTokens,
           models: [modelPrice(entry)],
         }),
         pointsPerUsd,
@@ -129,16 +153,16 @@ export function minimumMessageMicropoints(
 }
 
 /**
- * Limites que valem no envio e no catálogo (#92, decisão da Bússola): no
- * conjunto do Free, com a sobra paga ou com a cota diária, valem o
- * `maxTokens` e o `contextTokens` do Free. Fora dele, os do próprio plano.
+ * Limites que valem no envio e no catálogo: com a cota diária, o `maxTokens` e
+ * o `contextTokens` do Free. Fora dela, os do plano do assinante, também nos
+ * modelos de planos inferiores (#102).
  */
 export function effectivePlan(plan: Plan, active: ActiveModels): Plan {
   if (active.mode !== 'free_quota') return plan;
   return { ...plan, maxTokens: active.free.maxTokens, contextTokens: active.free.contextTokens };
 }
 
-/** Ids do conjunto ativo, na ordem das marcas. */
+/** Ids liberados no envio. */
 export function activeModelIds(active: ActiveModels): string[] {
-  return planModelIds(active);
+  return active.models.map((model) => model.id);
 }

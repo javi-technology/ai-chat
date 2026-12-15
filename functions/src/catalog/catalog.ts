@@ -2,7 +2,6 @@ import type { DocumentSnapshot, Firestore } from 'firebase-admin/firestore';
 import { logger } from 'firebase-functions';
 import { z } from 'zod';
 import {
-  BRANDS,
   brandSchema,
   PLAN_DEFINITIONS,
   planAccumulationSchema,
@@ -74,11 +73,6 @@ const modelSchema = priceSchema.extend({
 });
 
 export type CatalogEntry = z.infer<typeof modelSchema> & { id: string };
-
-/** Ids dos modelos do plano, na ordem das marcas (#92). */
-export function planModelIds({ models }: Pick<Plan, 'models'>): string[] {
-  return BRANDS.map((brand) => models[brand]).filter((id) => id !== undefined);
-}
 
 /** Lê o plano; ausente ou inválido, falha fechado (nenhum valor inventado). */
 export async function readPlan(db: Firestore, planId: PlanId): Promise<Plan> {

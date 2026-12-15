@@ -1,5 +1,12 @@
+import type { Brand } from '@ai-chat/shared';
 import { ApiRequestError } from '../../core/api/account-api';
-import { chatErrorMessage, formatDate, formatPoints, streamErrorMessage } from './chat-format';
+import {
+  chatErrorMessage,
+  formatDate,
+  formatPoints,
+  optionLabels,
+  streamErrorMessage,
+} from './chat-format';
 
 describe('formatPoints', () => {
   it('mostra pontos com até duas casas em pt-BR', () => {
@@ -100,5 +107,79 @@ describe('verificação de segurança (#57)', () => {
     expect(streamErrorMessage('INTERNAL', 'detalhe interno', names)).toBe(
       'O chat está indisponível no momento. Tente de novo em alguns minutos.',
     );
+  });
+});
+
+describe('optionLabels (#102)', () => {
+  const option = (id: string, brand: Brand, indicativeMicropoints: number) => ({
+    id,
+    brand,
+    indicativeMicropoints,
+  });
+  const labels = (...models: ReturnType<typeof option>[]) =>
+    [...optionLabels(models).values()].map(({ points, qualifier }) =>
+      qualifier ? `${points} ${qualifier}` : points,
+    );
+
+  it('sem empate na marca, usa o custo de sempre', () => {
+    expect(labels(option('a', 'claude', 39_998_000), option('b', 'claude', 999_950))).toEqual([
+      '40',
+      '1',
+    ]);
+  });
+
+  it('empate só no valor formatado: usa as casas que bastam para separar', () => {
+    expect(labels(option('a', 'claude', 10_000_000), option('b', 'claude', 9_996_000))).toEqual([
+      '10',
+      '9,996',
+    ]);
+    expect(labels(option('a', 'gpt', 1_000_000), option('b', 'gpt', 999_999))).toEqual([
+      '1',
+      '0,999999',
+    ]);
+  });
+
+  it('só as opções empatadas ganham casas; mesmo custo em outra marca não é empate', () => {
+    expect(
+      labels(
+        option('a', 'gpt', 20_000_000),
+        option('b', 'gpt', 9_999_000),
+        option('c', 'gpt', 9_996_000),
+        option('d', 'gemini', 9_996_000),
+      ),
+    ).toEqual(['20', '9,999', '9,996', '10']);
+  });
+
+  it('custos exatos diferentes nunca têm o mesmo rótulo na marca', () => {
+    const costs = [10_010_000, 10_001_000, 10_000_001, 10_000_000, 9_999_999, 9_996_000, 9_990_001];
+    for (const a of costs)
+      for (const b of costs)
+        for (const c of costs) {
+          const unique = [...new Set([a, b, c])];
+          const result = labels(...unique.map((cost) => option(String(cost), 'gpt', cost)));
+          expect(new Set(result).size, unique.join()).toBe(unique.length);
+        }
+  });
+
+  it('custo exato igual: só a primeira, do plano mais alto, é a mais avançada', () => {
+    expect(labels(option('a', 'claude', 10_000_000), option('b', 'claude', 10_000_000))).toEqual([
+      '10 Mais avançada',
+      '10',
+    ]);
+  });
+
+  it('empate exato e de arredondamento juntos: separa pelos dois', () => {
+    expect(
+      labels(
+        option('a', 'gpt', 10_000_000),
+        option('b', 'gpt', 9_996_000),
+        option('c', 'gpt', 9_996_000),
+      ),
+    ).toEqual(['10', '9,996 Mais avançada', '9,996']);
+  });
+
+  it('três opções de custo exato igual: mais avançada, intermediária e a última sem nada', () => {
+    const tie = ['a', 'b', 'c'].map((id) => option(id, 'gpt', 10_000_000));
+    expect(labels(...tie)).toEqual(['10 Mais avançada', '10 Intermediária', '10']);
   });
 });

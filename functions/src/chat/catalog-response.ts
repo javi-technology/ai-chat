@@ -14,12 +14,12 @@ export function effectiveContextTokens(plan: Plan, model: CatalogEntry): number 
 }
 
 /**
- * Catálogo da tela (#92): uma entrada por marca, só com os modelos do
- * conjunto ativo (os do plano ou, para o assinante que zerou, os do Free), na
- * ordem de `BRANDS`, cada uma com o
- * custo indicativo da mensagem típica pelo fator vigente. Sem nome técnico;
- * a marca cujo modelo falta, é inválido ou está oculto fica de fora. O
- * resumo do saldo (#91) vai junto.
+ * Catálogo da tela: os modelos liberados (os do plano e dos inferiores ou, na
+ * cota diária, os do Free; #102), agrupados na ordem de `BRANDS` e, dentro da
+ * marca, do mais caro para o mais barato pelo custo da mensagem típica. No
+ * empate fica a ordem de `active.models` (plano mais alto antes). Sem nome
+ * técnico nem plano de origem; modelo que falta, é inválido ou está oculto
+ * fica de fora. O resumo do saldo (#91) vai junto.
  */
 export function buildCatalog(
   planId: PlanId,
@@ -31,27 +31,30 @@ export function buildCatalog(
 ): CatalogResponse {
   const byId = new Map(models.map((model) => [model.id, model]));
   const limits = effectivePlan(plan, active);
+  const available = active.models.flatMap(({ brand, id }) => {
+    const model = byId.get(id);
+    if (!model) {
+      logger.warn('catalog.plan_model_unavailable', { planId, brand });
+      return [];
+    }
+    return [{ brand, model, costNanoUsd: indicativeNanoUsd(model) }];
+  });
   return {
     planId,
     balance,
-    freeModels: active.mode === 'free_quota' ? active.reason : null,
-    models: BRANDS.flatMap((brand) => {
-      const id = active.models[brand];
-      if (id === undefined) return [];
-      const model = byId.get(id);
-      if (!model) {
-        logger.warn('catalog.plan_model_unavailable', { planId, brand });
-        return [];
-      }
-      return [
-        {
-          id,
+    freeModels: active.mode === 'free_quota' ? 'free_quota' : null,
+    models: BRANDS.flatMap((brand) =>
+      available
+        .filter((item) => item.brand === brand)
+        // Ordenação estável: o empate mantém a ordem dos planos.
+        .sort((a, b) => b.costNanoUsd - a.costNanoUsd)
+        .map(({ model, costNanoUsd }) => ({
+          id: model.id,
           brand,
-          indicativeMicropoints: nanoUsdToMicropoints(indicativeNanoUsd(model), pointsPerUsd),
+          indicativeMicropoints: nanoUsdToMicropoints(costNanoUsd, pointsPerUsd),
           contextTokens: effectiveContextTokens(limits, model),
           acceptsImages: acceptsImages(model),
-        },
-      ];
-    }),
+        })),
+    ),
   };
 }
