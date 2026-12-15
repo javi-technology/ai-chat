@@ -318,6 +318,70 @@ describe('ChatPage', () => {
       expect(required(api.sendMessage.mock.calls[1])[1].modelId).toBe('f-claude');
     });
 
+    it('403 MODEL_NOT_IN_PLAN mantém a marca escolhida se ela existe no novo conjunto (#92)', async () => {
+      const { api, root, update } = await render();
+      const model = (id: string, brand: 'claude' | 'gpt') => ({
+        id,
+        brand,
+        indicativeMicropoints: 1,
+        contextTokens: 8000,
+        acceptsImages: true,
+      });
+      api.catalog.mockResolvedValueOnce({
+        planId: 'plus',
+        freeModels: 'free_quota',
+        models: [model('f-claude', 'claude'), model('f-gpt', 'gpt')],
+      });
+      api.sendMessage.mockRejectedValueOnce(
+        new ApiRequestError(
+          'MODEL_NOT_IN_PLAN',
+          'Este modelo não está disponível no seu plano.',
+          403,
+        ),
+      );
+      query(root, '[role="combobox"]').click();
+      await update();
+      required(
+        Array.from(root.querySelectorAll<HTMLElement>('[role="option"]')).find((o) =>
+          o.textContent.includes('GPT'),
+        ),
+      ).click();
+      await update();
+
+      typeDraft(root, 'Oi');
+      await update();
+      sendButton(root).click();
+      await update();
+      await update();
+      typeDraft(root, 'Oi de novo');
+      await update();
+      sendButton(root).click();
+      await update();
+
+      expect(required(api.sendMessage.mock.calls[1])[1].modelId).toBe('f-gpt');
+    });
+
+    it('catálogo novo sem modelos limpa a escolha (#92)', async () => {
+      const { api, fixture, root, update } = await render();
+      api.catalog.mockResolvedValueOnce({ planId: 'plus', freeModels: 'free_quota', models: [] });
+      api.sendMessage.mockRejectedValueOnce(
+        new ApiRequestError(
+          'MODEL_NOT_IN_PLAN',
+          'Este modelo não está disponível no seu plano.',
+          403,
+        ),
+      );
+
+      typeDraft(root, 'Oi');
+      await update();
+      sendButton(root).click();
+      await update();
+      await update();
+
+      const page = fixture.componentInstance as unknown as { modelId: { value: string } };
+      expect(page.modelId.value).toBe('');
+    });
+
     it('trocar o modelo no seletor muda o custo indicativo e o modelo do envio', async () => {
       const { api, root, update } = await render();
 

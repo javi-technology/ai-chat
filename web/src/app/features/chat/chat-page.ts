@@ -304,11 +304,14 @@ export class ChatPage {
     this.catalogFailed.set(false);
     try {
       const catalog = await this.api.catalog();
+      const brand = this.selectedModel()?.brand;
       this.catalog.set(catalog);
-      // Sem escolha, ou com uma que saiu do conjunto (#92), vale a primeira marca.
-      const first = catalog.models[0];
+      // Escolha que saiu do conjunto (#92): a mesma marca no conjunto novo, se
+      // houver; senão a primeira. Conjunto vazio não deixa escolha.
       const kept = catalog.models.some((m) => m.id === this.modelId.value);
-      if (first && !kept) this.modelId.setValue(first.id);
+      if (kept) return;
+      const next = catalog.models.find((m) => m.brand === brand) ?? catalog.models[0];
+      this.modelId.setValue(next?.id ?? '');
     } catch {
       this.catalogFailed.set(true);
     }
