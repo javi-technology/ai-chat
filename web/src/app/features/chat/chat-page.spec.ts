@@ -1321,7 +1321,7 @@ describe('ChatPage', () => {
         const aside = query(root, 'aside');
         expect(aside.querySelector('h1, h2, h3, h4, h5, h6, [role="heading"]')).toBeNull();
         const brand = query(aside, '[data-testid="app-name"]');
-        expect(brand.textContent.trim()).toBe('ai-chat');
+        expect(brand.textContent.trim()).toBe('javi-chat');
         expect(brand.className).toBe('text-lg font-semibold tracking-tight');
       });
     });

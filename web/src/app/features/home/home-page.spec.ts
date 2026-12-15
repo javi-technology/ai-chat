@@ -50,6 +50,7 @@ describe('HomePage', () => {
   it('mostra falha de carregamento com opção de tentar de novo', async () => {
     const { profile, fixture, root } = await render(() => Promise.reject(new Error('rede')));
 
+    expect(query(root, 'h1').textContent).toBe('javi-chat');
     expect(query(root, '[role="alert"]').textContent).toContain(
       'Não foi possível carregar sua conta.',
     );

@@ -46,6 +46,12 @@ describe('AccountPage', () => {
     expect(root.textContent).toContain('ana@example.com');
   });
 
+  it('diz que a exclusão apaga os dados do javi-chat', async () => {
+    const { root } = await render();
+
+    expect(root.textContent).toContain('seus dados do javi-chat na hora');
+  });
+
   it('abre o modal customizado explicando o que é apagado, sem window.confirm', async () => {
     const { api, confirm, fixture, root } = await render();
 
@@ -57,9 +63,9 @@ describe('AccountPage', () => {
     expect(dialog.textContent).toContain('não pode ser desfeita');
     expect(dialog.textContent).toContain('Seu login é compartilhado com outros apps');
     expect(dialog.textContent).toContain('o celular confirmado');
-    expect(dialog.textContent).toContain('Você sai do ai-chat neste aparelho');
+    expect(dialog.textContent).toContain('Você sai do javi-chat neste aparelho');
     expect(dialog.textContent).toContain('outros apps continuam conectados');
-    expect(dialog.textContent).toContain('como usuário novo do ai-chat');
+    expect(dialog.textContent).toContain('como usuário novo do javi-chat');
     expect(dialog.textContent).not.toContain('sem saldo');
     expect(dialog.textContent).toContain('A recarga não usada não volta');
     expect(dialog.textContent).toContain(
