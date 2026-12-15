@@ -124,30 +124,69 @@
       </button>
 
       <h1 class="min-w-0 flex-1 truncate text-sm font-medium">{{ activeTitle() }}</h1>
-      <span
-        data-testid="balance"
-        class="shrink-0 rounded-full border border-border-subtle bg-surface-raised px-3 py-1 text-sm"
-      >
-        Saldo:
-        @switch (balance().kind) {
-          @case ('loading') {
-            <span class="text-text-muted">carregando…</span>
-          }
-          @case ('missing') {
-            <span class="text-text-muted">— (sem dado)</span>
-          }
-          @case ('failed') {
-            <span class="text-danger">indisponível</span>
-          }
-          @default {
-            @if (balance(); as b) {
-              @if (b.kind === 'value') {
-                <strong class="font-semibold">{{ formatPoints(b.micropoints) }} pontos</strong>
+      <!-- Pílula compacta (360 px); a próxima expiração (#91) fica num detalhe. -->
+      <div class="relative shrink-0">
+        <span
+          data-testid="balance"
+          class="inline-flex items-center gap-1 rounded-full border border-border-subtle bg-surface-raised py-1 pr-1 pl-3 text-sm"
+          [class.pr-3]="!nextExpiration()"
+        >
+          Saldo:
+          @switch (balance().kind) {
+            @case ('loading') {
+              <span class="text-text-muted">carregando…</span>
+            }
+            @case ('missing') {
+              <span class="text-text-muted">— (sem dado)</span>
+            }
+            @case ('failed') {
+              <span class="text-danger">indisponível</span>
+            }
+            @default {
+              @if (balance(); as b) {
+                @if (b.kind === 'value') {
+                  <strong class="font-semibold">{{ formatPoints(b.micropoints) }} pontos</strong>
+                }
               }
             }
           }
+          @if (nextExpiration()) {
+            <button
+              #expirationToggle
+              type="button"
+              data-testid="balance-expiration-toggle"
+              class="inline-flex size-6 items-center justify-center rounded-full text-text-muted hover:bg-surface hover:text-text"
+              aria-label="Próxima expiração do saldo"
+              [attr.aria-expanded]="expirationOpen()"
+              [attr.aria-controls]="expirationPanelId"
+              (click)="toggleExpiration()"
+              (keydown.escape)="closeExpiration()"
+            >
+              <svg viewBox="0 0 16 16" class="size-4" aria-hidden="true" fill="none">
+                <circle cx="8" cy="8" r="6.25" stroke="currentColor" stroke-width="1.5" />
+                <path
+                  d="M8 4.75V8l2.25 1.5"
+                  stroke="currentColor"
+                  stroke-width="1.5"
+                  stroke-linecap="round"
+                />
+              </svg>
+            </button>
+          }
+        </span>
+        @if (expirationOpen()) {
+          @if (nextExpiration(); as next) {
+            <p
+              [id]="expirationPanelId"
+              data-testid="balance-expiration"
+              class="absolute top-full right-0 z-20 mt-2 w-max max-w-[calc(100vw-2rem)] rounded-lg border border-border-subtle bg-surface px-3 py-2 text-sm shadow-lg"
+            >
+              {{ formatPoints(next.micropoints) }} pontos vencem em
+              {{ formatDate(next.expiresAt) }}.
+            </p>
+          }
         }
-      </span>
+      </div>
     </header>
 
     <section

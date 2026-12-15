@@ -18,6 +18,8 @@ import {
   type ChatMessageView,
   type ConversationSummary,
   freeQuotaDayOf,
+  nextExpirationOf,
+  type NextExpiration,
 } from './chat-data';
 
 type Data = Record<string, unknown>;
@@ -97,6 +99,20 @@ export class FirestoreChatData extends ChatData {
         `wallets/${uid}`,
         (data) => {
           subscriber.next(availableMicropoints(data));
+        },
+        (error) => {
+          subscriber.error(error);
+        },
+      ),
+    );
+  }
+
+  nextExpiration(uid: string): Observable<NextExpiration | null> {
+    return new Observable((subscriber) =>
+      this.reads.watchDoc(
+        `wallets/${uid}`,
+        (data) => {
+          subscriber.next(nextExpirationOf(data, Date.now()));
         },
         (error) => {
           subscriber.error(error);

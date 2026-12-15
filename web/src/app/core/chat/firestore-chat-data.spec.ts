@@ -77,6 +77,36 @@ describe('FirestoreChatData', () => {
     expect(values).toEqual([null, 2_000_000]);
   });
 
+  it('próxima expiração (#91): lê os pacotes da carteira em tempo real', async () => {
+    const reads = fakeReads();
+    reads.watchDoc.mockImplementation((path, next) => {
+      expect(path).toBe('wallets/ana');
+      next(undefined);
+      next({
+        franchiseMicropoints: 1_000,
+        topupMicropoints: 0,
+        heldMicropoints: 0,
+        franchiseLots: [
+          {
+            kind: 'monthly',
+            micropoints: 1_000,
+            expiresAt: { toDate: () => new Date('2999-03-05T15:00:00Z') },
+          },
+        ],
+      });
+      return () => undefined;
+    });
+
+    const values = await firstValueFrom(
+      new FirestoreChatData(reads).nextExpiration('ana').pipe(take(2), toArray()),
+    );
+
+    expect(values).toEqual([
+      null,
+      { micropoints: 1_000, expiresAt: new Date('2999-03-05T15:00:00Z') },
+    ]);
+  });
+
   it('cota do Free: lê o dia da marca na carteira, null sem marca ou sem carteira', async () => {
     const reads = fakeReads();
     reads.watchDoc.mockImplementation((path, next) => {

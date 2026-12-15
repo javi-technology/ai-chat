@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { planIdSchema } from './account';
+import { balanceSummarySchema } from './balance';
 
 /** Faixas de modelo do catálogo (bloco 1): Básico, Padrão, Avançado e Premium. */
 export const tierSchema = z.enum(['basic', 'standard', 'advanced', 'premium']);
@@ -133,12 +134,16 @@ export const catalogModelSchema = z.object({
 
 export type CatalogModel = z.infer<typeof catalogModelSchema>;
 
-/** `GET /catalog`: faixas do catálogo; as que o plano não libera vêm com `available: false`. */
+/**
+ * `GET /catalog`: faixas do catálogo; as que o plano não libera vêm com
+ * `available: false`. Traz também o resumo do saldo (#91).
+ */
 export const catalogResponseSchema = z.object({
   planId: planIdSchema,
   tiers: z.array(
     z.object({ tier: tierSchema, available: z.boolean(), models: z.array(catalogModelSchema) }),
   ),
+  balance: balanceSummarySchema,
 });
 
 export type CatalogResponse = z.infer<typeof catalogResponseSchema>;

@@ -156,8 +156,16 @@ describe('catalogResponseSchema', () => {
         },
         { tier: 'premium', available: false, models: [] },
       ],
+      balance: {
+        availableMicropoints: 5_000_000_000,
+        nextExpiration: { micropoints: 1_000_000, expiresAt: '2027-03-03T15:00:00.000Z' },
+      },
     };
     expect(catalogResponseSchema.parse(catalog)).toEqual(catalog);
+  });
+
+  it('exige o resumo do saldo (#91)', () => {
+    expect(catalogResponseSchema.safeParse({ planId: 'free', tiers: [] }).success).toBe(false);
   });
 
   it('exige acceptsImages em cada modelo (#83)', () => {
@@ -170,6 +178,7 @@ describe('catalogResponseSchema', () => {
           models: [{ id: 'm1', name: 'M', indicativeMicropoints: 1, contextTokens: 8000 }],
         },
       ],
+      balance: { availableMicropoints: 0, nextExpiration: null },
     };
     expect(catalogResponseSchema.safeParse(catalog).success).toBe(false);
   });

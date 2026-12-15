@@ -1,4 +1,10 @@
-import { attachmentDataUrlOf, availableMicropoints, toConversation, toMessage } from './chat-data';
+import {
+  attachmentDataUrlOf,
+  availableMicropoints,
+  nextExpirationOf,
+  toConversation,
+  toMessage,
+} from './chat-data';
 
 describe('toConversation', () => {
   it('lê id, título e data de atualização', () => {
@@ -96,5 +102,49 @@ describe('availableMicropoints', () => {
   it('carteira ausente ou com campo inválido é sem dado (null), nunca zero', () => {
     expect(availableMicropoints(undefined)).toBeNull();
     expect(availableMicropoints({ franchiseMicropoints: 'x' })).toBeNull();
+  });
+});
+
+describe('nextExpirationOf (#91)', () => {
+  const NOW = Date.parse('2026-12-14T15:00:00Z');
+  const timestamp = (iso: string) => ({ toDate: () => new Date(iso) });
+
+  it('pacote mensal vigente que vence antes, com pontos e data', () => {
+    expect(
+      nextExpirationOf(
+        {
+          franchiseMicropoints: 8_000,
+          topupMicropoints: 0,
+          heldMicropoints: 0,
+          franchiseLots: [
+            { kind: 'monthly', micropoints: 5_000, expiresAt: timestamp('2027-04-05T15:00:00Z') },
+            { kind: 'monthly', micropoints: 3_000, expiresAt: timestamp('2027-03-05T15:00:00Z') },
+          ],
+        },
+        NOW,
+      ),
+    ).toEqual({ micropoints: 3_000, expiresAt: new Date('2027-03-05T15:00:00Z') });
+  });
+
+  it('null sem carteira, sem pacotes, só com a franquia do dia ou com pacote fora do formato', () => {
+    expect(nextExpirationOf(undefined, NOW)).toBeNull();
+    expect(
+      nextExpirationOf({ franchiseMicropoints: 30, topupMicropoints: 0, heldMicropoints: 0 }, NOW),
+    ).toBeNull();
+    expect(
+      nextExpirationOf(
+        {
+          franchiseMicropoints: 30,
+          topupMicropoints: 0,
+          heldMicropoints: 0,
+          franchiseLots: [
+            { kind: 'daily', micropoints: 30, expiresAt: timestamp('2026-12-15T03:00:00Z') },
+            { kind: 'monthly', micropoints: 'x', expiresAt: timestamp('2027-03-05T15:00:00Z') },
+            'lixo',
+          ],
+        },
+        NOW,
+      ),
+    ).toBeNull();
   });
 });

@@ -1,4 +1,5 @@
 import type { Observable } from 'rxjs';
+import { summarizeBalance } from '@ai-chat/shared';
 
 export interface ConversationSummary {
   id: string;
@@ -111,6 +112,41 @@ export function availableMicropoints(data: Data | undefined): number | null {
   );
 }
 
+/** Próxima expiração de pacote mensal (#91): pontos que vencem e quando. */
+export interface NextExpiration {
+  micropoints: number;
+  expiresAt: Date;
+}
+
+/** Pacote da carteira no formato do resumo; fora do formato, descartado. */
+function lotOf(value: unknown) {
+  if (typeof value !== 'object' || value === null) return null;
+  const { kind, micropoints, expiresAt } = value as Data;
+  if (typeof kind !== 'string' || typeof micropoints !== 'number') return null;
+  const date = dateOf(expiresAt);
+  return { kind, micropoints, expiresAtMs: date ? date.getTime() : null };
+}
+
+/**
+ * Próxima expiração dos pacotes mensais da carteira, pela regra do
+ * `summarizeBalance` (a mesma do `GET /catalog`). `null` sem carteira ou sem
+ * pacote mensal vigente com saldo.
+ */
+export function nextExpirationOf(data: Data | undefined, nowMs: number): NextExpiration | null {
+  const lots = data?.['franchiseLots'];
+  if (!Array.isArray(lots)) return null;
+  const next = summarizeBalance(
+    {
+      franchiseMicropoints: 0,
+      topupMicropoints: 0,
+      heldMicropoints: 0,
+      franchiseLots: lots.map(lotOf).filter((lot) => lot !== null),
+    },
+    nowMs,
+  ).nextExpiration;
+  return next ? { micropoints: next.micropoints, expiresAt: new Date(next.expiresAt) } : null;
+}
+
 /** Dia (`AAAA-MM-DD`) da cota do Free marcada na carteira; `null` sem marca. */
 export function freeQuotaDayOf(data: Data | undefined): string | null {
   const day = data?.['freeQuotaPeriodId'];
@@ -126,6 +162,8 @@ export abstract class ChatData {
   abstract messages(conversationId: string): Observable<ChatMessageView[]>;
   /** Saldo livre em micropontos; `null` sem dado. */
   abstract balance(uid: string): Observable<number | null>;
+  /** Próxima expiração de pacote mensal (#91); `null` sem pacote mensal vigente. */
+  abstract nextExpiration(uid: string): Observable<NextExpiration | null>;
   /** Dia da cota do Free do assinante que zerou (bloco 2); `null` sem cota. */
   abstract freeQuotaDay(uid: string): Observable<string | null>;
   /** Data URL da imagem anexada (#83); `null` sem dado. */

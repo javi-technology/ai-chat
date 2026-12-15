@@ -176,6 +176,36 @@ describe('GET /catalog', () => {
     expect(allowance.get('amountMicropoints')).toBe(1_000_000);
   });
 
+  it('expõe o saldo total e a próxima expiração do pacote mensal (#91)', async () => {
+    await seedChat(db);
+    await db.doc('plans/plus').set(TEST_PLAN);
+    const { auth } = await chatUser(db, 'plus');
+
+    const response = await request(chatApp(db, { now: () => NOW }))
+      .get('/catalog')
+      .set('Authorization', auth);
+
+    const catalog = catalogResponseSchema.parse(response.body);
+    expect(catalog.balance).toEqual({
+      availableMicropoints: 1_000_000,
+      nextExpiration: { micropoints: 1_000_000, expiresAt: '2027-03-03T15:00:00.000Z' },
+    });
+  });
+
+  it('no Free, a franquia do dia não aparece como próxima expiração (#91)', async () => {
+    await seedChat(db);
+    const { auth } = await chatUser(db);
+
+    const response = await request(chatApp(db, { now: () => NOW }))
+      .get('/catalog')
+      .set('Authorization', auth);
+
+    expect(catalogResponseSchema.parse(response.body).balance).toEqual({
+      availableMicropoints: 1_000_000,
+      nextExpiration: null,
+    });
+  });
+
   it('falha fechado com 503 PLAN_UNAVAILABLE sem plans/{planId}', async () => {
     await seedChat(db);
     await db.doc('plans/free').delete();

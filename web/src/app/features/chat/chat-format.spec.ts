@@ -1,5 +1,5 @@
 import { ApiRequestError } from '../../core/api/account-api';
-import { chatErrorMessage, formatPoints, streamErrorMessage } from './chat-format';
+import { chatErrorMessage, formatDate, formatPoints, streamErrorMessage } from './chat-format';
 
 describe('formatPoints', () => {
   it('mostra pontos com até duas casas em pt-BR', () => {
@@ -10,6 +10,14 @@ describe('formatPoints', () => {
   it('arredonda para cima o que não chega a 0,01 (nunca mostra 0 para custo)', () => {
     expect(formatPoints(1)).toBe('0,01');
     expect(formatPoints(0)).toBe('0');
+  });
+});
+
+describe('formatDate (#91)', () => {
+  it('data dd/mm/aaaa no fuso de São Paulo', () => {
+    expect(formatDate(new Date('2027-03-05T15:00:00Z'))).toBe('05/03/2027');
+    // 02:00 UTC de 06/03 ainda é 05/03 em São Paulo.
+    expect(formatDate(new Date('2027-03-06T02:00:00Z'))).toBe('05/03/2027');
   });
 });
 
