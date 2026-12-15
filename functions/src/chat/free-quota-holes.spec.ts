@@ -31,13 +31,16 @@ const db = testDb();
 const DAY_1 = new Date('2026-12-03T18:00:00Z');
 const DAY_2 = new Date('2026-12-04T18:00:00Z');
 
+/** Assinante Plus com um modelo próprio; o Free tem outro (#92). */
 async function plusSubscriberWithZeroBalance(plusAllowanceNanoUsd = 0) {
   const freeModelId = await seedChat(db);
   const plusModelId = `model-${randomUUID()}`;
   await db.doc(`models/${plusModelId}`).set(testModel({ tier: 'standard', name: 'Modelo Plus' }));
-  await db
-    .doc('plans/plus')
-    .set({ ...TEST_PLAN, allowanceNanoUsd: plusAllowanceNanoUsd, tiers: ['basic', 'standard'] });
+  await db.doc('plans/plus').set({
+    ...TEST_PLAN,
+    allowanceNanoUsd: plusAllowanceNanoUsd,
+    models: { gpt: plusModelId },
+  });
   const user = await chatUser(db, 'plus');
   return { ...user, plusModelId, freeModelId };
 }
@@ -54,16 +57,23 @@ afterEach(() => {
   freePlanRead.reject = false;
 });
 
+function reply() {
+  return vi
+    .fn<typeof globalThis.fetch>()
+    .mockResolvedValue(sseResponse([contentChunk('Oi'), ...usageChunk(userCostUsd(150))]));
+}
+
 describe('a cota do Free nunca paga modelo de fora do Free', () => {
-  it('cota integral de ontem, sem saldo pago: modelo Plus hoje dá 402 sem chamar a OpenRouter', async () => {
+  it('cota de ontem sobrando, sem saldo pago: modelo do plano hoje dá 403 sem chamar a OpenRouter (#92)', async () => {
     const ctx = await plusSubscriberWithZeroBalance();
+    // Ontem a cota foi concedida e quase toda sobrou.
+    expect((await send(ctx.auth, ctx.freeModelId, DAY_1, reply())).status).toBe(200);
     const fetch = vi.fn<typeof globalThis.fetch>();
-    // Ontem a cota foi concedida num envio recusado (modelo Plus) e ficou inteira.
-    expect((await send(ctx.auth, ctx.plusModelId, DAY_1, fetch)).status).toBe(402);
 
     const response = await send(ctx.auth, ctx.plusModelId, DAY_2, fetch);
 
-    expect(response.status).toBe(402);
+    expect(response.status).toBe(403);
+    expect((response.body as { code: string }).code).toBe('MODEL_NOT_IN_PLAN');
     expect(fetch).not.toHaveBeenCalled();
     expect((await readWallet(db, ctx.uid)).heldMicropoints).toBe(0);
   });
@@ -71,7 +81,7 @@ describe('a cota do Free nunca paga modelo de fora do Free', () => {
   describe('cota ativa e plans/free sem como validar: 503 sem reservar', () => {
     async function withActiveQuota() {
       const ctx = await plusSubscriberWithZeroBalance();
-      expect((await send(ctx.auth, ctx.plusModelId, DAY_1, vi.fn())).status).toBe(402);
+      expect((await send(ctx.auth, ctx.freeModelId, DAY_1, reply())).status).toBe(200);
       return ctx;
     }
 
@@ -96,7 +106,7 @@ describe('a cota do Free nunca paga modelo de fora do Free', () => {
 
     it('plans/free inválido', async () => {
       const ctx = await withActiveQuota();
-      await db.doc('plans/free').set({ tiers: [] });
+      await db.doc('plans/free').set({ models: {} });
       await expectRefused(ctx);
     });
 
@@ -110,7 +120,7 @@ describe('a cota do Free nunca paga modelo de fora do Free', () => {
   describe('saldo pago que cobre a mensagem não depende de plans/free', () => {
     const breakFreePlan = {
       ausente: () => db.doc('plans/free').delete(),
-      inválido: () => db.doc('plans/free').set({ tiers: [] }),
+      inválido: () => db.doc('plans/free').set({ models: {} }),
       'com leitura rejeitada': () => {
         freePlanRead.reject = true;
         return Promise.resolve();
@@ -135,15 +145,16 @@ describe('a cota do Free nunca paga modelo de fora do Free', () => {
       });
     }
 
-    it('plans/free ilegível e modelo do Free sem saldo pago: 503 sem reservar nem chamar a OpenRouter', async () => {
+    it('plans/free ilegível e modelo do Free sem saldo pago: 403 sem reservar nem chamar a OpenRouter (#92)', async () => {
       const ctx = await plusSubscriberWithZeroBalance();
       freePlanRead.reject = true;
       const fetch = vi.fn<typeof globalThis.fetch>();
 
       const response = await send(ctx.auth, ctx.freeModelId, DAY_1, fetch);
 
-      expect(response.status).toBe(503);
-      expect((response.body as { code: string }).code).toBe('PLAN_UNAVAILABLE');
+      // Sem como confirmar a cota, valem só os modelos do plano.
+      expect(response.status).toBe(403);
+      expect((response.body as { code: string }).code).toBe('MODEL_NOT_IN_PLAN');
       expect(fetch).not.toHaveBeenCalled();
       expect((await readWallet(db, ctx.uid)).heldMicropoints).toBe(0);
     });

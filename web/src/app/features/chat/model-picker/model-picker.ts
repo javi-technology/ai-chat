@@ -11,41 +11,31 @@ import {
   viewChild,
 } from '@angular/core';
 import { NG_VALUE_ACCESSOR, type ControlValueAccessor } from '@angular/forms';
-import type { CatalogModel, CatalogResponse, Tier } from '@ai-chat/shared';
+import { BRAND_LABELS, type CatalogModel, type FreeModelsReason } from '@ai-chat/shared';
+import { BrandIcon } from '../brand-icon/brand-icon';
 import { formatPoints } from '../chat-format';
+import { PANEL_WIDTH_PX, panelPlacement, revealScrollTop } from './panel-position';
 
 /** Gera IDs únicos entre as instâncias do seletor. */
 let nextId = 0;
 
-export const TIER_LABELS: Record<Tier, string> = {
-  basic: 'Básico',
-  standard: 'Padrão',
-  advanced: 'Avançado',
-  premium: 'Premium',
-};
-
 interface PickerItem {
   model: CatalogModel;
-  available: boolean;
-  index: number;
-}
-
-interface PickerGroup {
-  tier: Tier;
+  /** Nome público da marca: o rótulo da opção (#92). */
   label: string;
-  available: boolean;
-  items: PickerItem[];
+  index: number;
 }
 
 /**
  * Seletor de modelo no padrão "select-only combobox" da WAI-ARIA: o foco fica
  * no botão (`role="combobox"`) e a opção ativa vai em `aria-activedescendant`.
- * Agrupa por faixa; modelo fora do plano é anunciado e alcançável pelo
- * teclado, mas não pode ser escolhido. Liga-se a um `FormControl`.
+ * Uma opção por marca do plano (#92), com ícone e custo indicativo, sem nome
+ * técnico. Liga-se a um `FormControl`, cujo valor é o id do modelo.
  */
 @Component({
   selector: 'app-model-picker',
   templateUrl: './model-picker.html',
+  imports: [BrandIcon],
   providers: [
     { provide: NG_VALUE_ACCESSOR, useExisting: forwardRef(() => ModelPicker), multi: true },
   ],
@@ -55,7 +45,26 @@ interface PickerGroup {
   },
 })
 export class ModelPicker implements ControlValueAccessor {
-  readonly tiers = input.required<CatalogResponse['tiers']>();
+  readonly models = input.required<readonly CatalogModel[]>();
+  /** Por que os modelos são os do Free (#92); `null` nos do próprio plano. */
+  readonly freeModels = input<FreeModelsReason | null>(null);
+  /** Aviso do motivo: nome acessível do botão e linha visível na lista. */
+  protected readonly freeNote = computed(() => {
+    switch (this.freeModels()) {
+      case 'free_quota':
+        return {
+          spoken: 'Usando a cota diária do Free',
+          shown: 'Sem pontos do plano: usando a cota diária do Free.',
+        };
+      case 'paid_leftover':
+        return {
+          spoken: 'Usando os modelos do Free com o saldo restante',
+          shown: 'Saldo abaixo dos modelos do plano: usando os do Free.',
+        };
+      default:
+        return null;
+    }
+  });
   /** A lista abriu (a página fecha o painel de conversas no celular). */
   readonly opened = output();
 
@@ -64,11 +73,14 @@ export class ModelPicker implements ControlValueAccessor {
   protected readonly labelId = `${this.idPrefix}-label`;
   protected readonly valueId = `${this.idPrefix}-value`;
   protected readonly listId = `${this.idPrefix}-list`;
+  protected readonly noteId = `${this.idPrefix}-note`;
 
   protected readonly value = signal('');
   protected readonly open = signal(false);
   protected readonly activeIndex = signal(-1);
   protected readonly disabled = signal(false);
+  /** Deslocamento e largura do painel, relativos ao botão. */
+  protected readonly placement = signal({ offset: 0, width: PANEL_WIDTH_PX });
 
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
   private readonly trigger = viewChild.required<ElementRef<HTMLButtonElement>>('trigger');
@@ -79,19 +91,9 @@ export class ModelPicker implements ControlValueAccessor {
   private onChange: (value: string) => void = () => undefined;
   private onTouched: () => void = () => undefined;
 
-  protected readonly groups = computed<PickerGroup[]>(() => {
-    let index = 0;
-    return this.tiers()
-      .filter((tier) => tier.models.length > 0)
-      .map((tier) => ({
-        tier: tier.tier,
-        label: TIER_LABELS[tier.tier],
-        available: tier.available,
-        items: tier.models.map((model) => ({ model, available: tier.available, index: index++ })),
-      }));
-  });
-
-  private readonly items = computed(() => this.groups().flatMap((g) => g.items));
+  protected readonly items = computed<PickerItem[]>(() =>
+    this.models().map((model, index) => ({ model, label: BRAND_LABELS[model.brand], index })),
+  );
 
   protected readonly selected = computed(
     () => this.items().find((item) => item.model.id === this.value()) ?? null,
@@ -109,8 +111,19 @@ export class ModelPicker implements ControlValueAccessor {
       if (id === null || !this.scrollPending) return;
       this.scrollPending = false;
       const option = this.host.nativeElement.querySelector<HTMLElement>(`#${id}`);
-      // O jsdom não implementa `scrollIntoView`.
-      if (typeof option?.scrollIntoView === 'function') option.scrollIntoView({ block: 'nearest' });
+      const list = option?.closest<HTMLElement>('[role="listbox"]');
+      if (!option || !list) return;
+      // Só a lista rola (#92, Lupa): o scrollIntoView rolava também o
+      // contêiner da página na horizontal.
+      const view = list.getBoundingClientRect();
+      const item = option.getBoundingClientRect();
+      list.scrollTop = revealScrollTop({
+        scrollTop: list.scrollTop,
+        viewTop: view.top,
+        viewHeight: view.height,
+        itemTop: item.top,
+        itemHeight: item.height,
+      });
     });
   }
 
@@ -146,7 +159,6 @@ export class ModelPicker implements ControlValueAccessor {
   }
 
   protected choose(item: PickerItem): void {
-    if (!item.available) return;
     this.select(item);
     this.close();
     this.trigger().nativeElement.focus();
@@ -215,10 +227,10 @@ export class ModelPicker implements ControlValueAccessor {
         this.close();
         break;
       case 'Tab': {
-        // WAI-ARIA APG: o Tab confirma a opção destacada (se for do plano) e
-        // fecha. Sem `preventDefault`, o foco segue a ordem natural.
+        // WAI-ARIA APG: o Tab confirma a opção destacada e fecha. Sem
+        // `preventDefault`, o foco segue a ordem natural.
         const item = this.items()[this.activeIndex()];
-        if (item?.available) this.select(item);
+        if (item) this.select(item);
         this.close();
         return;
       }
@@ -239,6 +251,13 @@ export class ModelPicker implements ControlValueAccessor {
     if (this.disabled() || this.items().length === 0) return;
     this.scrollPending = true;
     this.activeIndex.set(index ?? Math.max(this.selected()?.index ?? 0, 0));
+    // Painel inteiro na tela (#92, Lupa), medido ao abrir.
+    this.placement.set(
+      panelPlacement({
+        viewportWidth: window.innerWidth,
+        anchorLeft: this.host.nativeElement.getBoundingClientRect().left,
+      }),
+    );
     this.open.set(true);
     this.opened.emit();
   }
@@ -268,14 +287,14 @@ export class ModelPicker implements ControlValueAccessor {
     );
   }
 
-  /** Vai ao próximo modelo (depois do ativo, em ciclo) que começa com a letra. */
+  /** Vai à próxima marca (depois da ativa, em ciclo) que começa com a letra. */
   private typeahead(key: string): void {
     const items = this.items();
     const letter = key.toLocaleLowerCase('pt-BR');
     const start = this.activeIndex();
     for (let step = 1; step <= items.length; step++) {
       const item = items[(start + step) % items.length];
-      if (item?.model.name.toLocaleLowerCase('pt-BR').startsWith(letter)) {
+      if (item?.label.toLocaleLowerCase('pt-BR').startsWith(letter)) {
         this.activate(item.index);
         return;
       }

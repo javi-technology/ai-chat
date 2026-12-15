@@ -2,6 +2,8 @@ import type { DocumentSnapshot, Firestore } from 'firebase-admin/firestore';
 import { logger } from 'firebase-functions';
 import { z } from 'zod';
 import {
+  BRANDS,
+  brandSchema,
   PLAN_DEFINITIONS,
   planAccumulationSchema,
   tierSchema,
@@ -16,16 +18,22 @@ const nonNegativeInt = z.number().int().nonnegative();
 
 /**
  * `plans/{planId}` (bloco 3), criado na operação: os valores (`max_tokens`,
- * contexto, franquia) ficam no documento, não no código. Rótulo, preço de
- * exibição e acúmulo (#91) vêm de `PLAN_DEFINITIONS` quando o documento não
- * os traz.
+ * contexto, franquia) e os modelos do plano ficam no documento, não no código.
+ * O campo antigo `tiers` é ignorado (#92). Rótulo, preço de exibição e acúmulo
+ * (#91) vêm de `PLAN_DEFINITIONS` quando o documento não os traz.
  */
 const planSchema = z.object({
   maxTokens: positiveInt,
   contextTokens: positiveInt,
   /** Franquia do período em US$ de inferência (diária no Free, mensal nos pagos). */
   allowanceNanoUsd: nonNegativeInt,
-  tiers: z.array(tierSchema).min(1),
+  /**
+   * Modelos do plano (#92): no máximo um por marca, pelo id do `models/{id}`.
+   * É o que o seletor mostra e o que o envio aceita.
+   */
+  models: z
+    .partialRecord(brandSchema, z.string().min(1))
+    .refine((models) => Object.keys(models).length > 0),
   label: z.string().min(1).optional(),
   priceBrlCents: nonNegativeInt.optional(),
   accumulation: planAccumulationSchema.nullable().optional(),
@@ -66,6 +74,11 @@ const modelSchema = priceSchema.extend({
 });
 
 export type CatalogEntry = z.infer<typeof modelSchema> & { id: string };
+
+/** Ids dos modelos do plano, na ordem das marcas (#92). */
+export function planModelIds({ models }: Pick<Plan, 'models'>): string[] {
+  return BRANDS.map((brand) => models[brand]).filter((id) => id !== undefined);
+}
 
 /** Lê o plano; ausente ou inválido, falha fechado (nenhum valor inventado). */
 export async function readPlan(db: Firestore, planId: PlanId): Promise<Plan> {

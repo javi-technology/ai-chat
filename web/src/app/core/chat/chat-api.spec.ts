@@ -10,19 +10,14 @@ import { CHAT_FETCH, ChatApi } from './chat-api';
 const CATALOG = {
   planId: 'free',
   balance: { availableMicropoints: 0, nextExpiration: null },
-  tiers: [
+  freeModels: null,
+  models: [
     {
-      tier: 'basic',
-      available: true,
-      models: [
-        {
-          id: 'm1',
-          name: 'Modelo 1',
-          indicativeMicropoints: 350_000,
-          contextTokens: 8000,
-          acceptsImages: false,
-        },
-      ],
+      id: 'm1',
+      brand: 'gpt',
+      indicativeMicropoints: 350_000,
+      contextTokens: 8000,
+      acceptsImages: false,
     },
   ],
 };

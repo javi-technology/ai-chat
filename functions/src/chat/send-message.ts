@@ -15,7 +15,7 @@ import { currentUser } from '../auth/authenticate';
 import { markPendingCost, recordGenerationId, releaseReservation } from '../billing/reconciliation';
 import { reserve } from '../billing/reservation';
 import { settle } from '../billing/settlement';
-import { imageDescriptionWorstCaseNanoUsd, worstCaseNanoUsd } from '../billing/worst-case';
+import { worstCaseNanoUsd } from '../billing/worst-case';
 import {
   acceptsImages,
   listModels,
@@ -28,7 +28,7 @@ import {
 import {
   contextTooLongError,
   HttpError,
-  imageDescriptionFailedError,
+  imageNotSupportedError,
   invalidRequestError,
   messageTooLongError,
   modelNotInPlanError,
@@ -49,7 +49,6 @@ import { effectiveContextTokens } from './catalog-response';
 import {
   appendUserMessage,
   attachmentDataUrls,
-  attachmentDescriptions,
   listMessages,
   requireOwnConversation,
   saveAssistantMessage,
@@ -58,18 +57,13 @@ import {
   type StoredMessage,
 } from './conversations';
 import { validateImage, type ValidatedImage } from './images';
-import { ensureAllowance, ensureFreeQuota } from './allowance';
 import {
-  clampDescription,
-  describedImageText,
-  IMAGE_DESCRIPTION_MAX_TOKENS,
-  IMAGE_DESCRIPTION_PROMPT,
-  IMAGE_DESCRIPTION_TOKENS,
-  imageStageRequestId,
-  readDescriptionModel,
-  type ImageDescriber,
-  type ImageDescription,
-} from './image-description';
+  activeModelIds,
+  effectivePlan,
+  resolveActiveModels,
+  type ActiveModels,
+} from './active-models';
+import { ensureAllowance, ensureFreeQuota } from './allowance';
 
 export interface SendMessageDeps extends SafetyDeps {
   db: Firestore;
@@ -78,11 +72,6 @@ export interface SendMessageDeps extends SafetyDeps {
   openrouterFetch?: typeof fetch;
   /** Intervalo do comentário SSE de keep-alive durante silêncio (ADR: 15 s). */
   heartbeatMs?: number;
-  /**
-   * Conversor de imagem em texto para modelo sem visão (#85). Ausente, imagem
-   * para modelo sem visão falha fechado (`422 IMAGE_DESCRIPTION_FAILED`).
-   */
-  imageDescriber?: ImageDescriber;
 }
 
 /**
@@ -138,45 +127,30 @@ function withMarkers(content: string, images: number): string {
     .join('\n');
 }
 
-/** Texto da mensagem com as descrições das imagens (#85), na ordem dos anexos. */
-function withDescriptions(content: string, descriptions: readonly (string | null)[]): string {
-  return [content, ...descriptions.map((d) => (d === null ? IMAGE_MARKER : describedImageText(d)))]
-    .filter((part) => part !== '')
-    .join('\n');
-}
-
 /**
  * Contexto que vai ao modelo. Imagens do histórico são reenviadas (decisão do
- * dono, #83); com modelo sem visão viram a descrição salva no anexo (#85) ou,
- * sem ela, o marcador `[imagem]` no texto.
+ * dono, #83); com modelo sem visão viram o marcador `[imagem]` no texto.
  */
 async function buildContext(
   db: Firestore,
   conversationId: string | null,
   current: { content: string; images: readonly string[] },
   vision: boolean,
-): Promise<{ context: ContextMessage[]; historyImages: number }> {
+): Promise<ContextMessage[]> {
   const history = conversationId === null ? [] : await listMessages(db, conversationId);
-  const ids = history.flatMap((m) => (m.attachments ?? []).map((a) => a.id));
+  const ids = vision ? history.flatMap((m) => (m.attachments ?? []).map((a) => a.id)) : [];
   const urls =
-    conversationId === null || !vision
+    conversationId === null
       ? new Map<string, string>()
       : await attachmentDataUrls(db, conversationId, ids);
-  const descriptions =
-    conversationId === null || vision
-      ? new Map<string, string>()
-      : await attachmentDescriptions(db, conversationId, ids);
   const toMessage = ({ role, content, attachments = [] }: StoredMessage): ContextMessage => {
-    if (!vision) {
-      const texts = attachments.map((a) => descriptions.get(a.id) ?? null);
-      return { role, content: withDescriptions(content, texts) };
-    }
+    if (!vision) return { role, content: withMarkers(content, attachments.length) };
     const images = attachments.flatMap((a) => urls.get(a.id) ?? []);
     // Anexo que sumiu do Firestore vira o marcador: nunca mensagem vazia.
     const text = withMarkers(content, attachments.length - images.length);
     return images.length === 0 ? { role, content: text } : { role, content: text, images };
   };
-  const context: ContextMessage[] = [
+  return [
     ...history
       .filter((message) => message.content !== '' || (message.attachments?.length ?? 0) > 0)
       .map(toMessage),
@@ -184,8 +158,6 @@ async function buildContext(
       ? { role: 'user', content: current.content }
       : { role: 'user', content: current.content, images: current.images },
   ];
-
-  return { context, historyImages: ids.length };
 }
 
 function imageCount(context: readonly ContextMessage[]): number {
@@ -200,70 +172,28 @@ function safetyTurns(context: readonly ContextMessage[]) {
   }));
 }
 
-/**
- * O que pesa no pior caso de uma mensagem, para comparar modelos (`402` e
- * cota do Free): o texto do contexto, as imagens que iriam direto a um
- * modelo com visão e as que um modelo sem visão recebe convertidas (#85).
- */
-interface MessageShape {
-  textTokens: number;
-  /** Imagens que iriam direto a um modelo com visão: as do histórico e as novas. */
-  visionImages: number;
-  /** Imagens novas, que um modelo sem visão recebe convertidas (as do histórico já são texto). */
-  newImages: number;
-  /** Pior caso da conversão de uma imagem; `null` sem conversão disponível. */
-  conversionNanoUsd: () => Promise<number | null>;
-}
-
-/**
- * Pior caso da mensagem no modelo (com a conversão das imagens quando ele não
- * tem visão), ou `null` se ele não pode recebê-la.
- */
-async function messageWorstCase(
-  model: CatalogEntry,
-  maxTokens: number,
-  { textTokens, visionImages, newImages, conversionNanoUsd }: MessageShape,
-): Promise<number | null> {
-  if (acceptsImages(model)) {
-    return worstCaseNanoUsd({
-      inputTokens: textTokens + estimateImageTokens(visionImages),
-      maxTokens,
-      models: [modelPrice(model)],
-      images: visionImages,
-    });
-  }
-  const answer = worstCaseNanoUsd({
-    inputTokens: textTokens + newImages * IMAGE_DESCRIPTION_TOKENS,
-    maxTokens,
-    models: [modelPrice(model)],
-  });
-  if (newImages === 0) return answer;
-  const conversion = await conversionNanoUsd();
-  if (conversion === null) return null;
-  return answer + newImages * conversion;
-}
-
-/** Modelos do plano que caberiam no saldo, para a sugestão do `402`. */
-async function alternativesFor(db: Firestore, plan: Plan, shape: MessageShape) {
-  const models = (await listModels(db)).filter((model) => plan.tiers.includes(model.tier));
-  const alternatives = await Promise.all(
-    models.map(async (model) => ({
+/** Modelos do conjunto ativo que caberiam no saldo, para a sugestão do `402`. */
+async function alternativesFor(
+  db: Firestore,
+  plan: Plan,
+  active: ActiveModels,
+  inputTokens: number,
+  images: number,
+) {
+  const ids = activeModelIds(active);
+  const models = await listModels(db);
+  return models
+    .filter((model) => ids.includes(model.id))
+    .filter((model) => images === 0 || acceptsImages(model))
+    .map((model) => ({
       modelId: model.id,
-      worstCaseNanoUsd: await messageWorstCase(model, plan.maxTokens, shape),
-    })),
-  );
-  return alternatives.filter(
-    (a): a is { modelId: string; worstCaseNanoUsd: number } => a.worstCaseNanoUsd !== null,
-  );
-}
-
-/** Pior caso da conversão de uma imagem pelo modelo de visão (#85). */
-function conversionWorstCase(visionModel: CatalogEntry): number {
-  return imageDescriptionWorstCaseNanoUsd({
-    model: modelPrice(visionModel),
-    promptTokens: estimateContextTokens([IMAGE_DESCRIPTION_PROMPT]),
-    maxTokens: IMAGE_DESCRIPTION_MAX_TOKENS,
-  });
+      worstCaseNanoUsd: worstCaseNanoUsd({
+        inputTokens,
+        maxTokens: plan.maxTokens,
+        models: [modelPrice(model)],
+        images,
+      }),
+    }));
 }
 
 function writeEvent(res: Response, event: StreamEvent): void {
@@ -303,12 +233,6 @@ function warnReasoningInLowTier(
   });
 }
 
-/** O que o fechamento de custo lê: do stream do modelo final ou da conversão (#85). */
-type CostOutcome = Pick<
-  StreamOutcome,
-  'text' | 'generationId' | 'servedModel' | 'finishReason' | 'usage' | 'aborted'
->;
-
 /**
  * Fecha o custo da mensagem depois do stream. Com `usage`, acerta na hora;
  * sem ele (abort, erro, stream sem usage), deixa `pending_cost` com o
@@ -318,7 +242,7 @@ type CostOutcome = Pick<
 async function closeCost(
   db: Firestore,
   key: { uid: string; requestId: string },
-  outcome: CostOutcome,
+  outcome: StreamOutcome,
   now: Date,
 ): Promise<void> {
   const deliveredText = outcome.text !== '';
@@ -346,51 +270,6 @@ async function closeCost(
 }
 
 /**
- * Conversão que falhou ou voltou vazia (decisão do dono, #85): o usuário não
- * paga. Com `usage`, o custo real fica no ledger com estorno integral; sem
- * ele, a reserva é liberada e o produto absorve o que o provedor cobrar.
- */
-async function refundStage(
-  db: Firestore,
-  key: { uid: string; requestId: string },
-  outcome: ImageDescription,
-  now: Date,
-): Promise<void> {
-  if (outcome.usage) {
-    try {
-      await settle(db, {
-        ...key,
-        ...outcome.usage,
-        model: outcome.servedModel ?? 'unknown',
-        finishReason: outcome.finishReason,
-        deliveredText: false,
-        refund: true,
-        now,
-      });
-      return;
-    } catch {
-      logger.error('chat.settle_failed', { requestId: key.requestId });
-    }
-  }
-  logger.warn('chat.image_description_cost_absorbed', {
-    requestId: key.requestId,
-    generationId: outcome.generationId,
-  });
-  await releaseReservation(db, { ...key, now });
-}
-
-/** Conversor que lançou: vale como falha sem custo conhecido. */
-const FAILED_DESCRIPTION: ImageDescription = {
-  text: '',
-  generationId: null,
-  servedModel: null,
-  finishReason: null,
-  usage: null,
-  failed: true,
-  aborted: false,
-};
-
-/**
  * `POST /conversations/:id/messages`: verifica a entrada (#57), reserva o
  * pior caso, chama a OpenRouter com a política no prompt de sistema, retém a
  * resposta inteira, verifica a saída e só então a entrega em SSE (`start`,
@@ -404,7 +283,6 @@ export function sendMessage({
   openrouterApiKey,
   openrouterFetch,
   heartbeatMs = 15_000,
-  imageDescriber,
   ...safety
 }: SendMessageDeps): RequestHandler {
   const safetyDeps: SafetyDeps = { db, now, ...safety };
@@ -429,69 +307,45 @@ export function sendMessage({
     const planId = await readPlanId(db, uid);
     const plan = await readPlan(db, planId);
     const model: CatalogEntry = await readModel(db, body.modelId);
-    if (!plan.tiers.includes(model.tier)) throw modelNotInPlanError();
+    // Mesmo instante na franquia (baixa dos vencidos, #91) e no gatilho (#92).
+    const at = now();
+    await ensureAllowance(db, uid, planId, plan, at);
+    // Só os modelos do conjunto ativo (#92): o do plano ou, para o assinante
+    // que zerou, os do Free. Depois da franquia, que pode trazer saldo novo, e
+    // antes de ler histórico e anexos ou conferir imagem e contexto.
+    const active = await resolveActiveModels(db, { uid, planId, plan, now: at });
+    if (!activeModelIds(active).includes(model.id)) throw modelNotInPlanError();
+    // No conjunto do Free valem os limites do Free (#92).
+    const limits = effectivePlan(plan, active);
     const vision = acceptsImages(model);
-    // Modelo sem visão recebe a imagem convertida em texto (#85): o modelo de
-    // visão é lido antes de qualquer reserva, e falta dele falha fechado.
-    const pendingImages = vision ? 0 : body.attachments.length;
-    let converter: { describer: ImageDescriber; model: CatalogEntry } | null = null;
-    if (pendingImages > 0) {
-      if (!imageDescriber) {
-        logger.error('chat.image_description_unconfigured');
-        throw imageDescriptionFailedError();
-      }
-      converter = { describer: imageDescriber, model: await readDescriptionModel(db) };
-    }
-    const visionModel = converter?.model;
-    let conversion: Promise<number | null> | null = null;
-    // Pior caso de uma conversão, para modelo sem visão como alternativa no
-    // `402` e na cota do Free; lido uma vez, e só quando preciso.
-    const conversionNanoUsd = () =>
-      (conversion ??= (visionModel ? Promise.resolve(visionModel) : readDescriptionModel(db))
-        .then(conversionWorstCase)
-        .catch(() => null));
+    if (body.attachments.length > 0 && !vision) throw imageNotSupportedError();
 
-    const { context, historyImages } = await buildContext(
+    const context = await buildContext(
       db,
       conversationId,
-      {
-        content: body.content,
-        images: vision ? body.attachments.map((image) => image.dataUrl) : [],
-      },
+      { content: body.content, images: body.attachments.map((image) => image.dataUrl) },
       vision,
     );
     const images = imageCount(context);
-    // O classificador vê o marcador no lugar da imagem ainda não convertida.
-    const turns = safetyTurns(context).map((turn, index) =>
-      index === context.length - 1
-        ? { ...turn, content: withMarkers(turn.content, pendingImages) }
-        : turn,
-    );
-    const textTokens = estimateContextTokens(context.map((message) => message.content));
+    const turns = safetyTurns(context);
     // Decisão do dono (#57): a política de sistema vai ao gerador e conta no
     // limite de contexto, mas o custo dela é do produto, fora da reserva e do
-    // débito do usuário. Cada imagem entra com o teto estimado de tokens (#83);
-    // a convertida, com o teto da descrição (#85).
+    // débito do usuário. Cada imagem entra com o teto estimado de tokens (#83).
     const inputTokens =
-      textTokens + estimateImageTokens(images) + pendingImages * IMAGE_DESCRIPTION_TOKENS;
+      estimateContextTokens(context.map((message) => message.content)) +
+      estimateImageTokens(images);
     const policyTokens = estimateContextTokens([GENERATOR_POLICY]);
-    checkContextLimit(inputTokens + policyTokens, effectiveContextTokens(plan, model));
+    checkContextLimit(inputTokens + policyTokens, effectiveContextTokens(limits, model));
     // Limite de 32 mil tokens da unidade avaliada, para toda mensagem (#57); a
     // imagem não vai ao classificador, só o marcador.
-    checkInputUnitLimit(turns, plan.maxTokens);
+    checkInputUnitLimit(turns, limits.maxTokens);
 
-    const shape: MessageShape = {
-      textTokens,
-      visionImages: historyImages + body.attachments.length,
-      newImages: body.attachments.length,
-      conversionNanoUsd: imageDescriber ? conversionNanoUsd : () => Promise.resolve(null),
-    };
-    await ensureAllowance(db, uid, planId, plan, now());
     const freeQuota = await ensureFreeQuota(db, {
       uid,
-      planId,
-      model,
-      worstCaseFor: (entry) => messageWorstCase(entry, plan.maxTokens, shape),
+      plan,
+      active,
+      inputTokens,
+      images,
       now: now(),
     });
     // Com imagem no contexto, a resposta é sempre classificada (decisão do
@@ -501,7 +355,7 @@ export function sendMessage({
       planId,
       requestId: body.requestId,
       turns,
-      alwaysClassifyOutput: images + pendingImages > 0,
+      alwaysClassifyOutput: images > 0,
     };
     // Entrada verificada antes de reservar ou gerar: recusa e falha não
     // reservam nem debitam a geração.
@@ -509,20 +363,12 @@ export function sendMessage({
     if (input === 'aborted' || clientGone()) return;
 
     const key = { uid, requestId: body.requestId };
-    // Cada conversão é uma etapa com reserva própria, criada junto da
-    // principal: o saldo cobre a soma, e cada chamada acerta pelo seu custo.
-    const stages = converter
-      ? body.attachments.map((_, index) => ({
-          requestId: imageStageRequestId(body.requestId, index),
-          worstCaseNanoUsd: conversionWorstCase(converter.model),
-        }))
-      : [];
     await reserve(db, {
       ...(freeQuota ? { freeQuota } : {}),
       ...key,
       worstCaseNanoUsd: worstCaseNanoUsd({
         inputTokens,
-        maxTokens: plan.maxTokens,
+        maxTokens: limits.maxTokens,
         models: [modelPrice(model)],
         images,
       }),
@@ -531,74 +377,13 @@ export function sendMessage({
         maxTokens: 0,
         models: [modelPrice(model)],
       }),
-      ...(stages.length > 0 ? { stages } : {}),
-      alternatives: () => alternativesFor(db, plan, shape),
+      alternatives: () => alternativesFor(db, limits, active, inputTokens, images),
       now: now(),
     });
-    /** Devolve a reserva principal e as etapas que ainda não fecharam. */
-    const releaseFrom = async (firstOpenStage: number) => {
-      await releaseReservation(db, { ...key, now: now() });
-      for (const stage of stages.slice(firstOpenStage)) {
-        await releaseReservation(db, { uid, requestId: stage.requestId, now: now() });
-      }
-    };
     // Ninguém mais ouve: devolve o bloqueio sem gerar custo na OpenRouter.
     if (clientGone()) {
-      await releaseFrom(0);
+      await releaseReservation(db, { ...key, now: now() });
       return;
-    }
-
-    // Converte cada imagem antes de chamar o modelo final (#85). Falha ou
-    // descrição vazia recusa o envio e estorna a conversão (decisão do dono);
-    // o abort do cliente cancela a conversão, que fecha como qualquer abort.
-    const descriptions: string[] = [];
-    for (const [index, stage] of stages.entries()) {
-      const image = body.attachments[index];
-      if (!converter || !image) break;
-      const stageKey = { uid, requestId: stage.requestId };
-      // Mesmo padrão do stream final: o generationId vai à reserva da etapa
-      // no primeiro chunk, e o custo só fecha depois dessa gravação.
-      let stageGenerationRecorded: Promise<void> = Promise.resolve();
-      const outcome = await converter.describer
-        .describe({
-          model: { openrouterId: converter.model.openrouterId, tier: converter.model.tier },
-          dataUrl: image.dataUrl,
-          signal: upstream.signal,
-          onGenerationId: (generationId) => {
-            stageGenerationRecorded = recordGenerationId(db, { ...stageKey, generationId }).catch(
-              () => {
-                logger.error('chat.generation_id_not_recorded', { requestId: stage.requestId });
-              },
-            );
-          },
-        })
-        .catch(() => FAILED_DESCRIPTION);
-      await stageGenerationRecorded;
-      if (outcome.aborted) {
-        await closeCost(db, stageKey, outcome, now());
-        await releaseFrom(index + 1);
-        return;
-      }
-      const text = clampDescription(outcome.text);
-      if (outcome.failed || text === '') {
-        logger.warn('chat.image_description_failed', { requestId: body.requestId });
-        await refundStage(db, stageKey, outcome, now());
-        await releaseFrom(index + 1);
-        if (clientGone()) return;
-        throw imageDescriptionFailedError();
-      }
-      await closeCost(db, stageKey, outcome, now());
-      if (clientGone()) {
-        await releaseFrom(index + 1);
-        return;
-      }
-      descriptions.push(text);
-    }
-    if (descriptions.length > 0) {
-      const last = context.length - 1;
-      context[last] = { role: 'user', content: withDescriptions(body.content, descriptions) };
-      // A saída é classificada com a descrição no contexto.
-      stageRequest.turns = safetyTurns(context);
     }
 
     let stream: ReadableStream<Uint8Array>;
@@ -608,7 +393,7 @@ export function sendMessage({
         chatCompletionBody({
           model: model.openrouterId,
           tier: model.tier,
-          maxTokens: plan.maxTokens,
+          maxTokens: limits.maxTokens,
           messages: [{ role: 'system', content: GENERATOR_POLICY }, ...context],
         }),
         {
@@ -625,10 +410,7 @@ export function sendMessage({
           content: body.content,
           requestId: body.requestId,
           modelId: model.id,
-          images: body.attachments.map((image, index) => {
-            const description = descriptions[index];
-            return description === undefined ? image : { ...image, description };
-          }),
+          images: body.attachments,
         },
         now(),
       );

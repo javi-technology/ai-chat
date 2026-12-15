@@ -1,11 +1,15 @@
 <span [id]="labelId" class="sr-only">Modelo</span>
+@if (freeNote(); as note) {
+  <span [id]="noteId" class="sr-only">{{ note.spoken }}</span>
+}
 <button
   #trigger
   type="button"
   role="combobox"
   aria-haspopup="listbox"
-  class="inline-flex min-h-11 w-full max-w-[14rem] min-w-0 items-center gap-1.5 rounded-lg border border-transparent bg-surface-raised px-3 text-left text-sm text-text hover:border-border focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus disabled:opacity-50 sm:min-h-9 sm:max-w-[18rem]"
+  class="inline-flex min-h-11 w-full max-w-[14rem] min-w-0 items-center gap-2 rounded-lg border border-transparent bg-surface-raised px-3 text-left text-sm text-text hover:border-border focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus disabled:opacity-50 sm:min-h-9 sm:max-w-[18rem]"
   [attr.aria-labelledby]="labelId + ' ' + valueId"
+  [attr.aria-describedby]="freeNote() ? noteId : null"
   [attr.aria-expanded]="open()"
   [attr.aria-controls]="open() ? listId : null"
   [attr.aria-activedescendant]="activeId()"
@@ -13,8 +17,11 @@
   (click)="toggle()"
   (keydown)="onKeydown($event)"
 >
+  @if (selected(); as item) {
+    <app-brand-icon class="size-4" [brand]="item.model.brand" />
+  }
   <span [id]="valueId" class="min-w-0 flex-1 truncate">{{
-    selected()?.model?.name ?? 'Escolha o modelo'
+    selected()?.label ?? 'Escolha o modelo'
   }}</span>
   <svg
     aria-hidden="true"
@@ -34,79 +41,77 @@
 </button>
 
 @if (open()) {
-  <!-- Abre para cima: o compositor fica no pé da tela. O mousedown não tira o foco do combobox. -->
+  <!--
+    Abre para cima: o compositor fica no pé da tela. O mousedown não tira o foco
+    do combobox. Posição e largura vêm do panelPlacement: o painel fica inteiro na tela.
+  -->
   <div
-    role="listbox"
-    tabindex="-1"
-    class="absolute bottom-full left-0 z-30 mb-2 max-h-[min(24rem,55dvh)] w-80 max-w-[calc(100vw-1.5rem)] overflow-y-auto overscroll-contain rounded-xl border border-border bg-surface p-1.5 text-text shadow-xl"
-    [id]="listId"
-    [attr.aria-labelledby]="labelId"
+    class="absolute bottom-full z-30 mb-2 max-w-[calc(100vw-2rem)] rounded-xl border border-border bg-surface p-1.5 text-text shadow-xl"
+    [style.left.px]="placement().offset"
+    [style.width.px]="placement().width"
     (mousedown)="$event.preventDefault()"
   >
-    @for (group of groups(); track group.tier) {
-      <div
-        role="group"
-        class="not-first:mt-1 not-first:border-t not-first:border-border-subtle not-first:pt-1"
-        [attr.aria-labelledby]="idPrefix + '-group-' + group.tier"
+    @if (freeNote(); as note) {
+      <!-- O leitor de tela ouve o aviso pelo aria-describedby do combobox. -->
+      <p
+        data-testid="free-quota-note"
+        aria-hidden="true"
+        class="px-3 pt-1.5 pb-1 text-xs text-text-muted"
       >
+        {{ note.shown }}
+      </p>
+    }
+    <div
+      role="listbox"
+      tabindex="-1"
+      class="max-h-[min(24rem,55dvh)] overflow-y-auto overscroll-contain"
+      [id]="listId"
+      [attr.aria-labelledby]="labelId"
+    >
+      @for (item of items(); track item.model.id) {
+        <!--
+          Padrão aria-activedescendant: o foco e o teclado ficam no combobox,
+          então a opção não é focável nem trata teclas; o clique é só do mouse/toque.
+        -->
+        <!-- eslint-disable-next-line @angular-eslint/template/click-events-have-key-events, @angular-eslint/template/interactive-supports-focus -->
         <div
-          class="flex items-center justify-between gap-2 px-3 pt-1.5 pb-1 text-xs font-medium text-text-muted"
+          role="option"
+          class="flex min-h-11 cursor-pointer items-center gap-3 rounded-lg px-3 py-1.5 text-sm"
+          [id]="optionId(item.index)"
+          [attr.aria-selected]="item.model.id === value()"
+          [class.bg-surface-raised]="item.index === activeIndex()"
+          [class.outline-2]="item.index === activeIndex()"
+          [class.-outline-offset-2]="item.index === activeIndex()"
+          [class.outline-focus]="item.index === activeIndex()"
+          (click)="choose(item)"
+          (pointerenter)="onPointerEnter($event, item)"
         >
-          <span [id]="idPrefix + '-group-' + group.tier">{{ group.label }}</span>
-          @if (!group.available) {
-            <span aria-hidden="true" class="rounded-full border border-border-subtle px-2 py-0.5"
-              >Fora do seu plano</span
+          <app-brand-icon class="size-5" [brand]="item.model.brand" />
+          <span class="min-w-0 flex-1">
+            <span
+              data-testid="brand-name"
+              class="block truncate"
+              [class.font-medium]="item.model.id === value()"
+              >{{ item.label }}</span
             >
+            <span class="block text-xs text-text-muted">
+              ~{{ formatPoints(item.model.indicativeMicropoints) }} pontos por mensagem
+            </span>
+          </span>
+          @if (item.model.id === value()) {
+            <svg aria-hidden="true" viewBox="0 0 16 16" class="size-4 shrink-0 text-primary">
+              <path
+                d="M3.5 8.5l3 3 6-7"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              />
+            </svg>
           }
         </div>
-        @for (item of group.items; track item.model.id) {
-          <!--
-            Padrão aria-activedescendant: o foco e o teclado ficam no combobox,
-            então a opção não é focável nem trata teclas; o clique é só do mouse/toque.
-          -->
-          <!-- eslint-disable-next-line @angular-eslint/template/click-events-have-key-events, @angular-eslint/template/interactive-supports-focus -->
-          <div
-            role="option"
-            class="flex min-h-11 items-center gap-3 rounded-lg px-3 py-1.5 text-sm"
-            [id]="optionId(item.index)"
-            [attr.aria-selected]="item.model.id === value()"
-            [attr.aria-disabled]="item.available ? null : 'true'"
-            [class.cursor-pointer]="item.available"
-            [class.cursor-not-allowed]="!item.available"
-            [class.text-text-muted]="!item.available"
-            [class.bg-surface-raised]="item.index === activeIndex()"
-            [class.outline-2]="item.index === activeIndex()"
-            [class.-outline-offset-2]="item.index === activeIndex()"
-            [class.outline-focus]="item.index === activeIndex()"
-            (click)="choose(item)"
-            (pointerenter)="onPointerEnter($event, item)"
-          >
-            <span class="min-w-0 flex-1">
-              <span class="block truncate" [class.font-medium]="item.model.id === value()">{{
-                item.model.name
-              }}</span>
-              <span class="block text-xs text-text-muted">
-                ~{{ formatPoints(item.model.indicativeMicropoints) }} pontos por mensagem
-                @if (!item.available) {
-                  <span class="sr-only"> · não incluso no seu plano</span>
-                }
-              </span>
-            </span>
-            @if (item.model.id === value()) {
-              <svg aria-hidden="true" viewBox="0 0 16 16" class="size-4 shrink-0 text-primary">
-                <path
-                  d="M3.5 8.5l3 3 6-7"
-                  fill="none"
-                  stroke="currentColor"
-                  stroke-width="2"
-                  stroke-linecap="round"
-                  stroke-linejoin="round"
-                />
-              </svg>
-            }
-          </div>
-        }
-      </div>
-    }
+      }
+    </div>
   </div>
 }

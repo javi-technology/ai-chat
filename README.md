@@ -80,16 +80,15 @@ está no `.gitignore`).
 O código não grava valores de negócio por seed: sem estes documentos no banco
 padrão `(default)` do projeto `aichat-a7bbe`, a rota correspondente falha fechado com `503`.
 
-| Documento                 | Campos                                                                                                                                                                                                                                                                                                                                                                                                           | Sem ele                                                                   |
-| ------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
-| `config/legal`            | `termsVersion`, `privacyVersion` (strings)                                                                                                                                                                                                                                                                                                                                                                       | `503 TERMS_VERSION_UNAVAILABLE` no cadastro                               |
-| `config/billing`          | `conversionRateId` (string)                                                                                                                                                                                                                                                                                                                                                                                      | `503 CONVERSION_RATE_UNAVAILABLE`                                         |
-| `conversionRates/{id}`    | `pointsPerUsd` (inteiro > 0; valor decidido: 2857)                                                                                                                                                                                                                                                                                                                                                               | `503 CONVERSION_RATE_UNAVAILABLE`                                         |
-| `plans/{free,plus,pro}`   | `maxTokens`, `contextTokens` (inteiros > 0), `allowanceNanoUsd` (inteiro ≥ 0, franquia diária no Free e mensal nos pagos), `tiers` (faixas liberadas: `basic`, `standard`, `advanced`, `premium`); opcionais (#91) `label`, `priceBrlCents` (só exibição) e `accumulation` (`{ validityMonths, capMultiplier }` ou `null`), que valem o `PLAN_DEFINITIONS` do código quando ausentes                             | `503 PLAN_UNAVAILABLE` no catálogo e no envio                             |
-| `models/{id}`             | `openrouterId` (slug da OpenRouter), `name`, `tier`, `contextTokens`, `promptNanoUsdPerMTokens` e `completionNanoUsdPerMTokens` (nano-USD por milhão de tokens), opcionais `overrides`, `hidden`, `inputModalities` (cópia de `architecture.input_modalities`; sem `image`, o modelo não aceita imagem) e `imageNanoUsdPerImage` (`pricing.image` em nano-USD), `hiddenBySync` (só a `sincronizarModelos` grava) | o modelo some do catálogo; pedido direto responde `503 MODEL_UNAVAILABLE` |
-| `config/imageDescription` | `modelId` (id de um `models/{id}` com `image` em `inputModalities`; valor inicial decidido: o do `google/gemini-2.5-flash-lite`), modelo de visão que converte a imagem em texto para modelo sem visão (#85)                                                                                                                                                                                                     | imagem para modelo sem visão falha com `422 IMAGE_DESCRIPTION_FAILED`     |
-| `config/rateLimits`       | opcional (bloco 6)                                                                                                                                                                                                                                                                                                                                                                                               | vale o padrão do código                                                   |
-| `config/safety`           | `promptNanoUsdPerMTokens` e `completionNanoUsdPerMTokens` (preço do classificador `gpt-oss-safeguard-20b`), `providerKeyDailyLimitUsd` (limite configurado na chave dedicada, até 10)                                                                                                                                                                                                                            | mensagem suspeita falha com `503 SAFETY_UNAVAILABLE`; as demais seguem    |
+| Documento               | Campos                                                                                                                                                                                                                                                                                                                                                                                                           | Sem ele                                                                   |
+| ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
+| `config/legal`          | `termsVersion`, `privacyVersion` (strings)                                                                                                                                                                                                                                                                                                                                                                       | `503 TERMS_VERSION_UNAVAILABLE` no cadastro                               |
+| `config/billing`        | `conversionRateId` (string)                                                                                                                                                                                                                                                                                                                                                                                      | `503 CONVERSION_RATE_UNAVAILABLE`                                         |
+| `conversionRates/{id}`  | `pointsPerUsd` (inteiro > 0; valor decidido: 2857)                                                                                                                                                                                                                                                                                                                                                               | `503 CONVERSION_RATE_UNAVAILABLE`                                         |
+| `plans/{free,plus,pro}` | `maxTokens`, `contextTokens` (inteiros > 0), `allowanceNanoUsd` (inteiro ≥ 0, franquia diária no Free e mensal nos pagos), `models` (marca → id do `models/{id}`: `claude`, `gpt`, `gemini`, ao menos uma; ver abaixo); opcionais (#91) `label`, `priceBrlCents` (só exibição) e `accumulation` (`{ validityMonths, capMultiplier }` ou `null`), que valem o `PLAN_DEFINITIONS` do código quando ausentes        | `503 PLAN_UNAVAILABLE` no catálogo e no envio                             |
+| `models/{id}`           | `openrouterId` (slug da OpenRouter), `name`, `tier`, `contextTokens`, `promptNanoUsdPerMTokens` e `completionNanoUsdPerMTokens` (nano-USD por milhão de tokens), opcionais `overrides`, `hidden`, `inputModalities` (cópia de `architecture.input_modalities`; sem `image`, o modelo não aceita imagem) e `imageNanoUsdPerImage` (`pricing.image` em nano-USD), `hiddenBySync` (só a `sincronizarModelos` grava) | o modelo some do catálogo; pedido direto responde `503 MODEL_UNAVAILABLE` |
+| `config/rateLimits`     | opcional (bloco 6)                                                                                                                                                                                                                                                                                                                                                                                               | vale o padrão do código                                                   |
+| `config/safety`         | `promptNanoUsdPerMTokens` e `completionNanoUsdPerMTokens` (preço do classificador `gpt-oss-safeguard-20b`), `providerKeyDailyLimitUsd` (limite configurado na chave dedicada, até 10)                                                                                                                                                                                                                            | mensagem suspeita falha com `503 SAFETY_UNAVAILABLE`; as demais seguem    |
 
 A franquia de `plans/*` segue a #91 (Free 30 pts/dia, Plus 5.000 pts/mês e
 Pro 16.000 pts/mês); com o fator 2857, `allowanceNanoUsd` é 10.500.525 no
@@ -101,6 +100,55 @@ e `IP_HASH_SECRET` ficam no Secret Manager. A `OPENROUTER_SAFETY_API_KEY` é uma
 chave da OpenRouter **só do classificador**, com limite de crédito de US$ 10 por
 dia configurado no provedor (ver [guardrails](docs/guardrails-seguranca.md)).
 Nunca use a chave sem limite de desenvolvimento em produção.
+
+### Modelos por plano e marcas (#92)
+
+O seletor do chat mostra só marcas (**Claude**, **GPT** e **Gemini**), com o
+ícone de cada uma e o custo indicativo, nunca o nome técnico do modelo. Cada
+plano liga uma marca a um modelo em `plans/{planId}.models`; o `GET /catalog`
+devolve só essas entradas, e o envio recusa outro modelo com
+`403 MODEL_NOT_IN_PLAN`. O campo antigo `tiers` dos planos é ignorado; o
+`tier` do modelo continua valendo para a regra de raciocínio.
+
+| Plano | Claude                       | GPT                    | Gemini                         |
+| ----- | ---------------------------- | ---------------------- | ------------------------------ |
+| Free  | `anthropic/claude-haiku-5.5` | `openai/gpt-4.1-nano`  | `google/gemini-2.5-flash-lite` |
+| Plus  | `anthropic/claude-haiku-5.5` | `openai/gpt-4.1-mini`  | `google/gemini-3.1-flash-lite` |
+| Pro   | `anthropic/claude-opus-5.5`  | `openai/gpt-6.3-astra` | `google/gemini-4-neon`         |
+
+O assinante Plus ou Pro cujo saldo pago (plano mais recarga) não cobre o pior
+caso da menor mensagem no modelo mais barato do próprio plano, com o
+`max_tokens` do plano, passa a ver e usar os três modelos do Free, com o
+`max_tokens` e o contexto do Free. A sobra paga segue nesses modelos até ficar
+abaixo do pior caso deles; então entra a cota diária do Free. O catálogo diz o
+motivo em `freeModels` (`paid_leftover` ou `free_quota`; `null` nos modelos do
+plano), e a tela mostra um aviso para cada caso. Com crédito do plano ou
+recarga, voltam os modelos do plano. A regra fica em
+`functions/src/chat/active-models.ts`.
+
+**Antes do deploy da #92**, na operação: criar os `models/{id}` dos 8 slugs
+acima com `openrouterId`, `name`, `tier`, preço, `contextTokens` e
+`inputModalities` (todos aceitam `image` hoje), conferir os valores no
+`GET /api/v1/models` e trocar `tiers` por `models` nos três `plans/*`. A
+`sincronizarModelos` atualiza preço e modalidades, mas não cria modelo novo.
+Sem `models`, o plano é inválido e o chat responde `503 PLAN_UNAVAILABLE`.
+
+Modelo sem `image` em `inputModalities` recebe `422 IMAGE_NOT_SUPPORTED` quando
+a mensagem tem imagem, e a tela avisa e bloqueia o envio. A conversão de imagem
+em texto da #85 foi removida; anexos antigos com o campo `description` seguem
+abrindo e reenviando a imagem, e o campo é ignorado (sem migração).
+
+### Ícones das marcas
+
+Os logos monocromáticos de Claude, OpenAI (GPT) e Gemini vêm do pacote
+[`@lobehub/icons-static-svg`](https://www.npmjs.com/package/@lobehub/icons-static-svg)
+1.107.0 (projeto [lobehub/lobe-icons](https://github.com/lobehub/lobe-icons)),
+sob licença **MIT** (Copyright (c) 2023 LobeHub). O traço foi copiado para
+`web/src/app/features/chat/brand-icon/brand-icons.ts`, sem dependência no
+`package.json` nem chamada externa, e o aviso da licença está em
+`web/src/app/features/chat/brand-icon/LICENSE-lobe-icons.txt`. Os SVGs usam
+`currentColor` (temas claro e escuro) e ficam com `aria-hidden="true"`: o nome
+acessível é o nome da marca. As marcas pertencem aos seus titulares.
 
 ### Sincronização do catálogo (`sincronizarModelos`)
 

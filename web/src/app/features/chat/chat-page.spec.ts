@@ -20,41 +20,28 @@ import { ChatPage } from './chat-page';
 const CATALOG: CatalogResponse = {
   planId: 'free',
   balance: { availableMicropoints: 0, nextExpiration: null },
-  tiers: [
+  freeModels: null,
+  models: [
     {
-      tier: 'basic',
-      available: true,
-      models: [
-        {
-          id: 'm1',
-          name: 'Modelo Um',
-          indicativeMicropoints: 350_000,
-          contextTokens: 100,
-          acceptsImages: true,
-        },
-        {
-          id: 'm0',
-          name: 'Modelo Barato',
-          indicativeMicropoints: 100_000,
-          contextTokens: 8000,
-          acceptsImages: false,
-        },
-      ],
+      id: 'm1',
+      brand: 'claude',
+      indicativeMicropoints: 350_000,
+      contextTokens: 100,
+      acceptsImages: true,
     },
-    { tier: 'standard', available: false, models: [] },
-    { tier: 'advanced', available: false, models: [] },
     {
-      tier: 'premium',
-      available: false,
-      models: [
-        {
-          id: 'p1',
-          name: 'Topo',
-          indicativeMicropoints: 20_000_000,
-          contextTokens: 8000,
-          acceptsImages: false,
-        },
-      ],
+      id: 'm0',
+      brand: 'gpt',
+      indicativeMicropoints: 100_000,
+      contextTokens: 8000,
+      acceptsImages: false,
+    },
+    {
+      id: 'g1',
+      brand: 'gemini',
+      indicativeMicropoints: 20_000_000,
+      contextTokens: 8000,
+      acceptsImages: true,
     },
   ],
 };
@@ -212,6 +199,39 @@ describe('ChatPage', () => {
       expect(notice()).toBeNull();
     });
 
+    it('avisa da cota diária pelo catálogo, antes de a carteira marcar o dia (#92)', async () => {
+      const { root } = await render((api) => {
+        api.catalog.mockResolvedValue({ ...CATALOG, planId: 'plus', freeModels: 'free_quota' });
+      });
+
+      const notice = query(root, '[data-testid="free-quota"]');
+      expect(notice.textContent.replace(/\s+/g, ' ').trim()).toBe(
+        'Seu saldo do plano acabou. Você está usando a cota diária do Free, que só paga modelos do Free e renova todo dia.',
+      );
+      expect(liveRegionsOf(notice)).toEqual([query(root, '[aria-label="Mensagens"]')]);
+      expect(root.querySelector('[data-testid="paid-leftover"]')).toBeNull();
+    });
+
+    it('avisa que a sobra paga segue nos modelos do Free (#92)', async () => {
+      const { data, root, update } = await render((api) => {
+        api.catalog.mockResolvedValue({ ...CATALOG, planId: 'pro', freeModels: 'paid_leftover' });
+      });
+      const notice = () => root.querySelector('[data-testid="paid-leftover"]');
+
+      expect(required(notice()).textContent.replace(/\s+/g, ' ').trim()).toBe(
+        'Seu saldo não cobre mais os modelos do seu plano. Os modelos do Free seguem disponíveis com o saldo restante e a cota diária do Free.',
+      );
+      // Anunciado uma vez só, pela região viva do log.
+      expect(liveRegionsOf(required(notice()))).toEqual([query(root, '[aria-label="Mensagens"]')]);
+      expect(root.querySelector('[data-testid="free-quota"]')).toBeNull();
+
+      // A sobra acabou e a cota do dia entrou: vale o aviso da cota.
+      data.freeQuotaDay$.next(todayInSaoPaulo());
+      await update();
+      expect(notice()).toBeNull();
+      expect(root.querySelector('[data-testid="free-quota"]')).not.toBeNull();
+    });
+
     it('mostra o saldo em pontos e "sem dado" quando a carteira não existe', async () => {
       const { data, root, update } = await render();
 
@@ -334,28 +354,144 @@ describe('ChatPage', () => {
       expect(query(root, '[data-testid="balance"]').textContent).toContain('indisponível');
     });
 
-    it('agrupa os modelos por faixa com o custo indicativo e trava as faixas fora do plano', async () => {
+    it('lista as marcas do plano com ícone e custo indicativo, sem nome técnico (#92)', async () => {
       const { root, update } = await render();
 
       const combobox = query(root, '[role="combobox"]');
       expect(root.querySelector('select')).toBeNull();
-      expect(combobox.textContent).toContain('Modelo Um');
+      expect(combobox.textContent).toContain('Claude');
       combobox.click();
       await update();
-      const groups = Array.from(root.querySelectorAll('[role="listbox"] [role="group"]')).map((g) =>
-        root.querySelector(`#${required(g.getAttribute('aria-labelledby'))}`)?.textContent.trim(),
-      );
-      expect(groups).toEqual(['Básico', 'Premium']);
-      const premium = required(
-        Array.from(root.querySelectorAll('[role="option"]')).find((o) =>
-          o.textContent.includes('Topo'),
-        ),
-      );
-      expect(premium.getAttribute('aria-disabled')).toBe('true');
-      expect(premium.textContent).toContain('não incluso no seu plano');
+      const options = Array.from(root.querySelectorAll('[role="option"]'));
+      expect(
+        options.map((o) => o.querySelector('svg[data-brand]')?.getAttribute('data-brand')),
+      ).toEqual(['claude', 'gpt', 'gemini']);
+      expect(root.querySelectorAll('[role="listbox"] [role="group"]')).toHaveLength(0);
       expect(query(root, '[data-testid="indicative-cost"]').textContent).toContain(
         '~0,35 pontos por mensagem',
       );
+    });
+
+    it('repassa ao seletor o aviso de cota diária do Free (#92)', async () => {
+      const { root } = await render((api) => {
+        api.catalog.mockResolvedValue({ ...CATALOG, planId: 'plus', freeModels: 'free_quota' });
+      });
+
+      const combobox = query(root, '[role="combobox"]');
+      const note = root.querySelector(`#${combobox.getAttribute('aria-describedby') ?? 'x'}`);
+      expect(note?.textContent).toContain('cota diária do Free');
+    });
+
+    it('403 MODEL_NOT_IN_PLAN recarrega o catálogo e escolhe a primeira marca do novo conjunto (#92)', async () => {
+      const { api, root, update } = await render();
+      const free: CatalogResponse = {
+        ...CATALOG,
+        planId: 'plus',
+        freeModels: 'free_quota',
+        models: [
+          {
+            id: 'f-claude',
+            brand: 'claude',
+            indicativeMicropoints: 1,
+            contextTokens: 8000,
+            acceptsImages: true,
+          },
+        ],
+      };
+      api.catalog.mockResolvedValueOnce(free);
+      api.sendMessage.mockRejectedValue(
+        new ApiRequestError(
+          'MODEL_NOT_IN_PLAN',
+          'Este modelo não está disponível no seu plano.',
+          403,
+        ),
+      );
+
+      typeDraft(root, 'Oi');
+      await update();
+      sendButton(root).click();
+      await update();
+      await update();
+
+      expect(api.catalog).toHaveBeenCalledTimes(2);
+      expect(query(root, '[data-testid="chat-error"]').textContent).toContain(
+        'Os modelos disponíveis mudaram com o seu saldo. Escolha um e envie de novo.',
+      );
+      typeDraft(root, 'Oi de novo');
+      await update();
+      sendButton(root).click();
+      await update();
+      expect(required(api.sendMessage.mock.calls[1])[1].modelId).toBe('f-claude');
+    });
+
+    it('403 MODEL_NOT_IN_PLAN mantém a marca escolhida se ela existe no novo conjunto (#92)', async () => {
+      const { api, root, update } = await render();
+      const model = (id: string, brand: 'claude' | 'gpt') => ({
+        id,
+        brand,
+        indicativeMicropoints: 1,
+        contextTokens: 8000,
+        acceptsImages: true,
+      });
+      api.catalog.mockResolvedValueOnce({
+        ...CATALOG,
+        planId: 'plus',
+        freeModels: 'free_quota',
+        models: [model('f-claude', 'claude'), model('f-gpt', 'gpt')],
+      });
+      api.sendMessage.mockRejectedValueOnce(
+        new ApiRequestError(
+          'MODEL_NOT_IN_PLAN',
+          'Este modelo não está disponível no seu plano.',
+          403,
+        ),
+      );
+      query(root, '[role="combobox"]').click();
+      await update();
+      required(
+        Array.from(root.querySelectorAll<HTMLElement>('[role="option"]')).find((o) =>
+          o.textContent.includes('GPT'),
+        ),
+      ).click();
+      await update();
+
+      typeDraft(root, 'Oi');
+      await update();
+      sendButton(root).click();
+      await update();
+      await update();
+      typeDraft(root, 'Oi de novo');
+      await update();
+      sendButton(root).click();
+      await update();
+
+      expect(required(api.sendMessage.mock.calls[1])[1].modelId).toBe('f-gpt');
+    });
+
+    it('catálogo novo sem modelos limpa a escolha (#92)', async () => {
+      const { api, fixture, root, update } = await render();
+      api.catalog.mockResolvedValueOnce({
+        ...CATALOG,
+        planId: 'plus',
+        freeModels: 'free_quota',
+        models: [],
+      });
+      api.sendMessage.mockRejectedValueOnce(
+        new ApiRequestError(
+          'MODEL_NOT_IN_PLAN',
+          'Este modelo não está disponível no seu plano.',
+          403,
+        ),
+      );
+
+      typeDraft(root, 'Oi');
+      await update();
+      sendButton(root).click();
+      await update();
+      await update();
+
+      const page = fixture.componentInstance as unknown as { modelId: { value: string } };
+      expect(page.modelId.value).toBe('');
     });
 
     it('trocar o modelo no seletor muda o custo indicativo e o modelo do envio', async () => {
@@ -365,7 +501,7 @@ describe('ChatPage', () => {
       await update();
       required(
         Array.from(root.querySelectorAll<HTMLElement>('[role="option"]')).find((o) =>
-          o.textContent.includes('Modelo Barato'),
+          o.textContent.includes('GPT'),
         ),
       ).click();
       await update();
@@ -500,7 +636,7 @@ describe('ChatPage', () => {
       await update();
 
       expect(query(root, '[data-testid="chat-error"]').textContent).toContain(
-        'Escolha um modelo mais barato: Modelo Barato.',
+        'Escolha um modelo mais barato: GPT.',
       );
     });
 
@@ -1393,6 +1529,15 @@ describe('ChatPage', () => {
       expect(toggle.getAttribute('aria-expanded')).toBe('true');
     });
 
+    it('o contêiner raiz corta sem rolar: nada desloca a tela na horizontal (#92, Lupa)', async () => {
+      const { root } = await render();
+
+      // overflow: hidden ainda aceita rolagem por foco ou scrollIntoView; clip não.
+      const shell = required(root.querySelector('app-chat > div, :scope > div'));
+      expect(shell.classList).toContain('overflow-clip');
+      expect(shell.classList).not.toContain('overflow-hidden');
+    });
+
     it('a coluna do chat tem só cabeçalho, log e formulário; os avisos rolam com o log', async () => {
       const { api, data, root, update } = await render();
       api.sendMessage.mockRejectedValue(new TypeError('Failed to fetch'));
@@ -1401,7 +1546,7 @@ describe('ChatPage', () => {
       await update();
       buttonByText(root, 'Longa').click();
       await update();
-      // Contexto do Modelo Um: 100 tokens; acima de 50% aparece o aviso de conversa longa.
+      // Contexto do Claude: 100 tokens; acima de 50% aparece o aviso de conversa longa.
       required(data.messages$.get('c1')).next([
         { id: 'm1', role: 'user', content: 'a'.repeat(150), status: 'complete' },
       ]);
@@ -1622,14 +1767,15 @@ describe('ChatPage', () => {
       const aside = required(query(root, 'nav[aria-label="Conversas"]').closest('aside'));
       query(root, '[role="combobox"]').click();
       await update();
-      const listbox = query(root, '[role="listbox"]');
+      // A camada da lista é o contêiner dela com o aviso da cota (#92).
+      const popup = required(query(root, '[role="listbox"]').parentElement);
 
       // A lista (z-30) precisa ficar acima do painel de conversas (z-20): entre
       // ela e o contêiner comum aos dois, nenhum ancestral pode ter z-index.
       const zIndex = /(^|\s)z-/;
-      expect(listbox.className).toMatch(/(^|\s)z-30(\s|$)/);
+      expect(popup.className).toMatch(/(^|\s)z-30(\s|$)/);
       expect(aside.className).toMatch(/(^|\s)z-20(\s|$)/);
-      for (let el = listbox.parentElement; el && !el.contains(aside); el = el.parentElement) {
+      for (let el = popup.parentElement; el && !el.contains(aside); el = el.parentElement) {
         expect(el.className, el.tagName).not.toMatch(zIndex);
       }
     });
@@ -1703,7 +1849,7 @@ describe('ChatPage', () => {
     await update();
     buttonByText(root, 'Longa').click();
     await update();
-    // Contexto efetivo do Modelo Um: 100 tokens; 50% = 50 tokens (~138 caracteres).
+    // Contexto efetivo do Claude: 100 tokens; 50% = 50 tokens (~138 caracteres).
     required(data.messages$.get('c1')).next([
       { id: 'm1', role: 'user', content: 'a'.repeat(150), status: 'complete' },
     ]);
@@ -2042,79 +2188,34 @@ describe('ChatPage', () => {
       );
     });
 
-    it('modelo sem visão: o botão abre o seletor normalmente (#85)', async () => {
+    it('modelo sem visão: o botão avisa em vez de abrir o seletor', async () => {
       withEncoder();
       const { root, update } = await render();
-      await pickOtherModel(root, update, 'Modelo Barato');
+      await pickOtherModel(root, update, 'GPT');
       const click = vi.spyOn(fileInput(root), 'click').mockImplementation(() => undefined);
 
-      expect(attachButton(root).getAttribute('aria-disabled')).toBeNull();
+      expect(attachButton(root).getAttribute('aria-disabled')).toBe('true');
       attachButton(root).click();
       await update();
 
-      expect(click).toHaveBeenCalledOnce();
-      expect(root.querySelector('[data-testid="attachment-error"]')).toBeNull();
+      expect(click).not.toHaveBeenCalled();
+      expect(query(root, '[data-testid="attachment-error"]').textContent.trim()).toBe(
+        'O modelo escolhido não aceita imagens. Escolha um modelo com visão.',
+      );
     });
 
-    it('imagem com modelo sem visão: aviso fixo da descrição em texto, anunciado, e envio liberado (#85)', async () => {
+    it('trocar para modelo sem visão com imagem anexada avisa e bloqueia o envio', async () => {
       withEncoder();
       const { root, update } = await render();
-      // Região viva persistente: o aviso entra numa região que já existe, e o
-      // leitor de tela anuncia a inserção.
-      const region = query(root, '[data-testid="attachment-described-region"]');
-      expect(region.getAttribute('aria-live')).toBe('polite');
-      expect(region.getAttribute('aria-atomic')).toBe('true');
       paste(root, [imageFile()]);
       await update();
-      expect(root.querySelector('[data-testid="attachment-described"]')).toBeNull();
 
-      await pickOtherModel(root, update, 'Modelo Barato');
+      await pickOtherModel(root, update, 'GPT');
 
-      const notice = query(root, '[data-testid="attachment-described"]');
-      expect(notice.textContent.trim()).toBe(
-        'Este modelo não vê imagens. Ele vai receber uma descrição em texto da imagem, gerada automaticamente, com custo extra cobrado no envio.',
+      expect(query(root, '[data-testid="attachment-unsupported"]').textContent.trim()).toBe(
+        'O modelo escolhido não aceita imagens. Escolha um modelo com visão ou remova a imagem.',
       );
-      expect(query(root, '[data-testid="attachment-described-region"]')).toBe(region);
-      expect(region.contains(notice)).toBe(true);
-      // Logo abaixo da miniatura da imagem anexada.
-      expect(required(preview(root)).nextElementSibling).toBe(region);
-      expect(root.querySelector('[data-testid="attachment-unsupported"]')).toBeNull();
-      expect(sendButton(root).disabled).toBe(false);
-    });
-
-    it('envia a imagem com modelo sem visão (#85)', async () => {
-      withEncoder();
-      const { api, root, update } = await render();
-      await pickOtherModel(root, update, 'Modelo Barato');
-      paste(root, [imageFile()]);
-      await update();
-
-      sendButton(root).click();
-      await update();
-
-      const [, request] = required(api.sendMessage.mock.calls[0]);
-      expect(request.images).toEqual([
-        { dataUrl: ENCODED.dataUrl, width: ENCODED.width, height: ENCODED.height },
-      ]);
-    });
-
-    it('falha da conversão aparece no lugar dos erros de envio, com a mensagem da API (#85)', async () => {
-      withEncoder();
-      const { api, root, update } = await render();
-      const message =
-        'Não foi possível ler a imagem. Tente de novo ou escolha um modelo com visão.';
-      api.sendMessage.mockRejectedValue(
-        new ApiRequestError('IMAGE_DESCRIPTION_FAILED', message, 422),
-      );
-      await pickOtherModel(root, update, 'Modelo Barato');
-      paste(root, [imageFile()]);
-      await update();
-
-      sendButton(root).click();
-      await update();
-
-      expect(query(root, '[data-testid="chat-error"]').textContent).toContain(message);
-      expect(preview(root)).not.toBeNull();
+      expect(sendButton(root).disabled).toBe(true);
     });
 
     it('no histórico, a mensagem com imagem mostra a miniatura do anexo', async () => {
@@ -2255,17 +2356,17 @@ describe('ChatPage', () => {
     });
 
     describe('aviso e contagem com troca de modelo', () => {
-      it('trocar para um modelo com visão tira o aviso da descrição em texto (#85)', async () => {
+      it('trocar para um modelo com visão limpa o aviso de modelo sem visão', async () => {
         withEncoder();
         const { root, update } = await render();
-        await pickOtherModel(root, update, 'Modelo Barato');
-        paste(root, [imageFile()]);
+        await pickOtherModel(root, update, 'GPT');
+        attachButton(root).click();
         await update();
-        expect(root.querySelector('[data-testid="attachment-described"]')).not.toBeNull();
+        expect(root.querySelector('[data-testid="attachment-error"]')).not.toBeNull();
 
-        await pickOtherModel(root, update, 'Modelo Um');
+        await pickOtherModel(root, update, 'Claude');
 
-        expect(root.querySelector('[data-testid="attachment-described"]')).toBeNull();
+        expect(root.querySelector('[data-testid="attachment-error"]')).toBeNull();
       });
 
       it.each(['Novo chat', 'Foto'])('abrir "%s" limpa o erro do anexo', async (target) => {
@@ -2286,12 +2387,12 @@ describe('ChatPage', () => {
       it('com modelo sem visão, as imagens do histórico não contam na conversa longa', async () => {
         withEncoder();
         const { data, root, update } = await render();
-        await pickOtherModel(root, update, 'Modelo Barato');
+        await pickOtherModel(root, update, 'GPT');
         data.conversations$.next([{ id: 'c1', title: 'Foto', updatedAt: null }]);
         await update();
         buttonByText(root, 'Foto').click();
         await update();
-        // Modelo Barato: 8.000 tokens de contexto; duas imagens somariam 6.000 (≥ 50%),
+        // GPT: 8.000 tokens de contexto; duas imagens somariam 6.000 (≥ 50%),
         // mas o modelo sem visão recebe só o marcador.
         required(data.messages$.get('c1')).next([
           {

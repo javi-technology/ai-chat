@@ -1,5 +1,7 @@
 import {
   ACCEPTED_IMAGE_TYPES,
+  BRAND_LABELS,
+  BRANDS,
   catalogResponseSchema,
   conversationTitleSchema,
   estimateContextTokens,
@@ -137,25 +139,20 @@ describe('isLongConversation', () => {
 });
 
 describe('catalogResponseSchema', () => {
-  it('aceita faixas com modelos e custo indicativo em micropontos', () => {
+  const model = (brand: string, id = `m-${brand}`) => ({
+    id,
+    brand,
+    indicativeMicropoints: 1_000_000,
+    contextTokens: 8000,
+    acceptsImages: true,
+  });
+  const balance = { availableMicropoints: 0, nextExpiration: null };
+
+  it('aceita uma entrada por marca do plano, com custo indicativo em micropontos (#92)', () => {
     const catalog = {
       planId: 'free',
-      tiers: [
-        {
-          tier: 'basic',
-          available: true,
-          models: [
-            {
-              id: 'm1',
-              name: 'Modelo 1',
-              indicativeMicropoints: 1_000_000,
-              contextTokens: 8000,
-              acceptsImages: true,
-            },
-          ],
-        },
-        { tier: 'premium', available: false, models: [] },
-      ],
+      freeModels: null,
+      models: [model('claude'), model('gpt'), model('gemini')],
       balance: {
         availableMicropoints: 5_000_000_000,
         nextExpiration: { micropoints: 1_000_000, expiresAt: '2027-03-03T15:00:00.000Z' },
@@ -165,22 +162,65 @@ describe('catalogResponseSchema', () => {
   });
 
   it('exige o resumo do saldo (#91)', () => {
-    expect(catalogResponseSchema.safeParse({ planId: 'free', tiers: [] }).success).toBe(false);
+    const catalog = { planId: 'free', freeModels: null, models: [model('gpt')] };
+    expect(catalogResponseSchema.safeParse(catalog).success).toBe(false);
+    expect(
+      catalogResponseSchema.safeParse({
+        ...catalog,
+        balance: { availableMicropoints: 0, nextExpiration: null },
+      }).success,
+    ).toBe(true);
+  });
+
+  it('não leva o nome técnico do modelo, só o id e a marca (#92)', () => {
+    const catalog = {
+      planId: 'free',
+      freeModels: null,
+      models: [{ ...model('gpt'), name: 'GPT-4.1 Nano' }],
+      balance,
+    };
+    const [parsed] = catalogResponseSchema.parse(catalog).models;
+    expect(parsed).not.toHaveProperty('name');
+  });
+
+  it('exige freeModels: null no próprio plano ou o motivo dos modelos do Free (#92)', () => {
+    const catalog = { planId: 'plus', models: [model('gpt')], balance };
+    expect(catalogResponseSchema.safeParse(catalog).success).toBe(false);
+    for (const freeModels of [null, 'paid_leftover', 'free_quota'] as const) {
+      expect(catalogResponseSchema.parse({ ...catalog, freeModels }).freeModels).toBe(freeModels);
+    }
+    expect(catalogResponseSchema.safeParse({ ...catalog, freeModels: 'outro' }).success).toBe(
+      false,
+    );
+  });
+
+  it('recusa marca fora de Claude, GPT e Gemini (#92)', () => {
+    const catalog = { planId: 'free', freeModels: null, models: [model('llama')], balance };
+    expect(catalogResponseSchema.safeParse(catalog).success).toBe(false);
+  });
+
+  it('recusa duas entradas da mesma marca (#92)', () => {
+    const catalog = {
+      planId: 'free',
+      freeModels: null,
+      models: [model('gpt', 'a'), model('gpt', 'b')],
+      balance,
+    };
+    expect(catalogResponseSchema.safeParse(catalog).success).toBe(false);
   });
 
   it('exige acceptsImages em cada modelo (#83)', () => {
-    const catalog = {
-      planId: 'free',
-      tiers: [
-        {
-          tier: 'basic',
-          available: true,
-          models: [{ id: 'm1', name: 'M', indicativeMicropoints: 1, contextTokens: 8000 }],
-        },
-      ],
-      balance: { availableMicropoints: 0, nextExpiration: null },
-    };
+    const withoutImages: Partial<ReturnType<typeof model>> = model('gpt');
+    delete withoutImages.acceptsImages;
+    const catalog = { planId: 'free', freeModels: null, models: [withoutImages], balance };
     expect(catalogResponseSchema.safeParse(catalog).success).toBe(false);
+  });
+});
+
+describe('BRANDS (#92)', () => {
+  it('ficam na ordem Claude, GPT e Gemini, com o nome público da marca', () => {
+    expect(BRANDS).toEqual(['claude', 'gpt', 'gemini']);
+    expect(BRANDS.map((brand) => BRAND_LABELS[brand])).toEqual(['Claude', 'GPT', 'Gemini']);
   });
 });
 

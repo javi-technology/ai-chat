@@ -16,6 +16,7 @@ import { FormControl, ReactiveFormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
 import { of, switchMap } from 'rxjs';
 import {
+  BRAND_LABELS,
   ACCEPTED_IMAGE_TYPES,
   estimateContextTokens,
   estimateImageTokens,
@@ -26,6 +27,7 @@ import {
   type StreamEvent,
 } from '@ai-chat/shared';
 import { APP_VERSION, versionLabel } from '../../core/app-version';
+import { ApiRequestError } from '../../core/api/account-api';
 import { AuthGateway } from '../../core/auth/auth-gateway';
 import { ChatApi } from '../../core/chat/chat-api';
 import {
@@ -113,6 +115,17 @@ export class ChatPage {
   protected readonly balance = signal<BalanceView>({ kind: 'loading' });
   /** O assinante zerou e está na cota diária do Free (bloco 2). */
   protected readonly onFreeQuota = signal(false);
+  /**
+   * Aviso da cota diária do Free (#92): pela carteira (cota do dia já
+   * concedida) ou pelo catálogo (sem saldo pago para os modelos do Free).
+   */
+  protected readonly freeQuotaNotice = computed(
+    () => this.onFreeQuota() || this.catalog()?.freeModels === 'free_quota',
+  );
+  /** Aviso da sobra paga nos modelos do Free; some quando a cota entra (#92). */
+  protected readonly paidLeftoverNotice = computed(
+    () => !this.freeQuotaNotice() && this.catalog()?.freeModels === 'paid_leftover',
+  );
   /** Próxima expiração de pacote mensal (#91); `null` sem pacote mensal vigente. */
   protected readonly nextExpiration = signal<NextExpiration | null>(null);
   /** Detalhe da próxima expiração aberto (fica atrás de um botão na pílula). */
@@ -167,23 +180,15 @@ export class ChatPage {
   protected readonly deleteTarget = signal<ConversationSummary | null>(null);
   protected readonly deleting = signal(false);
 
-  protected readonly selectedModel = computed<CatalogModel | null>(() => {
-    const id = this.selectedModelId();
-    for (const tier of this.catalog()?.tiers ?? []) {
-      const model = tier.models.find((m) => m.id === id);
-      if (model) return model;
-    }
-    return null;
-  });
+  protected readonly selectedModel = computed<CatalogModel | null>(
+    () => this.catalog()?.models.find((m) => m.id === this.selectedModelId()) ?? null,
+  );
 
   /** O modelo escolhido aceita imagem (`acceptsImages` do catálogo). */
   protected readonly acceptsImages = computed(() => this.selectedModel()?.acceptsImages ?? false);
 
-  /**
-   * Imagem anexada e modelo sem visão (#85): o envio segue, e o backend manda
-   * ao modelo uma descrição em texto da imagem; o compositor avisa.
-   */
-  protected readonly attachmentDescribed = computed(
+  /** Imagem anexada e modelo sem visão: o envio fica bloqueado até trocar ou remover. */
+  protected readonly attachmentUnsupported = computed(
     () => this.attachment() !== null && this.selectedModel() !== null && !this.acceptsImages(),
   );
 
@@ -209,8 +214,7 @@ export class ChatPage {
     const model = this.selectedModel();
     if (!model || this.activeId() === null) return false;
     const messages = this.messages();
-    // Modelo sem visão não recebe a imagem: recebe a descrição em texto salva
-    // no anexo (#85), que a tela não lê, ou o marcador `[imagem]`.
+    // Modelo sem visão recebe só o marcador `[imagem]`, não a imagem.
     const images = model.acceptsImages
       ? messages.reduce((sum, m) => sum + (m.attachments?.length ?? 0), 0)
       : 0;
@@ -219,11 +223,9 @@ export class ChatPage {
     return isLongConversation(tokens, model.contextTokens);
   });
 
+  /** Nome público da marca de cada modelo do catálogo, para as mensagens de erro (#92). */
   private readonly modelNames = computed(
-    () =>
-      new Map(
-        (this.catalog()?.tiers ?? []).flatMap((tier) => tier.models.map((m) => [m.id, m.name])),
-      ),
+    () => new Map((this.catalog()?.models ?? []).map((m) => [m.id, BRAND_LABELS[m.brand]])),
   );
 
   constructor() {
@@ -263,6 +265,8 @@ export class ChatPage {
     });
     this.modelId.valueChanges.pipe(takeUntilDestroyed()).subscribe((id) => {
       this.selectedModelId.set(id);
+      // O aviso de modelo sem visão perde o sentido com um modelo que aceita imagem.
+      if (this.acceptsImages()) this.attachmentError.set(null);
     });
     void this.loadCatalog();
     if (this.uid === null) return;
@@ -335,9 +339,14 @@ export class ChatPage {
     this.catalogFailed.set(false);
     try {
       const catalog = await this.api.catalog();
+      const brand = this.selectedModel()?.brand;
       this.catalog.set(catalog);
-      const first = catalog.tiers.find((t) => t.available)?.models[0];
-      if (first && this.modelId.value === '') this.modelId.setValue(first.id);
+      // Escolha que saiu do conjunto (#92): a mesma marca no conjunto novo, se
+      // houver; senão a primeira. Conjunto vazio não deixa escolha.
+      const kept = catalog.models.some((m) => m.id === this.modelId.value);
+      if (kept) return;
+      const next = catalog.models.find((m) => m.brand === brand) ?? catalog.models[0];
+      this.modelId.setValue(next?.id ?? '');
     } catch {
       this.catalogFailed.set(true);
     }
@@ -402,7 +411,13 @@ export class ChatPage {
 
   protected canSend(): boolean {
     const hasContent = this.draft.value.trim() !== '' || this.attachment() !== null;
-    return !this.sending() && !this.attaching() && hasContent && this.selectedModel() !== null;
+    return (
+      !this.sending() &&
+      !this.attaching() &&
+      hasContent &&
+      this.selectedModel() !== null &&
+      !this.attachmentUnsupported()
+    );
   }
 
   /** Colar imagem no campo anexa direto (#83); texto comum segue o padrão do campo. */
@@ -413,8 +428,14 @@ export class ChatPage {
     void this.attach(file);
   }
 
-  /** Botão de anexar: abre o seletor com qualquer modelo (#85). */
+  /** Botão de anexar: com modelo sem visão, explica em vez de abrir o seletor. */
   protected openImagePicker(): void {
+    if (!this.acceptsImages()) {
+      this.attachmentError.set(
+        'O modelo escolhido não aceita imagens. Escolha um modelo com visão.',
+      );
+      return;
+    }
     this.imageInput().nativeElement.click();
   }
 
@@ -508,6 +529,11 @@ export class ChatPage {
     } catch (error) {
       this.pending.set(null);
       this.error.set(chatErrorMessage(error, this.modelNames()));
+      // O conjunto de modelos muda com o saldo (#92): o assinante que zerou
+      // passa aos do Free e volta aos do plano com crédito ou recarga.
+      if (error instanceof ApiRequestError && error.code === 'MODEL_NOT_IN_PLAN') {
+        await this.loadCatalog();
+      }
     } finally {
       this.controller = null;
       this.sending.set(false);

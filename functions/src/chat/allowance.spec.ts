@@ -8,8 +8,10 @@ const db = testDb();
 
 beforeEach(async () => {
   await seedConversionRate(db, 'rate-allowance', 1000);
-  await db.doc('plans/free').set(TEST_PLAN);
-  await db.doc('plans/plus').set(TEST_PLAN);
+  // O modelo não importa aqui: o plano só precisa ser válido (#92).
+  const plan = { ...TEST_PLAN, models: { gpt: 'm-allowance' } };
+  await db.doc('plans/free').set(plan);
+  await db.doc('plans/plus').set(plan);
 });
 
 async function lotsOf(uid: string) {

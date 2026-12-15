@@ -2,56 +2,44 @@ import { Component, signal } from '@angular/core';
 import { By } from '@angular/platform-browser';
 import { TestBed } from '@angular/core/testing';
 import { FormControl, ReactiveFormsModule } from '@angular/forms';
-import type { CatalogResponse } from '@ai-chat/shared';
+import type { CatalogModel, FreeModelsReason } from '@ai-chat/shared';
 import { query, required } from '../../../../testing/dom';
 import { ModelPicker } from './model-picker';
 
-const TIERS: CatalogResponse['tiers'] = [
+const MODELS: CatalogModel[] = [
   {
-    tier: 'basic',
-    available: true,
-    models: [
-      {
-        id: 'm1',
-        name: 'Modelo Um',
-        indicativeMicropoints: 350_000,
-        contextTokens: 100,
-        acceptsImages: false,
-      },
-      {
-        id: 'm0',
-        name: 'Modelo Barato',
-        indicativeMicropoints: 100_000,
-        contextTokens: 8000,
-        acceptsImages: false,
-      },
-    ],
+    id: 'm1',
+    brand: 'claude',
+    indicativeMicropoints: 350_000,
+    contextTokens: 100,
+    acceptsImages: false,
   },
-  { tier: 'standard', available: false, models: [] },
   {
-    tier: 'premium',
-    available: false,
-    models: [
-      {
-        id: 'p1',
-        name: 'Topo',
-        indicativeMicropoints: 20_000_000,
-        contextTokens: 8000,
-        acceptsImages: false,
-      },
-    ],
+    id: 'm0',
+    brand: 'gpt',
+    indicativeMicropoints: 100_000,
+    contextTokens: 8000,
+    acceptsImages: false,
+  },
+  {
+    id: 'g1',
+    brand: 'gemini',
+    indicativeMicropoints: 20_000_000,
+    contextTokens: 8000,
+    acceptsImages: true,
   },
 ];
 
 @Component({
   imports: [ModelPicker, ReactiveFormsModule],
   template: `
-    <app-model-picker [tiers]="tiers()" [formControl]="model" />
+    <app-model-picker [models]="models()" [freeModels]="freeModels()" [formControl]="model" />
     <button type="button" id="outside">fora</button>
   `,
 })
 class Host {
-  readonly tiers = signal(TIERS);
+  readonly models = signal(MODELS);
+  readonly freeModels = signal<FreeModelsReason | null>(null);
   readonly model = new FormControl('m1', { nonNullable: true });
 }
 
@@ -106,7 +94,7 @@ describe('ModelPicker', () => {
     document.body.innerHTML = '';
   });
 
-  it('é um combobox rotulado "Modelo" que mostra o modelo escolhido, fechado', async () => {
+  it('é um combobox rotulado "Modelo" que mostra a marca escolhida, fechado', async () => {
     const { root, combobox, listbox } = await render();
 
     expect(combobox.tagName).toBe('BUTTON');
@@ -118,7 +106,7 @@ describe('ModelPicker', () => {
     );
     expect(rest).toEqual([]);
     expect(root.querySelector(`#${required(labelId)}`)?.textContent.trim()).toBe('Modelo');
-    expect(root.querySelector(`#${required(valueId)}`)?.textContent.trim()).toBe('Modelo Um');
+    expect(root.querySelector(`#${required(valueId)}`)?.textContent.trim()).toBe('Claude');
     expect(combobox.contains(root.querySelector(`#${required(valueId)}`))).toBe(true);
     expect(listbox()).toBeNull();
   });
@@ -133,7 +121,7 @@ describe('ModelPicker', () => {
     expect(root.querySelector(`#${labelId}`)?.textContent.trim()).toBe('Modelo');
   });
 
-  it('abre a lista agrupada por faixa, com o escolhido marcado e as faixas fora do plano travadas', async () => {
+  it('abre a lista com uma opção por marca, com o escolhido marcado e o custo indicativo (#92)', async () => {
     const { root, combobox, listbox, options, option, update } = await render();
 
     combobox.click();
@@ -142,21 +130,77 @@ describe('ModelPicker', () => {
     const list = required(listbox());
     expect(combobox.getAttribute('aria-expanded')).toBe('true');
     expect(combobox.getAttribute('aria-controls')).toBe(list.id);
-    // Faixas sem modelo não viram grupo vazio.
-    const groups = Array.from(list.querySelectorAll<HTMLElement>('[role="group"]')).map((g) =>
-      root.querySelector(`#${required(g.getAttribute('aria-labelledby'))}`)?.textContent.trim(),
-    );
-    expect(groups).toEqual(['Básico', 'Premium']);
+    expect(list.querySelectorAll('[role="group"]')).toHaveLength(0);
+    expect(
+      options().map((o) => o.querySelector('[data-testid="brand-name"]')?.textContent.trim()),
+    ).toEqual(['Claude', 'GPT', 'Gemini']);
     expect(options().map((o) => o.getAttribute('aria-selected'))).toEqual([
       'true',
       'false',
       'false',
     ]);
-    expect(option('Topo').getAttribute('aria-disabled')).toBe('true');
-    expect(option('Topo').textContent).toContain('não incluso no seu plano');
-    expect(option('Modelo Um').getAttribute('aria-disabled')).toBeNull();
-    // Custo indicativo de cada modelo, como na linha do compositor.
-    expect(option('Modelo Barato').textContent).toContain('~0,1 ponto');
+    // Não há opção travada: todas as marcas do plano podem ser escolhidas.
+    for (const o of options()) expect(o.hasAttribute('aria-disabled')).toBe(false);
+    // Custo indicativo de cada marca, como na linha do compositor.
+    expect(option('GPT').textContent).toContain('~0,1 ponto');
+    expect(root.textContent).not.toMatch(/m0|m1|g1/);
+  });
+
+  it('cada opção e o botão mostram o ícone da marca, decorativo, com o nome como rótulo (#92)', async () => {
+    const { combobox, options, update } = await render();
+    const icon = (el: Element) => required(el.querySelector('svg[data-brand]'));
+
+    expect(icon(combobox).getAttribute('data-brand')).toBe('claude');
+    combobox.click();
+    await update();
+
+    expect(options().map((o) => icon(o).getAttribute('data-brand'))).toEqual([
+      'claude',
+      'gpt',
+      'gemini',
+    ]);
+    for (const el of [combobox, ...options()]) {
+      expect(icon(el).getAttribute('aria-hidden')).toBe('true');
+      expect(icon(el).getAttribute('focusable')).toBe('false');
+      // O SVG herda a cor do texto: funciona nos temas claro e escuro.
+      expect(icon(el).getAttribute('fill')).toBe('currentColor');
+      expect(icon(el).querySelector('title')).toBeNull();
+    }
+  });
+
+  it('com só a cota do Free, avisa na lista e no nome acessível do botão (#92)', async () => {
+    const { root, host, combobox, listbox, update } = await render();
+    expect(root.textContent).not.toContain('cota diária do Free');
+
+    host.freeModels.set('free_quota');
+    await update();
+    const describedBy = required(combobox.getAttribute('aria-describedby'));
+    expect(root.querySelector(`#${describedBy}`)?.textContent).toContain(
+      'Usando a cota diária do Free',
+    );
+    combobox.click();
+    await update();
+    // Visível com a lista aberta; o leitor de tela já ouviu pelo botão.
+    const note = query(root, '[data-testid="free-quota-note"]');
+    expect(note.textContent).toContain('cota diária do Free');
+    expect(note.getAttribute('aria-hidden')).toBe('true');
+    expect(required(listbox()).contains(note)).toBe(false);
+  });
+
+  it('com a sobra paga nos modelos do Free, avisa na lista e no nome acessível do botão (#92)', async () => {
+    const { root, host, combobox, update } = await render();
+
+    host.freeModels.set('paid_leftover');
+    await update();
+    const describedBy = required(combobox.getAttribute('aria-describedby'));
+    expect(root.querySelector(`#${describedBy}`)?.textContent).toContain(
+      'Usando os modelos do Free com o saldo restante',
+    );
+    combobox.click();
+    await update();
+    const note = query(root, '[data-testid="free-quota-note"]');
+    expect(note.textContent).toContain('Saldo abaixo dos modelos do plano: usando os do Free.');
+    expect(root.textContent).not.toContain('cota diária do Free');
   });
 
   it('escolhe com clique, fecha e devolve o foco ao combobox', async () => {
@@ -164,13 +208,13 @@ describe('ModelPicker', () => {
 
     combobox.click();
     await update();
-    option('Modelo Barato').click();
+    option('GPT').click();
     await update();
 
     expect(host.model.value).toBe('m0');
     expect(listbox()).toBeNull();
     expect(document.activeElement).toBe(combobox);
-    expect(combobox.textContent).toContain('Modelo Barato');
+    expect(combobox.textContent).toContain('GPT');
   });
 
   it('o foco fica no combobox: lista e opções fora da ordem do Tab e sem tratar teclas', async () => {
@@ -185,10 +229,10 @@ describe('ModelPicker', () => {
     expect(required(listbox()).getAttribute('tabindex')).toBe('-1');
     for (const o of options()) expect(o.hasAttribute('tabindex')).toBe(false);
     expect(document.activeElement).toBe(combobox);
-    expect(combobox.getAttribute('aria-activedescendant')).toBe(option('Modelo Um').id);
+    expect(combobox.getAttribute('aria-activedescendant')).toBe(option('Claude').id);
 
     // Só o combobox trata o teclado; a opção não escolhe sozinha.
-    option('Modelo Barato').dispatchEvent(
+    option('GPT').dispatchEvent(
       new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }),
     );
     await update();
@@ -204,56 +248,87 @@ describe('ModelPicker', () => {
       return update();
     };
 
-    await pointer(option('Modelo Barato'), 'pointerenter', 'touch');
-    expect(active()?.textContent).toContain('Modelo Um');
-    await pointer(option('Modelo Barato'), 'pointermove', 'mouse');
-    expect(active()?.textContent).toContain('Modelo Um');
-    await pointer(option('Modelo Barato'), 'pointerenter', 'mouse');
-    expect(active()?.textContent).toContain('Modelo Barato');
+    await pointer(option('GPT'), 'pointerenter', 'touch');
+    expect(active()?.textContent).toContain('Claude');
+    await pointer(option('GPT'), 'pointermove', 'mouse');
+    expect(active()?.textContent).toContain('Claude');
+    await pointer(option('GPT'), 'pointerenter', 'mouse');
+    expect(active()?.textContent).toContain('GPT');
   });
 
-  it('rola até a opção ativa só quando ela muda pelo teclado', async () => {
-    const scroll = vi.fn();
-    // O jsdom não implementa `scrollIntoView`.
+  it('rola só a lista até a opção ativa, pelo teclado, sem scrollIntoView (#92, Lupa)', async () => {
+    // O scrollIntoView rolaria também o contêiner da página na horizontal.
+    const scrollIntoView = vi.fn();
     Object.defineProperty(Element.prototype, 'scrollIntoView', {
       configurable: true,
-      value: scroll,
+      value: scrollIntoView,
     });
+    // Lista de 100 px no topo da tela; opções de 60 px empilhadas.
+    const rect = vi
+      .spyOn(HTMLElement.prototype, 'getBoundingClientRect')
+      .mockImplementation(function (this: HTMLElement) {
+        const list = this.closest<HTMLElement>('[role="listbox"]');
+        if (this.getAttribute('role') === 'listbox') return new DOMRect(0, 0, 288, 100);
+        if (this.getAttribute('role') === 'option' && list) {
+          const index = Array.from(list.querySelectorAll('[role="option"]')).indexOf(this);
+          return new DOMRect(0, index * 60 - list.scrollTop, 288, 60);
+        }
+        return new DOMRect();
+      });
     try {
-      const { combobox, option, key, update } = await render();
+      const { combobox, option, listbox, key, update } = await render();
       combobox.click();
       await update();
-      scroll.mockClear();
+      const list = required(listbox());
+      expect(list.scrollTop).toBe(0);
 
-      option('Topo').dispatchEvent(new PointerEvent('pointerenter', { pointerType: 'mouse' }));
+      option('Gemini').dispatchEvent(new PointerEvent('pointerenter', { pointerType: 'mouse' }));
       await update();
-      expect(scroll).not.toHaveBeenCalled();
+      expect(list.scrollTop).toBe(0);
 
+      // O ponteiro deixou o Gemini ativo; o teclado volta ao início e vai ao fim.
       await key('Home');
-      expect(scroll).toHaveBeenCalledTimes(1);
-      expect(scroll.mock.contexts[0]).toBe(option('Modelo Um'));
-      // Sem mudar o índice, não rola de novo.
-      await key('ArrowUp');
-      expect(scroll).toHaveBeenCalledTimes(1);
-      await key('ArrowDown');
-      expect(scroll).toHaveBeenCalledTimes(2);
-      expect(scroll.mock.contexts[1]).toBe(option('Modelo Barato'));
+      expect(list.scrollTop).toBe(0);
+      await key('End');
+      expect(list.scrollTop).toBe(80);
+      await key('Home');
+      expect(list.scrollTop).toBe(0);
+      expect(scrollIntoView).not.toHaveBeenCalled();
     } finally {
+      rect.mockRestore();
       delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView;
     }
   });
 
-  it('modelo fora do plano não é escolhido pelo clique', async () => {
-    const { host, combobox, listbox, option, update } = await render();
+  it.each([
+    [320, 73, '-57px'],
+    [360, 73, '-17px'],
+    [1440, 368, '0px'],
+  ])(
+    'a %i px, com o botão em %i, o painel fica inteiro na tela (left %s) (#92, Lupa)',
+    async (viewportWidth, anchorLeft, left) => {
+      const width = vi.spyOn(window, 'innerWidth', 'get').mockReturnValue(viewportWidth);
+      try {
+        const { root, combobox, listbox, update } = await render();
+        const host = required(root.querySelector<HTMLElement>('app-model-picker'));
+        vi.spyOn(host, 'getBoundingClientRect').mockReturnValue(
+          new DOMRect(anchorLeft, 600, 122, 44),
+        );
 
-    combobox.click();
-    await update();
-    option('Topo').click();
-    await update();
+        combobox.click();
+        await update();
 
-    expect(host.model.value).toBe('m1');
-    expect(listbox()).not.toBeNull();
-  });
+        const panel = required(required(listbox()).parentElement);
+        expect(panel.style.left).toBe(left);
+        expect(panel.style.width).toBe('288px');
+        // Sem largura fixa que estoure a tela, mesmo antes do cálculo.
+        expect(panel.classList).not.toContain('w-72');
+        expect(panel.classList).toContain('max-w-[calc(100vw-2rem)]');
+      } finally {
+        width.mockRestore();
+      }
+    },
+  );
 
   it('navega pelo teclado: setas, Home, End, Enter e Escape', async () => {
     const { host, combobox, listbox, active, key } = await render();
@@ -261,22 +336,20 @@ describe('ModelPicker', () => {
     await key('ArrowDown');
     expect(listbox()).not.toBeNull();
     // Abre no escolhido.
-    expect(active()?.textContent).toContain('Modelo Um');
+    expect(active()?.textContent).toContain('Claude');
 
     await key('ArrowDown');
-    expect(active()?.textContent).toContain('Modelo Barato');
-    // Os travados também são alcançados, para o leitor de tela anunciar.
+    expect(active()?.textContent).toContain('GPT');
     await key('End');
-    expect(active()?.textContent).toContain('Topo');
+    expect(active()?.textContent).toContain('Gemini');
     await key('ArrowDown');
-    expect(active()?.textContent).toContain('Topo');
-    // Enter no travado não escolhe nem fecha.
+    expect(active()?.textContent).toContain('Gemini');
     await key('Enter');
-    expect(host.model.value).toBe('m1');
-    expect(listbox()).not.toBeNull();
+    expect(host.model.value).toBe('g1');
+    expect(listbox()).toBeNull();
 
     await key('Home');
-    expect(active()?.textContent).toContain('Modelo Um');
+    expect(active()?.textContent).toContain('Claude');
     await key('ArrowDown');
     await key('ArrowUp');
     await key('ArrowDown');
@@ -286,7 +359,7 @@ describe('ModelPicker', () => {
     expect(combobox.hasAttribute('aria-activedescendant')).toBe(false);
 
     await key(' ');
-    expect(active()?.textContent).toContain('Modelo Barato');
+    expect(active()?.textContent).toContain('GPT');
     await key('ArrowUp');
     await key('Escape');
     expect(listbox()).toBeNull();
@@ -308,15 +381,15 @@ describe('ModelPicker', () => {
     expect(outer).toHaveBeenCalledTimes(1);
   });
 
-  it('digitar uma letra leva ao modelo que começa com ela', async () => {
+  it('digitar uma letra leva à marca que começa com ela', async () => {
     const { combobox, active, key, update } = await render();
 
     combobox.click();
     await update();
-    await key('t');
-    expect(active()?.textContent).toContain('Topo');
-    await key('m');
-    expect(active()?.textContent).toContain('Modelo Um');
+    await key('g');
+    expect(active()?.textContent).toContain('GPT');
+    await key('c');
+    expect(active()?.textContent).toContain('Claude');
   });
 
   it('Tab confirma a opção destacada, fecha e deixa o foco seguir a ordem natural', async () => {
@@ -333,18 +406,6 @@ describe('ModelPicker', () => {
     expect(listbox()).toBeNull();
     // O Tab não é cancelado: o navegador leva o foco ao próximo campo.
     expect(tab.defaultPrevented).toBe(false);
-  });
-
-  it('Tab num modelo fora do plano fecha sem trocar o modelo', async () => {
-    const { host, combobox, listbox, key, update } = await render();
-
-    combobox.click();
-    await update();
-    await key('End');
-    await key('Tab');
-
-    expect(host.model.value).toBe('m1');
-    expect(listbox()).toBeNull();
   });
 
   it('clique fora fecha a lista sem trocar o modelo', async () => {
@@ -404,7 +465,7 @@ describe('ModelPicker', () => {
 
   it('sem modelos no catálogo, não abre a lista', async () => {
     const { host, combobox, listbox, key, update } = await render();
-    host.tiers.set([]);
+    host.models.set([]);
     await update();
 
     expect(combobox.textContent).toContain('Escolha o modelo');
@@ -427,11 +488,11 @@ describe('ModelPicker', () => {
       return active()?.textContent;
     };
 
-    expect(await reopen('Home')).toContain('Modelo Um');
-    expect(await reopen('End')).toContain('Topo');
-    expect(await reopen('ArrowUp')).toContain('Modelo Barato');
-    expect(await reopen('Enter')).toContain('Modelo Barato');
-    expect(await reopen('t')).toContain('Topo');
+    expect(await reopen('Home')).toContain('Claude');
+    expect(await reopen('End')).toContain('Gemini');
+    expect(await reopen('ArrowUp')).toContain('GPT');
+    expect(await reopen('Enter')).toContain('GPT');
+    expect(await reopen('c')).toContain('Claude');
     expect(combobox.getAttribute('aria-expanded')).toBe('true');
   });
 
@@ -439,7 +500,7 @@ describe('ModelPicker', () => {
     const { combobox, listbox, active, key, update } = await render();
 
     for (const mod of ['ctrlKey', 'metaKey', 'altKey'] as const) {
-      const event = await key('t', { [mod]: true });
+      const event = await key('g', { [mod]: true });
       expect(listbox(), mod).toBeNull();
       expect(event.defaultPrevented, mod).toBe(false);
     }
@@ -447,20 +508,22 @@ describe('ModelPicker', () => {
     combobox.click();
     await update();
     for (const mod of ['ctrlKey', 'metaKey', 'altKey'] as const) {
-      await key('t', { [mod]: true });
-      expect(active()?.textContent, mod).toContain('Modelo Um');
+      await key('g', { [mod]: true });
+      expect(active()?.textContent, mod).toContain('Claude');
     }
   });
 
-  it('a mesma letra alterna entre os modelos que começam com ela', async () => {
+  it('a mesma letra alterna entre as marcas que começam com ela', async () => {
     const { combobox, active, key, update } = await render();
     combobox.click();
     await update();
 
-    await key('m');
-    expect(active()?.textContent).toContain('Modelo Barato');
-    await key('m');
-    expect(active()?.textContent).toContain('Modelo Um');
+    await key('g');
+    expect(active()?.textContent).toContain('GPT');
+    await key('g');
+    expect(active()?.textContent).toContain('Gemini');
+    await key('g');
+    expect(active()?.textContent).toContain('GPT');
   });
 
   it('Espaço com a lista aberta escolhe a opção ativa', async () => {
@@ -480,7 +543,7 @@ describe('ModelPicker', () => {
     await update();
 
     await key('ArrowUp');
-    expect(active()?.textContent).toContain('Modelo Um');
+    expect(active()?.textContent).toContain('Claude');
   });
 
   it('marca o campo como tocado ao fechar a lista', async () => {

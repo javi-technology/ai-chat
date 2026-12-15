@@ -107,6 +107,25 @@ seção CI/CD).
 PLAN_UNAVAILABLE`/`MODEL_UNAVAILABLE`. No emulador, `npm run seed:emulator
 -w functions`. A franquia do período entra em `GET /catalog` e no envio
   (`ensureAllowance`); o valor por plano ainda é pendente do bloco 3.
+- **Marcas no seletor (desde a #92)**: `plans/{planId}.models` liga cada
+  marca (`claude`, `gpt`, `gemini`, `BRANDS` em `shared`) a um `models/{id}`;
+  o `GET /catalog` devolve só essas entradas (`brand`, sem nome técnico) e o
+  envio recusa outro modelo com `403 MODEL_NOT_IN_PLAN`. O `tiers` do plano é
+  ignorado; o `tier` do modelo segue só para o raciocínio. O conjunto ativo
+  fica num ponto só (`functions/src/chat/active-models.ts`): o assinante
+  cujo saldo pago não cobre o pior caso mínimo do plano (5 tokens de entrada
+  e o `maxTokens` do plano no modelo mais barato dele) usa os modelos do Free,
+  com os limites do Free (`effectivePlan`), e o catálogo leva `freeModels`
+  (`paid_leftover` enquanto a sobra paga cobre um modelo do Free,
+  `free_quota` depois; `null` no próprio plano). O saldo do gatilho é o
+  `summarizeBalance` da #91 sem a cota do Free (desconta o reservado e o
+  pacote vencido sem baixa), lido no mesmo instante da franquia. A cota só
+  paga nesse modo.
+  O envio resolve o conjunto logo depois do `readModel`, antes de imagem,
+  histórico e contexto. A web mostra um aviso por motivo no log e, no
+  `403 MODEL_NOT_IN_PLAN`, recarrega o catálogo mantendo a marca. Ícones em
+  `web/src/app/features/chat/brand-icon/` (lobe-icons, MIT; ver README).
+  Nos testes, o `seedChat` põe o modelo novo como o `gpt` do plano.
 - **Sincronização do catálogo (desde a #86)**: `sincronizarModelos`
   (`onSchedule` às 03:00 de `America/Sao_Paulo`, `maxInstances: 1`) chama
   `runModelSync` (`functions/src/catalog/sync.ts`), que lê o
@@ -193,25 +212,14 @@ PLAN_UNAVAILABLE`/`MODEL_UNAVAILABLE`. No emulador, `npm run seed:emulator
   32 mil tokens fica só em `safety/context-limit.ts`.
 - **Imagem no chat (desde a #83)**: `images` opcional no envio (1 por
   mensagem, data URL); a API confere formato pelos bytes e tamanho
-  (`functions/src/chat/images.ts`) antes do schema, converte a imagem em texto
-  para modelo sem `image` em `inputModalities` (ver #85 abaixo) e grava a imagem em
+  (`functions/src/chat/images.ts`) antes do schema, recusa modelo sem `image`
+  em `inputModalities` (`422 IMAGE_NOT_SUPPORTED`) e grava a imagem em
   `conversations/{id}/attachments/{attId}` (a mensagem só guarda a
   referência). Cada imagem soma `IMAGE_TOKENS_ESTIMATE` ao contexto e ao pior
   caso, mais `imageNanoUsdPerImage` quando o modelo cobra; o acerto segue pelo
   `usage`. O classificador recebe `[imagem]` e a saída com imagem é sempre
   classificada. No web, o `ImageEncoder` reduz e recomprime (falso nos testes,
   o jsdom não tem canvas).
-- **Imagem para modelo sem visão (desde a #85)**: o envio converte a imagem
-  em texto com o modelo de visão de `config/imageDescription.modelId`
-  (`functions/src/chat/image-description.ts`, `ImageDescriber` injetável,
-  simulado nos testes por `testing/image-description.ts`). A descrição
-  (até 800 tokens, cortada em 2.400 caracteres) fica no anexo, campo
-  `description`, e volta ao contexto nos turnos seguintes, sem nova
-  conversão. Cada conversão é uma etapa com reserva própria
-  (`{requestId}-image-{n}`, `stageOf`), criada na transação da principal e
-  fora do limite de respostas simultâneas. Falha ou descrição vazia: `422
-IMAGE_DESCRIPTION_FAILED`, sem chamar o modelo final, com estorno da
-  conversão; sem config, falha fechado.
 - **E-mails do Auth (desde a #8)**: nova senha e reenvio da verificação vão
   por `POST /auth/password-reset` e `POST /auth/verification-email`
   (`functions/src/auth/email-routes.ts`), com limite por IP e HMAC do e-mail

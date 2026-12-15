@@ -202,16 +202,12 @@ export function imageTooLargeError(): HttpError {
   );
 }
 
-/**
- * A conversão da imagem em texto para o modelo sem visão falhou, expirou ou
- * voltou vazia (#85). 4xx de propósito: a mensagem decidida chega ao
- * usuário (o `errorHandler` mascara as de 5xx).
- */
-export function imageDescriptionFailedError(): HttpError {
+/** Imagem enviada a um modelo sem entrada de imagem no catálogo (#83). */
+export function imageNotSupportedError(): HttpError {
   return new HttpError(
     422,
-    'IMAGE_DESCRIPTION_FAILED',
-    'Não foi possível ler a imagem. Tente de novo ou escolha um modelo com visão.',
+    'IMAGE_NOT_SUPPORTED',
+    'O modelo escolhido não aceita imagens. Escolha um modelo com visão ou remova a imagem.',
   );
 }
 

@@ -103,9 +103,14 @@ describe('POST /messages (chat novo)', () => {
     });
 
     it('403 MODEL_NOT_IN_PLAN', async () => {
-      const ctx = await setup({ model: testModel({ tier: 'premium' }) });
+      const ctx = await setup();
+      const outside = `model-outside-${randomUUID()}`;
+      await db.doc(`models/${outside}`).set(testModel());
 
-      const response = await sendNew(chatApp(db, { fetch: okOpenRouter() }), ctx);
+      const response = await sendNew(chatApp(db, { fetch: okOpenRouter() }), {
+        ...ctx,
+        modelId: outside,
+      });
 
       expect(codeOf(response)).toBe('MODEL_NOT_IN_PLAN');
       expect(await conversationsOf(ctx.uid)).toEqual([]);

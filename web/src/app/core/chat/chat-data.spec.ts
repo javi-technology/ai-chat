@@ -55,6 +55,20 @@ describe('toMessage', () => {
 });
 
 describe('attachmentDataUrlOf', () => {
+  it('anexo legado com a descrição da #85 abre igual: o campo é ignorado (#92)', () => {
+    const dataUrl = 'data:image/png;base64,AAAA';
+    expect(attachmentDataUrlOf({ dataUrl, description: 'Um gato preto', messageId: 'm1' })).toBe(
+      dataUrl,
+    );
+    expect(
+      toMessage('m1', {
+        role: 'user',
+        content: 'Veja',
+        attachments: [{ id: 'a1', mimeType: 'image/png', width: 10, height: 20, description: 'x' }],
+      })?.attachments,
+    ).toEqual([{ id: 'a1', width: 10, height: 20 }]);
+  });
+
   it('devolve o data URL de imagem do anexo; fora do formato ou ausente, null', () => {
     expect(attachmentDataUrlOf({ dataUrl: 'data:image/jpeg;base64,/9j/' })).toBe(
       'data:image/jpeg;base64,/9j/',
