@@ -229,7 +229,7 @@ export class ChatPage {
       models.map((m) => {
         const brand = BRAND_LABELS[m.brand];
         const alone = models.filter((other) => other.brand === m.brand).length === 1;
-        const cost = `~${formatPoints(m.indicativeMicropoints)} pontos por mensagem`;
+        const cost = `~${formatPoints(m.indicativeMicropoints)} pontos`;
         return [m.id, alone ? brand : `${brand} (${cost})`];
       }),
     );

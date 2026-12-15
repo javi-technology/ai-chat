@@ -652,7 +652,7 @@ describe('ChatPage', () => {
       await update();
 
       expect(query(root, '[data-testid="chat-error"]').textContent).toContain(
-        'Escolha um modelo mais barato: GPT (~0,86 pontos por mensagem), Claude.',
+        'Escolha um modelo mais barato: GPT (~0,86 pontos), Claude.',
       );
     });
 
