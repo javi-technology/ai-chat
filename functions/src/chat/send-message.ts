@@ -319,6 +319,7 @@ async function closeCost(
   db: Firestore,
   key: { uid: string; requestId: string },
   outcome: CostOutcome,
+  now: Date,
 ): Promise<void> {
   const deliveredText = outcome.text !== '';
   if (outcome.usage && !outcome.aborted) {
@@ -329,6 +330,7 @@ async function closeCost(
         model: outcome.servedModel ?? 'unknown',
         finishReason: outcome.finishReason,
         deliveredText,
+        now,
       });
       return;
     } catch {
@@ -340,7 +342,7 @@ async function closeCost(
     return;
   }
   logger.warn('chat.released_without_generation', { requestId: key.requestId });
-  await releaseReservation(db, key);
+  await releaseReservation(db, { ...key, now });
 }
 
 /**
@@ -352,6 +354,7 @@ async function refundStage(
   db: Firestore,
   key: { uid: string; requestId: string },
   outcome: ImageDescription,
+  now: Date,
 ): Promise<void> {
   if (outcome.usage) {
     try {
@@ -362,6 +365,7 @@ async function refundStage(
         finishReason: outcome.finishReason,
         deliveredText: false,
         refund: true,
+        now,
       });
       return;
     } catch {
@@ -372,7 +376,7 @@ async function refundStage(
     requestId: key.requestId,
     generationId: outcome.generationId,
   });
-  await releaseReservation(db, key);
+  await releaseReservation(db, { ...key, now });
 }
 
 /** Conversor que lançou: vale como falha sem custo conhecido. */
@@ -533,9 +537,9 @@ export function sendMessage({
     });
     /** Devolve a reserva principal e as etapas que ainda não fecharam. */
     const releaseFrom = async (firstOpenStage: number) => {
-      await releaseReservation(db, key);
+      await releaseReservation(db, { ...key, now: now() });
       for (const stage of stages.slice(firstOpenStage)) {
-        await releaseReservation(db, { uid, requestId: stage.requestId });
+        await releaseReservation(db, { uid, requestId: stage.requestId, now: now() });
       }
     };
     // Ninguém mais ouve: devolve o bloqueio sem gerar custo na OpenRouter.
@@ -571,19 +575,19 @@ export function sendMessage({
         .catch(() => FAILED_DESCRIPTION);
       await stageGenerationRecorded;
       if (outcome.aborted) {
-        await closeCost(db, stageKey, outcome);
+        await closeCost(db, stageKey, outcome, now());
         await releaseFrom(index + 1);
         return;
       }
       const text = clampDescription(outcome.text);
       if (outcome.failed || text === '') {
         logger.warn('chat.image_description_failed', { requestId: body.requestId });
-        await refundStage(db, stageKey, outcome);
+        await refundStage(db, stageKey, outcome, now());
         await releaseFrom(index + 1);
         if (clientGone()) return;
         throw imageDescriptionFailedError();
       }
-      await closeCost(db, stageKey, outcome);
+      await closeCost(db, stageKey, outcome, now());
       if (clientGone()) {
         await releaseFrom(index + 1);
         return;
@@ -631,7 +635,7 @@ export function sendMessage({
     } catch (error) {
       const wasGone = clientGone();
       upstream.abort();
-      await releaseReservation(db, key);
+      await releaseReservation(db, { ...key, now: now() });
       if (wasGone) return;
       if (error instanceof HttpError) throw error;
       throw modelUnavailableError();
@@ -704,7 +708,7 @@ export function sendMessage({
     // de graça.
     await generationRecorded;
     warnReasoningInLowTier(key.requestId, model, outcome);
-    await closeCost(db, key, outcome);
+    await closeCost(db, key, outcome, now());
 
     const decision =
       outcome.aborted || outcome.failed

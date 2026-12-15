@@ -1,5 +1,9 @@
-import type { Firestore } from 'firebase-admin/firestore';
-import { writeWallet, readWalletInTransaction, type Wallet } from './wallet';
+import { Timestamp, type Firestore } from 'firebase-admin/firestore';
+import type { PlanAccumulation } from '@ai-chat/shared';
+import { writeWallet, readWalletInTransaction, walletLots, withLots, type Wallet } from './wallet';
+import { applyExpirations } from './expiration';
+import { LEGACY_LOT_ID, addMonths, creditLot, type FranchiseLot } from './lots';
+import { nextSaoPauloDayStart } from './period';
 import { nanoUsdToMicropoints } from './conversion';
 import { readCurrentConversionRate } from './conversion-rate';
 import { createLedgerEntry, ledgerEntryRef } from './ledger';
@@ -14,50 +18,116 @@ export interface AllowanceInput {
   periodId: string;
   /** Franquia do plano em US$ de inferência (nano-USD). */
   allowanceNanoUsd: number;
+  /**
+   * Acúmulo do plano atual (#91): validade do pacote e teto. `null` (ou
+   * ausente) é franquia sem acúmulo, que vence no fim do dia (Free).
+   */
+  accumulation?: PlanAccumulation | null;
+  now?: Date;
 }
 
 /**
- * Lançamento `allowance` do período (id `allowance-<period>_allowance`): soma
- * só o que falta para completar a franquia, então a sobra expira e o saldo
- * de franquia negativo é perdoado (bloco 2). Idempotente por período.
+ * Validade do saldo `legacy` (carteira anterior à #91) na primeira concessão:
+ * no plano que acumula, a de um pacote concedido agora; sem acúmulo, o fim do
+ * dia se a franquia do dia já foi dada (o saldo é dela) ou agora (sobra de
+ * outro dia, que vence como venceria antes da #91).
+ */
+function datedLegacy(
+  lots: FranchiseLot[],
+  accumulation: PlanAccumulation | null,
+  periodCredited: boolean,
+  now: Date,
+): FranchiseLot[] {
+  return lots.flatMap((lot) => {
+    if (lot.id !== LEGACY_LOT_ID || lot.expiresAtMs !== null || lot.micropoints <= 0) return [lot];
+    if (accumulation !== null) {
+      return [
+        {
+          ...lot,
+          kind: 'monthly',
+          expiresAtMs: addMonths(now.getTime(), accumulation.validityMonths),
+        },
+      ];
+    }
+    return [
+      {
+        ...lot,
+        kind: 'daily',
+        expiresAtMs: periodCredited ? nextSaoPauloDayStart(now.getTime()) : now.getTime(),
+      },
+    ];
+  });
+}
+
+/**
+ * Lançamento `allowance` do período (id `allowance-<period>_allowance`),
+ * idempotente por período (#91). Na mesma transação: dá validade ao saldo
+ * `legacy`, dá baixa nos pacotes vencidos (`applyExpirations`) e concede o
+ * pacote novo (`creditLot`): no plano que acumula, vale 3 meses e respeita o
+ * teto; sem acúmulo, vence no fim do dia. Saldo negativo é perdoado na
+ * concessão (bloco 2).
  */
 export async function creditAllowance(db: Firestore, input: AllowanceInput): Promise<void> {
   const { uid, periodId, allowanceNanoUsd } = input;
+  const accumulation = input.accumulation ?? null;
+  const now = input.now ?? new Date();
   const requestId = `allowance-${periodId}`;
   await db.runTransaction(async (tx) => {
-    const wallet = await readWalletInTransaction(tx, db, uid);
+    const read = await readWalletInTransaction(tx, db, uid);
     const existing = await tx.get(ledgerEntryRef(db, uid, requestId, 'allowance'));
     const rate = await readCurrentConversionRate(tx, db);
-    if (existing.exists) return;
 
-    const allowance = nanoUsdToMicropoints(allowanceNanoUsd, rate.pointsPerUsd);
-    const shortfall = allowance - wallet.franchiseMicropoints;
-    if (shortfall <= 0) return;
+    const lots = walletLots(read);
+    const dated = datedLegacy(lots, accumulation, existing.exists, now);
+    const normalized = dated.some((lot, i) => lot !== lots[i]);
+    let wallet = normalized ? withLots(read, dated) : read;
+    wallet = applyExpirations(tx, db, uid, wallet, now) ?? wallet;
 
-    createLedgerEntry(tx, db, {
-      uid,
-      type: 'allowance',
-      source: 'plan',
-      requestId,
-      amountMicropoints: shortfall,
-      franchiseMicropoints: shortfall,
-      topupMicropoints: 0,
-      costNanoUsd: null,
-      ...rate,
-      model: null,
-      tokensIn: null,
-      tokensOut: null,
-    });
-    // A renovação completa a franquia cheia do plano e encerra a cota do Free.
-    // A marca da cota (aviso na tela) sai; o saldo da cota fica como está.
-    writeWallet(tx, db, uid, {
-      franchiseMicropoints: allowance,
-      topupMicropoints: wallet.topupMicropoints,
-      heldMicropoints: wallet.heldMicropoints,
-      ...(wallet.freeQuotaMicropoints === undefined
-        ? {}
-        : { freeQuotaMicropoints: wallet.freeQuotaMicropoints }),
-    });
+    let changed = wallet !== read;
+    if (!existing.exists) {
+      const expiresAtMs =
+        accumulation === null
+          ? nextSaoPauloDayStart(now.getTime())
+          : addMonths(now.getTime(), accumulation.validityMonths);
+      const lot = {
+        id: periodId,
+        kind: accumulation === null ? ('daily' as const) : ('monthly' as const),
+        expiresAtMs,
+      };
+      const granted = creditLot({
+        lots: walletLots(wallet),
+        allowance: nanoUsdToMicropoints(allowanceNanoUsd, rate.pointsPerUsd),
+        accumulation,
+        lot,
+      });
+      const amount = granted.credit + granted.forgiven;
+      if (amount > 0) {
+        createLedgerEntry(tx, db, {
+          uid,
+          type: 'allowance',
+          source: 'plan',
+          requestId,
+          ...(granted.credit > 0
+            ? { lotId: periodId, lotExpiresAt: Timestamp.fromMillis(expiresAtMs) }
+            : {}),
+          amountMicropoints: amount,
+          franchiseMicropoints: amount,
+          topupMicropoints: 0,
+          costNanoUsd: null,
+          ...rate,
+          model: null,
+          tokensIn: null,
+          tokensOut: null,
+        });
+        // A concessão encerra a cota do Free: a marca da cota (aviso na tela)
+        // sai; o saldo da cota fica como está.
+        const unmarked = { ...wallet };
+        delete unmarked.freeQuotaPeriodId;
+        wallet = withLots(unmarked, granted.lots);
+        changed = true;
+      }
+    }
+    if (changed) writeWallet(tx, db, uid, wallet);
   });
 }
 
