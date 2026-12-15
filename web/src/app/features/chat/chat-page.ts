@@ -158,11 +158,8 @@ export class ChatPage {
   /** O modelo escolhido aceita imagem (`acceptsImages` do catálogo). */
   protected readonly acceptsImages = computed(() => this.selectedModel()?.acceptsImages ?? false);
 
-  /**
-   * Imagem anexada e modelo sem visão (#85): o envio segue, e o backend manda
-   * ao modelo uma descrição em texto da imagem; o compositor avisa.
-   */
-  protected readonly attachmentDescribed = computed(
+  /** Imagem anexada e modelo sem visão: o envio fica bloqueado até trocar ou remover. */
+  protected readonly attachmentUnsupported = computed(
     () => this.attachment() !== null && this.selectedModel() !== null && !this.acceptsImages(),
   );
 
@@ -188,8 +185,7 @@ export class ChatPage {
     const model = this.selectedModel();
     if (!model || this.activeId() === null) return false;
     const messages = this.messages();
-    // Modelo sem visão não recebe a imagem: recebe a descrição em texto salva
-    // no anexo (#85), que a tela não lê, ou o marcador `[imagem]`.
+    // Modelo sem visão recebe só o marcador `[imagem]`, não a imagem.
     const images = model.acceptsImages
       ? messages.reduce((sum, m) => sum + (m.attachments?.length ?? 0), 0)
       : 0;
@@ -242,6 +238,8 @@ export class ChatPage {
     });
     this.modelId.valueChanges.pipe(takeUntilDestroyed()).subscribe((id) => {
       this.selectedModelId.set(id);
+      // O aviso de modelo sem visão perde o sentido com um modelo que aceita imagem.
+      if (this.acceptsImages()) this.attachmentError.set(null);
     });
     void this.loadCatalog();
     if (this.uid === null) return;
@@ -343,7 +341,13 @@ export class ChatPage {
 
   protected canSend(): boolean {
     const hasContent = this.draft.value.trim() !== '' || this.attachment() !== null;
-    return !this.sending() && !this.attaching() && hasContent && this.selectedModel() !== null;
+    return (
+      !this.sending() &&
+      !this.attaching() &&
+      hasContent &&
+      this.selectedModel() !== null &&
+      !this.attachmentUnsupported()
+    );
   }
 
   /** Colar imagem no campo anexa direto (#83); texto comum segue o padrão do campo. */
@@ -354,8 +358,14 @@ export class ChatPage {
     void this.attach(file);
   }
 
-  /** Botão de anexar: abre o seletor com qualquer modelo (#85). */
+  /** Botão de anexar: com modelo sem visão, explica em vez de abrir o seletor. */
   protected openImagePicker(): void {
+    if (!this.acceptsImages()) {
+      this.attachmentError.set(
+        'O modelo escolhido não aceita imagens. Escolha um modelo com visão.',
+      );
+      return;
+    }
     this.imageInput().nativeElement.click();
   }
 

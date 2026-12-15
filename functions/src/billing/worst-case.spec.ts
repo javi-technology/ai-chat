@@ -1,5 +1,4 @@
-import { IMAGE_TOKENS_ESTIMATE } from '@ai-chat/shared';
-import { imageDescriptionWorstCaseNanoUsd, worstCaseNanoUsd, type ModelPrice } from './worst-case';
+import { worstCaseNanoUsd, type ModelPrice } from './worst-case';
 
 const basic: ModelPrice = {
   modelId: 'meta-llama/llama-3.1-8b-instruct',
@@ -90,24 +89,5 @@ describe('worstCaseNanoUsd', () => {
     [1.5, 1],
   ])('recusa tokens de entrada %s ou max_tokens %s inválidos', (inputTokens, maxTokens) => {
     expect(() => worstCaseNanoUsd({ inputTokens, maxTokens, models: [basic] })).toThrow(RangeError);
-  });
-});
-
-describe('imageDescriptionWorstCaseNanoUsd (#85)', () => {
-  const vision: ModelPrice = { ...basic, imageNanoUsdPerImage: 1_000_000 };
-
-  it('cobra a instrução, o teto de tokens da imagem, o max_tokens da descrição e o preço da imagem', () => {
-    // (100 + 3.000) × 0,02 + 300 × 0,05 (US$/M) = 62.000 + 15.000 nUSD, mais US$ 0,001 da imagem
-    expect(IMAGE_TOKENS_ESTIMATE).toBe(3000);
-    expect(
-      imageDescriptionWorstCaseNanoUsd({ model: vision, promptTokens: 100, maxTokens: 300 }),
-    ).toBe(62_000 + 15_000 + 1_000_000);
-  });
-
-  it('segue o pior caso do modelo de visão: preço inválido lança em vez de virar zero', () => {
-    const withoutPrice = { ...vision, promptNanoUsdPerMTokens: Number.NaN };
-    expect(() =>
-      imageDescriptionWorstCaseNanoUsd({ model: withoutPrice, promptTokens: 1, maxTokens: 1 }),
-    ).toThrow(RangeError);
   });
 });

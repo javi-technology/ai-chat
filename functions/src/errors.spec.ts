@@ -5,7 +5,6 @@ import {
   HttpError,
   insufficientBalanceError,
   errorHandler,
-  imageDescriptionFailedError,
   requestRefusedError,
   safetyDailyLimitError,
   safetyUnavailableError,
@@ -98,15 +97,5 @@ describe('erros da verificação de segurança (#57)', () => {
   it('classificação indisponível ou teto global: 503 SAFETY_UNAVAILABLE', () => {
     const error = safetyUnavailableError();
     expect([error.status, error.code]).toEqual([503, 'SAFETY_UNAVAILABLE']);
-  });
-
-  it('conversão da imagem falhou: 422 IMAGE_DESCRIPTION_FAILED com a mensagem decidida (#85)', async () => {
-    const response = await request(appThatThrows(imageDescriptionFailedError())).get('/fail');
-
-    expect(response.status).toBe(422);
-    expect(apiErrorSchema.parse(response.body)).toEqual({
-      code: 'IMAGE_DESCRIPTION_FAILED',
-      message: 'Não foi possível ler a imagem. Tente de novo ou escolha um modelo com visão.',
-    });
   });
 });

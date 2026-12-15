@@ -20,11 +20,6 @@ export interface SettlementInput {
   finishReason: string | null;
   /** Algum texto (não raciocínio) chegou ao usuário. */
   deliveredText: boolean;
-  /**
-   * Estorno integral pedido pelo chamador (conversão de imagem que falhou,
-   * #85): o custo real fica no ledger e volta inteiro ao usuário.
-   */
-  refund?: boolean;
 }
 
 /** Raciocínio consumiu todo o `max_tokens` e nenhum texto foi entregue. */
@@ -111,7 +106,7 @@ export async function settle(db: Firestore, input: SettlementInput): Promise<voi
       ...quotaPart(negate(debit.quota)),
     });
 
-    const shouldRefund = input.refund === true || isEmptyResponse(input);
+    const shouldRefund = isEmptyResponse(input);
     if (shouldRefund) {
       createLedgerEntry(tx, db, {
         ...base,

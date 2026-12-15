@@ -222,26 +222,6 @@ describe('settle', () => {
     expect(await ledgerSum(db, uid)).toBe(1_300);
   });
 
-  it('estorna integralmente quando pedido (conversão de imagem que falhou, #85)', async () => {
-    const uid = await prepareReservation({ topUp: 1_000, reservation: 600 });
-
-    await settle(db, settlement(uid, { costNanoUsd: 500, refund: true }));
-
-    expect(await readWallet(db, uid)).toEqual({
-      franchiseMicropoints: 0,
-      topupMicropoints: 1_000,
-      heldMicropoints: 0,
-    });
-    const refund = await db.doc(`users/${uid}/ledger/req-1_refund`).get();
-    expect(refund.data()).toMatchObject({
-      type: 'refund',
-      amountMicropoints: 500,
-      costNanoUsd: 500,
-    });
-    expect((await db.doc(`users/${uid}/ledger/req-1_usage`).get()).exists).toBe(true);
-    expect(await ledgerSum(db, uid)).toBe(1_000);
-  });
-
   it.each([
     ['length', true],
     ['stop', false],

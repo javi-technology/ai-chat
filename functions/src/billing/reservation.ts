@@ -37,12 +37,6 @@ export interface Reservation {
    * sem o campo (anterior à cota) nunca toca a cota.
    */
   freeQuotaAllowed?: boolean;
-  /**
-   * Etapa de outra reserva (#85, conversão de imagem em texto): o
-   * `requestId` da reserva principal. Ausente na principal. Etapa não conta
-   * como resposta simultânea.
-   */
-  stageOf?: string;
   attempts: number;
   expiresAt: Timestamp;
 }
@@ -80,12 +74,6 @@ export interface ReservationInput {
   worstCaseNanoUsd: number;
   /** Custo que o produto absorve; não entra no bloqueio (ver `Reservation`). */
   absorbedNanoUsd?: number;
-  /**
-   * Chamadas extras do mesmo envio (#85), cada uma com reserva própria criada
-   * na mesma transação: o saldo precisa cobrir a soma. Cada etapa tem seu
-   * `generationId`, acerto e reconciliação, sem custo absorvido.
-   */
-  stages?: readonly { requestId: string; worstCaseNanoUsd: number }[];
   /**
    * Modelos liberados no plano, para sugerir os que o saldo cobre. Como
    * função, só é chamada no caminho do `402` (fora da transação).
@@ -182,26 +170,17 @@ async function reserveInTransaction(db: Firestore, input: ReservationInput): Pro
     }
 
     const streaming = open.docs.filter(
-      (doc) =>
-        doc.get('stageOf') === undefined &&
-        now.getTime() < (doc.get('expiresAt') as Timestamp).toMillis(),
+      (doc) => now.getTime() < (doc.get('expiresAt') as Timestamp).toMillis(),
     ).length;
     if (streaming >= MAX_OPEN_STREAMS) throw tooManyStreamsError();
 
     const worstCase = nanoUsdToMicropoints(input.worstCaseNanoUsd, rate.pointsPerUsd);
-    // Cada etapa arredonda para cima por conta própria: a soma bloqueada
-    // nunca fica abaixo do que cada acerto pode debitar.
-    const stages = (input.stages ?? []).map((stage) => ({
-      ...stage,
-      held: nanoUsdToMicropoints(stage.worstCaseNanoUsd, rate.pointsPerUsd),
-    }));
-    const totalHeld = stages.reduce((sum, stage) => sum + stage.held, worstCase);
     // A cota do Free só entra para modelo do Free: modelo de fora dele usa só
     // o saldo pago, com ou sem marca e em qualquer dia.
     const paid = availableBalance(wallet);
     const quota = Math.max(freeQuotaBalance(wallet), 0);
     const freeQuotaAllowed = input.freeQuota?.modelAllowed === true;
-    if (totalHeld > paid + (freeQuotaAllowed ? quota : 0)) {
+    if (worstCase > paid + (freeQuotaAllowed ? quota : 0)) {
       throw new Shortfall(paid, quota, rate.pointsPerUsd);
     }
 
@@ -223,30 +202,9 @@ async function reserveInTransaction(db: Firestore, input: ReservationInput): Pro
       ...reservation,
       createdAt: FieldValue.serverTimestamp(),
     });
-    for (const stage of stages) {
-      // Etapa sem custo absorvido: a política de sistema só vai ao modelo final.
-      const stageReservation: Reservation = {
-        uid,
-        requestId: stage.requestId,
-        stageOf: requestId,
-        heldMicropoints: stage.held,
-        worstCaseNanoUsd: stage.worstCaseNanoUsd,
-        ...rate,
-        status: 'open',
-        generationId: null,
-        deliveredText: null,
-        freeQuotaAllowed,
-        attempts: 0,
-        expiresAt: reservation.expiresAt,
-      };
-      tx.create(reservationRef(db, uid, stage.requestId), {
-        ...stageReservation,
-        createdAt: FieldValue.serverTimestamp(),
-      });
-    }
     writeWallet(tx, db, uid, {
       ...wallet,
-      heldMicropoints: wallet.heldMicropoints + totalHeld,
+      heldMicropoints: wallet.heldMicropoints + worstCase,
     });
     return reservation;
   });

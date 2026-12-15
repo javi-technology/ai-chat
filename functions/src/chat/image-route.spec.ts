@@ -9,7 +9,6 @@ import {
 } from '@ai-chat/shared';
 import { BROWSER_UA, chatApp, chatUser, seedChat, TEST_PLAN, testModel } from '../testing/chat';
 import { testDb } from '../testing/firestore';
-import { clearImageDescription } from '../testing/image-description';
 import { jpegDataUrl, pngDataUrl, testImage } from '../testing/images';
 import { contentChunk, sseResponse, usageChunk, type SseItem } from '../testing/openrouter';
 import { fakeClassifier, seedSafetyConfig, type FakeVerdict } from '../testing/safety';
@@ -68,11 +67,6 @@ async function setup(model: object = testModel(VISION)) {
 }
 
 type Ctx = Awaited<ReturnType<typeof setup>>;
-
-// Sem conversão configurada (#85): modelo sem visão não recebe imagem.
-beforeEach(async () => {
-  await clearImageDescription(db);
-});
 
 function app(openRouter: { fetch: typeof fetch }, verdicts: readonly FakeVerdict[] = ['allow']) {
   const classifier = fakeClassifier(verdicts);
@@ -206,7 +200,7 @@ describe('POST /conversations/:id/messages com imagem (#83)', () => {
     expect(usage.get('amountMicropoints')).toBe(-150);
   });
 
-  it('modelo sem visão sem conversão configurada (#85): 422 IMAGE_DESCRIPTION_FAILED sem reservar nem chamar a OpenRouter', async () => {
+  it('modelo sem visão: 422 IMAGE_NOT_SUPPORTED sem reservar nem chamar a OpenRouter', async () => {
     const ctx = await setup(testModel());
     const openRouter = fakeOpenRouter();
     const requestId = randomUUID();
@@ -220,8 +214,9 @@ describe('POST /conversations/:id/messages com imagem (#83)', () => {
 
     expect(response.status).toBe(422);
     expect(bodyOf(response)).toEqual({
-      code: 'IMAGE_DESCRIPTION_FAILED',
-      message: 'Não foi possível ler a imagem. Tente de novo ou escolha um modelo com visão.',
+      code: 'IMAGE_NOT_SUPPORTED',
+      message:
+        'O modelo escolhido não aceita imagens. Escolha um modelo com visão ou remova a imagem.',
     });
     expect(openRouter.fetch).not.toHaveBeenCalled();
     expect(await reservation(ctx.uid, requestId)).toBeUndefined();
@@ -392,7 +387,7 @@ describe('POST /conversations/:id/messages com imagem (#83)', () => {
     expect(classifier.fetch).not.toHaveBeenCalled();
   });
 
-  it('sem conversão, 402 sugere só modelos com visão quando a mensagem tem imagem', async () => {
+  it('402 sugere só modelos com visão quando a mensagem tem imagem', async () => {
     // Preço por imagem acima da franquia de teste (1.000.000 nUSD): não cabe.
     const ctx = await setup(testModel({ ...VISION, imageNanoUsdPerImage: 5_000_000 }));
     const visionCheap = `model-vision-${randomUUID()}`;
@@ -412,7 +407,7 @@ describe('POST /conversations/:id/messages com imagem (#83)', () => {
     expect(alternativeModels).not.toContain(ctx.modelId);
   });
 
-  it('sem conversão, a cota do Free do assinante zerado também só sugere modelos com visão', async () => {
+  it('cota do Free do assinante zerado também só sugere modelos com visão', async () => {
     await seedChat(db, { plan: PLAN });
     await seedSafetyConfig(db);
     const freeVision = `model-vision-${randomUUID()}`;

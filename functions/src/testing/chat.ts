@@ -2,7 +2,6 @@ import { randomUUID } from 'node:crypto';
 import type { Firestore } from 'firebase-admin/firestore';
 import { estimateContextTokens, type PlanId } from '@ai-chat/shared';
 import { createApp } from '../app';
-import type { ImageDescriber } from '../chat/image-description';
 import { GENERATOR_POLICY } from '../safety/policy';
 import { fakeIdToken, fakeVerifyIdToken } from './auth';
 import { seedConversionRate, testUid } from './firestore';
@@ -71,14 +70,12 @@ export function chatApp(
     safetyFetch,
     safetyApiKey = 'sk-safety-test',
     protectedValues = [],
-    imageDescriber,
     now = () => new Date(),
   }: {
     fetch?: typeof globalThis.fetch;
     safetyFetch?: typeof globalThis.fetch;
     safetyApiKey?: string;
     protectedValues?: readonly string[];
-    imageDescriber?: ImageDescriber;
     now?: () => Date;
   } = {},
 ) {
@@ -96,11 +93,6 @@ export function chatApp(
       safetyFetch ??
       (() => Promise.reject(new Error('O classificador real nunca é chamado nos testes.'))),
     protectedValues: () => protectedValues,
-    // Sem conversor simulado, a conversão falha (fechada): o real nunca é chamado.
-    imageDescriber: imageDescriber ?? {
-      describe: () =>
-        Promise.reject(new Error('O modelo de visão real nunca é chamado nos testes.')),
-    },
     now,
   });
 }
