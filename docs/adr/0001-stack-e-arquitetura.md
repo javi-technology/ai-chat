@@ -841,3 +841,13 @@ acerto pelo custo real, idempotência e transações não mudam.
   a de um pacote concedido naquele instante; no Free, o fim do dia se a
   franquia do dia já foi dada, ou vence na hora (sobra de outro dia). A
   migração acontece sozinha no uso, sem script.
+- **Formato estrito da carteira:** toda leitura (Functions e web) passa por
+  `parseWallet` (`@ai-chat/shared`). Saldos e validades são inteiros seguros,
+  sem coerção para zero, sem descarte e sem fração; recarga e reservado não
+  são negativos; pacote `daily`/`monthly` exige validade e só o `legacy` fica
+  sem validade e pode ficar negativo (o déficit acima da reserva vai sempre
+  para ele); `writeOffs` é inteiro não negativo; id não vazio e único; campo
+  desconhecido é recusado; a franquia é a soma dos pacotes. Fora do formato,
+  a transação falha sem gravar, com `billing.wallet_invalid_lots` no log (só
+  motivo e campo ou índice), o `GET /catalog` responde 500 sem saldo e a web
+  mostra o saldo como sem dado.

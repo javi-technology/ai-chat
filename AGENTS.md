@@ -127,7 +127,10 @@ PLAN_UNAVAILABLE`/`MODEL_UNAVAILABLE`. No emulador, `npm run seed:emulator
   que não está reservado; o passe roda nas transações de concessão, reserva,
   acerto e liberação, que recebem `now` (repasse o relógio injetado). Planos
   em `PLAN_DEFINITIONS` (`@ai-chat/shared`); resumo do saldo em
-  `summarizeBalance`, devolvido no `GET /catalog` (`balance`).
+  `summarizeBalance`, devolvido no `GET /catalog` (`balance`). A carteira é
+  lida só por `parseWallet` (`@ai-chat/shared`), que falha fechado em valor
+  fora do formato (ver ADR); fixture de teste precisa gravar carteira e
+  pacotes completos, e só o pacote `legacy` pode ser negativo.
 - **Testes do chat**: a OpenRouter é sempre simulada
   (`functions/src/testing/openrouter.ts` e `testing/chat.ts`); o `createApp`
   recebe `openrouterFetch`. Nunca chamar a API real nos testes.
