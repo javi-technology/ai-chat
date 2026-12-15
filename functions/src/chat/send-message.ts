@@ -305,6 +305,14 @@ export function sendMessage({
     const planId = await readPlanId(db, uid);
     const plan = await readPlan(db, planId);
     const model: CatalogEntry = await readModel(db, body.modelId);
+    await ensureAllowance(db, uid, planId, plan, now());
+    // Só os modelos do conjunto ativo (#92): o do plano ou, para o assinante
+    // que zerou, os do Free. Depois da franquia, que pode trazer saldo novo, e
+    // antes de ler histórico e anexos ou conferir imagem e contexto.
+    const active = await resolveActiveModels(db, { uid, planId, plan });
+    if (!activeModelIds(active).includes(model.id)) throw modelNotInPlanError();
+    // No conjunto do Free valem os limites do Free (#92).
+    const limits = effectivePlan(plan, active);
     const vision = acceptsImages(model);
     if (body.attachments.length > 0 && !vision) throw imageNotSupportedError();
 
@@ -323,18 +331,11 @@ export function sendMessage({
       estimateContextTokens(context.map((message) => message.content)) +
       estimateImageTokens(images);
     const policyTokens = estimateContextTokens([GENERATOR_POLICY]);
-    checkContextLimit(inputTokens + policyTokens, effectiveContextTokens(plan, model));
+    checkContextLimit(inputTokens + policyTokens, effectiveContextTokens(limits, model));
     // Limite de 32 mil tokens da unidade avaliada, para toda mensagem (#57); a
     // imagem não vai ao classificador, só o marcador.
-    checkInputUnitLimit(turns, plan.maxTokens);
+    checkInputUnitLimit(turns, limits.maxTokens);
 
-    await ensureAllowance(db, uid, planId, plan, now());
-    // Só os modelos do conjunto ativo (#92): o do plano ou, para o assinante
-    // que zerou, os do Free. Depois da franquia, que pode trazer saldo novo.
-    const active = await resolveActiveModels(db, { uid, planId, plan });
-    if (!activeModelIds(active).includes(model.id)) throw modelNotInPlanError();
-    // No conjunto do Free valem os limites do Free (#92).
-    const limits = effectivePlan(plan, active);
     const freeQuota = await ensureFreeQuota(db, {
       uid,
       plan,

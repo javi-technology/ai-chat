@@ -392,6 +392,20 @@ describe('no conjunto do Free valem os limites do Free (#92, revisão)', () => {
     expect(result.models.map((m) => m.contextTokens)).toEqual([1000, 1000, 1000]);
   });
 
+  it('o envio do Pro na cota do Free recusa contexto acima do limite do Free', async () => {
+    const ctx = await proAndFreeUsers();
+    const fetch = vi.fn<typeof globalThis.fetch>();
+
+    const response = await request(chatApp(db, { fetch, now: () => NOW }))
+      .post('/messages')
+      .set('Authorization', ctx.pro.auth)
+      .set('User-Agent', BROWSER_UA)
+      .send({ requestId: randomUUID(), modelId: ctx.free.gpt, content: 'x'.repeat(8_000) });
+
+    expect((response.body as { code: string }).code).toBe('CONTEXT_TOO_LONG');
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
   it('o Plus com 2 pontos paga o modelo do Free com a sobra, sem receber a cota', async () => {
     const ctx = await realSubscriber('plus');
     await creditTopUp(db, { uid: ctx.uid, eventId: `evt-${randomUUID()}`, micropoints: 2_000_000 });
