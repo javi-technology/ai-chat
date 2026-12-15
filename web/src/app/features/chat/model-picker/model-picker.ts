@@ -14,6 +14,7 @@ import { NG_VALUE_ACCESSOR, type ControlValueAccessor } from '@angular/forms';
 import { BRAND_LABELS, type CatalogModel, type FreeModelsReason } from '@ai-chat/shared';
 import { BrandIcon } from '../brand-icon/brand-icon';
 import { formatPoints } from '../chat-format';
+import { PANEL_WIDTH_PX, panelPlacement, revealScrollTop } from './panel-position';
 
 /** Gera IDs únicos entre as instâncias do seletor. */
 let nextId = 0;
@@ -78,6 +79,8 @@ export class ModelPicker implements ControlValueAccessor {
   protected readonly open = signal(false);
   protected readonly activeIndex = signal(-1);
   protected readonly disabled = signal(false);
+  /** Deslocamento e largura do painel, relativos ao botão. */
+  protected readonly placement = signal({ offset: 0, width: PANEL_WIDTH_PX });
 
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
   private readonly trigger = viewChild.required<ElementRef<HTMLButtonElement>>('trigger');
@@ -108,8 +111,19 @@ export class ModelPicker implements ControlValueAccessor {
       if (id === null || !this.scrollPending) return;
       this.scrollPending = false;
       const option = this.host.nativeElement.querySelector<HTMLElement>(`#${id}`);
-      // O jsdom não implementa `scrollIntoView`.
-      if (typeof option?.scrollIntoView === 'function') option.scrollIntoView({ block: 'nearest' });
+      const list = option?.closest<HTMLElement>('[role="listbox"]');
+      if (!option || !list) return;
+      // Só a lista rola (#92, Lupa): o scrollIntoView rolava também o
+      // contêiner da página na horizontal.
+      const view = list.getBoundingClientRect();
+      const item = option.getBoundingClientRect();
+      list.scrollTop = revealScrollTop({
+        scrollTop: list.scrollTop,
+        viewTop: view.top,
+        viewHeight: view.height,
+        itemTop: item.top,
+        itemHeight: item.height,
+      });
     });
   }
 
@@ -237,6 +251,13 @@ export class ModelPicker implements ControlValueAccessor {
     if (this.disabled() || this.items().length === 0) return;
     this.scrollPending = true;
     this.activeIndex.set(index ?? Math.max(this.selected()?.index ?? 0, 0));
+    // Painel inteiro na tela (#92, Lupa), medido ao abrir.
+    this.placement.set(
+      panelPlacement({
+        viewportWidth: window.innerWidth,
+        anchorLeft: this.host.nativeElement.getBoundingClientRect().left,
+      }),
+    );
     this.open.set(true);
     this.opened.emit();
   }

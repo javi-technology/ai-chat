@@ -41,9 +41,14 @@
 </button>
 
 @if (open()) {
-  <!-- Abre para cima: o compositor fica no pé da tela. O mousedown não tira o foco do combobox. -->
+  <!--
+    Abre para cima: o compositor fica no pé da tela. O mousedown não tira o foco
+    do combobox. Posição e largura vêm do panelPlacement: o painel fica inteiro na tela.
+  -->
   <div
-    class="absolute bottom-full left-0 z-30 mb-2 w-72 max-w-[calc(100vw-1.5rem)] rounded-xl border border-border bg-surface p-1.5 text-text shadow-xl"
+    class="absolute bottom-full z-30 mb-2 max-w-[calc(100vw-2rem)] rounded-xl border border-border bg-surface p-1.5 text-text shadow-xl"
+    [style.left.px]="placement().offset"
+    [style.width.px]="placement().width"
     (mousedown)="$event.preventDefault()"
   >
     @if (freeNote(); as note) {

@@ -256,36 +256,79 @@ describe('ModelPicker', () => {
     expect(active()?.textContent).toContain('GPT');
   });
 
-  it('rola até a opção ativa só quando ela muda pelo teclado', async () => {
-    const scroll = vi.fn();
-    // O jsdom não implementa `scrollIntoView`.
+  it('rola só a lista até a opção ativa, pelo teclado, sem scrollIntoView (#92, Lupa)', async () => {
+    // O scrollIntoView rolaria também o contêiner da página na horizontal.
+    const scrollIntoView = vi.fn();
     Object.defineProperty(Element.prototype, 'scrollIntoView', {
       configurable: true,
-      value: scroll,
+      value: scrollIntoView,
     });
+    // Lista de 100 px no topo da tela; opções de 60 px empilhadas.
+    const rect = vi
+      .spyOn(HTMLElement.prototype, 'getBoundingClientRect')
+      .mockImplementation(function (this: HTMLElement) {
+        const list = this.closest<HTMLElement>('[role="listbox"]');
+        if (this.getAttribute('role') === 'listbox') return new DOMRect(0, 0, 288, 100);
+        if (this.getAttribute('role') === 'option' && list) {
+          const index = Array.from(list.querySelectorAll('[role="option"]')).indexOf(this);
+          return new DOMRect(0, index * 60 - list.scrollTop, 288, 60);
+        }
+        return new DOMRect();
+      });
     try {
-      const { combobox, option, key, update } = await render();
+      const { combobox, option, listbox, key, update } = await render();
       combobox.click();
       await update();
-      scroll.mockClear();
+      const list = required(listbox());
+      expect(list.scrollTop).toBe(0);
 
       option('Gemini').dispatchEvent(new PointerEvent('pointerenter', { pointerType: 'mouse' }));
       await update();
-      expect(scroll).not.toHaveBeenCalled();
+      expect(list.scrollTop).toBe(0);
 
+      // O ponteiro deixou o Gemini ativo; o teclado volta ao início e vai ao fim.
       await key('Home');
-      expect(scroll).toHaveBeenCalledTimes(1);
-      expect(scroll.mock.contexts[0]).toBe(option('Claude'));
-      // Sem mudar o índice, não rola de novo.
-      await key('ArrowUp');
-      expect(scroll).toHaveBeenCalledTimes(1);
-      await key('ArrowDown');
-      expect(scroll).toHaveBeenCalledTimes(2);
-      expect(scroll.mock.contexts[1]).toBe(option('GPT'));
+      expect(list.scrollTop).toBe(0);
+      await key('End');
+      expect(list.scrollTop).toBe(80);
+      await key('Home');
+      expect(list.scrollTop).toBe(0);
+      expect(scrollIntoView).not.toHaveBeenCalled();
     } finally {
+      rect.mockRestore();
       delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView;
     }
   });
+
+  it.each([
+    [320, 73, '-57px'],
+    [360, 73, '-17px'],
+    [1440, 368, '0px'],
+  ])(
+    'a %i px, com o botão em %i, o painel fica inteiro na tela (left %s) (#92, Lupa)',
+    async (viewportWidth, anchorLeft, left) => {
+      const width = vi.spyOn(window, 'innerWidth', 'get').mockReturnValue(viewportWidth);
+      try {
+        const { root, combobox, listbox, update } = await render();
+        const host = required(root.querySelector<HTMLElement>('app-model-picker'));
+        vi.spyOn(host, 'getBoundingClientRect').mockReturnValue(
+          new DOMRect(anchorLeft, 600, 122, 44),
+        );
+
+        combobox.click();
+        await update();
+
+        const panel = required(required(listbox()).parentElement);
+        expect(panel.style.left).toBe(left);
+        expect(panel.style.width).toBe('288px');
+        // Sem largura fixa que estoure a tela, mesmo antes do cálculo.
+        expect(panel.classList).not.toContain('w-72');
+        expect(panel.classList).toContain('max-w-[calc(100vw-2rem)]');
+      } finally {
+        width.mockRestore();
+      }
+    },
+  );
 
   it('navega pelo teclado: setas, Home, End, Enter e Escape', async () => {
     const { host, combobox, listbox, active, key } = await render();

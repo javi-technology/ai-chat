@@ -1529,6 +1529,15 @@ describe('ChatPage', () => {
       expect(toggle.getAttribute('aria-expanded')).toBe('true');
     });
 
+    it('o contêiner raiz corta sem rolar: nada desloca a tela na horizontal (#92, Lupa)', async () => {
+      const { root } = await render();
+
+      // overflow: hidden ainda aceita rolagem por foco ou scrollIntoView; clip não.
+      const shell = required(root.querySelector('app-chat > div, :scope > div'));
+      expect(shell.classList).toContain('overflow-clip');
+      expect(shell.classList).not.toContain('overflow-hidden');
+    });
+
     it('a coluna do chat tem só cabeçalho, log e formulário; os avisos rolam com o log', async () => {
       const { api, data, root, update } = await render();
       api.sendMessage.mockRejectedValue(new TypeError('Failed to fetch'));
