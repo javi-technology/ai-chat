@@ -382,7 +382,7 @@ jobs:
         run: >-
           npx --no-install firebase deploy
           --project "$FIREBASE_PROJECT" --non-interactive
-          --only hosting:ai-chat-javi
+          --only hosting:javi-chat
 
       # A action apaga a credencial no seu passo final, mas confirmamos aqui,
       # também em falha ou cancelamento. Só nomes de arquivo, nunca conteúdo.
