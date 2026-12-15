@@ -30,6 +30,28 @@ export interface WalletBalance {
 }
 
 /**
+ * Saldo de pacote vencido que ainda não recebeu a baixa e que o reservado não
+ * cobre: não está disponível. Mesma atribuição do `expireLots` das Functions:
+ * o reservado cai nos pacotes em FIFO (sem validade primeiro, depois quem
+ * vence antes), e o pacote vencido só retém a parte coberta.
+ */
+function expiredUnheld(wallet: WalletBalance, nowMs: number): number {
+  const lots = [...(wallet.franchiseLots ?? [])].sort(
+    (a, b) => (a.expiresAtMs ?? -Infinity) - (b.expiresAtMs ?? -Infinity),
+  );
+  let unattributed = Math.max(wallet.heldMicropoints, 0);
+  let unavailable = 0;
+  for (const lot of lots) {
+    const covered = Math.min(unattributed, Math.max(lot.micropoints, 0));
+    unattributed -= covered;
+    if (lot.expiresAtMs !== null && lot.expiresAtMs <= nowMs && lot.micropoints > 0) {
+      unavailable += lot.micropoints - covered;
+    }
+  }
+  return unavailable;
+}
+
+/**
  * Só pacote mensal entra na próxima expiração: a franquia do dia do Free
  * vence todo dia e o saldo sem validade (`legacy`) não tem data.
  */
@@ -38,7 +60,8 @@ export function summarizeBalance(wallet: WalletBalance, nowMs: number): BalanceS
     wallet.franchiseMicropoints +
     wallet.topupMicropoints +
     (wallet.freeQuotaMicropoints ?? 0) -
-    wallet.heldMicropoints;
+    wallet.heldMicropoints -
+    expiredUnheld(wallet, nowMs);
   const live = (wallet.franchiseLots ?? []).filter(
     (lot): lot is { kind: string; micropoints: number; expiresAtMs: number } =>
       lot.kind === 'monthly' &&

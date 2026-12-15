@@ -94,39 +94,23 @@ export class FirestoreChatData extends ChatData {
   }
 
   balance(uid: string): Observable<number | null> {
-    return new Observable((subscriber) =>
-      this.reads.watchDoc(
-        `wallets/${uid}`,
-        (data) => {
-          subscriber.next(availableMicropoints(data));
-        },
-        (error) => {
-          subscriber.error(error);
-        },
-      ),
-    );
+    return this.watchWallet(uid, (data) => availableMicropoints(data, Date.now()));
   }
 
   nextExpiration(uid: string): Observable<NextExpiration | null> {
-    return new Observable((subscriber) =>
-      this.reads.watchDoc(
-        `wallets/${uid}`,
-        (data) => {
-          subscriber.next(nextExpirationOf(data, Date.now()));
-        },
-        (error) => {
-          subscriber.error(error);
-        },
-      ),
-    );
+    return this.watchWallet(uid, (data) => nextExpirationOf(data, Date.now()));
   }
 
   freeQuotaDay(uid: string): Observable<string | null> {
+    return this.watchWallet(uid, (data) => freeQuotaDayOf(data));
+  }
+
+  private watchWallet<T>(uid: string, read: (data: Data | undefined) => T): Observable<T> {
     return new Observable((subscriber) =>
       this.reads.watchDoc(
         `wallets/${uid}`,
         (data) => {
-          subscriber.next(freeQuotaDayOf(data));
+          subscriber.next(read(data));
         },
         (error) => {
           subscriber.error(error);

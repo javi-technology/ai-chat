@@ -60,6 +60,48 @@ describe('summarizeBalance (#91)', () => {
       micropoints: 600,
       expiresAt: new Date(NOW + 30 * DAY).toISOString(),
     });
+    // Os 400 do pacote vencido (ainda sem baixa) não estão disponíveis.
+    expect(summary.availableMicropoints).toBe(930);
+  });
+
+  it('pacote vencido sem baixa: só a parte coberta pelo reservado (FIFO) segue no saldo', () => {
+    const wallet = {
+      franchiseMicropoints: 6_000,
+      topupMicropoints: 0,
+      franchiseLots: [
+        { kind: 'monthly', micropoints: 5_000, expiresAtMs: NOW + 30 * DAY },
+        { kind: 'monthly', micropoints: 1_000, expiresAtMs: NOW - DAY },
+      ],
+    };
+
+    // O bloqueio cai primeiro no pacote vencido (vence antes): fica retido nele.
+    expect(summarizeBalance({ ...wallet, heldMicropoints: 400 }, NOW).availableMicropoints).toBe(
+      5_000,
+    );
+    expect(summarizeBalance({ ...wallet, heldMicropoints: 0 }, NOW).availableMicropoints).toBe(
+      5_000,
+    );
+    // Bloqueio maior que o pacote vencido passa para o vigente.
+    expect(summarizeBalance({ ...wallet, heldMicropoints: 1_500 }, NOW).availableMicropoints).toBe(
+      4_500,
+    );
+  });
+
+  it('saldo sem validade vem antes no FIFO e absorve o reservado primeiro', () => {
+    expect(
+      summarizeBalance(
+        {
+          franchiseMicropoints: 1_300,
+          topupMicropoints: 0,
+          heldMicropoints: 300,
+          franchiseLots: [
+            { kind: 'monthly', micropoints: 1_000, expiresAtMs: NOW - DAY },
+            { kind: 'legacy', micropoints: 300, expiresAtMs: null },
+          ],
+        },
+        NOW,
+      ).availableMicropoints,
+    ).toBe(0);
   });
 
   it('pacotes que vencem no mesmo instante somam', () => {

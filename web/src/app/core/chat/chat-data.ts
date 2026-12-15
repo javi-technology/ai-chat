@@ -89,10 +89,15 @@ export function attachmentDataUrlOf(data: Data | undefined): string | null {
 }
 
 /**
- * Saldo livre da carteira em micropontos. Carteira ausente ou fora do
- * formato é "sem dado" (`null`): a tela mostra ausente, nunca zero.
+ * Saldo livre da carteira em micropontos, pela regra do `summarizeBalance`
+ * (a mesma do `GET /catalog`, #91): franquia + recarga + cota do Free −
+ * reservado − saldo de pacote vencido ainda sem baixa. Carteira ausente ou
+ * fora do formato é "sem dado" (`null`): a tela mostra ausente, nunca zero.
  */
-export function availableMicropoints(data: Data | undefined): number | null {
+export function availableMicropoints(
+  data: Data | undefined,
+  nowMs: number = Date.now(),
+): number | null {
   if (!data) return null;
   const { franchiseMicropoints, topupMicropoints, heldMicropoints } = data;
   if (
@@ -104,12 +109,16 @@ export function availableMicropoints(data: Data | undefined): number | null {
   }
   // Cota diária do Free (assinante que zerou): saldo à parte, só para o Free.
   const quota = data['freeQuotaMicropoints'];
-  return (
-    franchiseMicropoints +
-    topupMicropoints +
-    (typeof quota === 'number' ? quota : 0) -
-    heldMicropoints
-  );
+  return summarizeBalance(
+    {
+      franchiseMicropoints,
+      topupMicropoints,
+      heldMicropoints,
+      ...(typeof quota === 'number' ? { freeQuotaMicropoints: quota } : {}),
+      franchiseLots: lotsOf(data),
+    },
+    nowMs,
+  ).availableMicropoints;
 }
 
 /** Próxima expiração de pacote mensal (#91): pontos que vencem e quando. */
@@ -127,20 +136,25 @@ function lotOf(value: unknown) {
   return { kind, micropoints, expiresAtMs: date ? date.getTime() : null };
 }
 
+/** Pacotes da carteira no formato do resumo (fora do formato, descartados). */
+function lotsOf(data: Data) {
+  const lots = data['franchiseLots'];
+  return Array.isArray(lots) ? lots.map(lotOf).filter((lot) => lot !== null) : [];
+}
+
 /**
  * Próxima expiração dos pacotes mensais da carteira, pela regra do
  * `summarizeBalance` (a mesma do `GET /catalog`). `null` sem carteira ou sem
  * pacote mensal vigente com saldo.
  */
 export function nextExpirationOf(data: Data | undefined, nowMs: number): NextExpiration | null {
-  const lots = data?.['franchiseLots'];
-  if (!Array.isArray(lots)) return null;
+  if (!data || !Array.isArray(data['franchiseLots'])) return null;
   const next = summarizeBalance(
     {
       franchiseMicropoints: 0,
       topupMicropoints: 0,
       heldMicropoints: 0,
-      franchiseLots: lots.map(lotOf).filter((lot) => lot !== null),
+      franchiseLots: lotsOf(data),
     },
     nowMs,
   ).nextExpiration;

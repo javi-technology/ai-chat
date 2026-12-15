@@ -107,6 +107,32 @@ describe('FirestoreChatData', () => {
     ]);
   });
 
+  it('saldo (#91): desconta pacote vencido sem baixa pelo relógio atual, como o GET /catalog', async () => {
+    const reads = fakeReads();
+    reads.watchDoc.mockImplementation((_path, next) => {
+      next({
+        franchiseMicropoints: 3_000,
+        topupMicropoints: 0,
+        heldMicropoints: 0,
+        franchiseLots: [
+          {
+            kind: 'monthly',
+            micropoints: 2_000,
+            expiresAt: { toDate: () => new Date('2999-01-01') },
+          },
+          {
+            kind: 'monthly',
+            micropoints: 1_000,
+            expiresAt: { toDate: () => new Date('2000-01-01') },
+          },
+        ],
+      });
+      return () => undefined;
+    });
+
+    expect(await firstValueFrom(new FirestoreChatData(reads).balance('ana'))).toBe(2_000);
+  });
+
   it('cota do Free: lê o dia da marca na carteira, null sem marca ou sem carteira', async () => {
     const reads = fakeReads();
     reads.watchDoc.mockImplementation((path, next) => {

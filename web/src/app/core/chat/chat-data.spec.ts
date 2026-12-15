@@ -99,6 +99,23 @@ describe('availableMicropoints', () => {
     ).toBe(30_000_000 - 150);
   });
 
+  it('pacote vencido ainda sem baixa não conta, salvo a parte coberta pelo reservado (#91)', () => {
+    const NOW = Date.parse('2026-12-14T15:00:00Z');
+    const timestamp = (iso: string) => ({ toDate: () => new Date(iso) });
+    const wallet = {
+      franchiseMicropoints: 6_000,
+      topupMicropoints: 0,
+      heldMicropoints: 400,
+      franchiseLots: [
+        { kind: 'monthly', micropoints: 5_000, expiresAt: timestamp('2027-01-14T15:00:00Z') },
+        { kind: 'monthly', micropoints: 1_000, expiresAt: timestamp('2026-12-13T15:00:00Z') },
+      ],
+    };
+
+    // Igual ao summarizeBalance do GET /catalog: 6.000 − 400 − (1.000 − 400).
+    expect(availableMicropoints(wallet, NOW)).toBe(5_000);
+  });
+
   it('carteira ausente ou com campo inválido é sem dado (null), nunca zero', () => {
     expect(availableMicropoints(undefined)).toBeNull();
     expect(availableMicropoints({ franchiseMicropoints: 'x' })).toBeNull();
