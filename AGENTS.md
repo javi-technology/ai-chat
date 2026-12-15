@@ -107,6 +107,17 @@ seção CI/CD).
 PLAN_UNAVAILABLE`/`MODEL_UNAVAILABLE`. No emulador, `npm run seed:emulator
 -w functions`. A franquia do período entra em `GET /catalog` e no envio
   (`ensureAllowance`); o valor por plano ainda é pendente do bloco 3.
+- **Marcas no seletor (desde a #92)**: `plans/{planId}.models` liga cada
+  marca (`claude`, `gpt`, `gemini`, `BRANDS` em `shared`) a um `models/{id}`;
+  o `GET /catalog` devolve só essas entradas (`brand`, sem nome técnico) e o
+  envio recusa outro modelo com `403 MODEL_NOT_IN_PLAN`. O `tiers` do plano é
+  ignorado; o `tier` do modelo segue só para o raciocínio. O conjunto ativo
+  fica num ponto só (`functions/src/chat/active-models.ts`): o assinante sem
+  saldo pago (mesmo gatilho da cota do Free) usa os modelos do Free e o
+  catálogo leva `freeQuotaOnly: true`; a cota só paga nesse modo. A web
+  recarrega o catálogo no `403 MODEL_NOT_IN_PLAN`. Ícones em
+  `web/src/app/features/chat/brand-icon/` (lobe-icons, MIT; ver README).
+  Nos testes, o `seedChat` põe o modelo novo como o `gpt` do plano.
 - **Sincronização do catálogo (desde a #86)**: `sincronizarModelos`
   (`onSchedule` às 03:00 de `America/Sao_Paulo`, `maxInstances: 1`) chama
   `runModelSync` (`functions/src/catalog/sync.ts`), que lê o
