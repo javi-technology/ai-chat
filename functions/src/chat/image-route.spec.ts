@@ -13,6 +13,7 @@ import { jpegDataUrl, pngDataUrl, testImage } from '../testing/images';
 import { contentChunk, sseResponse, usageChunk, type SseItem } from '../testing/openrouter';
 import { fakeClassifier, seedSafetyConfig, type FakeVerdict } from '../testing/safety';
 import { GENERATOR_POLICY } from '../safety/policy';
+import { appendUserMessage, saveAssistantMessage } from './conversations';
 
 /**
  * Imagem no chat (#83): o envio com imagem chega à OpenRouter (simulada) como
@@ -89,6 +90,31 @@ function send(
     .set('Authorization', ctx.auth)
     .set('User-Agent', BROWSER_UA)
     .send({ requestId, modelId: ctx.modelId, content: '', ...body });
+}
+
+/** Grava, para cada texto, uma mensagem com imagem já respondida na conversa. */
+async function seedImageHistory(
+  { uid, modelId, conversationId }: Pick<Ctx, 'uid' | 'modelId' | 'conversationId'>,
+  contents: readonly string[],
+): Promise<void> {
+  for (const content of contents) {
+    const base = { requestId: randomUUID(), modelId };
+    const image = { ...testImage(), mimeType: 'image/jpeg' as const };
+    const slots = await appendUserMessage(
+      db,
+      uid,
+      conversationId,
+      { ...base, content, images: [image] },
+      NOW,
+    );
+    await saveAssistantMessage(
+      db,
+      conversationId,
+      slots,
+      { ...base, content: 'Resposta', status: 'complete', servedModel: null },
+      NOW,
+    );
+  }
 }
 
 async function userMessages(conversationId: string) {
@@ -297,28 +323,141 @@ describe('POST /conversations/:id/messages com imagem (#83)', () => {
     expect(bodyOf(response).code).toBe('CONTEXT_TOO_LONG');
   });
 
-  it('reenvia a imagem do histórico nas mensagens seguintes da conversa', async () => {
+  it('mensagem só com texto depois de uma imagem: o histórico leva "[imagem]", sem image_url (#105)', async () => {
     const ctx = await setup();
-    const image = testImage(pngDataUrl());
     const openRouter = fakeOpenRouter();
-    const { app: target } = app(openRouter, ['allow', 'allow']);
+    const { app: target } = app(openRouter);
+    await send(target, ctx, { content: 'Veja', images: [testImage(pngDataUrl())] });
+    const getAll = vi.spyOn(db, 'getAll');
 
-    await send(target, ctx, { content: 'Veja', images: [image] });
-    await send(target, ctx, { content: 'E a cor?' });
+    const response = await send(target, ctx, { content: 'E a cor?' });
 
-    const messages = openRouter.bodies[1]?.messages ?? [];
-    expect(messages.slice(1)).toEqual([
-      {
-        role: 'user',
-        content: [
-          { type: 'text', text: 'Veja' },
-          { type: 'image_url', image_url: { url: image.dataUrl } },
-        ],
-      },
+    const read = getAll.mock.calls.flat().map((ref) => ('path' in ref ? ref.path : ''));
+    getAll.mockRestore();
+    expect(response.status).toBe(200);
+    expect(openRouter.bodies[1]?.messages.slice(1)).toEqual([
+      { role: 'user', content: 'Veja\n[imagem]' },
       { role: 'assistant', content: 'Vejo um gato.' },
       { role: 'user', content: 'E a cor?' },
     ]);
+    // Os anexos antigos nem são lidos do Firestore.
+    expect(read.filter((path) => path.includes('/attachments/'))).toEqual([]);
   });
+
+  it('imagem só no histórico não conta na reserva nem força a classificação da saída (#105)', async () => {
+    const ctx = await setup(testModel({ ...VISION, imageNanoUsdPerImage: 1000 }));
+    await seedImageHistory(ctx, ['Veja']);
+    const requestId = randomUUID();
+    const { app: target, classifier } = app(fakeOpenRouter(), []);
+
+    const response = await send(target, ctx, { content: 'E a cor?' }, requestId);
+
+    expect(parseEvents(response.text).at(-1)).toEqual({ type: 'done', emptyResponse: false });
+    // 1 nUSD por token de entrada e 2 por token de saída, sem preço de imagem.
+    expect((await reservation(ctx.uid, requestId))?.['worstCaseNanoUsd']).toBe(
+      estimateContextTokens(['Veja\n[imagem]', 'Resposta', 'E a cor?']) + 2 * PLAN.maxTokens,
+    );
+    expect(classifier.fetch).not.toHaveBeenCalled();
+  });
+
+  it('imagem só no histórico não conta na cota do Free: o 402 sugere também modelo sem visão (#105)', async () => {
+    const ctx = await setup();
+    const expensive = `model-expensive-${randomUUID()}`;
+    const text = `model-text-${randomUUID()}`;
+    // 100 tokens de saída custam 2.000.000 nUSD: acima da cota de teste.
+    await db
+      .doc(`models/${expensive}`)
+      .set(testModel({ ...VISION, completionNanoUsdPerMTokens: 20_000_000_000 }));
+    await db.doc(`models/${text}`).set(testModel());
+    await db.doc('plans/free').set({ ...PLAN, models: { gpt: expensive, gemini: text } });
+    await db.doc('plans/plus').set({ ...PLAN, allowanceNanoUsd: 0, models: { gpt: ctx.modelId } });
+    await db.doc(`users/${ctx.uid}`).update({ planId: 'plus' });
+    await seedImageHistory(ctx, ['Veja']);
+
+    const response = await send(
+      app(fakeOpenRouter(), []).app,
+      { ...ctx, modelId: expensive },
+      { content: 'E a cor?' },
+    );
+
+    expect(response.status).toBe(402);
+    expect((response.body as { alternativeModels: string[] }).alternativeModels).toEqual([text]);
+  });
+
+  describe.each(['free', 'plus'] as const)(
+    'duas imagens no histórico, no limite de 4.000 tokens do Free (%s, #105)',
+    (planId) => {
+      const FREE = { ...TEST_PLAN, contextTokens: 4000 };
+
+      /** Plus sem saldo: cai no `free_quota`, com os modelos e os limites do Free. */
+      async function withTwoImages() {
+        const ctx = await setup();
+        await db.doc('plans/free').set({ ...FREE, models: { gpt: ctx.modelId } });
+        await db.doc('plans/plus').set({
+          ...TEST_PLAN,
+          contextTokens: 100_000,
+          allowanceNanoUsd: 0,
+          models: { claude: ctx.modelId },
+        });
+        await db.doc(`users/${ctx.uid}`).update({ planId });
+        await seedImageHistory(ctx, ['Primeira', 'Segunda']);
+        return ctx;
+      }
+
+      const HISTORY = [
+        { role: 'user', content: 'Primeira\n[imagem]' },
+        { role: 'assistant', content: 'Resposta' },
+        { role: 'user', content: 'Segunda\n[imagem]' },
+        { role: 'assistant', content: 'Resposta' },
+      ];
+
+      it('nova mensagem com imagem passa, e só ela leva image_url', async () => {
+        const ctx = await withTwoImages();
+        const openRouter = fakeOpenRouter();
+        const image = testImage(pngDataUrl(128));
+        const requestId = randomUUID();
+
+        const response = await send(
+          app(openRouter).app,
+          ctx,
+          { content: 'Terceira', images: [image] },
+          requestId,
+        );
+
+        expect(bodyOf(response).code).toBeUndefined();
+        expect(response.status).toBe(200);
+        expect(openRouter.bodies[0]?.messages.slice(1)).toEqual([
+          ...HISTORY,
+          {
+            role: 'user',
+            content: [
+              { type: 'text', text: 'Terceira' },
+              { type: 'image_url', image_url: { url: image.dataUrl } },
+            ],
+          },
+        ]);
+        expect((await reservation(ctx.uid, requestId))?.['worstCaseNanoUsd']).toBe(
+          estimateContextTokens([...HISTORY.map((m) => m.content), 'Terceira']) +
+            IMAGE_TOKENS_ESTIMATE +
+            2 * FREE.maxTokens,
+        );
+      });
+
+      it('nova mensagem só com texto passa, sem nenhum image_url', async () => {
+        const ctx = await withTwoImages();
+        const openRouter = fakeOpenRouter();
+
+        const response = await send(app(openRouter, []).app, ctx, { content: 'E agora?' });
+
+        expect(bodyOf(response).code).toBeUndefined();
+        expect(response.status).toBe(200);
+        expect(openRouter.bodies[0]?.messages.slice(1)).toEqual([
+          ...HISTORY,
+          { role: 'user', content: 'E agora?' },
+        ]);
+      });
+    },
+  );
 
   it('anexo do histórico que sumiu do Firestore vira o marcador "[imagem]", nunca texto vazio', async () => {
     const ctx = await setup();
@@ -337,10 +476,9 @@ describe('POST /conversations/:id/messages com imagem (#83)', () => {
 
   it('anexo legado com descrição salva (#85) abre e segue: a descrição é ignorada (#92)', async () => {
     const ctx = await setup();
-    const image = testImage();
     const openRouter = fakeOpenRouter();
-    const { app: target } = app(openRouter, ['allow', 'allow']);
-    await send(target, ctx, { content: 'Veja', images: [image] });
+    const { app: target } = app(openRouter);
+    await send(target, ctx, { content: 'Veja', images: [testImage()] });
     // Campo gravado pela conversão da #85, que não existe mais; nada o migra.
     const [legacy] = (await db.collection(`conversations/${ctx.conversationId}/attachments`).get())
       .docs;
@@ -351,13 +489,7 @@ describe('POST /conversations/:id/messages com imagem (#83)', () => {
     expect(response.status).toBe(200);
     const body = JSON.stringify(openRouter.bodies[1]);
     expect(body).not.toContain('DESCRICAO-LEGADA');
-    expect(openRouter.bodies[1]?.messages[1]).toEqual({
-      role: 'user',
-      content: [
-        { type: 'text', text: 'Veja' },
-        { type: 'image_url', image_url: { url: image.dataUrl } },
-      ],
-    });
+    expect(openRouter.bodies[1]?.messages[1]).toEqual({ role: 'user', content: 'Veja\n[imagem]' });
     expect((await legacy?.ref.get())?.get('description')).toBe('DESCRICAO-LEGADA de um gato preto');
   });
 
@@ -392,7 +524,7 @@ describe('POST /conversations/:id/messages com imagem (#83)', () => {
     }
   });
 
-  it('com imagem no contexto, a resposta é sempre classificada (decisão do dono)', async () => {
+  it('com imagem na mensagem atual, a resposta é sempre classificada (decisão do dono)', async () => {
     const ctx = await setup();
     const { app: target, classifier } = app(fakeOpenRouter(), ['allow']);
 

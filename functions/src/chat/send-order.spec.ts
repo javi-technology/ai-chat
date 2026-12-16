@@ -5,7 +5,7 @@ import { BROWSER_UA, chatApp, chatUser, seedChat, TEST_PLAN, testModel } from '.
 import { testDb } from '../testing/firestore';
 import { testImage } from '../testing/images';
 
-const reads = vi.hoisted(() => ({ messages: 0, attachments: 0 }));
+const reads = vi.hoisted(() => ({ messages: 0 }));
 
 vi.mock('./conversations', async (importOriginal) => {
   const original = await importOriginal<typeof import('./conversations')>();
@@ -14,10 +14,6 @@ vi.mock('./conversations', async (importOriginal) => {
     listMessages: vi.fn((...args: Parameters<typeof original.listMessages>) => {
       reads.messages += 1;
       return original.listMessages(...args);
-    }),
-    attachmentDataUrls: vi.fn((...args: Parameters<typeof original.attachmentDataUrls>) => {
-      reads.attachments += 1;
-      return original.attachmentDataUrls(...args);
     }),
   };
 });
@@ -79,7 +75,6 @@ function send(
 describe('modelo fora do conjunto ativo recusado antes do contexto (#92, revisão)', () => {
   beforeEach(() => {
     reads.messages = 0;
-    reads.attachments = 0;
   });
 
   it('com imagem para modelo sem visão: 403 MODEL_NOT_IN_PLAN, não 422', async () => {
@@ -89,10 +84,10 @@ describe('modelo fora do conjunto ativo recusado antes do contexto (#92, revisã
 
     expect(response.status).toBe(403);
     expect((response.body as { code: string }).code).toBe('MODEL_NOT_IN_PLAN');
-    expect(reads).toEqual({ messages: 0, attachments: 0 });
+    expect(reads).toEqual({ messages: 0 });
   });
 
-  it('com contexto longo: 403 MODEL_NOT_IN_PLAN sem ler histórico nem anexos', async () => {
+  it('com contexto longo: 403 MODEL_NOT_IN_PLAN sem ler o histórico', async () => {
     const ctx = await zeroedPlusWithHistory();
     const fetch = vi.fn<typeof globalThis.fetch>();
 
@@ -100,7 +95,7 @@ describe('modelo fora do conjunto ativo recusado antes do contexto (#92, revisã
 
     expect(response.status).toBe(403);
     expect((response.body as { code: string }).code).toBe('MODEL_NOT_IN_PLAN');
-    expect(reads).toEqual({ messages: 0, attachments: 0 });
+    expect(reads).toEqual({ messages: 0 });
     expect(fetch).not.toHaveBeenCalled();
     expect((await readWallet(db, ctx.uid)).heldMicropoints).toBe(0);
   });
