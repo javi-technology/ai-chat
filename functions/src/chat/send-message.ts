@@ -7,6 +7,7 @@ import {
   MAX_IMAGES_PER_MESSAGE,
   MAX_MESSAGE_CHARS,
   sendMessageRequestSchema,
+  withImageMarkers,
   type SendMessageRequest,
   type StreamEvent,
 } from '@ai-chat/shared';
@@ -115,16 +116,7 @@ function parseBody(body: unknown): ParsedBody {
   return { ...parsed.data, attachments };
 }
 
-/** Marcador de imagem no texto: anexo do histórico e tudo o que vai ao classificador. */
-const IMAGE_MARKER = '[imagem]';
-
 type ContextMessage = ChatMessage & { role: 'user' | 'assistant' };
-
-function withMarkers(content: string, images: number): string {
-  return [content, ...Array<string>(images).fill(IMAGE_MARKER)]
-    .filter((part) => part !== '')
-    .join('\n');
-}
 
 /**
  * Contexto que vai ao modelo: só a mensagem atual leva a imagem (decisão do
@@ -141,7 +133,7 @@ async function buildContext(
     ...history
       .map(({ role, content, attachments = [] }) => ({
         role,
-        content: withMarkers(content, attachments.length),
+        content: withImageMarkers(content, attachments.length),
       }))
       .filter((message) => message.content !== ''),
     current.images.length === 0
@@ -154,7 +146,7 @@ async function buildContext(
 function safetyTurns(context: readonly ContextMessage[]) {
   return context.map(({ role, content, images = [] }) => ({
     role,
-    content: withMarkers(content, images.length),
+    content: withImageMarkers(content, images.length),
   }));
 }
 
