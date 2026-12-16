@@ -144,7 +144,8 @@ Sem `models`, o plano é inválido e o chat responde `503 PLAN_UNAVAILABLE`.
 Modelo sem `image` em `inputModalities` recebe `422 IMAGE_NOT_SUPPORTED` quando
 a mensagem tem imagem, e a tela avisa e bloqueia o envio. A conversão de imagem
 em texto da #85 foi removida; anexos antigos com o campo `description` seguem
-abrindo e reenviando a imagem, e o campo é ignorado (sem migração).
+abrindo na conversa, e o campo é ignorado (sem migração). Só a imagem da mensagem
+atual vai ao modelo; as do histórico viram o marcador `[imagem]` (#105).
 
 ### Ícones das marcas
 

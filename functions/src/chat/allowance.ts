@@ -49,7 +49,7 @@ export async function ensureFreeQuota(
     plan: Plan;
     active: ActiveModels;
     inputTokens: number;
-    /** Imagens no contexto (#83): só modelos com visão servem de alternativa. */
+    /** Imagens da mensagem atual (#105): só modelos com visão servem de alternativa. */
     images?: number;
     now: Date;
   },

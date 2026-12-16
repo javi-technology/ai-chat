@@ -66,23 +66,6 @@ function attachmentsOf(db: Firestore, conversationId: string) {
   return conversationRef(db, conversationId).collection('attachments');
 }
 
-/** Data URLs dos anexos pedidos; anexo que não existe fica de fora do mapa. */
-export async function attachmentDataUrls(
-  db: Firestore,
-  conversationId: string,
-  ids: readonly string[],
-): Promise<Map<string, string>> {
-  if (ids.length === 0) return new Map();
-  const collection = attachmentsOf(db, conversationId);
-  const docs = await db.getAll(...ids.map((id) => collection.doc(id)));
-  const urls = new Map<string, string>();
-  for (const doc of docs) {
-    const dataUrl: unknown = doc.get('dataUrl');
-    if (doc.exists && typeof dataUrl === 'string') urls.set(doc.id, dataUrl);
-  }
-  return urls;
-}
-
 /**
  * Confere, na transação que grava conteúdo, que a conta segue ativa: o
  * `requireAiChatUser` não é transacional, e uma requisição que passou dele um
@@ -166,7 +149,7 @@ export async function appendUserMessage(
   const assistant = messages.doc();
   const at = Timestamp.fromDate(now);
   const attachments = images.map((image) => ({
-    ref: conversation.collection('attachments').doc(),
+    ref: attachmentsOf(db, conversation.id).doc(),
     image,
   }));
   return db.runTransaction(async (tx) => {

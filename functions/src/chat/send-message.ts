@@ -7,6 +7,7 @@ import {
   MAX_IMAGES_PER_MESSAGE,
   MAX_MESSAGE_CHARS,
   sendMessageRequestSchema,
+  withImageMarkers,
   type SendMessageRequest,
   type StreamEvent,
 } from '@ai-chat/shared';
@@ -48,7 +49,6 @@ import { GENERATOR_POLICY } from '../safety/policy';
 import { effectiveContextTokens } from './catalog-response';
 import {
   appendUserMessage,
-  attachmentDataUrls,
   listMessages,
   requireOwnConversation,
   saveAssistantMessage,
@@ -116,59 +116,37 @@ function parseBody(body: unknown): ParsedBody {
   return { ...parsed.data, attachments };
 }
 
-/** Marcador de imagem no texto, para quem não vê a imagem (classificador, modelo sem visão). */
-const IMAGE_MARKER = '[imagem]';
-
 type ContextMessage = ChatMessage & { role: 'user' | 'assistant' };
 
-function withMarkers(content: string, images: number): string {
-  return [content, ...Array<string>(images).fill(IMAGE_MARKER)]
-    .filter((part) => part !== '')
-    .join('\n');
-}
-
 /**
- * Contexto que vai ao modelo. Imagens do histórico são reenviadas (decisão do
- * dono, #83); com modelo sem visão viram o marcador `[imagem]` no texto.
+ * Contexto que vai ao modelo: só a mensagem atual leva a imagem (decisão do
+ * dono, #105, que mudou a #83). Cada anexo do histórico vira o marcador
+ * `[imagem]` no texto, com ou sem visão, e nem é lido do Firestore.
  */
 async function buildContext(
   db: Firestore,
   conversationId: string | null,
   current: { content: string; images: readonly string[] },
-  vision: boolean,
 ): Promise<ContextMessage[]> {
   const history = conversationId === null ? [] : await listMessages(db, conversationId);
-  const ids = vision ? history.flatMap((m) => (m.attachments ?? []).map((a) => a.id)) : [];
-  const urls =
-    conversationId === null
-      ? new Map<string, string>()
-      : await attachmentDataUrls(db, conversationId, ids);
-  const toMessage = ({ role, content, attachments = [] }: StoredMessage): ContextMessage => {
-    if (!vision) return { role, content: withMarkers(content, attachments.length) };
-    const images = attachments.flatMap((a) => urls.get(a.id) ?? []);
-    // Anexo que sumiu do Firestore vira o marcador: nunca mensagem vazia.
-    const text = withMarkers(content, attachments.length - images.length);
-    return images.length === 0 ? { role, content: text } : { role, content: text, images };
-  };
   return [
     ...history
-      .filter((message) => message.content !== '' || (message.attachments?.length ?? 0) > 0)
-      .map(toMessage),
+      .map(({ role, content, attachments = [] }) => ({
+        role,
+        content: withImageMarkers(content, attachments.length),
+      }))
+      .filter((message) => message.content !== ''),
     current.images.length === 0
       ? { role: 'user', content: current.content }
       : { role: 'user', content: current.content, images: current.images },
   ];
 }
 
-function imageCount(context: readonly ContextMessage[]): number {
-  return context.reduce((sum, message) => sum + (message.images?.length ?? 0), 0);
-}
-
 /** O que o classificador vê: só texto, com o marcador no lugar de cada imagem. */
 function safetyTurns(context: readonly ContextMessage[]) {
   return context.map(({ role, content, images = [] }) => ({
     role,
-    content: withMarkers(content, images.length),
+    content: withImageMarkers(content, images.length),
   }));
 }
 
@@ -317,16 +295,14 @@ export function sendMessage({
     if (!activeModelIds(active).includes(model.id)) throw modelNotInPlanError();
     // Na cota diária valem os limites do Free; fora dela, os do plano (#102).
     const limits = effectivePlan(plan, active);
-    const vision = acceptsImages(model);
-    if (body.attachments.length > 0 && !vision) throw imageNotSupportedError();
+    if (body.attachments.length > 0 && !acceptsImages(model)) throw imageNotSupportedError();
 
-    const context = await buildContext(
-      db,
-      conversationId,
-      { content: body.content, images: body.attachments.map((image) => image.dataUrl) },
-      vision,
-    );
-    const images = imageCount(context);
+    const context = await buildContext(db, conversationId, {
+      content: body.content,
+      images: body.attachments.map((image) => image.dataUrl),
+    });
+    // Só a imagem da mensagem atual vai ao modelo e é contada (#105).
+    const images = body.attachments.length;
     const turns = safetyTurns(context);
     // Decisão do dono (#57): a política de sistema vai ao gerador e conta no
     // limite de contexto, mas o custo dela é do produto, fora da reserva e do
@@ -348,8 +324,8 @@ export function sendMessage({
       images,
       now: now(),
     });
-    // Com imagem no contexto, a resposta é sempre classificada (decisão do
-    // dono, #83): o conteúdo da imagem não passa pela verificação de entrada.
+    // Com imagem na mensagem atual, a resposta é sempre classificada (decisão
+    // do dono, #83): o conteúdo da imagem não passa pela verificação de entrada.
     const stageRequest = {
       uid,
       planId,

@@ -53,9 +53,9 @@ inválida. A saída marcada é classificada mesmo quando a entrada não foi.
 - **Imagem (#83):** o classificador é só texto, então o conteúdo da imagem
   (inclusive texto escrito nela) não passa pela verificação de entrada; ele
   recebe o marcador `[imagem]` no lugar. Compensação decidida pelo dono: com
-  imagem no contexto, a resposta é **sempre** classificada (sinal `image`,
-  mesmo sem marca no texto), com o custo no orçamento de segurança, como as
-  outras classificações. A OpenRouter também faz a triagem de CSAM em todo
+  imagem na mensagem atual (a do histórico não vai ao modelo, #105), a
+  resposta é **sempre** classificada (sinal `image`, mesmo sem marca no
+  texto), com o custo no orçamento de segurança, como as outras classificações. A OpenRouter também faz a triagem de CSAM em todo
   tráfego.
 
 ## Gatilho amplo (`trigger.ts`)
