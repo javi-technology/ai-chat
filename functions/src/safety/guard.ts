@@ -49,8 +49,8 @@ export interface StageRequest {
   /** Cancelamento do cliente. */
   signal: AbortSignal;
   /**
-   * Classifica a saída mesmo sem sinal: o contexto tem imagem, que a entrada
-   * não verifica (decisão do dono, #83).
+   * Classifica a saída mesmo sem sinal: a mensagem atual tem imagem, que a
+   * entrada não verifica (decisão do dono, #83).
    */
   alwaysClassifyOutput?: boolean;
 }

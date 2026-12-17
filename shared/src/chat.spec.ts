@@ -18,6 +18,7 @@ import {
   sendMessageRequestSchema,
   streamEventSchema,
   titleFromFirstMessage,
+  withImageMarkers,
 } from './chat';
 
 const REQUEST_ID = '0b6f8a52-3c1d-4e0f-9a7b-2d5c6e7f8a9b';
@@ -86,6 +87,18 @@ describe('limites de imagem (#83, decisão do dono)', () => {
     expect(IMAGE_TOKENS_ESTIMATE).toBe(3000);
     expect(estimateImageTokens(0)).toBe(0);
     expect(estimateImageTokens(2)).toBe(6000);
+  });
+});
+
+describe('withImageMarkers (#105)', () => {
+  it('põe um marcador [imagem] por anexo, depois do texto', () => {
+    expect(withImageMarkers('Veja', 0)).toBe('Veja');
+    expect(withImageMarkers('Veja', 2)).toBe('Veja\n[imagem]\n[imagem]');
+  });
+
+  it('mensagem só com imagem vira só o marcador', () => {
+    expect(withImageMarkers('', 1)).toBe('[imagem]');
+    expect(withImageMarkers('', 0)).toBe('');
   });
 });
 

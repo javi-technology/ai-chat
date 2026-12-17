@@ -2349,6 +2349,74 @@ describe('ChatPage', () => {
       expect(query(log, 'img').getAttribute('src')).toBe('data:image/png;base64,iVBO');
     });
 
+    describe('aviso de conversa longa: só a imagem atual conta os 3.000 tokens (#105)', () => {
+      /** Conversa aberta com o histórico dado e o modelo com visão no contexto dado. */
+      async function withHistory(contextTokens: number, contents: string[]) {
+        withEncoder();
+        const rendered = await render((api) => {
+          api.catalog.mockResolvedValue({
+            ...CATALOG,
+            models: CATALOG.models.map((m) => (m.id === 'm1' ? { ...m, contextTokens } : m)),
+          });
+        });
+        rendered.data.conversations$.next([{ id: 'c1', title: 'Foto', updatedAt: null }]);
+        await rendered.update();
+        buttonByText(rendered.root, 'Foto').click();
+        await rendered.update();
+        required(rendered.data.messages$.get('c1')).next(
+          contents.map((content, i) => ({
+            id: `u${String(i)}`,
+            role: 'user',
+            content,
+            status: 'complete',
+            attachments: [{ id: `att${String(i)}`, width: 640, height: 480 }],
+          })),
+        );
+        await rendered.update();
+        return rendered;
+      }
+
+      function warning(root: HTMLElement): HTMLElement | null {
+        return root.querySelector('[data-testid="long-conversation"]');
+      }
+
+      it.each([1, 2])(
+        'no Free (4.000 tokens), %i imagem(ns) no histórico não mostram o aviso',
+        async (count) => {
+          const { root } = await withHistory(4000, Array<string>(count).fill('Veja'));
+
+          expect(root.querySelectorAll('[aria-label="Mensagens"] article')).toHaveLength(count);
+          expect(warning(root)).toBeNull();
+        },
+      );
+
+      it('o marcador [imagem] do histórico conta como texto', async () => {
+        // Contexto 100, aviso em 50: 135 caracteres dão 49 tokens; com o
+        // marcador "\n[imagem]", 52.
+        const { data, root, update } = await withHistory(100, ['a'.repeat(135)]);
+        expect(warning(root)).not.toBeNull();
+
+        required(data.messages$.get('c1')).next([
+          { id: 'u0', role: 'user', content: 'a'.repeat(135), status: 'complete' },
+        ]);
+        await update();
+        expect(warning(root)).toBeNull();
+      });
+
+      it('a imagem anexada à mensagem atual conta os 3.000 tokens, até ser removida', async () => {
+        const { root, update } = await withHistory(4000, ['Veja']);
+
+        paste(root, [imageFile()]);
+        await update();
+        expect(preview(root)).not.toBeNull();
+        expect(warning(root)).not.toBeNull();
+
+        query(root, 'button[aria-label="Remover imagem"]').click();
+        await update();
+        expect(warning(root)).toBeNull();
+      });
+    });
+
     describe('corrida de anexos assíncronos', () => {
       /** Encoder em que o teste decide quando cada imagem termina. */
       function slowEncoder() {

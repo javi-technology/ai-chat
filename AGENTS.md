@@ -233,9 +233,11 @@ PLAN_UNAVAILABLE`/`MODEL_UNAVAILABLE`. No emulador, `npm run seed:emulator
   `conversations/{id}/attachments/{attId}` (a mensagem só guarda a
   referência). Cada imagem soma `IMAGE_TOKENS_ESTIMATE` ao contexto e ao pior
   caso, mais `imageNanoUsdPerImage` quando o modelo cobra; o acerto segue pelo
-  `usage`. O classificador recebe `[imagem]` e a saída com imagem é sempre
-  classificada. No web, o `ImageEncoder` reduz e recomprime (falso nos testes,
-  o jsdom não tem canvas).
+  `usage`. Só a imagem da mensagem atual vai ao modelo e é contada (#105); as do
+  histórico viram `[imagem]` no texto, sem ler os anexos. O classificador recebe
+  `[imagem]` e a resposta a uma mensagem com imagem é sempre classificada. No
+  web, o `ImageEncoder` reduz e recomprime (falso nos testes, o jsdom não tem
+  canvas).
 - **E-mails do Auth (desde a #8)**: nova senha e reenvio da verificação vão
   por `POST /auth/password-reset` e `POST /auth/verification-email`
   (`functions/src/auth/email-routes.ts`), com limite por IP e HMAC do e-mail

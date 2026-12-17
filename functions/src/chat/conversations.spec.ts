@@ -1,6 +1,6 @@
-import { appendUserMessage, attachmentDataUrls, deleteConversation } from './conversations';
+import { appendUserMessage, deleteConversation } from './conversations';
 import { testDb, testUid } from '../testing/firestore';
-import { jpegDataUrl, pngDataUrl } from '../testing/images';
+import { jpegDataUrl } from '../testing/images';
 
 const db = testDb();
 const NOW = new Date('2026-12-03T15:00:00Z');
@@ -147,30 +147,6 @@ describe('anexos de imagem (#83)', () => {
     expect((await db.doc(`conversations/${slots.conversationId}`).get()).get('title')).toBe(
       'Imagem',
     );
-  });
-
-  it('attachmentDataUrls lê os data URLs pelos ids, na ordem pedida', async () => {
-    const uid = testUid();
-    await db.doc(`users/${uid}`).set({ planId: 'free' });
-    const id = await existingConversation(uid);
-    const second = { ...image, dataUrl: pngDataUrl(), mimeType: 'image/png' as const };
-    const a = await appendUserMessage(db, uid, id, { ...MESSAGE, images: [image] }, NOW);
-    const b = await appendUserMessage(db, uid, id, { ...MESSAGE, images: [second] }, NOW);
-    const idOf = async (messageId: string) =>
-      (
-        (await db.doc(`conversations/${id}/messages/${messageId}`).get()).get('attachments') as {
-          id: string;
-        }[]
-      )[0]?.id ?? '';
-    const ids = [await idOf(b.userMessageId), await idOf(a.userMessageId)];
-
-    const urls = await attachmentDataUrls(db, id, ids);
-
-    expect([urls.get(ids[0] ?? ''), urls.get(ids[1] ?? '')]).toEqual([
-      second.dataUrl,
-      image.dataUrl,
-    ]);
-    expect((await attachmentDataUrls(db, id, ['nao-existe'])).size).toBe(0);
   });
 
   it('apagar a conversa apaga os anexos junto', async () => {

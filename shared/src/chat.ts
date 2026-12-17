@@ -106,6 +106,20 @@ export function estimateImageTokens(count: number): number {
   return count * IMAGE_TOKENS_ESTIMATE;
 }
 
+/** Marcador que fica no texto no lugar de uma imagem que o leitor não recebe. */
+const IMAGE_MARKER = '[imagem]';
+
+/**
+ * Texto com um marcador por imagem: anexo do histórico, que não vai ao modelo
+ * (#105), e tudo o que vai ao classificador. A web usa a mesma conta no aviso
+ * de conversa longa.
+ */
+export function withImageMarkers(content: string, images: number): string {
+  return [content, ...Array<string>(images).fill(IMAGE_MARKER)]
+    .filter((part) => part !== '')
+    .join('\n');
+}
+
 /** Tokens de entrada estimados de uma conversa (todas as mensagens enviadas ao modelo). */
 export function estimateContextTokens(contents: readonly string[]): number {
   return contents.reduce((sum, text) => sum + estimateTokens(text) + TOKENS_PER_MESSAGE, 0);

@@ -21,6 +21,7 @@ import {
   estimateContextTokens,
   estimateImageTokens,
   isLongConversation,
+  withImageMarkers,
   type CatalogModel,
   type CatalogResponse,
   type ImageInput,
@@ -210,13 +211,13 @@ export class ChatPage {
   protected readonly longConversation = computed(() => {
     const model = this.selectedModel();
     if (!model || this.activeId() === null) return false;
-    const messages = this.messages();
-    // Modelo sem visão recebe só o marcador `[imagem]`, não a imagem.
-    const images = model.acceptsImages
-      ? messages.reduce((sum, m) => sum + (m.attachments?.length ?? 0), 0)
-      : 0;
-    const tokens =
-      estimateContextTokens(messages.map((m) => m.content)) + estimateImageTokens(images);
+    // Mesma regra do envio (#105): só a imagem da mensagem atual vai ao modelo;
+    // as do histórico contam como o marcador `[imagem]` no texto.
+    const history = this.messages().map((m) =>
+      withImageMarkers(m.content, m.attachments?.length ?? 0),
+    );
+    const images = model.acceptsImages && this.attachment() !== null ? 1 : 0;
+    const tokens = estimateContextTokens(history) + estimateImageTokens(images);
     return isLongConversation(tokens, model.contextTokens);
   });
 
