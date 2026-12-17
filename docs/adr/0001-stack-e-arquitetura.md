@@ -388,7 +388,8 @@ Functions e Hosting:
   (transações reais de reserva e acerto, concorrência com requisições
   paralelas); a OpenRouter é simulada por um servidor HTTP local de teste
   nos testes automatizados;
-- testes do Angular com Vitest + jsdom;
+- testes do Angular com Vitest + jsdom; só os de layout (`*.layout.spec.ts`,
+  #95) rodam em Chromium headless;
 - Java (exigido pelo emulador do Firestore) e Firebase CLI são os únicos
   pré-requisitos além do Node.
 

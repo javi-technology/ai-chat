@@ -214,9 +214,15 @@ OpenRouter (público, sem chave). Código em `functions/src/catalog/sync.ts` e
 ```sh
 npm test                 # todos os workspaces
 npm test -w web          # Angular com Vitest + jsdom (sem navegador)
+npm run test:layout -w web  # estouro horizontal em Chromium headless (320, 360 e 1440 px)
 npm test -w functions    # Vitest + supertest sob os emuladores do Firestore e do Auth
 npm test -w shared       # Vitest
 ```
+
+Na primeira vez, o `test:layout` precisa do Chromium do Playwright:
+`npm exec -w web -- playwright install --only-shell chromium` (no Linux, acrescente
+`--with-deps` se faltarem bibliotecas do sistema). Ele roda só os
+`*.layout.spec.ts`, com dados simulados, e fica fora do `npm test`.
 
 ## Lint, formatação e tipos
 
@@ -251,7 +257,7 @@ Lint ─────────────────┘   Build and Test Web
 | `Auditar dependências` | `npm audit --omit=dev --audit-level=critical`: lista os avisos e falha com vulnerabilidade crítica |
 | `Lint`                 | instalar dependências, formatação, lint e tipos                                                    |
 | `Build and Test API`   | testes do contrato (`shared`) e das Functions (com emuladores) e build das Functions               |
-| `Build and Test Web`   | testes e build do web, com a versão calculada no run                                               |
+| `Build and Test Web`   | testes do web em jsdom, testes de layout em Chromium headless e build com a versão do run          |
 | `Criar tag da versão`  | só em push na `main`: tag anotada `vX.Y.Z` no commit validado                                      |
 | `Deploy to Firebase`   | só em push na `main`: espera a aprovação no environment `production` e publica o commit validado   |
 
