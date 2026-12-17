@@ -1374,14 +1374,14 @@ describe('ChatPage', () => {
 
       it('no celular, "Conversas" e "Saldo:" somem da tela, mas não do leitor de tela (#95)', async () => {
         const { root } = await render();
-        const toggle = buttonByText(root, 'Conversas');
-        const label = query(toggle, 'span');
-        expect(label.textContent.trim()).toBe('Conversas');
-        expect(label.classList).toContain('sr-only');
+        const toggle = query(root, 'button[aria-label="Conversas"]');
         expect(query(toggle, 'svg').getAttribute('aria-hidden')).toBe('true');
         expect(toggle.title).toBe('Conversas');
 
-        const balance = query(root, '[data-testid="balance"] > span');
+        const pill = query(root, '[data-testid="balance"]');
+        expect(pill.getAttribute('role')).toBe('group');
+        expect(pill.getAttribute('aria-label')).toBe('Saldo');
+        const balance = query(pill, 'span');
         expect(balance.textContent.trim()).toBe('Saldo:');
         expect(balance.classList).toContain('sr-only');
         expect(balance.classList).toContain('md:not-sr-only');

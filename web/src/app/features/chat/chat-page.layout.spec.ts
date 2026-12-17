@@ -1,4 +1,5 @@
 import { TestBed } from '@angular/core/testing';
+import { page } from 'vitest/browser';
 import { provideRouter } from '@angular/router';
 import type { CatalogResponse } from '@ai-chat/shared';
 import { AuthGateway } from '../../core/auth/auth-gateway';
@@ -178,5 +179,23 @@ describe.each(VIEWPORTS)('chat em $width px', (viewport) => {
     // O saldo e o botão continuam inteiros: o título não cresce às custas deles.
     expectInsideViewport({ saldo: query(root, '[data-testid="balance"]') });
     expectNoHorizontalOverflow(containers(root));
+  });
+
+  it('cabeçalho de 48 px, com "pontos" à vista e nomes acessíveis', async () => {
+    const { root } = await render();
+    const mobile = viewport.width < 768;
+
+    expect(query(root, 'main > header').offsetHeight).toBe(48);
+    const balance = page.getByRole('group', { name: 'Saldo', exact: true }).element();
+    const value = query(balance, 'strong');
+    expect(value.textContent).toContain('pontos');
+    expectInsideViewport({ 'valor do saldo': value });
+    // No celular, "Saldo:" ocupa no máximo o 1 px do sr-only.
+    const label = query(balance, 'span').getBoundingClientRect();
+    if (mobile) expect(label.width).toBeLessThanOrEqual(1);
+    else expect(label.width).toBeGreaterThan(20);
+
+    const toggles = page.getByRole('button', { name: 'Conversas', exact: true }).elements();
+    expect(toggles).toHaveLength(mobile ? 1 : 0);
   });
 });

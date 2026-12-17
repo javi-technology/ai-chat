@@ -120,6 +120,7 @@
       <button
         type="button"
         title="Conversas"
+        aria-label="Conversas"
         class="relative flex size-8 shrink-0 items-center justify-center rounded-lg border border-border bg-surface before:absolute before:-inset-1.5 before:content-[''] hover:bg-surface-raised md:hidden"
         #conversationsToggle
         [attr.aria-controls]="conversationsPanelId"
@@ -146,6 +147,8 @@
       <div #expirationArea class="relative shrink-0">
         <span
           data-testid="balance"
+          role="group"
+          aria-label="Saldo"
           class="inline-flex items-center gap-1 rounded-full border border-border-subtle bg-surface-raised py-1 pr-1 pl-3 text-sm max-[360px]:text-xs"
           [class.pr-3]="!nextExpiration()"
         >
