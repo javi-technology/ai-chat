@@ -86,7 +86,10 @@ seção CI/CD).
   projeto `aichat-a7bbe` (`functions/src/ops/product-identifiers.spec.ts`). O
   site do Hosting é o `javi-chat`; as origens do antigo ficam em
   `LEGACY_HOSTING_ORIGINS` (`functions/src/index.ts`) até ele ser desativado
-  (`docs/operacao-renomeacao-javi-chat.md`).
+  (`docs/operacao-renomeacao-javi-chat.md`). O classificador e a política de
+  segurança (`functions/src/safety/policy.ts`) usam `javi-chat`; o `ai-chat` só
+  aparece ali como nome antigo, e o gatilho (`trigger.ts`) reconhece os dois
+  (#98). Mudar o `CLASSIFIER_POLICY` exige reavaliar contra o modelo real.
 - **Firestore** (desde a #7): projeto Firebase próprio `aichat-a7bbe`
   (`.firebaserc`), banco padrão `(default)` em `nam5` (multirregião EUA; as
   Functions ficam em `us-central1`, perto dele, desde a #41; ver ADR 0001) na seção
