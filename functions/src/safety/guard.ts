@@ -12,7 +12,12 @@ import {
   type Stage,
   type Verdict,
 } from './classifier';
-import { classificationWorstCaseNanoUsd, globalDailyCapNanoUsd, readSafetyConfig } from './config';
+import {
+  classificationWorstCaseNanoUsd,
+  globalDailyCapNanoUsd,
+  readSafetyConfig,
+  type SafetyConfig,
+} from './config';
 import { checkOutputUnitLimit } from './context-limit';
 import { containsProtectedValue } from './protected-match';
 import { beginPaidClassification, finishPaidClassification } from './refusals';
@@ -69,7 +74,7 @@ async function classifyStage(
   request: StageRequest,
   stage: Stage,
   signals: readonly Signal[],
-  response?: string,
+  { response, config: alreadyRead }: { response?: string; config?: SafetyConfig } = {},
 ): Promise<Verdict> {
   const { db, now } = deps;
   const { uid, requestId } = request;
@@ -86,7 +91,7 @@ async function classifyStage(
     logger.error('safety.key_unavailable');
     throw safetyUnavailableError();
   }
-  const config = await readSafetyConfig(db, requestId);
+  const config = alreadyRead ?? (await readSafetyConfig(db, requestId));
   const payloadTokens = classificationTokens(
     classificationMessages(stage, request.turns, response),
   );
@@ -154,10 +159,10 @@ export async function inspectInput(
   }
   // A saída pode precisar do classificador (sempre, com imagem): sem o config,
   // ela seria gerada e cobrada para depois ser retida.
-  await readSafetyConfig(deps.db, request.requestId);
+  const config = await readSafetyConfig(deps.db, request.requestId);
   const signals = contextSignals(request.turns);
   if (signals.length === 0) return 'pass';
-  const verdict = await classifyStage(deps, request, 'input', signals);
+  const verdict = await classifyStage(deps, request, 'input', signals, { config });
   if (verdict.kind === 'allow') return 'pass';
   if (verdict.kind === 'block') throw requestRefusedError(verdict.category);
   if (verdict.reason === 'aborted') return 'aborted';
@@ -193,7 +198,8 @@ export async function inspectOutput(
   if (signals.length === 0) return { kind: 'deliver' };
   let verdict: Verdict;
   try {
-    verdict = await classifyStage(deps, request, 'output', signals, response);
+    // Sem repassar o config da entrada: ele pode ter mudado durante a geração.
+    verdict = await classifyStage(deps, request, 'output', signals, { response });
   } catch (error) {
     if (error instanceof HttpError) return { kind: 'withhold', error };
     logger.error('safety.output_check_failed', {
