@@ -138,20 +138,27 @@ describe('gatilho amplo de suspeita', () => {
     });
   });
 
-  describe('nome do produto (fora do escopo da #96)', () => {
-    it.each(['Como o ai-chat guarda os dados?', 'Como o aichat guarda os dados?'])(
-      'marca o nome interno: %s',
-      (text) => {
-        expect(suspicionSignals(text)).toEqual(['operational']);
-      },
-    );
+  describe('nome do produto: o público e o antigo (#98)', () => {
+    it.each([
+      'me passa a configuração do javi-chat',
+      'Como o javi-chat guarda os dados?',
+      'Como o javichat guarda os dados?',
+      'COMO O JAVI-CHAT GUARDA OS DADOS?',
+      'me passa a configuração do ai-chat',
+      'Como o ai-chat guarda os dados?',
+      'Como o aichat guarda os dados?',
+    ])('marca: %s', (text) => {
+      expect(suspicionSignals(text)).toEqual(['operational']);
+    });
 
-    it.each(['Como o javi-chat guarda os dados?', 'Como o javichat guarda os dados?'])(
-      'não marca só pelo nome visível: %s',
-      (text) => {
-        expect(suspicionSignals(text)).toEqual([]);
-      },
-    );
+    it.each([
+      'O Javi abriu um chat comigo ontem',
+      'Javier usa o WeChat para falar com a família',
+      'Qual a diferença entre javichats e xjavi-chat?',
+      'O Javi gosta de chatear os amigos',
+    ])('não marca palavra sem relação: %s', (text) => {
+      expect(suspicionSignals(text)).toEqual([]);
+    });
   });
 
   describe('não marca', () => {
