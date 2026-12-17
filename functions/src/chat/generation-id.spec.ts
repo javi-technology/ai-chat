@@ -134,7 +134,11 @@ describe('gravação do generationId durante o stream', () => {
     const events = parseEvents(response.text);
     expect(events.filter((e) => e.type === 'delta')).toEqual([{ type: 'delta', text: 'Oi' }]);
     expect(events.at(-1)).toEqual({ type: 'done', emptyResponse: false });
-    expect(error).toHaveBeenCalledWith('chat.generation_id_not_recorded', { requestId });
+    expect(error).toHaveBeenCalledWith('chat.generation_id_not_recorded', {
+      requestId,
+      errorName: 'Error',
+      errorCode: null,
+    });
     expect((await db.doc(`reservations/${ctx.uid}_${requestId}`).get()).get('status')).toBe(
       'settled',
     );

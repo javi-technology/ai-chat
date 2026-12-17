@@ -10,14 +10,15 @@ import { sseResponse } from '../testing/openrouter';
 import { fakeClassifier, seedSafetyConfig } from '../testing/safety';
 
 /**
- * Falha da OpenRouter logo no início, com imagem no contexto (#104). São
- * testes de caracterização: fixam o que o código já faz nos dois caminhos e
- * mostram como distingui-los em produção.
+ * Falha da OpenRouter logo no início, com imagem no contexto (#104), nos dois
+ * caminhos que a produção precisa distinguir.
  *
  * - Recusa na abertura (`!response.ok`): JSON de erro e nada gravado.
  * - HTTP 200 com erro no primeiro evento, sem `id`: a conversa fica gravada e
  *   a resposta ganha `status: 'error'` ("Resposta não entregue." na web). É o
  *   caso do `requestId` da issue.
+ *
+ * Nos dois, o log traz o motivo numa lista fechada de campos.
  *
  * O erro simulado ecoa de propósito o texto, a imagem e a chave, para provar
  * que nada disso chega ao log. Nenhum teste chama a OpenRouter real.
@@ -150,7 +151,18 @@ describe('imagem com erro da OpenRouter no início (#104)', () => {
       expect(await messages(ctx.conversationId)).toEqual([]);
       await expectReleasedWithoutCharge(ctx);
       expect(classifier.fetch).not.toHaveBeenCalled();
-      expect(logs()).toContainEqual(['openrouter.upstream_error', { status }]);
+      expect(logs()).toContainEqual([
+        'openrouter.upstream_error',
+        {
+          requestId: ctx.requestId,
+          phase: 'open',
+          status,
+          model: HAIKU,
+          provider: 'Google',
+          errorCode: 400,
+          errorType: 'invalid_image',
+        },
+      ]);
       expectNoPrivateData(logs());
     },
   );
@@ -175,12 +187,42 @@ describe('imagem com erro da OpenRouter no início (#104)', () => {
     await expectReleasedWithoutCharge(ctx);
     // Mesmo com imagem no contexto, resposta que falhou não vai ao classificador.
     expect(classifier.fetch).not.toHaveBeenCalled();
-    // Hoje é o único rastro no log: o motivo da OpenRouter se perde.
     expect(logs()).toContainEqual([
       'chat.released_without_generation',
       { requestId: ctx.requestId },
     ]);
-    expect(logs().some(([event]) => String(event).startsWith('openrouter.'))).toBe(false);
+    expect(logs()).toContainEqual([
+      'openrouter.upstream_error',
+      {
+        requestId: ctx.requestId,
+        phase: 'stream',
+        status: 200,
+        model: HAIKU,
+        provider: 'Google',
+        errorCode: 400,
+        errorType: 'invalid_image',
+      },
+    ]);
+    expectNoPrivateData(logs());
+  });
+
+  it('conexão cortada durante o stream: loga nome e código, sem a mensagem do erro', async () => {
+    const logs = captureLogs();
+    const ctx = await setup();
+    const broken = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        controller.error(Object.assign(new TypeError(LEAKY_ERROR.message), { code: 'ECONNRESET' }));
+      },
+    });
+
+    const { response } = await sendImage(ctx, new Response(broken, { status: 200 }));
+
+    expect(parseEvents(response.text).at(-1)).toMatchObject({ code: 'MODEL_UNAVAILABLE' });
+    await expectReleasedWithoutCharge(ctx);
+    expect(logs()).toContainEqual([
+      'chat.stream_failed',
+      { requestId: ctx.requestId, errorName: 'TypeError', errorCode: 'ECONNRESET' },
+    ]);
     expectNoPrivateData(logs());
   });
 });

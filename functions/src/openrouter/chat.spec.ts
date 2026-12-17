@@ -106,11 +106,110 @@ describe('chatCompletionBody', () => {
 describe('openChatStream', () => {
   const body = chatCompletionBody({ model: 'm', tier: 'basic', maxTokens: 10, messages: [] });
 
+  async function failWith(response: Response) {
+    const warn = vi.spyOn(logger, 'warn').mockImplementation(() => undefined);
+    vi.spyOn(logger, 'error').mockImplementation(() => undefined);
+    const failure: unknown = await openChatStream(body, {
+      apiKey: 'k',
+      requestId: 'req-1',
+      fetch: vi.fn<typeof fetch>().mockResolvedValue(response),
+      signal: new AbortController().signal,
+    }).catch((e: unknown) => e);
+    return { failure, logged: warn.mock.calls };
+  }
+
+  const NO_DETAIL = { provider: null, errorCode: null, errorType: null };
+
+  it.each([402, 403, 429])(
+    'loga o motivo do %i numa lista fechada de campos (#104)',
+    async (status) => {
+      const { logged } = await failWith(
+        new Response(
+          JSON.stringify({
+            error: {
+              code: status,
+              message: 'TEXTO',
+              metadata: {
+                error_type: 'rate_limit_exceeded',
+                provider_name: 'Amazon Bedrock',
+                raw: 'TEXTO',
+                flagged_input: 'TEXTO',
+              },
+            },
+            user_id: 'user_x',
+          }),
+          { status },
+        ),
+      );
+      expect(logged).toEqual([
+        [
+          'openrouter.upstream_error',
+          {
+            requestId: 'req-1',
+            phase: 'open',
+            status,
+            model: 'm',
+            provider: 'Amazon Bedrock',
+            errorCode: status,
+            errorType: 'rate_limit_exceeded',
+          },
+        ],
+      ]);
+    },
+  );
+
+  it.each([
+    ['não é JSON', '<html>erro</html>'],
+    ['é null', 'null'],
+    ['não traz error', '{}'],
+    [
+      'passa do teto de leitura',
+      JSON.stringify({ error: { code: 400, message: 'x'.repeat(70_000) } }),
+    ],
+    [
+      'traz valores fora do formato de código',
+      JSON.stringify({
+        error: {
+          code: 'sk-or-v1-abc',
+          metadata: { error_type: 'frase do usuário', provider_name: 'data:image/png;base64,AAAA' },
+        },
+      }),
+    ],
+  ])('corpo de erro que %s: loga só o status, sem falhar', async (_name, text) => {
+    const { failure, logged } = await failWith(new Response(text, { status: 400 }));
+    expect(failure).toMatchObject({ code: 'MODEL_UNAVAILABLE' });
+    expect(logged).toEqual([
+      [
+        'openrouter.upstream_error',
+        { requestId: 'req-1', phase: 'open', status: 400, model: 'm', ...NO_DETAIL },
+      ],
+    ]);
+  });
+
+  it('corpo de erro que nunca termina: desiste em 1 s e cancela a leitura', async () => {
+    vi.useFakeTimers();
+    try {
+      const cancel = vi.fn();
+      const pending = failWith(new Response(new ReadableStream({ cancel }), { status: 503 }));
+      await vi.advanceTimersByTimeAsync(1000);
+      const { failure } = await pending;
+      expect(failure).toMatchObject({ code: 'MODEL_UNAVAILABLE' });
+      expect(cancel).toHaveBeenCalledOnce();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('faz POST no chat/completions com a chave e devolve o corpo do stream', async () => {
     const fetchFn = vi.fn<typeof fetch>().mockResolvedValue(sseResponse(['[DONE]']));
     const signal = new AbortController().signal;
 
-    const stream = await openChatStream(body, { apiKey: 'sk-test', fetch: fetchFn, signal });
+    const stream = await openChatStream(body, {
+      apiKey: 'sk-test',
+      requestId: 'req-1',
+      fetch: fetchFn,
+      signal,
+    });
 
     expect(stream).toBeInstanceOf(ReadableStream);
     const [url, init] = fetchFn.mock.calls[0] ?? [];
@@ -136,6 +235,7 @@ describe('openChatStream', () => {
 
     const failure: unknown = await openChatStream(body, {
       apiKey: 'k',
+      requestId: 'req-1',
       fetch: fetchFn,
       signal: new AbortController().signal,
     }).catch((e: unknown) => e);
@@ -144,12 +244,27 @@ describe('openChatStream', () => {
     expect(failure).toMatchObject({ status, code });
   });
 
-  it('falha de rede vira 503 MODEL_UNAVAILABLE', async () => {
-    vi.spyOn(logger, 'warn').mockImplementation(() => undefined);
-    const fetchFn = vi.fn<typeof fetch>().mockRejectedValue(new TypeError('fetch failed'));
+  it('falha de rede vira 503 MODEL_UNAVAILABLE e loga a causa', async () => {
+    const warn = vi.spyOn(logger, 'warn').mockImplementation(() => undefined);
+    const fetchFn = vi.fn<typeof fetch>().mockRejectedValue(
+      new TypeError('fetch failed', {
+        cause: Object.assign(new Error('x'), { code: 'ECONNRESET' }),
+      }),
+    );
     await expect(
-      openChatStream(body, { apiKey: 'k', fetch: fetchFn, signal: new AbortController().signal }),
+      openChatStream(body, {
+        apiKey: 'k',
+        requestId: 'req-1',
+        fetch: fetchFn,
+        signal: new AbortController().signal,
+      }),
     ).rejects.toMatchObject({ code: 'MODEL_UNAVAILABLE' });
+    expect(warn).toHaveBeenCalledWith('openrouter.network_error', {
+      requestId: 'req-1',
+      model: 'm',
+      errorName: 'TypeError',
+      errorCode: 'ECONNRESET',
+    });
   });
 });
 
@@ -236,19 +351,28 @@ describe('readChatStream', () => {
     expect(chunks[0]?.text).toBe('');
   });
 
-  it('marca erro no meio do stream', async () => {
+  it('leva código, tipo e provedor do erro no meio do stream, sem a mensagem', async () => {
     const chunks = await collect(
       sseBody([
         { id: 'g', model: 'm', choices: [{ delta: { content: 'a' } }] },
         {
           id: 'g',
           model: 'm',
-          error: { code: 502, message: 'provider down' },
+          provider: 'Google',
+          error: {
+            code: 502,
+            message: 'provider down',
+            metadata: { error_type: 'provider_unavailable' },
+          },
           choices: [{ delta: { content: '' }, finish_reason: 'error' }],
         },
       ]),
     );
-    expect(chunks.at(-1)).toMatchObject({ error: true, finishReason: 'error' });
+    expect(chunks.at(-1)).toMatchObject({
+      error: { errorCode: 502, errorType: 'provider_unavailable', provider: 'Google' },
+      finishReason: 'error',
+    });
+    expect(chunks[0]?.error).toBeNull();
   });
 
   it('usage sem custo válido fica sem dado (null), nunca zero', async () => {

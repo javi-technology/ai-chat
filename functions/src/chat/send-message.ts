@@ -25,6 +25,7 @@ import {
   type CatalogEntry,
   type Plan,
 } from '../catalog/catalog';
+import { errorLogFields } from '../error-log';
 import {
   contextTooLongError,
   HttpError,
@@ -36,6 +37,7 @@ import {
 } from '../errors';
 import {
   chatCompletionBody,
+  logUpstreamError,
   openChatStream,
   readChatStream,
   type ChatMessage,
@@ -257,8 +259,11 @@ async function closeCost(
         now,
       });
       return;
-    } catch {
-      logger.error('chat.settle_failed', { requestId: key.requestId });
+    } catch (error) {
+      logger.error('chat.settle_failed', {
+        requestId: key.requestId,
+        ...errorLogFields(error),
+      });
     }
   }
   if (outcome.generationId) {
@@ -398,6 +403,7 @@ export function sendMessage({
         }),
         {
           apiKey: openrouterApiKey(),
+          requestId: body.requestId,
           signal: upstream.signal,
           ...(openrouterFetch ? { fetch: openrouterFetch } : {}),
         },
@@ -420,6 +426,7 @@ export function sendMessage({
       await releaseReservation(db, { ...key, now: now() });
       if (wasGone) return;
       if (error instanceof HttpError) throw error;
+      logger.error('chat.open_failed', { requestId: key.requestId, ...errorLogFields(error) });
       throw modelUnavailableError();
     }
 
@@ -463,7 +470,18 @@ export function sendMessage({
         outcome.finishReason = chunk.finishReason ?? outcome.finishReason;
         outcome.usage = chunk.usage ?? outcome.usage;
         outcome.reasoningTokens = chunk.reasoningTokens ?? outcome.reasoningTokens;
-        if (chunk.error) outcome.failed = true;
+        if (chunk.error) {
+          outcome.failed = true;
+          logUpstreamError(
+            {
+              requestId: key.requestId,
+              phase: 'stream',
+              status: 200,
+              model: model.openrouterId,
+            },
+            chunk.error,
+          );
+        }
         // Retida: nada vai ao cliente antes da verificação da resposta inteira.
         outcome.text += chunk.text;
         if (firstGenerationId !== null) {
@@ -471,15 +489,22 @@ export function sendMessage({
           generationRecorded = recordGenerationId(db, {
             ...key,
             generationId: firstGenerationId,
-          }).catch(() => {
-            logger.error('chat.generation_id_not_recorded', { requestId: key.requestId });
+          }).catch((error: unknown) => {
+            logger.error('chat.generation_id_not_recorded', {
+              requestId: key.requestId,
+              ...errorLogFields(error),
+            });
           });
         }
       }
-    } catch {
+    } catch (error) {
       if (clientGone()) outcome.aborted = true;
       else {
         outcome.failed = true;
+        logger.error('chat.stream_failed', {
+          requestId: key.requestId,
+          ...errorLogFields(error),
+        });
         // O stream quebrou do nosso lado: não deixa a OpenRouter seguir gerando.
         upstream.abort();
       }
@@ -523,9 +548,12 @@ export function sendMessage({
         },
         now(),
       );
-    } catch {
+    } catch (error) {
       saved = false;
-      logger.error('chat.assistant_message_not_saved', { requestId: body.requestId });
+      logger.error('chat.assistant_message_not_saved', {
+        requestId: body.requestId,
+        ...errorLogFields(error),
+      });
     }
     clearInterval(heartbeat);
     if (aborted) return;
