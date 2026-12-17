@@ -115,13 +115,13 @@
       `max-[360px]` não inclui 360), folgas e texto do saldo ainda menores.
     -->
     <header
-      class="flex h-12 shrink-0 items-center gap-2 border-b border-border-subtle bg-surface px-3 max-[360px]:gap-1 max-[360px]:px-2 sm:gap-3 sm:px-4"
+      class="flex h-12 shrink-0 items-center gap-2 border-b border-border-subtle bg-surface px-3 max-[360px]:gap-1.5 max-[360px]:px-2 sm:gap-3 sm:px-4"
     >
       <button
         type="button"
         title="Conversas"
         aria-label="Conversas"
-        class="relative flex size-8 shrink-0 items-center justify-center rounded-lg border border-border bg-surface before:absolute before:-inset-1.5 before:content-[''] hover:bg-surface-raised md:hidden"
+        class="relative flex size-8 shrink-0 items-center justify-center rounded-lg border border-border bg-surface before:absolute before:-inset-[7px] before:content-[''] hover:bg-surface-raised md:hidden"
         #conversationsToggle
         [attr.aria-controls]="conversationsPanelId"
         [attr.aria-expanded]="conversationsOpen()"

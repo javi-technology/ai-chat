@@ -14,6 +14,7 @@ import {
   expectInsideViewport,
   expectNoHorizontalOverflow,
   expectReadableTitle,
+  touchTarget,
   useTheme,
   useViewport,
 } from '../../../testing/layout';
@@ -197,5 +198,26 @@ describe.each(VIEWPORTS)('chat em $width px', (viewport) => {
 
     const toggles = page.getByRole('button', { name: 'Conversas', exact: true }).elements();
     expect(toggles).toHaveLength(mobile ? 1 : 0);
+  });
+
+  // No desktop o botão some: a lista de conversas é coluna fixa.
+  describe.runIf(viewport.width < 768).each(THEMES)('botão Conversas no tema %s', (theme) => {
+    it('tem alvo de toque de 44 px que não cobre os vizinhos', async () => {
+      await useTheme(theme);
+      const { root } = await render();
+      const target = touchTarget(buttonByText(root, 'Conversas'));
+
+      expect.soft(target.width, 'largura do alvo').toBeGreaterThanOrEqual(44);
+      expect.soft(target.height, 'altura do alvo').toBeGreaterThanOrEqual(44);
+      for (const [name, selector] of [
+        ['título', 'main > header h1'],
+        ['saldo', '[data-testid="balance"]'],
+      ] as const) {
+        const neighbor = query(root, selector).getBoundingClientRect();
+        expect.soft(target.right, `alvo sobre o ${name}`).toBeLessThanOrEqual(neighbor.left);
+      }
+      const header = query(root, 'main > header').getBoundingClientRect();
+      expect.soft(target.bottom, 'alvo fora do cabeçalho').toBeLessThanOrEqual(header.bottom);
+    });
   });
 });

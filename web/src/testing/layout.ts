@@ -47,6 +47,29 @@ export function expectInsideViewport(elements: Record<string, Element>): void {
   }
 }
 
+/**
+ * Alvo de toque de um botão estendido por `::before` absoluto, em medida exata
+ * (o `elementFromPoint` arredonda e mediria até 1 px a mais). O `::before` se
+ * ancora por dentro da borda do botão. Confere que os cantos recebem o toque.
+ */
+export function touchTarget(button: HTMLElement): DOMRect {
+  const box = button.getBoundingClientRect();
+  const before = getComputedStyle(button, '::before');
+  const target = new DOMRect(
+    box.left + button.clientLeft + parseFloat(before.left),
+    box.top + button.clientTop + parseFloat(before.top),
+    parseFloat(before.width),
+    parseFloat(before.height),
+  );
+  for (const x of [target.left + 1, target.right - 1]) {
+    for (const y of [target.top + 1, target.bottom - 1]) {
+      const hit = document.elementFromPoint(x, y);
+      expect(button.contains(hit), `toque em ${String(x)}, ${String(y)}`).toBe(true);
+    }
+  }
+  return target;
+}
+
 export const THEMES = ['light', 'dark'] as const;
 
 /** Simula o tema do sistema (`prefers-color-scheme`) no Chromium. */
