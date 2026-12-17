@@ -569,12 +569,12 @@ describe('cancelamento pelo cliente', () => {
     const ctx = await setup();
     const fetch = vi.fn<typeof globalThis.fetch>();
     const client = new AbortController();
-    // `now()` é lido pelo rate limit, pela franquia e, por último, pela
-    // reserva: o cliente desconecta enquanto a reserva acontece.
+    // `now()` é lido pelo rate limit, pela franquia, pela cota do Free e, por
+    // último, pela reserva: o cliente desconecta enquanto a reserva acontece.
     let calls = 0;
     const now = () => {
       calls += 1;
-      if (calls === 3) client.abort();
+      if (calls === 4) client.abort();
       return new Date();
     };
     const server = chatApp(db, { fetch, now }).listen(0);

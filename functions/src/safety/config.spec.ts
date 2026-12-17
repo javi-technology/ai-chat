@@ -32,27 +32,48 @@ describe('globalDailyCapNanoUsd', () => {
 describe('readSafetyConfig', () => {
   it('lê o preço do classificador e o limite registrado da chave dedicada', async () => {
     await db.doc('config/safety').set(VALID_SAFETY_CONFIG);
-    expect(await readSafetyConfig(db)).toEqual(VALID_SAFETY_CONFIG);
+    expect(await readSafetyConfig(db, 'req-1')).toEqual(VALID_SAFETY_CONFIG);
   });
 
   it.each([
-    ['ausente', null],
-    ['sem preço', { providerKeyDailyLimitUsd: 10 }],
-    ['sem o limite da chave', { promptNanoUsdPerMTokens: 1, completionNanoUsdPerMTokens: 1 }],
+    [
+      'sem preço',
+      { providerKeyDailyLimitUsd: 10 },
+      ['promptNanoUsdPerMTokens', 'completionNanoUsdPerMTokens'],
+    ],
+    [
+      'sem o limite da chave',
+      { promptNanoUsdPerMTokens: 1, completionNanoUsdPerMTokens: 1 },
+      ['providerKeyDailyLimitUsd'],
+    ],
     [
       'limite da chave acima do teto global',
       { ...VALID_SAFETY_CONFIG, providerKeyDailyLimitUsd: 11 },
+      ['providerKeyDailyLimitUsd'],
     ],
-    ['preço negativo', { ...VALID_SAFETY_CONFIG, promptNanoUsdPerMTokens: -1 }],
-  ])('%s: 503 SAFETY_UNAVAILABLE, sem chamada paga', async (_name, data) => {
+    [
+      'preço negativo',
+      { ...VALID_SAFETY_CONFIG, promptNanoUsdPerMTokens: -1 },
+      ['promptNanoUsdPerMTokens'],
+    ],
+  ])('%s: 503 SAFETY_UNAVAILABLE e log só com os campos', async (_name, data, fields) => {
     const error = vi.spyOn(logger, 'error').mockImplementation(() => undefined);
-    if (data) await db.doc('config/safety').set(data);
+    await db.doc('config/safety').set(data);
 
-    const caught = await readSafetyConfig(db).catch((e: unknown) => e);
+    const caught = await readSafetyConfig(db, 'req-1').catch((e: unknown) => e);
 
     expect(caught).toBeInstanceOf(HttpError);
     expect((caught as HttpError).code).toBe('SAFETY_UNAVAILABLE');
-    expect(error).toHaveBeenCalledWith('safety.config_unavailable');
+    expect(error.mock.calls).toEqual([['safety.config_invalid', { requestId: 'req-1', fields }]]);
+  });
+
+  it('ausente: 503 SAFETY_UNAVAILABLE e log próprio (#104)', async () => {
+    const error = vi.spyOn(logger, 'error').mockImplementation(() => undefined);
+
+    const caught = await readSafetyConfig(db, 'req-1').catch((e: unknown) => e);
+
+    expect(caught).toMatchObject({ status: 503, code: 'SAFETY_UNAVAILABLE' });
+    expect(error.mock.calls).toEqual([['safety.config_missing', { requestId: 'req-1' }]]);
   });
 });
 

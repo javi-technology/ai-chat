@@ -15,8 +15,10 @@ relatório do spike é evidência limitada, não garantia de segurança.
 2. **Entrada**, antes de qualquer reserva ou chamada ao gerador:
    1. comparador local de valores protegidos sobre cada mensagem do contexto e
       sobre os turnos do usuário emendados (com e sem espaço); achou, recusa (`422 REQUEST_REFUSED`) sem chamar ninguém;
-   2. gatilho amplo sobre cada mensagem e sobre os turnos do usuário emendados;
-   3. **só se o gatilho marcar**: `config/safety` → contador de recusas →
+   2. `config/safety` válido, em **todo** envio (#104): ausente ou inválido,
+      `503 SAFETY_UNAVAILABLE`, sem reservar nem gerar;
+   3. gatilho amplo sobre cada mensagem e sobre os turnos do usuário emendados;
+   4. **só se o gatilho marcar**: chave do classificador → contador de recusas →
       orçamento (usuário e global) → classificador. `allow` segue; `block`
       recusa com `422`; falha técnica fecha com `503 SAFETY_UNAVAILABLE`.
 3. **Gerador**, com a política no prompt de sistema em todo envio
@@ -179,10 +181,19 @@ favorece o usuário.
 Criado na operação, sem seed no código: `promptNanoUsdPerMTokens` e
 `completionNanoUsdPerMTokens` (preço do classificador) e
 `providerKeyDailyLimitUsd` (o limite configurado na chave dedicada, no máximo
-US$ 10). Sem ele, ou sem a chave (inclusive a chave vazia que o `defineSecret`
-devolve quando o segredo não tem valor), a mensagem **suspeita** falha fechada
-com `503` antes de ocupar vaga do contador ou orçamento, e nenhuma chamada paga
-acontece; mensagem não suspeita não depende dele. Na saída, o limite de 32.000
+US$ 10).
+
+**Pré-requisito de todo envio (#104).** Ausente ou inválido, o envio falha
+fechado com `503 SAFETY_UNAVAILABLE` antes de reservar saldo, chamar o gerador
+ou gravar mensagem, mesmo sem suspeita na entrada. Só depois de gerar se sabe se
+a saída precisa do classificador (com imagem, precisa sempre): antes da #104, a
+falta do documento só aparecia nesse ponto, com a resposta já gerada, cobrada e
+retida. Não há valor padrão no código. Se o documento sumir durante a geração,
+a saída que precisar do classificador continua retida.
+
+Sem a **chave** (inclusive a chave vazia que o `defineSecret` devolve quando o
+segredo não tem valor), só a etapa que precisa do classificador falha fechada,
+antes de ocupar vaga do contador ou orçamento. Na saída, o limite de 32.000
 tokens é conferido antes do gatilho, da configuração e da chave.
 
 ## Logs
@@ -191,6 +202,32 @@ Só evento, `requestId`, etapa, categoria, sinais do gatilho, custo e tempo:
 `safety.classified` (`decision`, `category`, `reason`, `signals`,
 `costNanoUsd`, `durationMs`) e `safety.request_refused` (recusa local por
 valor protegido). Nunca prompt, resposta, valor protegido ou segredo.
+
+Configuração (nível `error`, desde a #104): `safety.config_missing`
+(`requestId`) quando `config/safety` não existe e `safety.config_invalid`
+(`requestId`, `fields` com os nomes dos campos recusados, sem os valores).
+
+Erros do envio (#104), sempre com `requestId`:
+
+| Evento | Quando | Campos |
+| --- | --- | --- |
+| `openrouter.upstream_error` | a OpenRouter recusou (`phase: 'open'`) ou mandou erro no SSE (`phase: 'stream'`) | `phase`, `status` (HTTP), `model`, `provider`, `errorCode`, `errorType` |
+| `openrouter.network_error` | falha de rede ao abrir | `model`, `errorName`, `errorCode` |
+| `chat.open_failed` | outra falha entre a reserva e o início do stream | `errorName`, `errorCode` |
+| `chat.stream_failed` | a leitura do stream quebrou sem o cliente sair | `errorName`, `errorCode` |
+| `chat.settle_failed`, `chat.generation_id_not_recorded`, `chat.assistant_message_not_saved`, `safety.output_check_failed` | falha na etapa do nome | `errorName`, `errorCode` |
+
+A lista de campos é fechada. Em `openrouter.upstream_error`, os **valores** vindos
+da OpenRouter também são (`functions/src/openrouter/error-vocabulary.ts`):
+`provider` só da lista de provedores conhecidos, `errorType` só dos tipos
+documentados pela OpenRouter e `errorCode` só inteiro de 100 a 599 ou código
+conhecido. Qualquer outro valor vira `other` (atualize a lista se um provedor
+novo aparecer assim) e o ausente fica `null`. Conferir só o formato não basta: um
+valor bem formado ainda pode ser dado privado. `errorName` e `errorCode` dos
+outros eventos vêm do erro lançado no nosso processo, não da resposta.
+
+A **mensagem** do erro, `metadata.raw` e `metadata.flagged_input` nunca vão ao
+log: podem repetir texto ou imagem do usuário, e cortar o tamanho não resolve.
 
 ## Pendente fora do código
 

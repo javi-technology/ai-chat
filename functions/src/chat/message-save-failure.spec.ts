@@ -30,7 +30,7 @@ afterEach(() => {
 });
 
 describe('falha ao gravar a resposta', () => {
-  it('cobra mesmo assim e manda o evento de erro ao cliente, logando só o requestId', async () => {
+  it('cobra mesmo assim e manda o evento de erro ao cliente, logando só requestId, nome e código', async () => {
     const error = vi.spyOn(logger, 'error').mockImplementation(() => undefined);
     const modelId = await seedChat(db);
     const { uid, auth } = await chatUser(db);
@@ -55,6 +55,10 @@ describe('falha ao gravar a resposta', () => {
     });
     expect((await db.doc(`reservations/${uid}_${requestId}`).get()).get('status')).toBe('settled');
     expect((await readWallet(db, uid)).franchiseMicropoints).toBe(1_000_000 - 150);
-    expect(error).toHaveBeenCalledWith('chat.assistant_message_not_saved', { requestId });
+    expect(error).toHaveBeenCalledWith('chat.assistant_message_not_saved', {
+      requestId,
+      errorName: 'Error',
+      errorCode: null,
+    });
   });
 });

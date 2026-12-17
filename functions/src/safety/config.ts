@@ -9,9 +9,9 @@ const NANO_USD_PER_USD = 1_000_000_000;
 /**
  * `config/safety`, criado na operação (sem seed no código): preço do
  * classificador (nano-USD por milhão de tokens) e o limite diário que a
- * operação configurou na chave dedicada da OpenRouter. Sem ele, nenhuma
- * classificação paga acontece e a mensagem suspeita falha fechada; mensagem
- * não suspeita não depende dele.
+ * operação configurou na chave dedicada da OpenRouter. Todo envio o exige antes
+ * de reservar (#104): só depois de gerar se sabe se a saída precisa do
+ * classificador.
  */
 const safetyConfigSchema = z.object({
   promptNanoUsdPerMTokens: z.number().int().positive(),
@@ -24,10 +24,17 @@ const safetyConfigSchema = z.object({
 
 export type SafetyConfig = z.infer<typeof safetyConfigSchema>;
 
-export async function readSafetyConfig(db: Firestore): Promise<SafetyConfig> {
-  const parsed = safetyConfigSchema.safeParse((await db.doc('config/safety').get()).data());
+/** Ausente ou inválido: log próprio (só nomes de campo) e `503`, falha fechada. */
+export async function readSafetyConfig(db: Firestore, requestId: string): Promise<SafetyConfig> {
+  const snapshot = await db.doc('config/safety').get();
+  if (!snapshot.exists) {
+    logger.error('safety.config_missing', { requestId });
+    throw safetyUnavailableError();
+  }
+  const parsed = safetyConfigSchema.safeParse(snapshot.data());
   if (!parsed.success) {
-    logger.error('safety.config_unavailable');
+    const fields = parsed.error.issues.map((issue) => issue.path.join('.'));
+    logger.error('safety.config_invalid', { requestId, fields });
     throw safetyUnavailableError();
   }
   return parsed.data;

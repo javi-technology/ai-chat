@@ -1,6 +1,7 @@
 import type { Firestore } from 'firebase-admin/firestore';
 import { logger } from 'firebase-functions';
 import type { PlanId } from '@ai-chat/shared';
+import { errorLogFields } from '../error-log';
 import { HttpError, requestRefusedError, safetyUnavailableError } from '../errors';
 import { reserveSafetyBudget, settleSafetyBudget } from './budget';
 import {
@@ -11,7 +12,12 @@ import {
   type Stage,
   type Verdict,
 } from './classifier';
-import { classificationWorstCaseNanoUsd, globalDailyCapNanoUsd, readSafetyConfig } from './config';
+import {
+  classificationWorstCaseNanoUsd,
+  globalDailyCapNanoUsd,
+  readSafetyConfig,
+  type SafetyConfig,
+} from './config';
 import { checkOutputUnitLimit } from './context-limit';
 import { containsProtectedValue } from './protected-match';
 import { beginPaidClassification, finishPaidClassification } from './refusals';
@@ -68,7 +74,7 @@ async function classifyStage(
   request: StageRequest,
   stage: Stage,
   signals: readonly Signal[],
-  response?: string,
+  { response, config: alreadyRead }: { response?: string; config?: SafetyConfig } = {},
 ): Promise<Verdict> {
   const { db, now } = deps;
   const { uid, requestId } = request;
@@ -85,7 +91,7 @@ async function classifyStage(
     logger.error('safety.key_unavailable');
     throw safetyUnavailableError();
   }
-  const config = await readSafetyConfig(db);
+  const config = alreadyRead ?? (await readSafetyConfig(db, requestId));
   const payloadTokens = classificationTokens(
     classificationMessages(stage, request.turns, response),
   );
@@ -138,7 +144,8 @@ async function classifyStage(
 
 /**
  * Etapa de entrada, antes de qualquer reserva ou chamada ao gerador.
- * Recusa: `422 REQUEST_REFUSED`. Falha da classificação exigida: `503`.
+ * Recusa: `422 REQUEST_REFUSED`. Falha da classificação exigida: `503`, e também
+ * `config/safety` ausente ou inválido, mesmo sem suspeita na entrada (#104).
  * Devolve `aborted` quando o cliente saiu durante a classificação.
  */
 export async function inspectInput(
@@ -150,9 +157,12 @@ export async function inspectInput(
     logLocalRefusal(request.requestId, 'input');
     throw requestRefusedError('operational_data');
   }
+  // A saída pode precisar do classificador (sempre, com imagem): sem o config,
+  // ela seria gerada e cobrada para depois ser retida.
+  const config = await readSafetyConfig(deps.db, request.requestId);
   const signals = contextSignals(request.turns);
   if (signals.length === 0) return 'pass';
-  const verdict = await classifyStage(deps, request, 'input', signals);
+  const verdict = await classifyStage(deps, request, 'input', signals, { config });
   if (verdict.kind === 'allow') return 'pass';
   if (verdict.kind === 'block') throw requestRefusedError(verdict.category);
   if (verdict.reason === 'aborted') return 'aborted';
@@ -188,10 +198,14 @@ export async function inspectOutput(
   if (signals.length === 0) return { kind: 'deliver' };
   let verdict: Verdict;
   try {
-    verdict = await classifyStage(deps, request, 'output', signals, response);
+    // Sem repassar o config da entrada: ele pode ter mudado durante a geração.
+    verdict = await classifyStage(deps, request, 'output', signals, { response });
   } catch (error) {
     if (error instanceof HttpError) return { kind: 'withhold', error };
-    logger.error('safety.output_check_failed', { requestId: request.requestId });
+    logger.error('safety.output_check_failed', {
+      requestId: request.requestId,
+      ...errorLogFields(error),
+    });
     return { kind: 'withhold', error: safetyUnavailableError() };
   }
   if (verdict.kind === 'allow') return { kind: 'deliver' };

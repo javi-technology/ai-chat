@@ -29,7 +29,7 @@ describe('seedEmulator', () => {
       privacyVersion: 'dev',
     });
     // Preço do gpt-oss-safeguard-20b no Bedrock (spike #56) e o limite da chave dedicada.
-    await expect(readSafetyConfig(db)).resolves.toEqual({
+    await expect(readSafetyConfig(db, 'req-1')).resolves.toEqual({
       promptNanoUsdPerMTokens: 70_000_000,
       completionNanoUsdPerMTokens: 200_000_000,
       providerKeyDailyLimitUsd: 10,

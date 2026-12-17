@@ -1,12 +1,14 @@
 import { EventSourceParserStream } from 'eventsource-parser/stream';
 import { logger } from 'firebase-functions';
 import { usdToNanoUsd } from '../billing/conversion';
+import { errorLogFields } from '../error-log';
 import {
   contentBlockedError,
   modelUnavailableError,
   serviceUnavailableError,
   type HttpError,
 } from '../errors';
+import { knownErrorCode, knownErrorType, knownProvider, knownStatus } from './error-vocabulary';
 import { providerPreference, reasoningPreference, type Tier } from './provider';
 
 const CHAT_URL = 'https://openrouter.ai/api/v1/chat/completions';
@@ -68,8 +70,83 @@ export type ChatCompletionBody = ReturnType<typeof chatCompletionBody>;
 
 export interface OpenChatOptions {
   apiKey: string;
+  /** Só para o log. */
+  requestId: string;
   signal: AbortSignal;
   fetch?: typeof fetch;
+}
+
+/**
+ * Motivo do erro da OpenRouter, só com valores do vocabulário fechado. Sem a
+ * mensagem, que pode repetir o conteúdo.
+ */
+export interface UpstreamErrorDetail {
+  provider: string | null;
+  errorCode: string | number | null;
+  errorType: string | null;
+}
+
+interface RawError {
+  code?: unknown;
+  metadata?: { error_type?: unknown; provider_name?: unknown } | null;
+}
+
+/** Lê só os campos da lista fechada; `raw` é o corpo de erro ou o evento SSE. */
+function toErrorDetail(raw: unknown): UpstreamErrorDetail {
+  const body = raw as { error?: RawError | null; provider?: unknown } | null;
+  const error = body?.error;
+  return {
+    provider: knownProvider(error?.metadata?.provider_name ?? body?.provider),
+    errorCode: knownErrorCode(error?.code),
+    errorType: knownErrorType(error?.metadata?.error_type),
+  };
+}
+
+const ERROR_BODY_MAX_BYTES = 64 * 1024;
+const ERROR_BODY_TIMEOUT_MS = 1000;
+
+/**
+ * Corpo de uma recusa, com teto de tamanho e de tempo: o log não pode segurar
+ * a liberação da reserva. Ilegível, cortado ou fora do formato fica sem dado.
+ */
+async function readErrorDetail(response: Response): Promise<UpstreamErrorDetail> {
+  const reader = (response.body as ReadableStream<Uint8Array> | null)?.getReader();
+  if (!reader) return toErrorDetail(null);
+  const cancel = () => reader.cancel().catch(() => undefined);
+  const timer = setTimeout(() => void cancel(), ERROR_BODY_TIMEOUT_MS);
+  try {
+    const decoder = new TextDecoder();
+    let text = '';
+    let bytes = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) return toErrorDetail(JSON.parse(text));
+      bytes += value.byteLength;
+      if (bytes > ERROR_BODY_MAX_BYTES) {
+        void cancel();
+        return toErrorDetail(null);
+      }
+      text += decoder.decode(value, { stream: true });
+    }
+  } catch {
+    return toErrorDetail(null);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** Único log de erro da OpenRouter no chat: campos e valores fechados (#104). */
+export function logUpstreamError(
+  context: { requestId: string; phase: 'open' | 'stream'; status: number; model: string },
+  { provider, errorCode, errorType }: UpstreamErrorDetail,
+): void {
+  logger.warn('openrouter.upstream_error', {
+    ...context,
+    status: knownStatus(context.status),
+    provider,
+    errorCode,
+    errorType,
+  });
 }
 
 function upstreamError(status: number): HttpError {
@@ -80,7 +157,6 @@ function upstreamError(status: number): HttpError {
     logger.error('openrouter.out_of_credits');
     return serviceUnavailableError();
   }
-  logger.warn('openrouter.upstream_error', { status });
   return modelUnavailableError();
 }
 
@@ -90,7 +166,7 @@ function upstreamError(status: number): HttpError {
  */
 export async function openChatStream(
   body: ChatCompletionBody,
-  { apiKey, signal, fetch: fetchFn = fetch }: OpenChatOptions,
+  { apiKey, requestId, signal, fetch: fetchFn = fetch }: OpenChatOptions,
 ): Promise<ReadableStream<Uint8Array>> {
   let response: Response;
   try {
@@ -102,12 +178,18 @@ export async function openChatStream(
     });
   } catch (error) {
     if (signal.aborted) throw error;
-    logger.warn('openrouter.network_error');
+    logger.warn('openrouter.network_error', {
+      requestId,
+      model: body.model,
+      ...errorLogFields(error),
+    });
     throw modelUnavailableError();
   }
   if (!response.ok || !response.body) {
-    await response.body?.cancel();
-    throw upstreamError(response.status);
+    const { status } = response;
+    const detail = await readErrorDetail(response);
+    logUpstreamError({ requestId, phase: 'open', status, model: body.model }, detail);
+    throw upstreamError(status);
   }
   return response.body;
 }
@@ -136,8 +218,8 @@ export interface ChatChunk {
    * de raciocínio não depende do custo); `null` quando não veio.
    */
   reasoningTokens: number | null;
-  /** Erro no meio do stream. */
-  error: boolean;
+  /** Erro no meio do stream; `null` quando não houve. */
+  error: UpstreamErrorDetail | null;
 }
 
 interface RawChunk {
@@ -186,7 +268,7 @@ function toChunk(raw: RawChunk): ChatChunk {
     finishReason: stringOrNull(choice?.finish_reason),
     usage: toUsage(raw.usage),
     reasoningTokens: countOrNull(raw.usage?.completion_tokens_details?.reasoning_tokens),
-    error: raw.error !== undefined,
+    error: raw.error === undefined ? null : toErrorDetail(raw),
   };
 }
 
