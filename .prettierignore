@@ -3,6 +3,7 @@ dist/
 lib/
 coverage/
 .angular/
+.vitest/
 .firebase/
 package-lock.json
 docs/

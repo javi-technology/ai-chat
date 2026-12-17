@@ -21,6 +21,7 @@ bibliotecas e códigos de contrato consumidos por máquina (ex.:
 | Tipos                  | `npm run typecheck`                            |
 | Testes (tudo)          | `npm test`                                     |
 | Testes de um workspace | `npm test -w web`, `-w functions`, `-w shared` |
+| Testes de layout       | `npm run test:layout -w web` (ver README)      |
 | Build                  | `npm run build`                                |
 | Frontend local         | `npm start -w web`                             |
 | Emuladores             | `npm run emulators` (ver README)               |
@@ -33,7 +34,10 @@ seção CI/CD).
 ## Estrutura
 
 - `web/`: Angular + Tailwind CSS. Testes em `*.spec.ts` ao lado do código,
-  Vitest + jsdom (`ng test`), sem navegador real.
+  Vitest + jsdom (`ng test`), sem navegador real. Só os `*.layout.spec.ts`
+  (`test:layout`, target `test-layout` do `angular.json`) rodam em Chromium
+  headless, em 320, 359, 360 e 1440 px (`web/src/testing/layout.ts`); mudança de
+  layout em tela coberta roda também esse script.
 - `functions/`: Cloud Functions 2ª geração em `us-central1`,
   `codebase: "ai-chat"`. O app Express fica em `src/app.ts` (testado com
   supertest); `src/index.ts` só publica as funções. Bundle com `tsup` em `lib/`.

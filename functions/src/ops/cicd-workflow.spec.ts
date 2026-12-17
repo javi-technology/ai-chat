@@ -158,6 +158,18 @@ describe('pipeline de CI/CD', () => {
       expect(build?.env).toEqual({ VERSION: '${{ needs.versao.outputs.version }}' });
     });
 
+    it('web: testes de layout em Chromium headless, depois dos testes em jsdom (#95)', () => {
+      const web = job('web');
+      expect(runOf(web, 'Instalar o Chromium')).toBe(
+        'npm exec -w web -- playwright install --with-deps --only-shell chromium',
+      );
+      expect(runOf(web, 'Testes de layout do web')).toBe('npm run test:layout -w web');
+      const order = ['Testes do web', 'Instalar o Chromium', 'Testes de layout do web'].map(
+        (name) => stepIndex(web, name),
+      );
+      expect(order).toEqual([...order].sort((a, b) => a - b));
+    });
+
     it('calcula a versão com o histórico e as tags e expõe a saída', () => {
       const versao = job('versao');
       const checkout = versao.steps.find((s) => s.uses?.startsWith('actions/checkout@'));

@@ -1,0 +1,223 @@
+import { TestBed } from '@angular/core/testing';
+import { page } from 'vitest/browser';
+import { provideRouter } from '@angular/router';
+import type { CatalogResponse } from '@ai-chat/shared';
+import { AuthGateway } from '../../core/auth/auth-gateway';
+import { ChatApi } from '../../core/chat/chat-api';
+import { ChatData, type ChatMessageView } from '../../core/chat/chat-data';
+import { buttonByText, query, required } from '../../../testing/dom';
+import { FakeAuthGateway, settle } from '../../../testing/fake-auth-gateway';
+import { FakeChatData } from '../../../testing/fake-chat-data';
+import {
+  THEMES,
+  VIEWPORTS,
+  expectInsideViewport,
+  expectNoHorizontalOverflow,
+  expectReadableTitle,
+  touchTarget,
+  useTheme,
+  useViewport,
+} from '../../../testing/layout';
+import { ChatPage } from './chat-page';
+
+/** Saldo largo: seis dígitos e casa decimal, `123.456,7 pontos`. */
+const BALANCE = 123_456_700_000;
+
+const CATALOG: CatalogResponse = {
+  planId: 'pro',
+  balance: { availableMicropoints: BALANCE, nextExpiration: null },
+  freeModels: null,
+  models: (['claude', 'gpt', 'gemini'] as const).flatMap((brand) =>
+    [1_234_560_000, 20_500_000, 350_000].map((indicativeMicropoints, index) => ({
+      id: `${brand}-${String(index)}`,
+      brand,
+      indicativeMicropoints,
+      contextTokens: 200_000,
+      acceptsImages: true,
+    })),
+  ),
+};
+
+const LONG_WORD = 'https://example.com/' + 'caminho-sem-espaco/'.repeat(12);
+const LONG_TITLE = 'Planejamento da viagem de férias com a família inteira para o litoral';
+
+/** Conversa longa com tudo o que costuma alargar a tela. */
+const LONG_CONVERSATION: ChatMessageView[] = Array.from({ length: 12 }, (_, i) => [
+  message(`u${String(i)}`, 'user', `Veja este endereço: ${LONG_WORD}`),
+  message(
+    `a${String(i)}`,
+    'assistant',
+    [
+      `# Título com ${'palavra'.repeat(12)}`,
+      `Texto com [link](${LONG_WORD}) e \`${'codigo_em_linha_'.repeat(8)}\`.`,
+      '```ts\n' + 'const linhaMuitoLonga = 1; '.repeat(10) + '\n```',
+      '| Coluna A | Coluna B | Coluna C | Coluna D | Coluna E |\n|---|---|---|---|---|\n' +
+        `| ${Array(5).fill('conteúdo-da-célula').join(' | ')} |`,
+    ].join('\n\n'),
+  ),
+]).flat();
+
+function message(id: string, role: ChatMessageView['role'], content: string): ChatMessageView {
+  return { id, role, content, status: 'complete' };
+}
+
+async function render() {
+  const data = new FakeChatData();
+  TestBed.configureTestingModule({
+    providers: [
+      provideRouter([]),
+      { provide: AuthGateway, useValue: new FakeAuthGateway() },
+      { provide: ChatData, useValue: data },
+      { provide: ChatApi, useValue: { catalog: () => Promise.resolve(CATALOG) } },
+    ],
+  });
+  const fixture = TestBed.createComponent(ChatPage);
+  const update = () => settle(fixture);
+  await update();
+  const root = fixture.nativeElement as HTMLElement;
+
+  data.balance$.next(BALANCE);
+  data.nextExpiration$.next({
+    micropoints: 1_000_000_000,
+    expiresAt: new Date('2027-03-05T15:00:00Z'),
+  });
+  data.conversations$.next([{ id: 'c1', title: LONG_TITLE, updatedAt: new Date() }]);
+  await update();
+  return { data, root, update };
+}
+
+/** Contêineres que não podem ter conteúdo mais largo que eles. */
+function containers(root: HTMLElement) {
+  return {
+    'coluna do chat': query(root, 'main'),
+    cabeçalho: query(root, 'main > header'),
+    mensagens: query(root, '[role="log"]'),
+    compositor: query(root, 'main > form'),
+    'ações do compositor': query(root, '[data-testid="composer-actions"]'),
+    // Encolhido demais, o seletor corta o nome do modelo com reticências.
+    'nome do modelo escolhido': query(root, '[role="combobox"] > span'),
+  };
+}
+
+function controls(root: HTMLElement) {
+  return {
+    saldo: query(root, '[data-testid="balance"]'),
+    'campo da mensagem': query(root, 'textarea'),
+    'botão Anexar imagem': query(root, 'button[aria-label="Anexar imagem"]'),
+    'seletor de modelos': query(root, '[role="combobox"]'),
+    'custo indicativo': query(root, '[data-testid="indicative-cost"]'),
+    'botão Enviar': buttonByText(root, 'Enviar'),
+  };
+}
+
+describe.each(VIEWPORTS)('chat em $width px', (viewport) => {
+  beforeEach(() => useViewport(viewport));
+  afterEach(() => useTheme('light'));
+
+  it('conversa longa cabe na largura, com o compositor inteiro', async () => {
+    const { data, root, update } = await render();
+    buttonByText(root, LONG_TITLE).click();
+    await update();
+    required(data.messages$.get('c1')).next(LONG_CONVERSATION);
+    await update();
+
+    const articles = root.querySelectorAll('[role="log"] article');
+    expect(articles).toHaveLength(LONG_CONVERSATION.length);
+    expectNoHorizontalOverflow(containers(root));
+    expectInsideViewport({
+      ...controls(root),
+      'mensagem do usuário': required(articles[0]),
+      resposta: required(articles[1]),
+    });
+  });
+
+  it('seletor de modelos aberto cabe inteiro na largura', async () => {
+    const { root, update } = await render();
+    query(root, '[role="combobox"]').click();
+    await update();
+
+    const list = query(root, '[role="listbox"]');
+    const options = list.querySelectorAll('[role="option"]');
+    expect(options).toHaveLength(CATALOG.models.length);
+    expectNoHorizontalOverflow({ ...containers(root), 'lista de modelos': list });
+    expectInsideViewport({
+      ...controls(root),
+      'painel de modelos': required(list.parentElement),
+      'opção de modelo': required(options[0]),
+    });
+  });
+
+  it('painel de conversas e detalhe da expiração cabem na largura', async () => {
+    const { root, update } = await render();
+    const toggle = buttonByText(root, 'Conversas');
+    // No desktop o painel é coluna fixa e o botão some.
+    if (toggle.offsetWidth > 0) toggle.click();
+    await update();
+    const panel = query(root, 'aside');
+    expectNoHorizontalOverflow({ ...containers(root), 'painel de conversas': panel });
+    expectInsideViewport({
+      'painel de conversas': panel,
+      'botão Apagar': query(panel, `button[aria-label="Apagar ${LONG_TITLE}"]`),
+    });
+
+    query(root, '[data-testid="balance-expiration-toggle"]').click();
+    await update();
+    expectNoHorizontalOverflow(containers(root));
+    expectInsideViewport({ expiração: query(root, '[data-testid="balance-expiration"]') });
+  });
+
+  it.each(THEMES)('título do cabeçalho legível ao lado do saldo, no tema %s', async (theme) => {
+    await useTheme(theme);
+    const { root, update } = await render();
+    const title = query(root, 'main > header h1');
+    expect(title.textContent.trim()).toBe('Novo chat');
+    expectReadableTitle(title);
+
+    buttonByText(root, LONG_TITLE).click();
+    await update();
+    expect(title.textContent.trim()).toBe(LONG_TITLE);
+    expectReadableTitle(title);
+    // O saldo e o botão continuam inteiros: o título não cresce às custas deles.
+    expectInsideViewport({ saldo: query(root, '[data-testid="balance"]') });
+    expectNoHorizontalOverflow(containers(root));
+  });
+
+  it('cabeçalho de 48 px, com "pontos" à vista e nomes acessíveis', async () => {
+    const { root } = await render();
+    const mobile = viewport.width < 768;
+
+    expect(query(root, 'main > header').offsetHeight).toBe(48);
+    const balance = page.getByRole('group', { name: 'Saldo', exact: true }).element();
+    const value = query(balance, 'strong');
+    expect(value.textContent).toContain('pontos');
+    expectInsideViewport({ 'valor do saldo': value });
+    // No celular, "Saldo:" ocupa no máximo o 1 px do sr-only.
+    const label = query(balance, 'span').getBoundingClientRect();
+    if (mobile) expect(label.width).toBeLessThanOrEqual(1);
+    else expect(label.width).toBeGreaterThan(20);
+
+    const toggles = page.getByRole('button', { name: 'Conversas', exact: true }).elements();
+    expect(toggles).toHaveLength(mobile ? 1 : 0);
+  });
+
+  // No desktop o botão some: a lista de conversas é coluna fixa.
+  describe.runIf(viewport.width < 768).each(THEMES)('botão Conversas no tema %s', (theme) => {
+    it('tem alvo de toque de 44 px que não cobre os vizinhos', async () => {
+      await useTheme(theme);
+      const { root } = await render();
+      const target = touchTarget(buttonByText(root, 'Conversas'));
+
+      expect.soft(target.width, 'largura do alvo').toBeGreaterThanOrEqual(44);
+      expect.soft(target.height, 'altura do alvo').toBeGreaterThanOrEqual(44);
+      for (const [name, selector] of [
+        ['título', 'main > header h1'],
+        ['saldo', '[data-testid="balance"]'],
+      ] as const) {
+        const neighbor = query(root, selector).getBoundingClientRect();
+        expect.soft(target.right, `alvo sobre o ${name}`).toBeLessThanOrEqual(neighbor.left);
+      }
+      const header = query(root, 'main > header').getBoundingClientRect();
+      expect.soft(target.bottom, 'alvo fora do cabeçalho').toBeLessThanOrEqual(header.bottom);
+    });
+  });
+});

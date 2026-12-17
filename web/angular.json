@@ -74,7 +74,17 @@
           "defaultConfiguration": "development"
         },
         "test": {
-          "builder": "@angular/build:unit-test"
+          "builder": "@angular/build:unit-test",
+          "options": {
+            "exclude": ["**/*.layout.spec.ts"]
+          }
+        },
+        "test-layout": {
+          "builder": "@angular/build:unit-test",
+          "options": {
+            "include": ["**/*.layout.spec.ts"],
+            "browsers": ["ChromiumHeadless"]
+          }
         }
       }
     }

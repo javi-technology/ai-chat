@@ -177,6 +177,15 @@ jobs:
       - name: Testes do web
         run: npm test -w web
 
+      # Só o Chromium headless, na versão do package-lock.json. Sem cache: as
+      # bibliotecas do sistema (--with-deps) seriam instaladas de qualquer jeito.
+      - name: Instalar o Chromium
+        run: npm exec -w web -- playwright install --with-deps --only-shell chromium
+
+      # Estouro horizontal em 320, 359, 360 e 1440 px (#95); tudo simulado, sem rede.
+      - name: Testes de layout do web
+        run: npm run test:layout -w web
+
       # A versão calculada neste run entra no bundle (rodapé do painel de
       # conversas); fora do CI o app mostra `dev`.
       - name: Build do web

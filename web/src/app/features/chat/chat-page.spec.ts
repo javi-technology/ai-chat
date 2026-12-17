@@ -1,6 +1,5 @@
 import { TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
-import { of, Subject } from 'rxjs';
 import type { CatalogResponse, SendMessageRequest, StreamEvent } from '@ai-chat/shared';
 import { ApiRequestError } from '../../core/api/account-api';
 import { APP_VERSION } from '../../core/app-version';
@@ -9,12 +8,12 @@ import { ChatApi } from '../../core/chat/chat-api';
 import {
   ChatData,
   type ChatMessageView,
-  type NextExpiration,
   type ConversationSummary,
 } from '../../core/chat/chat-data';
 import { ImageEncoder, type EncodedImage } from '../../core/chat/image-encoder';
 import { buttonByText, query, required } from '../../../testing/dom';
 import { FakeAuthGateway, settle } from '../../../testing/fake-auth-gateway';
+import { FakeChatData } from '../../../testing/fake-chat-data';
 import { ChatPage } from './chat-page';
 
 const CATALOG: CatalogResponse = {
@@ -45,25 +44,6 @@ const CATALOG: CatalogResponse = {
     },
   ],
 };
-
-class FakeChatData extends ChatData {
-  readonly conversations$ = new Subject<ConversationSummary[]>();
-  readonly messages$ = new Map<string, Subject<ChatMessageView[]>>();
-  readonly balance$ = new Subject<number | null>();
-
-  conversations = vi.fn(() => this.conversations$.asObservable());
-  messages = vi.fn((id: string) => {
-    if (!this.messages$.has(id)) this.messages$.set(id, new Subject());
-    return required(this.messages$.get(id)).asObservable();
-  });
-  balance = vi.fn(() => this.balance$.asObservable());
-  readonly nextExpiration$ = new Subject<NextExpiration | null>();
-  nextExpiration = vi.fn(() => this.nextExpiration$.asObservable());
-  readonly freeQuotaDay$ = new Subject<string | null>();
-  freeQuotaDay = vi.fn(() => this.freeQuotaDay$.asObservable());
-  readonly attachments = new Map<string, string>();
-  attachment = vi.fn((_conversationId: string, id: string) => of(this.attachments.get(id) ?? null));
-}
 
 /** Dia de hoje em São Paulo (`AAAA-MM-DD`), como as Functions marcam a cota. */
 function todayInSaoPaulo(): string {
@@ -1390,6 +1370,21 @@ describe('ChatPage', () => {
         // O painel de conversas fica oculto no celular: o h1 não pode morar nele.
         expect(h1s[0]?.closest('main header')).not.toBeNull();
         expect(h1s[0]?.closest('aside')).toBeNull();
+      });
+
+      it('no celular, "Conversas" e "Saldo:" somem da tela, mas não do leitor de tela (#95)', async () => {
+        const { root } = await render();
+        const toggle = query(root, 'button[aria-label="Conversas"]');
+        expect(query(toggle, 'svg').getAttribute('aria-hidden')).toBe('true');
+        expect(toggle.title).toBe('Conversas');
+
+        const pill = query(root, '[data-testid="balance"]');
+        expect(pill.getAttribute('role')).toBe('group');
+        expect(pill.getAttribute('aria-label')).toBe('Saldo');
+        const balance = query(pill, 'span');
+        expect(balance.textContent.trim()).toBe('Saldo:');
+        expect(balance.classList).toContain('sr-only');
+        expect(balance.classList).toContain('md:not-sr-only');
       });
 
       it('o h1 mantém o visual do antigo h2 do cabeçalho', async () => {
