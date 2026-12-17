@@ -1,0 +1,159 @@
+import { TestBed } from '@angular/core/testing';
+import { provideRouter } from '@angular/router';
+import type { CatalogResponse } from '@ai-chat/shared';
+import { AuthGateway } from '../../core/auth/auth-gateway';
+import { ChatApi } from '../../core/chat/chat-api';
+import { ChatData, type ChatMessageView } from '../../core/chat/chat-data';
+import { buttonByText, query, required } from '../../../testing/dom';
+import { FakeAuthGateway, settle } from '../../../testing/fake-auth-gateway';
+import { FakeChatData } from '../../../testing/fake-chat-data';
+import {
+  VIEWPORTS,
+  expectInsideViewport,
+  expectNoHorizontalOverflow,
+  useViewport,
+} from '../../../testing/layout';
+import { ChatPage } from './chat-page';
+
+const CATALOG: CatalogResponse = {
+  planId: 'pro',
+  balance: { availableMicropoints: 12_345_600_000, nextExpiration: null },
+  freeModels: null,
+  models: (['claude', 'gpt', 'gemini'] as const).flatMap((brand) =>
+    [1_234_560_000, 20_500_000, 350_000].map((indicativeMicropoints, index) => ({
+      id: `${brand}-${String(index)}`,
+      brand,
+      indicativeMicropoints,
+      contextTokens: 200_000,
+      acceptsImages: true,
+    })),
+  ),
+};
+
+const LONG_WORD = 'https://example.com/' + 'caminho-sem-espaco/'.repeat(12);
+const LONG_TITLE = 'Planejamento da viagem de férias com a família inteira para o litoral';
+
+/** Conversa longa com tudo o que costuma alargar a tela. */
+const LONG_CONVERSATION: ChatMessageView[] = Array.from({ length: 12 }, (_, i) => [
+  message(`u${String(i)}`, 'user', `Veja este endereço: ${LONG_WORD}`),
+  message(
+    `a${String(i)}`,
+    'assistant',
+    [
+      `# Título com ${'palavra'.repeat(12)}`,
+      `Texto com [link](${LONG_WORD}) e \`${'codigo_em_linha_'.repeat(8)}\`.`,
+      '```ts\n' + 'const linhaMuitoLonga = 1; '.repeat(10) + '\n```',
+      '| Coluna A | Coluna B | Coluna C | Coluna D | Coluna E |\n|---|---|---|---|---|\n' +
+        `| ${Array(5).fill('conteúdo-da-célula').join(' | ')} |`,
+    ].join('\n\n'),
+  ),
+]).flat();
+
+function message(id: string, role: ChatMessageView['role'], content: string): ChatMessageView {
+  return { id, role, content, status: 'complete' };
+}
+
+async function render() {
+  const data = new FakeChatData();
+  TestBed.configureTestingModule({
+    providers: [
+      provideRouter([]),
+      { provide: AuthGateway, useValue: new FakeAuthGateway() },
+      { provide: ChatData, useValue: data },
+      { provide: ChatApi, useValue: { catalog: () => Promise.resolve(CATALOG) } },
+    ],
+  });
+  const fixture = TestBed.createComponent(ChatPage);
+  const update = () => settle(fixture);
+  await update();
+  const root = fixture.nativeElement as HTMLElement;
+
+  data.balance$.next(12_345_600_000);
+  data.nextExpiration$.next({
+    micropoints: 1_000_000_000,
+    expiresAt: new Date('2027-03-05T15:00:00Z'),
+  });
+  data.conversations$.next([{ id: 'c1', title: LONG_TITLE, updatedAt: new Date() }]);
+  await update();
+  return { data, root, update };
+}
+
+/** Contêineres que não podem ter conteúdo mais largo que eles. */
+function containers(root: HTMLElement) {
+  return {
+    'coluna do chat': query(root, 'main'),
+    cabeçalho: query(root, 'main > header'),
+    mensagens: query(root, '[role="log"]'),
+    compositor: query(root, 'main > form'),
+    'ações do compositor': query(root, '[data-testid="composer-actions"]'),
+    // Encolhido demais, o seletor corta o nome do modelo com reticências.
+    'nome do modelo escolhido': query(root, '[role="combobox"] > span'),
+  };
+}
+
+function controls(root: HTMLElement) {
+  return {
+    saldo: query(root, '[data-testid="balance"]'),
+    'campo da mensagem': query(root, 'textarea'),
+    'botão Anexar imagem': query(root, 'button[aria-label="Anexar imagem"]'),
+    'seletor de modelos': query(root, '[role="combobox"]'),
+    'custo indicativo': query(root, '[data-testid="indicative-cost"]'),
+    'botão Enviar': buttonByText(root, 'Enviar'),
+  };
+}
+
+describe.each(VIEWPORTS)('chat em $width px', (viewport) => {
+  beforeEach(() => useViewport(viewport));
+
+  it('conversa longa cabe na largura, com o compositor inteiro', async () => {
+    const { data, root, update } = await render();
+    buttonByText(root, LONG_TITLE).click();
+    await update();
+    required(data.messages$.get('c1')).next(LONG_CONVERSATION);
+    await update();
+
+    const articles = root.querySelectorAll('[role="log"] article');
+    expect(articles).toHaveLength(LONG_CONVERSATION.length);
+    expectNoHorizontalOverflow(containers(root));
+    expectInsideViewport({
+      ...controls(root),
+      'mensagem do usuário': required(articles[0]),
+      resposta: required(articles[1]),
+    });
+  });
+
+  it('seletor de modelos aberto cabe inteiro na largura', async () => {
+    const { root, update } = await render();
+    query(root, '[role="combobox"]').click();
+    await update();
+
+    const list = query(root, '[role="listbox"]');
+    const options = list.querySelectorAll('[role="option"]');
+    expect(options).toHaveLength(CATALOG.models.length);
+    expectNoHorizontalOverflow({ ...containers(root), 'lista de modelos': list });
+    expectInsideViewport({
+      ...controls(root),
+      'painel de modelos': required(list.parentElement),
+      'opção de modelo': required(options[0]),
+    });
+  });
+
+  it('painel de conversas e detalhe da expiração cabem na largura', async () => {
+    const { root, update } = await render();
+    const toggle = buttonByText(root, 'Conversas');
+    // No desktop o painel é coluna fixa e o botão some.
+    if (toggle.offsetWidth > 0) toggle.click();
+    await update();
+    const panel = query(root, 'aside');
+    expectNoHorizontalOverflow({ ...containers(root), 'painel de conversas': panel });
+    expectInsideViewport({
+      'painel de conversas': panel,
+      'botão Apagar': query(panel, `button[aria-label="Apagar ${LONG_TITLE}"]`),
+    });
+
+    query(root, '[data-testid="balance-expiration-toggle"]').click();
+    await update();
+    expectNoHorizontalOverflow(containers(root));
+    expectInsideViewport({ expiração: query(root, '[data-testid="balance-expiration"]') });
+  });
+});
