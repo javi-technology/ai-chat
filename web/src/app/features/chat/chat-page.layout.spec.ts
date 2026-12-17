@@ -8,9 +8,12 @@ import { buttonByText, query, required } from '../../../testing/dom';
 import { FakeAuthGateway, settle } from '../../../testing/fake-auth-gateway';
 import { FakeChatData } from '../../../testing/fake-chat-data';
 import {
+  THEMES,
   VIEWPORTS,
   expectInsideViewport,
   expectNoHorizontalOverflow,
+  expectReadableTitle,
+  useTheme,
   useViewport,
 } from '../../../testing/layout';
 import { ChatPage } from './chat-page';
@@ -107,6 +110,7 @@ function controls(root: HTMLElement) {
 
 describe.each(VIEWPORTS)('chat em $width px', (viewport) => {
   beforeEach(() => useViewport(viewport));
+  afterEach(() => useTheme('light'));
 
   it('conversa longa cabe na largura, com o compositor inteiro', async () => {
     const { data, root, update } = await render();
@@ -158,5 +162,21 @@ describe.each(VIEWPORTS)('chat em $width px', (viewport) => {
     await update();
     expectNoHorizontalOverflow(containers(root));
     expectInsideViewport({ expiração: query(root, '[data-testid="balance-expiration"]') });
+  });
+
+  it.each(THEMES)('título do cabeçalho legível ao lado do saldo, no tema %s', async (theme) => {
+    await useTheme(theme);
+    const { root, update } = await render();
+    const title = query(root, 'main > header h1');
+    expect(title.textContent.trim()).toBe('Novo chat');
+    expectReadableTitle(title);
+
+    buttonByText(root, LONG_TITLE).click();
+    await update();
+    expect(title.textContent.trim()).toBe(LONG_TITLE);
+    expectReadableTitle(title);
+    // O saldo e o botão continuam inteiros: o título não cresce às custas deles.
+    expectInsideViewport({ saldo: query(root, '[data-testid="balance"]') });
+    expectNoHorizontalOverflow(containers(root));
   });
 });

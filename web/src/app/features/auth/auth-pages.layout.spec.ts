@@ -5,9 +5,12 @@ import { AuthGateway } from '../../core/auth/auth-gateway';
 import { buttonByText, query, type } from '../../../testing/dom';
 import { FakeAuthGateway, authError, settle } from '../../../testing/fake-auth-gateway';
 import {
+  THEMES,
   VIEWPORTS,
   expectInsideViewport,
   expectNoHorizontalOverflow,
+  expectReadableTitle,
+  useTheme,
   useViewport,
 } from '../../../testing/layout';
 import { LoginPage } from './login-page';
@@ -25,6 +28,7 @@ async function render(page: Type<unknown>) {
 
 describe.each(VIEWPORTS)('login e cadastro em $width px', (viewport) => {
   beforeEach(() => useViewport(viewport));
+  afterEach(() => useTheme('light'));
 
   it('login cabe na largura, também com a mensagem de erro', async () => {
     const { auth, fixture, root } = await render(LoginPage);
@@ -59,5 +63,14 @@ describe.each(VIEWPORTS)('login e cadastro em $width px', (viewport) => {
       'aceite dos termos': query(root, 'label[for="terms"]'),
       'botão Criar conta': buttonByText(root, 'Criar conta'),
     });
+  });
+
+  it.each(THEMES)('títulos legíveis no tema %s', async (theme) => {
+    await useTheme(theme);
+    for (const page of [LoginPage, SignupPage]) {
+      const { root } = await render(page);
+      expectReadableTitle(query(root, 'h1'));
+      TestBed.resetTestingModule();
+    }
   });
 });

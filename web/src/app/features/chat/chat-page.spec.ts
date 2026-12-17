@@ -1372,6 +1372,21 @@ describe('ChatPage', () => {
         expect(h1s[0]?.closest('aside')).toBeNull();
       });
 
+      it('no celular, "Conversas" e "Saldo:" somem da tela, mas não do leitor de tela (#95)', async () => {
+        const { root } = await render();
+        const toggle = buttonByText(root, 'Conversas');
+        const label = query(toggle, 'span');
+        expect(label.textContent.trim()).toBe('Conversas');
+        expect(label.classList).toContain('sr-only');
+        expect(query(toggle, 'svg').getAttribute('aria-hidden')).toBe('true');
+        expect(toggle.title).toBe('Conversas');
+
+        const balance = query(root, '[data-testid="balance"] > span');
+        expect(balance.textContent.trim()).toBe('Saldo:');
+        expect(balance.classList).toContain('sr-only');
+        expect(balance.classList).toContain('md:not-sr-only');
+      });
+
       it('o h1 mantém o visual do antigo h2 do cabeçalho', async () => {
         const { root } = await render();
         expect(query(root, 'main header h1').className).toBe(
