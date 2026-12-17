@@ -5,6 +5,7 @@ import { createApp } from '../app';
 import { GENERATOR_POLICY } from '../safety/policy';
 import { fakeIdToken, fakeVerifyIdToken } from './auth';
 import { seedConversionRate, testUid } from './firestore';
+import { seedSafetyConfig } from './safety';
 
 /** Plano de teste: valores só para as contas dos testes, não os de produção. */
 export const TEST_PLAN = {
@@ -37,13 +38,15 @@ export function userCostUsd(chargedNanoUsd: number): number {
 /**
  * Fator 1000 pontos/USD (1 nUSD = 1 microponto), plano Free de teste e um
  * modelo novo. Sem `models` no plano, o modelo novo é o GPT do plano (#92).
- * Devolve o id do modelo.
+ * Grava também o `config/safety`, exigido em todo envio (#104). Devolve o id do
+ * modelo.
  */
 export async function seedChat(
   db: Firestore,
   { plan = TEST_PLAN, model = testModel() }: { plan?: object; model?: object } = {},
 ): Promise<string> {
   await seedConversionRate(db, 'rate-chat', 1000);
+  await seedSafetyConfig(db);
   const modelId = `model-${randomUUID()}`;
   await db.doc('plans/free').set('models' in plan ? plan : { ...plan, models: { gpt: modelId } });
   await db.doc(`models/${modelId}`).set(model);

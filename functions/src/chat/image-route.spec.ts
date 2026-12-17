@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { logger } from 'firebase-functions';
 import request from 'supertest';
 import {
   estimateContextTokens,
@@ -102,6 +103,28 @@ async function userMessages(conversationId: string) {
 async function reservation(uid: string, requestId: string) {
   return (await db.doc(`reservations/${uid}_${requestId}`).get()).data();
 }
+
+describe('imagem sem config/safety (#104)', () => {
+  it('503 SAFETY_UNAVAILABLE antes de reservar, gerar ou gravar', async () => {
+    const error = vi.spyOn(logger, 'error').mockImplementation(() => undefined);
+    const ctx = await setup();
+    await db.doc('config/safety').delete();
+    const openRouter = fakeOpenRouter();
+    const { app: target, classifier } = app(openRouter);
+    const requestId = randomUUID();
+
+    const response = await send(target, ctx, { content: 'Oi', images: [testImage()] }, requestId);
+
+    expect(response.status).toBe(503);
+    expect(response.body).toMatchObject({ code: 'SAFETY_UNAVAILABLE' });
+    expect(openRouter.fetch).not.toHaveBeenCalled();
+    expect(classifier.fetch).not.toHaveBeenCalled();
+    expect(await reservation(ctx.uid, requestId)).toBeUndefined();
+    expect(await userMessages(ctx.conversationId)).toEqual([]);
+    expect(error).toHaveBeenCalledWith('safety.config_missing', { requestId });
+    error.mockRestore();
+  });
+});
 
 describe('POST /conversations/:id/messages com imagem (#83)', () => {
   it('envia texto e imagem como content multimodal à OpenRouter e entrega a resposta', async () => {

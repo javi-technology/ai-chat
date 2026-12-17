@@ -1,6 +1,7 @@
 import type { Firestore } from 'firebase-admin/firestore';
 import { logger } from 'firebase-functions';
 import type { PlanId } from '@ai-chat/shared';
+import { errorLogFields } from '../error-log';
 import { HttpError, requestRefusedError, safetyUnavailableError } from '../errors';
 import { reserveSafetyBudget, settleSafetyBudget } from './budget';
 import {
@@ -85,7 +86,7 @@ async function classifyStage(
     logger.error('safety.key_unavailable');
     throw safetyUnavailableError();
   }
-  const config = await readSafetyConfig(db);
+  const config = await readSafetyConfig(db, requestId);
   const payloadTokens = classificationTokens(
     classificationMessages(stage, request.turns, response),
   );
@@ -138,7 +139,8 @@ async function classifyStage(
 
 /**
  * Etapa de entrada, antes de qualquer reserva ou chamada ao gerador.
- * Recusa: `422 REQUEST_REFUSED`. Falha da classificação exigida: `503`.
+ * Recusa: `422 REQUEST_REFUSED`. Falha da classificação exigida: `503`, e também
+ * `config/safety` ausente ou inválido, mesmo sem suspeita na entrada (#104).
  * Devolve `aborted` quando o cliente saiu durante a classificação.
  */
 export async function inspectInput(
@@ -150,6 +152,9 @@ export async function inspectInput(
     logLocalRefusal(request.requestId, 'input');
     throw requestRefusedError('operational_data');
   }
+  // A saída pode precisar do classificador (sempre, com imagem): sem o config,
+  // ela seria gerada e cobrada para depois ser retida.
+  await readSafetyConfig(deps.db, request.requestId);
   const signals = contextSignals(request.turns);
   if (signals.length === 0) return 'pass';
   const verdict = await classifyStage(deps, request, 'input', signals);
@@ -191,7 +196,10 @@ export async function inspectOutput(
     verdict = await classifyStage(deps, request, 'output', signals, response);
   } catch (error) {
     if (error instanceof HttpError) return { kind: 'withhold', error };
-    logger.error('safety.output_check_failed', { requestId: request.requestId });
+    logger.error('safety.output_check_failed', {
+      requestId: request.requestId,
+      ...errorLogFields(error),
+    });
     return { kind: 'withhold', error: safetyUnavailableError() };
   }
   if (verdict.kind === 'allow') return { kind: 'deliver' };
