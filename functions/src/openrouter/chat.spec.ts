@@ -166,15 +166,6 @@ describe('openChatStream', () => {
       'passa do teto de leitura',
       JSON.stringify({ error: { code: 400, message: 'x'.repeat(70_000) } }),
     ],
-    [
-      'traz valores fora do formato de código',
-      JSON.stringify({
-        error: {
-          code: 'sk-or-v1-abc',
-          metadata: { error_type: 'frase do usuário', provider_name: 'data:image/png;base64,AAAA' },
-        },
-      }),
-    ],
   ])('corpo de erro que %s: loga só o status, sem falhar', async (_name, text) => {
     const { failure, logged } = await failWith(new Response(text, { status: 400 }));
     expect(failure).toMatchObject({ code: 'MODEL_UNAVAILABLE' });
@@ -185,6 +176,38 @@ describe('openChatStream', () => {
       ],
     ]);
   });
+
+  // Bem formados, mas desconhecidos: formato não prova que o valor é seguro.
+  it.each([400, 503])(
+    'HTTP %i com valores desconhecidos bem formados: loga só "other"',
+    async (status) => {
+      const { logged } = await failWith(
+        new Response(
+          JSON.stringify({
+            error: {
+              code: 'cpf_12345678900',
+              metadata: { error_type: 'paciente_maria_souza', provider_name: 'Maria Souza' },
+            },
+          }),
+          { status },
+        ),
+      );
+      expect(logged).toEqual([
+        [
+          'openrouter.upstream_error',
+          {
+            requestId: 'req-1',
+            phase: 'open',
+            status,
+            model: 'm',
+            provider: 'other',
+            errorCode: 'other',
+            errorType: 'other',
+          },
+        ],
+      ]);
+    },
+  );
 
   it('corpo de erro que nunca termina: desiste em 1 s e cancela a leitura', async () => {
     vi.useFakeTimers();
@@ -373,6 +396,22 @@ describe('readChatStream', () => {
       finishReason: 'error',
     });
     expect(chunks[0]?.error).toBeNull();
+  });
+
+  it('valores desconhecidos no erro do stream viram "other"', async () => {
+    const chunks = await collect(
+      sseBody([
+        {
+          provider: 'Maria Souza',
+          error: { code: 5511999990000, metadata: { error_type: 'paciente_maria_souza' } },
+        },
+      ]),
+    );
+    expect(chunks[0]?.error).toEqual({
+      provider: 'other',
+      errorCode: 'other',
+      errorType: 'other',
+    });
   });
 
   it('usage sem custo válido fica sem dado (null), nunca zero', async () => {

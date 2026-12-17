@@ -29,6 +29,11 @@ const PLAN = { ...TEST_PLAN, contextTokens: 10_000 };
 const HAIKU = 'anthropic/claude-haiku-5.5';
 const TEXT = 'TEXTO-PRIVADO-DO-USUARIO';
 const IMAGE = testImage(jpegDataUrl(256));
+/** Dados privados com formato de código ou de nome: só uma lista fechada os barra. */
+const WELL_FORMED_SECRETS = {
+  code: 5511999990000,
+  metadata: { error_type: 'cpf_12345678900', provider_name: 'Maria Souza' },
+};
 /** A chave que o `chatApp` injeta. */
 const API_KEY = 'sk-test';
 
@@ -205,6 +210,41 @@ describe('imagem com erro da OpenRouter no início (#104)', () => {
     ]);
     expectNoPrivateData(logs());
   });
+
+  it.each([
+    ['HTTP 400', 'open', 400],
+    ['HTTP 503', 'open', 503],
+    ['erro SSE em HTTP 200', 'stream', 200],
+  ] as const)(
+    '%s com dado privado bem formado no código, tipo e provedor: nada dele no log',
+    async (_name, phase, status) => {
+      const logs = captureLogs();
+      const ctx = await setup();
+      const upstream =
+        phase === 'open'
+          ? new Response(JSON.stringify({ error: WELL_FORMED_SECRETS }), { status })
+          : sseResponse([{ error: WELL_FORMED_SECRETS }]);
+
+      await sendImage(ctx, upstream);
+
+      expect(logs()).toContainEqual([
+        'openrouter.upstream_error',
+        {
+          requestId: ctx.requestId,
+          phase,
+          status,
+          model: HAIKU,
+          provider: 'other',
+          errorCode: 'other',
+          errorType: 'other',
+        },
+      ]);
+      const text = JSON.stringify(logs());
+      for (const secret of ['5511999990000', 'cpf_12345678900', 'Maria Souza']) {
+        expect(text).not.toContain(secret);
+      }
+    },
+  );
 
   it('conexão cortada durante o stream: loga nome e código, sem a mensagem do erro', async () => {
     const logs = captureLogs();

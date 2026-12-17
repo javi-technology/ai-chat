@@ -217,10 +217,17 @@ Erros do envio (#104), sempre com `requestId`:
 | `chat.stream_failed` | a leitura do stream quebrou sem o cliente sair | `errorName`, `errorCode` |
 | `chat.settle_failed`, `chat.generation_id_not_recorded`, `chat.assistant_message_not_saved`, `safety.output_check_failed` | falha na etapa do nome | `errorName`, `errorCode` |
 
-A lista de campos é fechada, e o que não vier no formato de código ou nome fica
-`null`. A **mensagem** do erro, `metadata.raw` e `metadata.flagged_input` nunca
-vão ao log: podem repetir texto ou imagem do usuário, e cortar o tamanho não
-resolve.
+A lista de campos é fechada. Em `openrouter.upstream_error`, os **valores** vindos
+da OpenRouter também são (`functions/src/openrouter/error-vocabulary.ts`):
+`provider` só da lista de provedores conhecidos, `errorType` só dos tipos
+documentados pela OpenRouter e `errorCode` só inteiro de 100 a 599 ou código
+conhecido. Qualquer outro valor vira `other` (atualize a lista se um provedor
+novo aparecer assim) e o ausente fica `null`. Conferir só o formato não basta: um
+valor bem formado ainda pode ser dado privado. `errorName` e `errorCode` dos
+outros eventos vêm do erro lançado no nosso processo, não da resposta.
+
+A **mensagem** do erro, `metadata.raw` e `metadata.flagged_input` nunca vão ao
+log: podem repetir texto ou imagem do usuário, e cortar o tamanho não resolve.
 
 ## Pendente fora do código
 

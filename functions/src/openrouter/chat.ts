@@ -1,13 +1,14 @@
 import { EventSourceParserStream } from 'eventsource-parser/stream';
 import { logger } from 'firebase-functions';
 import { usdToNanoUsd } from '../billing/conversion';
-import { codeOrNull, errorLogFields } from '../error-log';
+import { errorLogFields } from '../error-log';
 import {
   contentBlockedError,
   modelUnavailableError,
   serviceUnavailableError,
   type HttpError,
 } from '../errors';
+import { knownErrorCode, knownErrorType, knownProvider, knownStatus } from './error-vocabulary';
 import { providerPreference, reasoningPreference, type Tier } from './provider';
 
 const CHAT_URL = 'https://openrouter.ai/api/v1/chat/completions';
@@ -75,11 +76,14 @@ export interface OpenChatOptions {
   fetch?: typeof fetch;
 }
 
-/** Motivo do erro da OpenRouter, sem a mensagem, que pode repetir o conteúdo. */
+/**
+ * Motivo do erro da OpenRouter, só com valores do vocabulário fechado. Sem a
+ * mensagem, que pode repetir o conteúdo.
+ */
 export interface UpstreamErrorDetail {
   provider: string | null;
   errorCode: string | number | null;
-  errorType: string | number | null;
+  errorType: string | null;
 }
 
 interface RawError {
@@ -87,18 +91,14 @@ interface RawError {
   metadata?: { error_type?: unknown; provider_name?: unknown } | null;
 }
 
-function providerOrNull(value: unknown): string | null {
-  return typeof value === 'string' && /^\w[\w .()-]{0,63}$/.test(value) ? value : null;
-}
-
 /** Lê só os campos da lista fechada; `raw` é o corpo de erro ou o evento SSE. */
 function toErrorDetail(raw: unknown): UpstreamErrorDetail {
   const body = raw as { error?: RawError | null; provider?: unknown } | null;
   const error = body?.error;
   return {
-    provider: providerOrNull(error?.metadata?.provider_name ?? body?.provider),
-    errorCode: codeOrNull(error?.code),
-    errorType: codeOrNull(error?.metadata?.error_type),
+    provider: knownProvider(error?.metadata?.provider_name ?? body?.provider),
+    errorCode: knownErrorCode(error?.code),
+    errorType: knownErrorType(error?.metadata?.error_type),
   };
 }
 
@@ -135,12 +135,18 @@ async function readErrorDetail(response: Response): Promise<UpstreamErrorDetail>
   }
 }
 
-/** Único log de erro da OpenRouter no chat: lista fechada de campos (#104). */
+/** Único log de erro da OpenRouter no chat: campos e valores fechados (#104). */
 export function logUpstreamError(
   context: { requestId: string; phase: 'open' | 'stream'; status: number; model: string },
   { provider, errorCode, errorType }: UpstreamErrorDetail,
 ): void {
-  logger.warn('openrouter.upstream_error', { ...context, provider, errorCode, errorType });
+  logger.warn('openrouter.upstream_error', {
+    ...context,
+    status: knownStatus(context.status),
+    provider,
+    errorCode,
+    errorType,
+  });
 }
 
 function upstreamError(status: number): HttpError {

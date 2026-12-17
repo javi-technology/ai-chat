@@ -1,8 +1,9 @@
 /**
- * Código de máquina: inteiro ou identificador curto. O resto (frase, data URL,
- * chave com hífen) vira `null`, para não levar conteúdo ao log.
+ * Código de máquina do runtime (Node, gRPC): inteiro ou identificador curto; o
+ * resto vira `null`. Só para erro lançado aqui: valor vindo da OpenRouter usa o
+ * vocabulário fechado (`openrouter/error-vocabulary.ts`).
  */
-export function codeOrNull(value: unknown): string | number | null {
+function codeOrNull(value: unknown): string | number | null {
   if (typeof value === 'number') return Number.isSafeInteger(value) ? value : null;
   return typeof value === 'string' && /^[A-Za-z]\w{0,63}$/.test(value) ? value : null;
 }
