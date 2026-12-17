@@ -1,9 +1,10 @@
 /** Ajudantes dos testes de layout (`*.layout.spec.ts`), só em navegador real. */
 import { page } from 'vitest/browser';
 
-/** Celular pequeno, celular comum e desktop (#95). */
+/** Celular pequeno, os dois lados do corte de 360 px e desktop (#95). */
 export const VIEWPORTS = [
   { width: 320, height: 640 },
+  { width: 359, height: 740 },
   { width: 360, height: 740 },
   { width: 1440, height: 900 },
 ] as const;

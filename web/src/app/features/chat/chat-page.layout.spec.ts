@@ -15,9 +15,12 @@ import {
 } from '../../../testing/layout';
 import { ChatPage } from './chat-page';
 
+/** Saldo largo: seis dígitos e casa decimal, `123.456,7 pontos`. */
+const BALANCE = 123_456_700_000;
+
 const CATALOG: CatalogResponse = {
   planId: 'pro',
-  balance: { availableMicropoints: 12_345_600_000, nextExpiration: null },
+  balance: { availableMicropoints: BALANCE, nextExpiration: null },
   freeModels: null,
   models: (['claude', 'gpt', 'gemini'] as const).flatMap((brand) =>
     [1_234_560_000, 20_500_000, 350_000].map((indicativeMicropoints, index) => ({
@@ -68,7 +71,7 @@ async function render() {
   await update();
   const root = fixture.nativeElement as HTMLElement;
 
-  data.balance$.next(12_345_600_000);
+  data.balance$.next(BALANCE);
   data.nextExpiration$.next({
     micropoints: 1_000_000_000,
     expiresAt: new Date('2027-03-05T15:00:00Z'),
