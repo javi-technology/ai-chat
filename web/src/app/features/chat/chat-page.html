@@ -109,12 +109,13 @@
   </aside>
 
   <main class="relative flex min-h-0 min-w-0 flex-1 flex-col bg-surface">
+    <!-- Abaixo de 360 px, texto e folgas menores: o saldo cabe sem corte (#95). -->
     <header
-      class="flex h-12 shrink-0 items-center gap-2 border-b border-border-subtle bg-surface px-3 sm:gap-3 sm:px-4"
+      class="flex h-12 shrink-0 items-center gap-2 border-b border-border-subtle bg-surface px-3 max-[359px]:gap-1 max-[359px]:px-2 sm:gap-3 sm:px-4"
     >
       <button
         type="button"
-        class="rounded-lg border border-border bg-surface px-2.5 py-1 text-sm hover:bg-surface-raised md:hidden"
+        class="rounded-lg border border-border bg-surface px-2.5 py-1 text-sm hover:bg-surface-raised max-[359px]:text-xs md:hidden"
         #conversationsToggle
         [attr.aria-controls]="conversationsPanelId"
         [attr.aria-expanded]="conversationsOpen()"
@@ -128,7 +129,7 @@
       <div #expirationArea class="relative shrink-0">
         <span
           data-testid="balance"
-          class="inline-flex items-center gap-1 rounded-full border border-border-subtle bg-surface-raised py-1 pr-1 pl-3 text-sm"
+          class="inline-flex items-center gap-1 rounded-full border border-border-subtle bg-surface-raised py-1 pr-1 pl-3 text-sm max-[359px]:text-xs"
           [class.pr-3]="!nextExpiration()"
         >
           Saldo:
