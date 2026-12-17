@@ -36,7 +36,7 @@ seção CI/CD).
 - `web/`: Angular + Tailwind CSS. Testes em `*.spec.ts` ao lado do código,
   Vitest + jsdom (`ng test`), sem navegador real. Só os `*.layout.spec.ts`
   (`test:layout`, target `test-layout` do `angular.json`) rodam em Chromium
-  headless, em 320, 360 e 1440 px (`web/src/testing/layout.ts`); mudança de
+  headless, em 320, 359, 360 e 1440 px (`web/src/testing/layout.ts`); mudança de
   layout em tela coberta roda também esse script.
 - `functions/`: Cloud Functions 2ª geração em `us-central1`,
   `codebase: "ai-chat"`. O app Express fica em `src/app.ts` (testado com

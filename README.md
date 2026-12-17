@@ -214,7 +214,7 @@ OpenRouter (público, sem chave). Código em `functions/src/catalog/sync.ts` e
 ```sh
 npm test                 # todos os workspaces
 npm test -w web          # Angular com Vitest + jsdom (sem navegador)
-npm run test:layout -w web  # estouro horizontal em Chromium headless (320, 360 e 1440 px)
+npm run test:layout -w web  # estouro horizontal em Chromium headless (320, 359, 360 e 1440 px)
 npm test -w functions    # Vitest + supertest sob os emuladores do Firestore e do Auth
 npm test -w shared       # Vitest
 ```
