@@ -75,7 +75,9 @@ seção CI/CD).
 - **Erros da API**: `{ code, message }`, `code` em inglês maiúsculo e `message`
   em pt-BR; 5xx não expõe detalhe interno.
 - **Log estruturado** com o `logger` do `firebase-functions` (evento + campos).
-  Nunca logar corpo de mensagem, token ou dado pessoal/financeiro.
+  Nunca logar corpo de mensagem, token ou dado pessoal/financeiro. Erro
+  capturado vai por `errorLogFields` (`functions/src/error-log.ts`: nome e
+  código, sem a mensagem).
 - O cliente **nunca escreve** no Firestore; as rules negam escrita.
 
 ## Notas para as próximas issues
@@ -216,7 +218,8 @@ PLAN_UNAVAILABLE`/`MODEL_UNAVAILABLE`. No emulador, `npm run seed:emulator
   teste do emulador do Auth.
 - **Guardrails (desde a #57)**: `functions/src/safety/` (ver
   `docs/guardrails-seguranca.md`). O envio verifica a entrada antes de reservar
-  (`inspectInput`) e a resposta inteira antes de entregar (`inspectOutput`); o
+  (`inspectInput`, que exige `config/safety` válido em todo envio desde a #104;
+  o `seedChat` já o grava nos testes) e a resposta inteira antes de entregar (`inspectOutput`); o
   SSE só manda `start`, um `delta` com a resposta aprovada e `done`. O
   classificador só roda quando o gatilho marca a etapa; nos testes ele é sempre
   simulado (`functions/src/testing/safety.ts`, `safetyFetch` no `createApp`) e
