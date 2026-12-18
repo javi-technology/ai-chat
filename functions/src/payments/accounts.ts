@@ -5,6 +5,7 @@ import {
   resolveEntitlement,
   type BillingAccountState,
   type BillingInterval,
+  type Entitlement,
   type ManualGrant,
   type PaidPlanId,
   type StripeState,
@@ -22,7 +23,7 @@ export interface BillingAccount extends BillingAccountState {
   lastEventCreated?: number;
   /** Troca de plano agendada para a renovação. */
   scheduledChange?: { planId: PaidPlanId; interval: BillingInterval } | null;
-  manualGrant?: StoredManualGrant;
+  manualGrant?: StoredManualGrant | null;
 }
 
 export interface StoredManualGrant extends ManualGrant {
@@ -94,18 +95,21 @@ export function blocksNewCheckout(state: StripeState | undefined): boolean {
 
 /**
  * Lê, altera e regrava a conta numa transação, recalculando o plano efetivo.
- * `mutate` devolve a conta nova (ou lança para abortar sem gravar).
+ * `mutate` devolve a conta nova (ou lança para abortar sem gravar); `alsoWrite`
+ * grava junto, na mesma transação (ex.: a auditoria da concessão manual).
  */
 export async function updateAccount(
   db: Firestore,
   uid: string,
   now: Date,
   mutate: (account: BillingAccount) => BillingAccount,
-): Promise<BillingAccount> {
+  alsoWrite?: (tx: Transaction) => void,
+): Promise<Entitlement> {
   return db.runTransaction(async (tx) => {
     const next = mutate(await readBillingAccountInTransaction(tx, db, uid));
     await writeAccount(tx, db, uid, next, now.getTime());
-    return next;
+    alsoWrite?.(tx);
+    return resolveEntitlement(next, now.getTime());
   });
 }
 

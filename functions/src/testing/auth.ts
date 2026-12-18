@@ -9,6 +9,8 @@ interface FakeTokenInput {
   phoneNumber?: string;
   /** Claim `email`. */
   email?: string;
+  /** Claim `javiChatRole` (#10). */
+  role?: string;
 }
 
 /** Token falso que `fakeVerifyIdToken` aceita; evita o emulador do Auth nos testes. */
@@ -18,8 +20,9 @@ export function fakeIdToken({
   authTime = Math.floor(Date.now() / 1000),
   phoneNumber,
   email,
+  role,
 }: FakeTokenInput): string {
-  const claims = { uid, emailVerified, authTime, phoneNumber, email };
+  const claims = { uid, emailVerified, authTime, phoneNumber, email, role };
   return `fake.${Buffer.from(JSON.stringify(claims)).toString('base64url')}`;
 }
 
@@ -32,6 +35,7 @@ export function fakeVerifyIdToken(token: string): Promise<VerifiedToken> {
     authTime: number;
     phoneNumber?: string;
     email?: string;
+    role?: string;
   };
   return Promise.resolve({
     uid: claims.uid,
@@ -39,5 +43,6 @@ export function fakeVerifyIdToken(token: string): Promise<VerifiedToken> {
     auth_time: claims.authTime,
     ...(claims.phoneNumber ? { phone_number: claims.phoneNumber } : {}),
     ...(claims.email ? { email: claims.email } : {}),
+    ...(claims.role ? { javiChatRole: claims.role } : {}),
   });
 }

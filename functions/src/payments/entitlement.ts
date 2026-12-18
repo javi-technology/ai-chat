@@ -36,7 +36,8 @@ export interface ManualGrant {
 
 export interface BillingAccountState {
   stripe?: StripeState;
-  manualGrant?: ManualGrant;
+  /** `null`: concessão revogada. */
+  manualGrant?: ManualGrant | null;
 }
 
 export interface Entitlement {

@@ -1,4 +1,4 @@
-import { Timestamp, type Firestore } from 'firebase-admin/firestore';
+import { Timestamp, type Firestore, type Transaction } from 'firebase-admin/firestore';
 import type { PlanAccumulation } from '@ai-chat/shared';
 import { writeWallet, readWalletInTransaction, walletLots, withLots, type Wallet } from './wallet';
 import { applyExpirations } from './expiration';
@@ -145,11 +145,16 @@ export interface TopUpInput {
   /** Pagamento na Stripe ou concessão manual (#10). */
   source?: 'stripe' | 'manual';
   reference?: PaymentReference;
+  /**
+   * Gravação extra na mesma transação, só quando a recarga é lançada agora
+   * (não no reenvio): a auditoria da concessão manual (#10).
+   */
+  alsoWrite?: (tx: Transaction) => void;
 }
 
 /** Lançamento `top_up`: não expira e é consumido depois da franquia. */
 export async function creditTopUp(db: Firestore, input: TopUpInput): Promise<void> {
-  const { uid, eventId, micropoints, source, reference } = input;
+  const { uid, eventId, micropoints, source, reference, alsoWrite } = input;
   if (!Number.isSafeInteger(micropoints) || micropoints <= 0) {
     throw new RangeError('Recarga precisa ser inteiro positivo de micropontos.');
   }
@@ -178,5 +183,6 @@ export async function creditTopUp(db: Firestore, input: TopUpInput): Promise<voi
       ...wallet,
       topupMicropoints: wallet.topupMicropoints + micropoints,
     });
+    alsoWrite?.(tx);
   });
 }

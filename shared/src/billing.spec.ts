@@ -89,3 +89,39 @@ describe('billingStatusSchema (#10)', () => {
     expect(billingStatusSchema.parse({ ...status, subscription: null }).subscription).toBeNull();
   });
 });
+
+describe('concessão manual (#10)', () => {
+  it('plano: uid, plano pago (ou null para revogar), fim opcional e motivo obrigatório', async () => {
+    const { adminPlanGrantRequestSchema } = await import('./billing');
+    const grant = {
+      uid: 'user-1',
+      planId: 'pro',
+      endsAt: '2027-02-01T03:00:00.000Z',
+      reason: 'Compensação por indisponibilidade',
+      requestId: REQUEST_ID,
+    };
+    expect(adminPlanGrantRequestSchema.parse(grant)).toEqual(grant);
+    expect(
+      adminPlanGrantRequestSchema.parse({ ...grant, planId: null, endsAt: null }),
+    ).toMatchObject({ planId: null, endsAt: null });
+    for (const invalid of [
+      { ...grant, reason: '' },
+      { ...grant, reason: '   ' },
+      { ...grant, planId: 'free' },
+      { ...grant, uid: '' },
+    ]) {
+      expect(adminPlanGrantRequestSchema.safeParse(invalid).success).toBe(false);
+    }
+  });
+
+  it('créditos: pontos inteiros positivos até 100.000 e motivo obrigatório', async () => {
+    const { adminCreditGrantRequestSchema, MAX_MANUAL_CREDIT_POINTS } = await import('./billing');
+    const grant = { uid: 'user-1', points: 500, reason: 'Estorno de falha', requestId: REQUEST_ID };
+    expect(adminCreditGrantRequestSchema.parse(grant)).toEqual(grant);
+    expect(MAX_MANUAL_CREDIT_POINTS).toBe(100_000);
+    for (const points of [0, -1, 1.5, 100_001]) {
+      expect(adminCreditGrantRequestSchema.safeParse({ ...grant, points }).success).toBe(false);
+    }
+    expect(adminCreditGrantRequestSchema.safeParse({ ...grant, reason: '' }).success).toBe(false);
+  });
+});

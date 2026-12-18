@@ -84,3 +84,32 @@ export const billingStatusSchema = z.object({
   subscription: subscriptionViewSchema.nullable(),
 });
 export type BillingStatus = z.infer<typeof billingStatusSchema>;
+
+/** Motivo da concessão manual: obrigatório, vai só para a auditoria. */
+const grantReasonSchema = z.string().trim().min(1).max(500);
+
+/**
+ * `POST /admin/grants/plan` (#10, suporte e admin): dá um plano pago até
+ * `endsAt` (`null`: sem fim) ou, com `planId: null`, revoga a concessão.
+ * A concessão vigente tem precedência sobre a assinatura da Stripe.
+ */
+export const adminPlanGrantRequestSchema = z.object({
+  uid: z.string().min(1).max(128),
+  planId: paidPlanIdSchema.nullable(),
+  endsAt: z.iso.datetime().nullable(),
+  reason: grantReasonSchema,
+  requestId: z.uuid(),
+});
+export type AdminPlanGrantRequest = z.infer<typeof adminPlanGrantRequestSchema>;
+
+/** Teto por concessão manual de créditos, contra erro de digitação. */
+export const MAX_MANUAL_CREDIT_POINTS = 100_000;
+
+/** `POST /admin/grants/credits` (#10): créditos como recarga (sem validade). */
+export const adminCreditGrantRequestSchema = z.object({
+  uid: z.string().min(1).max(128),
+  points: z.number().int().positive().max(MAX_MANUAL_CREDIT_POINTS),
+  reason: grantReasonSchema,
+  requestId: z.uuid(),
+});
+export type AdminCreditGrantRequest = z.infer<typeof adminCreditGrantRequestSchema>;

@@ -336,6 +336,11 @@ export function priceUnavailableError(): HttpError {
   return new HttpError(503, 'PRICE_UNAVAILABLE', 'Preço do plano indisponível.');
 }
 
+/** Rota da equipe sem o papel `support` ou `admin` (#10). */
+export function forbiddenError(): HttpError {
+  return new HttpError(403, 'FORBIDDEN', 'Acesso restrito à equipe do javi-chat.');
+}
+
 const SERVER_ERROR_MESSAGE = 'Serviço temporariamente indisponível. Tente novamente.';
 
 /**
