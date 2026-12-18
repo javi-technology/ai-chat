@@ -11,7 +11,7 @@ export const createProfileRequestSchema = z.object({
 
 export type CreateProfileRequest = z.infer<typeof createProfileRequestSchema>;
 
-/** Planos (bloco 3). Sem gateway (#10), todo perfil é `free`. */
+/** Planos (bloco 3). O plano pago vem da assinatura (#10) ou da concessão manual. */
 export const planIdSchema = z.enum(['free', 'plus', 'pro']);
 
 export type PlanId = z.infer<typeof planIdSchema>;
@@ -27,16 +27,20 @@ export const planAccumulationSchema = z.object({
 export type PlanAccumulation = z.infer<typeof planAccumulationSchema>;
 
 /**
- * Definição de cada plano (#91). Rótulo e preço são só dado de exibição: não
- * há cobrança antes do gateway (#10) nem tratamento de impostos. A franquia em
- * pontos é a referência; o valor cobrado do saldo segue o `allowanceNanoUsd`
- * de `plans/{planId}` pelo fator vigente. `accumulation: null` é franquia
- * sem acúmulo (o Free: a franquia do dia vence no fim do dia).
+ * Definição de cada plano (#91, preços da #10). Os preços são brutos finais ao
+ * cliente, com impostos e taxa da Stripe absorvidos na margem; a cobrança usa
+ * os preços cadastrados na Stripe, e estes valores são a referência de
+ * exibição. A franquia em pontos é a referência; o valor cobrado do saldo
+ * segue o `allowanceNanoUsd` de `plans/{planId}` pelo fator vigente.
+ * `accumulation: null` é franquia sem acúmulo (o Free: a franquia do dia vence
+ * no fim do dia).
  */
 export interface PlanDefinition {
   label: string;
   /** Preço mensal em centavos de real; o Free é gratuito de fato (0). */
   priceBrlCents: number;
+  /** Preço do anual em centavos de real: 12 meses pelo preço de 11 (bloco 3). */
+  annualPriceBrlCents: number;
   allowancePoints: number;
   allowancePeriod: 'day' | 'month';
   accumulation: PlanAccumulation | null;
@@ -48,20 +52,23 @@ export const PLAN_DEFINITIONS: Readonly<Record<PlanId, PlanDefinition>> = {
   free: {
     label: 'Free',
     priceBrlCents: 0,
+    annualPriceBrlCents: 0,
     allowancePoints: 30,
     allowancePeriod: 'day',
     accumulation: null,
   },
   plus: {
     label: 'Plus',
-    priceBrlCents: 2000,
+    priceBrlCents: 3000,
+    annualPriceBrlCents: 33_000,
     allowancePoints: 5000,
     allowancePeriod: 'month',
     accumulation: ACCUMULATES,
   },
   pro: {
     label: 'Pro',
-    priceBrlCents: 8000,
+    priceBrlCents: 9000,
+    annualPriceBrlCents: 99_000,
     allowancePoints: 16_000,
     allowancePeriod: 'month',
     accumulation: ACCUMULATES,
