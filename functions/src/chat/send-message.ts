@@ -11,7 +11,7 @@ import {
   type SendMessageRequest,
   type StreamEvent,
 } from '@ai-chat/shared';
-import { readPlanId } from '../abuse/rate-limit-config';
+import { readPlanAssignment } from '../abuse/rate-limit-config';
 import { currentUser } from '../auth/authenticate';
 import { markPendingCost, recordGenerationId, releaseReservation } from '../billing/reconciliation';
 import { reserve } from '../billing/reservation';
@@ -287,12 +287,12 @@ export function sendMessage({
     const body = parseBody(req.body);
     if (conversationId !== null) await requireOwnConversation(db, uid, conversationId);
 
-    const planId = await readPlanId(db, uid);
+    const { planId, source } = await readPlanAssignment(db, uid);
     const plan = await readPlan(db, planId);
     const model: CatalogEntry = await readModel(db, body.modelId);
     // Mesmo instante na franquia (baixa dos vencidos, #91) e no gatilho (#92).
     const at = now();
-    await ensureAllowance(db, uid, planId, plan, at);
+    await ensureAllowance(db, uid, planId, plan, at, source);
     // Só os modelos liberados (#102): os do plano e dos inferiores ou, para o
     // assinante que zerou, os do Free. Depois da franquia, que pode trazer saldo novo, e
     // antes de ler histórico e anexos ou conferir imagem e contexto.

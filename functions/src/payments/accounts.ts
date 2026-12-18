@@ -31,8 +31,6 @@ export interface StoredManualGrant extends ManualGrant {
   grantedAtMs: number;
 }
 
-export type PlanSource = 'stripe' | 'manual' | 'free';
-
 export function billingAccountRef(db: Firestore, uid: string) {
   return db.doc(`billingAccounts/${uid}`);
 }
