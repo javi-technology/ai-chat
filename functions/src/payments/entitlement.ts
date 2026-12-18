@@ -1,9 +1,6 @@
-import type { PlanId } from '@ai-chat/shared';
+import type { BillingInterval, PaidPlanId, PlanId } from '@ai-chat/shared';
 
-/** Plano pago: o que a assinatura e a concessão manual podem dar. */
-export type PaidPlanId = Exclude<PlanId, 'free'>;
-
-export type BillingInterval = 'month' | 'year';
+export type { BillingInterval, PaidPlanId };
 
 /** Status da assinatura na Stripe (`Subscription.status`). */
 export type StripeSubscriptionStatus =
