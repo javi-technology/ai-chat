@@ -1,6 +1,7 @@
 import { TestBed } from '@angular/core/testing';
 import { Router, provideRouter } from '@angular/router';
 import { AccountApi, ApiRequestError } from '../../core/api/account-api';
+import { BillingApi } from '../../core/billing/billing-api';
 import { AuthGateway } from '../../core/auth/auth-gateway';
 import { buttonByText, input, query, type } from '../../../testing/dom';
 import {
@@ -11,7 +12,7 @@ import {
 } from '../../../testing/fake-auth-gateway';
 import { AccountPage } from './account-page';
 
-async function render(provider: 'password' | 'google.com' = 'password') {
+async function render(provider: 'password' | 'google.com' = 'password', billingEnabled = false) {
   const auth = new FakeAuthGateway();
   auth.state.set({ ...VERIFIED_USER, signInProvider: provider });
   const api = { deleteAccount: vi.fn(() => Promise.resolve()) };
@@ -21,6 +22,10 @@ async function render(provider: 'password' | 'google.com' = 'password') {
       provideRouter([]),
       { provide: AuthGateway, useValue: auth },
       { provide: AccountApi, useValue: api },
+      {
+        provide: BillingApi,
+        useValue: { status: () => Promise.resolve({ enabled: billingEnabled }) },
+      },
     ],
   });
   const navigate = vi.spyOn(TestBed.inject(Router), 'navigateByUrl').mockResolvedValue(true);
@@ -38,6 +43,16 @@ async function openDialog(fixture: { whenStable: () => Promise<unknown> }, root:
 describe('AccountPage', () => {
   afterEach(() => {
     vi.restoreAllMocks();
+  });
+
+  it('mostra o link de planos só com a cobrança ligada (#10)', async () => {
+    const off = await render('password', false);
+    expect(off.root.querySelector('a[href="/planos"]')).toBeNull();
+    TestBed.resetTestingModule();
+
+    const on = await render('password', true);
+    await settle(on.fixture);
+    expect(on.root.querySelector('a[href="/planos"]')?.textContent).toContain('Planos e pagamento');
   });
 
   it('mostra o e-mail da conta', async () => {

@@ -1,0 +1,178 @@
+<main class="mx-auto flex min-h-dvh max-w-2xl flex-col gap-6 p-6">
+  <a routerLink="/account" class="text-sm text-primary underline">Voltar</a>
+  <h1 class="text-2xl font-semibold">Planos e pagamento</h1>
+
+  @if (notice) {
+    <p role="status" class="rounded-md border border-border bg-surface px-3 py-2 text-sm">
+      {{ notice }}
+    </p>
+  }
+  @if (error()) {
+    <p role="alert" class="text-sm text-danger">{{ error() }}</p>
+  }
+
+  @if (status(); as s) {
+    @if (!s.enabled) {
+      <p class="rounded-md border border-border bg-surface px-3 py-2 text-sm">
+        Assinaturas e recargas ainda não estão disponíveis. Por enquanto, todo mundo usa o plano
+        Free.
+      </p>
+    }
+
+    @if (current(); as sub) {
+      <section class="flex flex-col gap-2 rounded-md border border-border p-4">
+        <h2 class="text-lg font-semibold">
+          Seu plano: {{ planLabel(sub.planId) }} ({{ intervalLabel(sub.interval) }})
+        </h2>
+        @if (sub.status === 'past_due' || sub.status === 'unpaid') {
+          <p class="text-sm text-danger">
+            O pagamento não passou. Seu plano continua até {{ date(sub.graceEndsAt) }}; depois
+            disso, a conta volta ao Free. Atualize o cartão para continuar.
+          </p>
+        }
+        @if (sub.cancelAtPeriodEnd) {
+          <p class="text-sm">Cancelada: o acesso continua até {{ date(sub.currentPeriodEnd) }}.</p>
+        } @else {
+          <p class="text-sm text-text-muted">Renova em {{ date(sub.currentPeriodEnd) }}.</p>
+        }
+        @if (sub.scheduledChange; as change) {
+          <p class="text-sm">
+            Muda para {{ planLabel(change.planId) }} ({{ intervalLabel(change.interval) }}) na
+            renovação.
+          </p>
+        }
+        @if (s.enabled) {
+          <div class="flex flex-wrap gap-2">
+            <button
+              type="button"
+              class="rounded-md border border-border px-4 py-2 text-sm"
+              [disabled]="busy()"
+              (click)="updateCard()"
+            >
+              Atualizar cartão
+            </button>
+            @if (sub.cancelAtPeriodEnd) {
+              <button
+                type="button"
+                class="rounded-md border border-border px-4 py-2 text-sm"
+                [disabled]="busy()"
+                (click)="resume()"
+              >
+                Retomar assinatura
+              </button>
+            } @else {
+              <button
+                type="button"
+                class="rounded-md border border-border px-4 py-2 text-sm text-danger"
+                [disabled]="busy()"
+                (click)="cancel()"
+              >
+                Cancelar assinatura
+              </button>
+            }
+          </div>
+          <p class="text-xs text-text-muted">
+            Troca de plano e cancelamento valem só na renovação: o que você já pagou continua até o
+            fim do período.
+          </p>
+        }
+      </section>
+    }
+
+    <section class="flex flex-col gap-4">
+      <div class="flex gap-2" role="group" aria-label="Período da assinatura">
+        <button
+          type="button"
+          class="min-h-11 rounded-md border border-border px-4 py-2 text-sm"
+          [class.bg-primary]="interval() === 'month'"
+          [class.text-on-primary]="interval() === 'month'"
+          [attr.aria-pressed]="interval() === 'month'"
+          (click)="interval.set('month')"
+        >
+          Mensal
+        </button>
+        <button
+          type="button"
+          class="min-h-11 rounded-md border border-border px-4 py-2 text-sm"
+          [class.bg-primary]="interval() === 'year'"
+          [class.text-on-primary]="interval() === 'year'"
+          [attr.aria-pressed]="interval() === 'year'"
+          (click)="interval.set('year')"
+        >
+          Anual
+        </button>
+      </div>
+      @if (interval() === 'year') {
+        <p class="text-sm text-text-muted">12 meses pelo preço de 11, pagos de uma vez.</p>
+      }
+      <div class="grid gap-4 sm:grid-cols-2">
+        @for (plan of s.plans; track plan.planId) {
+          <article class="flex flex-col gap-2 rounded-md border border-border p-4">
+            <h2 class="text-lg font-semibold">{{ plan.label }}</h2>
+            <p class="text-xl font-semibold">{{ price(plan) }}</p>
+            <p class="text-sm text-text-muted">{{ points(plan) }}</p>
+            @if (s.enabled) {
+              @if (current(); as sub) {
+                @if (
+                  !sub.cancelAtPeriodEnd &&
+                  (sub.planId !== plan.planId || sub.interval !== interval())
+                ) {
+                  <button
+                    type="button"
+                    class="mt-auto rounded-md border border-border px-4 py-2 text-sm"
+                    [disabled]="busy()"
+                    (click)="changePlan(plan.planId)"
+                  >
+                    Mudar para {{ plan.label }} na renovação
+                  </button>
+                }
+              } @else {
+                <button
+                  type="button"
+                  data-action="subscribe"
+                  class="mt-auto rounded-md bg-primary px-4 py-2 font-medium text-on-primary disabled:opacity-50"
+                  [disabled]="busy()"
+                  (click)="subscribe(plan.planId)"
+                >
+                  Assinar {{ plan.label }}
+                </button>
+              }
+            }
+          </article>
+        }
+      </div>
+      @if (s.enabled) {
+        <p class="text-xs text-text-muted">Assinatura só com cartão.</p>
+      }
+    </section>
+
+    @if (s.enabled) {
+      <section class="flex flex-col gap-3 border-t border-border pt-6">
+        <h2 class="text-lg font-semibold">Recarga avulsa</h2>
+        <p class="text-sm text-text-muted">
+          Pontos extras que não vencem e são usados depois da franquia do plano. Cartão ou Pix.
+        </p>
+        <label class="flex flex-col gap-1 text-sm" for="top-up-amount">
+          Valor em reais
+          <input
+            id="top-up-amount"
+            name="amount"
+            inputmode="decimal"
+            class="rounded-md border border-border bg-surface px-3 py-2"
+            [formControl]="amount"
+          />
+        </label>
+        <button
+          type="button"
+          class="self-start rounded-md bg-primary px-4 py-2 font-medium text-on-primary disabled:opacity-50"
+          [disabled]="busy()"
+          (click)="topUp()"
+        >
+          Recarregar
+        </button>
+      </section>
+    }
+  } @else if (!error()) {
+    <p class="text-sm text-text-muted">Carregando…</p>
+  }
+</main>
