@@ -3,7 +3,7 @@ import type { Firestore } from 'firebase-admin/firestore';
 import { conversationTitleRequestSchema, summarizeBalance } from '@ai-chat/shared';
 import { MemoryRateLimiter } from '../abuse/memory-limiter';
 import { detectAutomation, rateLimitMessages } from '../abuse/rate-limit';
-import { readPlanId } from '../abuse/rate-limit-config';
+import { readPlanAssignment } from '../abuse/rate-limit-config';
 import { requireAiChatUser } from '../account/require-user';
 import { currentUser, type VerifyIdToken } from '../auth/authenticate';
 import { readCurrentConversionRate } from '../billing/conversion-rate';
@@ -49,10 +49,10 @@ export function chatRoutes({
 
   router.get('/catalog', ...chatUser, async (_req, res) => {
     const { uid } = currentUser(res);
-    const planId = await readPlanId(db, uid);
+    const { planId, source } = await readPlanAssignment(db, uid);
     const plan = await readPlan(db, planId);
     // A franquia entra antes de a tela ler o saldo, não só no primeiro envio.
-    await ensureAllowance(db, uid, planId, plan, now());
+    await ensureAllowance(db, uid, planId, plan, now(), source);
     const [models, { pointsPerUsd }, wallet] = await Promise.all([
       listModels(db),
       db.runTransaction((tx) => readCurrentConversionRate(tx, db), { readOnly: true }),

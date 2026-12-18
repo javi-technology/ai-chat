@@ -8,6 +8,9 @@ import type { SendOobEmail } from './auth/oob-email';
 import { chatRoutes } from './chat/routes';
 import { corsFor } from './cors';
 import { errorHandler } from './errors';
+import { adminRoutes } from './payments/admin-routes';
+import type { StripeGateway } from './payments/gateway';
+import { billingRoutes } from './payments/routes';
 
 /** Dependências externas do app, injetadas para os testes. */
 export interface AppDeps {
@@ -30,6 +33,32 @@ export interface AppDeps {
   now?: () => Date;
   /** Origens liberadas no CORS (site `javi-chat` do Hosting). */
   allowedOrigins?: readonly string[];
+  /**
+   * Cobrança pela Stripe (#10). Ausente, fica desligada e nada chega à Stripe;
+   * a concessão manual funciona sempre.
+   */
+  billing?: {
+    gateway: StripeGateway;
+    /** `BILLING_ENABLED`. */
+    enabled: () => boolean;
+    /** Origem do site, para os retornos do checkout e do portal. */
+    appBaseUrl: string;
+  };
+}
+
+/** Sem cobrança configurada, toda chamada à Stripe falha fechado. */
+function disabledGateway(): StripeGateway {
+  const fail = () => Promise.reject(new Error('Cobrança não configurada.'));
+  return {
+    retrieveSubscription: fail,
+    createCustomer: fail,
+    createCheckoutSession: fail,
+    scheduleChangeAtRenewal: fail,
+    clearScheduledChange: fail,
+    setCancelAtPeriodEnd: fail,
+    cancelSubscriptionNow: fail,
+    createPortalSession: fail,
+  };
 }
 
 /** App Express servido pela função `chatApi`. */
@@ -45,6 +74,7 @@ export function createApp({
   protectedValues = () => [],
   now = () => new Date(),
   allowedOrigins = [],
+  billing = { gateway: disabledGateway(), enabled: () => false, appBaseUrl: '' },
 }: AppDeps): Express {
   const app = express();
   app.disable('x-powered-by');
@@ -75,6 +105,18 @@ export function createApp({
       protectedValues,
     }),
   );
+
+  app.use(
+    billingRoutes({
+      db,
+      verifyIdToken,
+      now,
+      gateway: billing.gateway,
+      billingEnabled: billing.enabled,
+      appBaseUrl: billing.appBaseUrl,
+    }),
+  );
+  app.use(adminRoutes({ db, verifyIdToken, now }));
 
   app.use((_req, res) => {
     res.status(404).json({ code: 'ROUTE_NOT_FOUND', message: 'Rota não encontrada.' });

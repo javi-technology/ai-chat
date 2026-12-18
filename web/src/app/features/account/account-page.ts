@@ -3,6 +3,7 @@ import { FormControl, ReactiveFormsModule } from '@angular/forms';
 import { Router, RouterLink } from '@angular/router';
 import { AccountApi, ApiRequestError } from '../../core/api/account-api';
 import { AuthGateway } from '../../core/auth/auth-gateway';
+import { BillingApi } from '../../core/billing/billing-api';
 import { authErrorMessage } from '../../core/auth/auth-errors';
 import { ConfirmDialog } from '../../shared/confirm-dialog/confirm-dialog';
 
@@ -20,6 +21,19 @@ export class AccountPage {
   protected readonly deleting = signal(false);
   protected readonly error = signal<string | null>(null);
   protected readonly password = new FormControl('', { nonNullable: true });
+  /** Link de planos só com a cobrança ligada (`BILLING_ENABLED`, #10). */
+  protected readonly billingEnabled = signal(false);
+
+  constructor() {
+    inject(BillingApi)
+      .status()
+      .then((status) => {
+        this.billingEnabled.set(status.enabled);
+      })
+      .catch(() => {
+        // Sem o status, o link fica escondido; a conta continua funcionando.
+      });
+  }
 
   protected needsPassword(): boolean {
     return this.user()?.signInProvider === 'password';

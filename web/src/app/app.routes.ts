@@ -15,6 +15,12 @@ export const routes: Routes = [
     title: 'Minha conta · javi-chat',
   },
   {
+    path: 'planos',
+    loadComponent: () => import('./features/plans/plans-page').then((m) => m.PlansPage),
+    canActivate: [verifiedGuard],
+    title: 'Planos e pagamento · javi-chat',
+  },
+  {
     path: 'complete-signup',
     loadComponent: () =>
       import('./features/auth/complete-signup-page').then((m) => m.CompleteSignupPage),

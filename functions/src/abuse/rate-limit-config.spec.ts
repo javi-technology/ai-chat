@@ -2,6 +2,7 @@ import { logger } from 'firebase-functions';
 import { testDb, testUid } from '../testing/firestore';
 import {
   DEFAULT_RATE_LIMITS,
+  readPlanAssignment,
   readPlanId,
   readRateLimits,
   type RateLimits,
@@ -89,5 +90,25 @@ describe('readPlanId', () => {
 
     expect(await readPlanId(db, uid)).toBe('free');
     expect(warn).toHaveBeenCalledWith('rate_limit.unknown_plan', { uid });
+  });
+});
+
+describe('readPlanAssignment (#10)', () => {
+  it('lê o plano e a origem (stripe, manual ou free)', async () => {
+    const uid = testUid();
+    await db.doc(`users/${uid}`).set({ planId: 'plus', planSource: 'stripe' });
+    expect(await readPlanAssignment(db, uid)).toEqual({ planId: 'plus', source: 'stripe' });
+  });
+
+  it('plano pago sem origem gravada (anterior ao gateway) conta como concessão manual', async () => {
+    const uid = testUid();
+    await db.doc(`users/${uid}`).set({ planId: 'pro' });
+    expect(await readPlanAssignment(db, uid)).toEqual({ planId: 'pro', source: 'manual' });
+  });
+
+  it('Free sem origem gravada é free', async () => {
+    const uid = testUid();
+    await db.doc(`users/${uid}`).set({ termsVersion: 'v1' });
+    expect(await readPlanAssignment(db, uid)).toEqual({ planId: 'free', source: 'free' });
   });
 });

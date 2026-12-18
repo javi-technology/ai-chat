@@ -245,6 +245,21 @@ PLAN_UNAVAILABLE`/`MODEL_UNAVAILABLE`. No emulador, `npm run seed:emulator
   `[imagem]` e a resposta a uma mensagem com imagem é sempre classificada. No
   web, o `ImageEncoder` reduz e recomprime (falso nos testes, o jsdom não tem
   canvas).
+- **Cobrança (desde a #10)**: Stripe em `functions/src/payments/`, atrás de
+  `BILLING_ENABLED` (desligada por padrão; ver README, "Cobrança pela
+  Stripe"). O cliente Stripe é o `StripeGateway` injetado (`gateway.ts`); nos
+  testes, sempre o `fakeGateway` de `functions/src/testing/stripe.ts`, nunca a
+  API real. O webhook (`stripeWebhook`, `webhook-app.ts` e `webhook.ts`) confere
+  a assinatura, registra cada evento em `stripeEvents/{id}` (replay) e só aplica
+  estado de assinatura com `created` igual ou mais novo (`syncSubscription`).
+  O plano efetivo sai de `resolveEntitlement` (`entitlement.ts`): concessão
+  manual vigente, depois a Stripe (carência de 7 dias no `past_due`,
+  cancelamento no fim do período); fica em `billingAccounts/{uid}` e é copiado
+  em `users/{uid}.planId` com `planSource`. Assinante `stripe` recebe a
+  franquia no `invoice.paid` de cada ciclo (`allowance-<assinatura>-<dia>`),
+  não por mês civil (`ensureAllowance` pula). A `revisarAssinaturas` (de hora em
+  hora) rebaixa sem evento. Concessão manual em `/admin/grants/*`, com o claim
+  `javiChatRole` e auditoria em `adminAudit`. Log sem payload da Stripe.
 - **E-mails do Auth (desde a #8)**: nova senha e reenvio da verificação vão
   por `POST /auth/password-reset` e `POST /auth/verification-email`
   (`functions/src/auth/email-routes.ts`), com limite por IP e HMAC do e-mail

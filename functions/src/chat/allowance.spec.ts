@@ -50,4 +50,24 @@ describe('ensureAllowance (#91)', () => {
     ]);
     expect(await readWallet(db, uid)).toMatchObject({ franchiseMicropoints: 1_000_000 });
   });
+
+  it('plano pago pela Stripe não recebe pacote por mês civil: vem do ciclo pago (#10)', async () => {
+    const uid = testUid();
+    const plan = await readPlan(db, 'plus');
+
+    await ensureAllowance(db, uid, 'plus', plan, new Date('2026-12-05T15:00:00Z'), 'stripe');
+
+    expect((await db.doc(`wallets/${uid}`).get()).exists).toBe(false);
+  });
+
+  it('plano pago por concessão manual segue o mês civil (#10)', async () => {
+    const uid = testUid();
+    const plan = await readPlan(db, 'plus');
+
+    await ensureAllowance(db, uid, 'plus', plan, new Date('2026-12-05T15:00:00Z'), 'manual');
+
+    expect(await lotsOf(uid)).toEqual([
+      ['2026-12', 'monthly', 1_000_000, '2027-03-05T15:00:00.000Z'],
+    ]);
+  });
 });

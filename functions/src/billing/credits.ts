@@ -1,4 +1,4 @@
-import { Timestamp, type Firestore } from 'firebase-admin/firestore';
+import { Timestamp, type Firestore, type Transaction } from 'firebase-admin/firestore';
 import type { PlanAccumulation } from '@ai-chat/shared';
 import { writeWallet, readWalletInTransaction, walletLots, withLots, type Wallet } from './wallet';
 import { applyExpirations } from './expiration';
@@ -6,7 +6,7 @@ import { LEGACY_LOT_ID, addMonths, creditLot, type FranchiseLot } from './lots';
 import { nextSaoPauloDayStart } from './period';
 import { nanoUsdToMicropoints } from './conversion';
 import { readCurrentConversionRate } from './conversion-rate';
-import { createLedgerEntry, ledgerEntryRef } from './ledger';
+import { createLedgerEntry, ledgerEntryRef, type PaymentReference } from './ledger';
 
 export async function readWallet(db: Firestore, uid: string): Promise<Wallet> {
   return db.runTransaction((tx) => readWalletInTransaction(tx, db, uid), { readOnly: true });
@@ -24,6 +24,8 @@ export interface AllowanceInput {
    */
   accumulation?: PlanAccumulation | null;
   now?: Date;
+  /** Fatura e evento da Stripe que pagaram o ciclo (#10). */
+  reference?: PaymentReference;
 }
 
 /**
@@ -109,6 +111,7 @@ export async function creditAllowance(db: Firestore, input: AllowanceInput): Pro
         type: 'allowance',
         source: 'plan',
         requestId,
+        ...(input.reference ?? {}),
         ...(granted.credit > 0
           ? { lotId: periodId, lotExpiresAt: Timestamp.fromMillis(expiresAtMs) }
           : {}),
@@ -139,11 +142,19 @@ export interface TopUpInput {
   /** Id do evento do gateway; torna o crédito idempotente. */
   eventId: string;
   micropoints: number;
+  /** Pagamento na Stripe ou concessão manual (#10). */
+  source?: 'stripe' | 'manual';
+  reference?: PaymentReference;
+  /**
+   * Gravação extra na mesma transação, só quando a recarga é lançada agora
+   * (não no reenvio): a auditoria da concessão manual (#10).
+   */
+  alsoWrite?: (tx: Transaction) => void;
 }
 
 /** Lançamento `top_up`: não expira e é consumido depois da franquia. */
 export async function creditTopUp(db: Firestore, input: TopUpInput): Promise<void> {
-  const { uid, eventId, micropoints } = input;
+  const { uid, eventId, micropoints, source, reference, alsoWrite } = input;
   if (!Number.isSafeInteger(micropoints) || micropoints <= 0) {
     throw new RangeError('Recarga precisa ser inteiro positivo de micropontos.');
   }
@@ -157,6 +168,8 @@ export async function creditTopUp(db: Firestore, input: TopUpInput): Promise<voi
       uid,
       type: 'top_up',
       requestId: eventId,
+      ...(source ? { source } : {}),
+      ...(reference ?? {}),
       amountMicropoints: micropoints,
       franchiseMicropoints: 0,
       topupMicropoints: micropoints,
@@ -170,5 +183,6 @@ export async function creditTopUp(db: Firestore, input: TopUpInput): Promise<voi
       ...wallet,
       topupMicropoints: wallet.topupMicropoints + micropoints,
     });
+    alsoWrite?.(tx);
   });
 }

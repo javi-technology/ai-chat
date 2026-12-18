@@ -9,7 +9,7 @@ function route(path: string): Route {
 }
 
 describe('routes', () => {
-  it.each(['', 'account', 'complete-signup', 'verify-phone'])(
+  it.each(['', 'account', 'planos', 'complete-signup', 'verify-phone'])(
     'protege %s com e-mail verificado',
     (path) => {
       expect(route(path).canActivate).toEqual([verifiedGuard]);
@@ -27,6 +27,7 @@ describe('routes', () => {
   it.each([
     ['', 'javi-chat'],
     ['account', 'Minha conta · javi-chat'],
+    ['planos', 'Planos e pagamento · javi-chat'],
     ['complete-signup', 'Concluir cadastro · javi-chat'],
     ['verify-phone', 'Confirme seu celular · javi-chat'],
     ['verify-email', 'Confirme seu e-mail · javi-chat'],

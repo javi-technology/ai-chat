@@ -7,13 +7,18 @@ const SAO_PAULO_DATE = new Intl.DateTimeFormat('en-CA', {
   day: '2-digit',
 });
 
+/** Dia civil (`AAAA-MM-DD`) do instante em America/Sao_Paulo. */
+export function saoPauloDate(ms: number): string {
+  return SAO_PAULO_DATE.format(ms);
+}
+
 /**
  * Período da franquia (bloco 2): diária no Free (`AAAA-MM-DD`) e mensal nos
  * pagos (`AAAA-MM`, mês civil até existir gateway), sempre em
  * America/Sao_Paulo. Vira o id `allowance-<período>_allowance` no ledger.
  */
 export function allowancePeriodId(planId: PlanId, now: Date): string {
-  const day = SAO_PAULO_DATE.format(now);
+  const day = saoPauloDate(now.getTime());
   return planId === 'free' ? day : day.slice(0, 7);
 }
 

@@ -81,6 +81,26 @@ describe('requireAiChatUser', () => {
     expect(response.status).toBe(200);
   });
 
+  it('com requirePhone: false, deixa o Free sem telefone passar (pagamentos, #10)', async () => {
+    const uid = testUid();
+    await db.doc(`users/${uid}`).set({ termsVersion: 'v1' });
+    const app = express();
+    app.post(
+      '/billing',
+      ...requireAiChatUser({ db, verifyIdToken: fakeVerifyIdToken, requirePhone: false }),
+      (_req, res) => {
+        res.json({ uid: currentUser(res).uid });
+      },
+    );
+    app.use(errorHandler);
+
+    const response = await request(app)
+      .post('/billing')
+      .set('Authorization', `Bearer ${fakeIdToken({ uid })}`);
+
+    expect(response.status).toBe(200);
+  });
+
   it('recusa com 409 ACCOUNT_DELETION_PENDING com exclusão pendente', async () => {
     const uid = testUid();
     await db.doc(`accountDeletions/${uid}`).set({ uid });

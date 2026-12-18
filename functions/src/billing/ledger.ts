@@ -25,9 +25,14 @@ export interface LedgerEntry {
   requestId: string;
   /**
    * Origem do `allowance`: franquia do plano (`plan`) ou cota diária do Free
-   * dada ao assinante que zerou (`free_quota`). Só nos lançamentos `allowance`.
+   * dada ao assinante que zerou (`free_quota`). No `top_up` (#10): pagamento
+   * na Stripe (`stripe`) ou concessão manual do suporte (`manual`).
    */
-  source?: 'plan' | 'free_quota';
+  source?: 'plan' | 'free_quota' | 'stripe' | 'manual';
+  /** Evento da Stripe que gerou o lançamento (#10); ausente fora do gateway. */
+  gatewayEventId?: string;
+  /** Fatura, sessão de checkout ou cobrança da Stripe (ou id da concessão manual). */
+  gatewayObjectId?: string;
   /** Pacote de franquia criado (`allowance` do plano) ou baixado (`expiration`) (#91). */
   lotId?: string;
   /** Validade do pacote criado; só no `allowance` do plano (#91). */
@@ -53,6 +58,12 @@ export interface LedgerEntry {
   tokensOut: number | null;
   /** Tokens de raciocínio do consumo; `null` sem dado (nunca zero suposto). */
   reasoningTokens?: number | null;
+}
+
+/** Rastro do pagamento que originou o lançamento (#10). */
+export interface PaymentReference {
+  gatewayEventId: string;
+  gatewayObjectId: string;
 }
 
 function ledgerEntryPath(uid: string, requestId: string, kind: LedgerEntryType): string {

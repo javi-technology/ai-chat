@@ -1,0 +1,179 @@
+import { Timestamp } from 'firebase-admin/firestore';
+import { testDb, testUid } from '../testing/firestore';
+import { GRACE_PERIOD_MS } from './entitlement';
+import { billingAccountRef, reviewDueAccounts, syncSubscription } from './accounts';
+import type { SubscriptionSnapshot } from './stripe-mapper';
+
+const db = testDb();
+const DAY = 86_400_000;
+const T0 = 1_798_000_000; // segundos (created da Stripe)
+
+async function seedProfile(uid: string, planId?: string) {
+  await db.doc(`users/${uid}`).set({
+    termsVersion: 'v1',
+    privacyVersion: 'v1',
+    termsAcceptedAt: Timestamp.now(),
+    ...(planId ? { planId } : {}),
+  });
+}
+
+function snapshot(
+  uid: string,
+  overrides: Partial<SubscriptionSnapshot> = {},
+): SubscriptionSnapshot {
+  return {
+    uid,
+    customerId: 'cus_1',
+    subscriptionId: 'sub_1',
+    status: 'active',
+    planId: 'plus',
+    interval: 'month',
+    currentPeriodStartMs: T0 * 1000,
+    currentPeriodEndMs: T0 * 1000 + 30 * DAY,
+    cancelAtPeriodEnd: false,
+    ...overrides,
+  };
+}
+
+async function profile(uid: string) {
+  return (await db.doc(`users/${uid}`).get()).data();
+}
+
+describe('syncSubscription', () => {
+  it('grava a assinatura e passa o plano pago ao perfil, com a origem stripe', async () => {
+    const uid = testUid();
+    await seedProfile(uid);
+
+    await expect(
+      syncSubscription(db, { uid, snapshot: snapshot(uid), eventCreated: T0 }),
+    ).resolves.toBe('applied');
+
+    expect(await profile(uid)).toMatchObject({ planId: 'plus', planSource: 'stripe' });
+    const account = (await billingAccountRef(db, uid).get()).data();
+    expect(account).toMatchObject({
+      stripeCustomerId: 'cus_1',
+      lastEventCreated: T0,
+      planId: 'plus',
+      reviewAt: null,
+      stripe: { subscriptionId: 'sub_1', status: 'active', planId: 'plus', pastDueSinceMs: null },
+    });
+  });
+
+  it('fora de ordem: evento mais antigo que o último aplicado é ignorado', async () => {
+    const uid = testUid();
+    await seedProfile(uid);
+    await syncSubscription(db, {
+      uid,
+      snapshot: snapshot(uid, { planId: 'pro' }),
+      eventCreated: T0 + 10,
+    });
+
+    await expect(
+      syncSubscription(db, {
+        uid,
+        snapshot: snapshot(uid, { status: 'incomplete' }),
+        eventCreated: T0,
+      }),
+    ).resolves.toBe('stale');
+
+    expect(await profile(uid)).toMatchObject({ planId: 'pro' });
+    expect((await billingAccountRef(db, uid).get()).get('lastEventCreated')).toBe(T0 + 10);
+  });
+
+  it('past_due guarda o início da falha, mantém o plano na carência e o ativo limpa', async () => {
+    const uid = testUid();
+    await seedProfile(uid);
+    const pastDue = snapshot(uid, { status: 'past_due' });
+
+    await syncSubscription(db, { uid, snapshot: pastDue, eventCreated: T0 });
+    await syncSubscription(db, { uid, snapshot: pastDue, eventCreated: T0 + 3600 });
+
+    const account = (await billingAccountRef(db, uid).get()).data();
+    expect(account?.['stripe']).toMatchObject({ pastDueSinceMs: T0 * 1000 });
+    expect(account?.['reviewAt']).toEqual(Timestamp.fromMillis(T0 * 1000 + GRACE_PERIOD_MS));
+    expect(await profile(uid)).toMatchObject({ planId: 'plus' });
+
+    await syncSubscription(db, { uid, snapshot: snapshot(uid), eventCreated: T0 + 7200 });
+    expect((await billingAccountRef(db, uid).get()).get('stripe.pastDueSinceMs')).toBeNull();
+  });
+
+  it('assinatura antiga encerrada não derruba a nova assinatura em vigor', async () => {
+    const uid = testUid();
+    await seedProfile(uid);
+    await syncSubscription(db, {
+      uid,
+      snapshot: snapshot(uid, { subscriptionId: 'sub_2' }),
+      eventCreated: T0,
+    });
+
+    await expect(
+      syncSubscription(db, {
+        uid,
+        snapshot: snapshot(uid, { subscriptionId: 'sub_1', status: 'canceled' }),
+        eventCreated: T0 + 5,
+      }),
+    ).resolves.toBe('superseded');
+    expect(await profile(uid)).toMatchObject({ planId: 'plus' });
+  });
+
+  it('a renovação com o plano agendado aplica a troca e limpa o agendamento', async () => {
+    const uid = testUid();
+    await seedProfile(uid);
+    await syncSubscription(db, { uid, snapshot: snapshot(uid), eventCreated: T0 });
+    await billingAccountRef(db, uid).update({
+      scheduledChange: { planId: 'pro', interval: 'year' },
+    });
+
+    await syncSubscription(db, {
+      uid,
+      snapshot: snapshot(uid, { planId: 'pro', interval: 'month' }),
+      eventCreated: T0 + 1,
+    });
+    expect((await billingAccountRef(db, uid).get()).get('scheduledChange')).toEqual({
+      planId: 'pro',
+      interval: 'year',
+    });
+
+    await syncSubscription(db, {
+      uid,
+      snapshot: snapshot(uid, { planId: 'pro', interval: 'year' }),
+      eventCreated: T0 + 2,
+    });
+    expect((await billingAccountRef(db, uid).get()).get('scheduledChange')).toBeNull();
+    expect(await profile(uid)).toMatchObject({ planId: 'pro' });
+  });
+
+  it('sem perfil, não cria users/{uid}', async () => {
+    const uid = testUid();
+    await syncSubscription(db, { uid, snapshot: snapshot(uid), eventCreated: T0 });
+    expect((await db.doc(`users/${uid}`).get()).exists).toBe(false);
+    expect((await billingAccountRef(db, uid).get()).get('planId')).toBe('plus');
+  });
+});
+
+describe('reviewDueAccounts', () => {
+  it('rebaixa para o Free quem passou da carência, sem mexer em quem ainda está nela', async () => {
+    const late = testUid();
+    const inGrace = testUid();
+    await seedProfile(late);
+    await seedProfile(inGrace);
+    const failedAt = T0;
+    await syncSubscription(db, {
+      uid: late,
+      snapshot: snapshot(late, { status: 'past_due' }),
+      eventCreated: failedAt,
+    });
+    await syncSubscription(db, {
+      uid: inGrace,
+      snapshot: snapshot(inGrace, { status: 'past_due' }),
+      eventCreated: failedAt + 3 * 86_400,
+    });
+
+    const reviewed = await reviewDueAccounts(db, new Date(failedAt * 1000 + GRACE_PERIOD_MS));
+
+    expect(reviewed).toBeGreaterThanOrEqual(1);
+    expect(await profile(late)).toMatchObject({ planId: 'free', planSource: 'free' });
+    expect((await billingAccountRef(db, late).get()).get('reviewAt')).toBeNull();
+    expect(await profile(inGrace)).toMatchObject({ planId: 'plus' });
+  });
+});

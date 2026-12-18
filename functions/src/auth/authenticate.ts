@@ -10,6 +10,18 @@ export interface VerifiedToken {
   auth_time: number;
   /** Telefone vinculado ao usuário do Auth (verificado por SMS). */
   phone_number?: string;
+  /**
+   * Papel no javi-chat (#10), custom claim com prefixo do produto porque o
+   * Auth é compartilhado com outros apps.
+   */
+  javiChatRole?: unknown;
+}
+
+/** Papéis da equipe: concessão manual de plano e créditos (#10). */
+export type StaffRole = 'support' | 'admin';
+
+function staffRoleOf(claim: unknown): StaffRole | null {
+  return claim === 'support' || claim === 'admin' ? claim : null;
 }
 
 /** `auth.verifyIdToken` do Admin SDK, injetado para os testes não dependerem do Auth. */
@@ -25,6 +37,8 @@ export interface AuthenticatedUser {
   authTime: number;
   /** Há telefone vinculado ao login (claim `phone_number`). */
   phoneVerified: boolean;
+  /** Papel da equipe (claim `javiChatRole`); `null` para usuário comum. */
+  role: StaffRole | null;
 }
 
 const BEARER = /^Bearer (\S+)$/;
@@ -58,6 +72,7 @@ export function authenticate(verifyIdToken: VerifyIdToken): RequestHandler {
       emailVerified: token.email_verified === true,
       authTime: token.auth_time,
       phoneVerified: typeof token.phone_number === 'string' && token.phone_number !== '',
+      role: staffRoleOf(token.javiChatRole),
     };
     res.locals['user'] = user;
     next();

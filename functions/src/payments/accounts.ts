@@ -1,0 +1,192 @@
+import { Timestamp, type Firestore, type Transaction } from 'firebase-admin/firestore';
+import { logger } from 'firebase-functions';
+import { planIdSchema, type PlanId } from '@ai-chat/shared';
+import {
+  resolveEntitlement,
+  type BillingAccountState,
+  type BillingInterval,
+  type Entitlement,
+  type ManualGrant,
+  type PaidPlanId,
+  type StripeState,
+} from './entitlement';
+import type { SubscriptionSnapshot } from './stripe-mapper';
+
+/**
+ * `billingAccounts/{uid}` (#10): cliente e assinatura da Stripe, concessão
+ * manual e o plano efetivo. Só as Functions leem e escrevem; o plano que o
+ * resto do app usa é copiado em `users/{uid}.planId` (com `planSource`).
+ */
+export interface BillingAccount extends BillingAccountState {
+  stripeCustomerId?: string;
+  /** `created` (segundos) do último evento da Stripe aplicado: ordena os eventos. */
+  lastEventCreated?: number;
+  /** Troca de plano agendada para a renovação. */
+  scheduledChange?: { planId: PaidPlanId; interval: BillingInterval } | null;
+  manualGrant?: StoredManualGrant | null;
+}
+
+export interface StoredManualGrant extends ManualGrant {
+  grantedBy: string;
+  reason: string;
+  grantedAtMs: number;
+}
+
+export function billingAccountRef(db: Firestore, uid: string) {
+  return db.doc(`billingAccounts/${uid}`);
+}
+
+export async function readBillingAccountInTransaction(
+  tx: Transaction,
+  db: Firestore,
+  uid: string,
+): Promise<BillingAccount> {
+  return (await tx.get(billingAccountRef(db, uid))).data() ?? {};
+}
+
+/**
+ * Recalcula o plano efetivo e grava a conta e o perfil na transação. Todas as
+ * leituras precisam vir antes: lê o perfil aqui e só depois escreve. Sem
+ * perfil (`users/{uid}`), só a conta é gravada.
+ */
+export async function writeAccount(
+  tx: Transaction,
+  db: Firestore,
+  uid: string,
+  account: BillingAccount,
+  nowMs: number,
+): Promise<void> {
+  const profileRef = db.doc(`users/${uid}`);
+  const profile = await tx.get(profileRef);
+  const entitlement = resolveEntitlement(account, nowMs);
+  tx.set(billingAccountRef(db, uid), {
+    ...account,
+    planId: entitlement.planId,
+    planSource: entitlement.source,
+    reviewAt: entitlement.reviewAtMs === null ? null : Timestamp.fromMillis(entitlement.reviewAtMs),
+    updatedAt: Timestamp.fromMillis(nowMs),
+  });
+  if (!profile.exists) return;
+  const parsed = planIdSchema.safeParse(profile.get('planId'));
+  const current: PlanId = parsed.success ? parsed.data : 'free';
+  const currentSource: unknown = profile.get('planSource');
+  if (current === entitlement.planId && currentSource === entitlement.source) return;
+  tx.update(profileRef, { planId: entitlement.planId, planSource: entitlement.source });
+  if (current !== entitlement.planId) {
+    logger.info('billing.plan_changed', {
+      uid,
+      from: current,
+      to: entitlement.planId,
+      source: entitlement.source,
+    });
+  }
+}
+
+const TERMINAL = new Set(['canceled', 'incomplete_expired']);
+
+function inForce(state: StripeState | undefined): boolean {
+  return state !== undefined && !TERMINAL.has(state.status);
+}
+
+/** Assinatura que impede um checkout novo: em vigor e já paga alguma vez. */
+export function blocksNewCheckout(state: StripeState | undefined): boolean {
+  return inForce(state) && state?.status !== 'incomplete';
+}
+
+/**
+ * Lê, altera e regrava a conta numa transação, recalculando o plano efetivo.
+ * `mutate` devolve a conta nova (ou lança para abortar sem gravar); `alsoWrite`
+ * grava junto, na mesma transação (ex.: a auditoria da concessão manual).
+ */
+export async function updateAccount(
+  db: Firestore,
+  uid: string,
+  now: Date,
+  mutate: (account: BillingAccount) => BillingAccount,
+  alsoWrite?: (tx: Transaction) => void,
+): Promise<Entitlement> {
+  return db.runTransaction(async (tx) => {
+    const next = mutate(await readBillingAccountInTransaction(tx, db, uid));
+    await writeAccount(tx, db, uid, next, now.getTime());
+    alsoWrite?.(tx);
+    return resolveEntitlement(next, now.getTime());
+  });
+}
+
+export interface SyncSubscriptionInput {
+  uid: string;
+  snapshot: SubscriptionSnapshot;
+  /** `created` do evento da Stripe, em segundos. */
+  eventCreated: number;
+}
+
+/**
+ * Aplica o estado da assinatura (#10). Evento mais antigo que o último
+ * aplicado é ignorado (`stale`): a Stripe não garante ordem. Assinatura
+ * encerrada que não é a vigente também (`superseded`). A falha de pagamento
+ * guarda o instante do primeiro `past_due` (o `created` do evento), que conta
+ * a carência; o pagamento em dia limpa.
+ */
+export async function syncSubscription(
+  db: Firestore,
+  { uid, snapshot, eventCreated }: SyncSubscriptionInput,
+): Promise<'applied' | 'stale' | 'superseded'> {
+  return db.runTransaction(async (tx) => {
+    const account = await readBillingAccountInTransaction(tx, db, uid);
+    if ((account.lastEventCreated ?? -Infinity) > eventCreated) return 'stale';
+    const previous = account.stripe;
+    if (
+      previous &&
+      previous.subscriptionId !== snapshot.subscriptionId &&
+      inForce(previous) &&
+      TERMINAL.has(snapshot.status)
+    ) {
+      return 'superseded';
+    }
+    const failing = snapshot.status === 'past_due' || snapshot.status === 'unpaid';
+    const samePrevious =
+      previous?.subscriptionId === snapshot.subscriptionId ? previous : undefined;
+    const { customerId, ...state } = snapshot;
+    const stripe: StripeState = {
+      subscriptionId: state.subscriptionId,
+      status: state.status,
+      planId: state.planId,
+      interval: state.interval,
+      currentPeriodStartMs: state.currentPeriodStartMs,
+      currentPeriodEndMs: state.currentPeriodEndMs,
+      cancelAtPeriodEnd: state.cancelAtPeriodEnd,
+      pastDueSinceMs: failing ? (samePrevious?.pastDueSinceMs ?? eventCreated * 1000) : null,
+    };
+    const scheduled = account.scheduledChange;
+    const applied =
+      scheduled && scheduled.planId === stripe.planId && scheduled.interval === stripe.interval;
+    const next: BillingAccount = {
+      ...account,
+      ...(customerId ? { stripeCustomerId: customerId } : {}),
+      stripe,
+      lastEventCreated: eventCreated,
+      // A renovação com o preço agendado conclui a troca.
+      ...(applied || TERMINAL.has(stripe.status) ? { scheduledChange: null } : {}),
+    };
+    await writeAccount(tx, db, uid, next, eventCreated * 1000);
+    return 'applied';
+  });
+}
+
+/**
+ * Revisa as contas cujo plano pode ter mudado com o tempo (fim da carência,
+ * do período cancelado ou da concessão manual): `reviewAt <= now`.
+ */
+export async function reviewDueAccounts(db: Firestore, now: Date): Promise<number> {
+  const due = await db
+    .collection('billingAccounts')
+    .where('reviewAt', '<=', Timestamp.fromDate(now))
+    .get();
+  for (const doc of due.docs) {
+    await db.runTransaction(async (tx) => {
+      const account = await readBillingAccountInTransaction(tx, db, doc.id);
+      await writeAccount(tx, db, doc.id, account, now.getTime());
+    });
+  }
+  return due.size;
+}

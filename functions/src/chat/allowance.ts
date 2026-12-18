@@ -1,5 +1,6 @@
 import type { Firestore } from 'firebase-admin/firestore';
 import type { PlanId } from '@ai-chat/shared';
+import type { PlanSource } from '../abuse/rate-limit-config';
 import { creditAllowance } from '../billing/credits';
 import { grantFreeQuota } from '../billing/free-quota';
 import { allowancePeriodId } from '../billing/period';
@@ -11,6 +12,8 @@ import { activeModelIds, effectivePlan, type ActiveModels } from './active-model
 /**
  * Credita a franquia do período (diária no Free, mensal nos pagos) como
  * pacote com validade e dá baixa nos vencidos (#91). Idempotente por período.
+ * O assinante da Stripe recebe o pacote no pagamento de cada ciclo (#10, no
+ * webhook), não por mês civil; o mês civil fica para a concessão manual.
  */
 export async function ensureAllowance(
   db: Firestore,
@@ -18,7 +21,9 @@ export async function ensureAllowance(
   planId: PlanId,
   plan: Plan,
   now: Date,
+  source: PlanSource = planId === 'free' ? 'free' : 'manual',
 ): Promise<void> {
+  if (source === 'stripe' && planId !== 'free') return;
   await creditAllowance(db, {
     uid,
     periodId: allowancePeriodId(planId, now),

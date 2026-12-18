@@ -43,12 +43,14 @@ describe('readPlan', () => {
       ...PLAN,
       label: 'Free',
       priceBrlCents: 0,
+      annualPriceBrlCents: 0,
       accumulation: null,
     });
     await db.doc('plans/plus').set(PLAN);
     expect(await readPlan(db, 'plus')).toMatchObject({
       label: 'Plus',
-      priceBrlCents: 2000,
+      priceBrlCents: 3000,
+      annualPriceBrlCents: 33_000,
       accumulation: { validityMonths: 3, capMultiplier: 2 },
     });
   });
@@ -58,13 +60,28 @@ describe('readPlan', () => {
       ...PLAN,
       label: 'Pro anual',
       priceBrlCents: 7000,
+      annualPriceBrlCents: 77_000,
       accumulation: { validityMonths: 2, capMultiplier: 3 },
     });
     expect(await readPlan(db, 'pro')).toMatchObject({
       label: 'Pro anual',
       priceBrlCents: 7000,
+      annualPriceBrlCents: 77_000,
       accumulation: { validityMonths: 2, capMultiplier: 3 },
     });
+  });
+
+  it('lê os preços cadastrados na Stripe por intervalo, quando o documento os traz (#10)', async () => {
+    await db.doc('plans/plus').set({
+      ...PLAN,
+      stripePriceIds: { month: 'price_plus_month', year: 'price_plus_year' },
+    });
+    expect((await readPlan(db, 'plus')).stripePriceIds).toEqual({
+      month: 'price_plus_month',
+      year: 'price_plus_year',
+    });
+    await db.doc('plans/plus').set(PLAN);
+    expect(await readPlan(db, 'plus')).not.toHaveProperty('stripePriceIds');
   });
 
   it('acúmulo inválido no documento falha fechado (#91)', async () => {
