@@ -1,4 +1,4 @@
-import { allowancePeriodId, nextSaoPauloDayStart } from './period';
+import { saoPauloDate, allowancePeriodId, nextSaoPauloDayStart } from './period';
 
 describe('allowancePeriodId', () => {
   it('Free: dia civil em America/Sao_Paulo (AAAA-MM-DD)', () => {
@@ -28,5 +28,12 @@ describe('nextSaoPauloDayStart', () => {
     expect(new Date(nextSaoPauloDayStart(Date.parse('2026-12-31T20:00:00Z'))).toISOString()).toBe(
       '2027-01-01T03:00:00.000Z',
     );
+  });
+});
+
+describe('saoPauloDate', () => {
+  it('dia civil (AAAA-MM-DD) de um instante em America/Sao_Paulo', () => {
+    expect(saoPauloDate(Date.parse('2026-12-23T02:59:59Z'))).toBe('2026-12-22');
+    expect(saoPauloDate(Date.parse('2026-12-23T03:00:00Z'))).toBe('2026-12-23');
   });
 });

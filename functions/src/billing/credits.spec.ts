@@ -94,6 +94,50 @@ describe('creditTopUp', () => {
   });
 });
 
+describe('rastreio do gateway (#10)', () => {
+  it('a franquia paga guarda a fatura e o evento da Stripe que a concederam', async () => {
+    const uid = testUid();
+    await creditAllowance(db, {
+      uid,
+      periodId: 'sub_1-2027-01-05',
+      allowanceNanoUsd: 10_000_000,
+      accumulation: { validityMonths: 3, capMultiplier: 2 },
+      reference: { gatewayEventId: 'evt_1', gatewayObjectId: 'in_1' },
+    });
+    const entry = await db.doc(`users/${uid}/ledger/allowance-sub_1-2027-01-05_allowance`).get();
+    expect(entry.data()).toMatchObject({
+      source: 'plan',
+      gatewayEventId: 'evt_1',
+      gatewayObjectId: 'in_1',
+    });
+  });
+
+  it('a recarga guarda a origem e a referência do pagamento', async () => {
+    const uid = testUid();
+    await creditTopUp(db, {
+      uid,
+      eventId: 'topup-cs_1',
+      micropoints: 1_000_000,
+      source: 'stripe',
+      reference: { gatewayEventId: 'evt_2', gatewayObjectId: 'cs_1' },
+    });
+    const entry = await db.doc(`users/${uid}/ledger/topup-cs_1_top_up`).get();
+    expect(entry.data()).toMatchObject({
+      source: 'stripe',
+      gatewayEventId: 'evt_2',
+      gatewayObjectId: 'cs_1',
+    });
+  });
+
+  it('a recarga sem referência não grava campos do gateway', async () => {
+    const uid = testUid();
+    await creditTopUp(db, { uid, eventId: 'evt-x', micropoints: 1_000_000 });
+    const entry = (await db.doc(`users/${uid}/ledger/evt-x_top_up`).get()).data();
+    expect(entry).not.toHaveProperty('gatewayEventId');
+    expect(entry).not.toHaveProperty('source');
+  });
+});
+
 describe('creditAllowance com pacotes (#91)', () => {
   const MONTHLY = 5_000_000_000; // 5.000 pontos com fator 1000 (1 nUSD = 1 µponto)
   const ACCUMULATES = { validityMonths: 3, capMultiplier: 2 };
