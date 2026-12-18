@@ -298,6 +298,16 @@ export function safetyUnavailableError(): HttpError {
   );
 }
 
+/** Cobrança desligada (`BILLING_ENABLED`, #10). */
+export function billingDisabledError(): HttpError {
+  return new HttpError(503, 'BILLING_DISABLED', 'Pagamentos indisponíveis no momento.');
+}
+
+/** Webhook sem assinatura válida da Stripe. */
+export function invalidSignatureError(): HttpError {
+  return new HttpError(400, 'INVALID_SIGNATURE', 'Assinatura do evento inválida.');
+}
+
 const SERVER_ERROR_MESSAGE = 'Serviço temporariamente indisponível. Tente novamente.';
 
 /**
