@@ -22,6 +22,18 @@ describe('createApp', () => {
     expect(healthResponseSchema.parse(response.body)).toEqual({ status: 'ok' });
   });
 
+  it('publica as rotas de cobrança e de concessão manual, que exigem login (#10)', async () => {
+    for (const [method, path] of [
+      ['get', '/billing'],
+      ['post', '/billing/checkout'],
+      ['post', '/admin/grants/plan'],
+      ['post', '/admin/grants/credits'],
+    ] as const) {
+      const response = await request(createApp(deps))[method](path);
+      expect(response.status).toBe(401);
+    }
+  });
+
   it('responde 404 com código e mensagem em pt-BR para rota desconhecida', async () => {
     const response = await request(createApp(deps)).get('/does-not-exist');
 

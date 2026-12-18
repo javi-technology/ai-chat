@@ -1,5 +1,5 @@
 import type Stripe from 'stripe';
-import { stripeGateway } from './gateway';
+import { lazyStripeGateway, stripeGateway } from './gateway';
 
 type Call = [string, ...unknown[]];
 
@@ -149,5 +149,20 @@ describe('stripeGateway', () => {
       ['subscriptions.cancel', 'sub_1'],
       ['subscriptions.retrieve', 'sub_1'],
     ]);
+  });
+});
+
+describe('lazyStripeGateway', () => {
+  it('só lê a chave no primeiro uso e falha fechado sem chave, sem chamar a Stripe', async () => {
+    let reads = 0;
+    const gateway = lazyStripeGateway(() => {
+      reads += 1;
+      return '';
+    });
+    expect(reads).toBe(0);
+    await expect(gateway.createPortalSession('cus_1', 'https://x')).rejects.toThrow(
+      'STRIPE_SECRET_KEY',
+    );
+    expect(reads).toBe(1);
   });
 });

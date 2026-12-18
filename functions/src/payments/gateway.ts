@@ -1,4 +1,4 @@
-import type Stripe from 'stripe';
+import Stripe from 'stripe';
 import type { BillingInterval } from './entitlement';
 
 /**
@@ -99,5 +99,31 @@ export function stripeGateway(stripe: Stripe): StripeGateway {
       });
       return { url: session.url };
     },
+  };
+}
+
+/**
+ * Gateway da produção: cria o cliente da Stripe no primeiro uso, com a chave
+ * do Secret Manager (`STRIPE_SECRET_KEY`). Sem chave, falha antes de qualquer
+ * chamada.
+ */
+export function lazyStripeGateway(secretKey: () => string): StripeGateway {
+  let gateway: StripeGateway | null = null;
+  const current = (): StripeGateway => {
+    if (gateway) return gateway;
+    const key = secretKey();
+    if (key === '') throw new Error('STRIPE_SECRET_KEY não configurada.');
+    gateway = stripeGateway(new Stripe(key));
+    return gateway;
+  };
+  return {
+    retrieveSubscription: async (...args) => current().retrieveSubscription(...args),
+    createCustomer: async (...args) => current().createCustomer(...args),
+    createCheckoutSession: async (...args) => current().createCheckoutSession(...args),
+    scheduleChangeAtRenewal: async (...args) => current().scheduleChangeAtRenewal(...args),
+    clearScheduledChange: async (...args) => current().clearScheduledChange(...args),
+    setCancelAtPeriodEnd: async (...args) => current().setCancelAtPeriodEnd(...args),
+    cancelSubscriptionNow: async (...args) => current().cancelSubscriptionNow(...args),
+    createPortalSession: async (...args) => current().createPortalSession(...args),
   };
 }

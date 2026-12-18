@@ -1,12 +1,13 @@
 import { deploymentProtectedValues } from './deployment-values';
 
 describe('deploymentProtectedValues', () => {
-  it('junta as chaves, o segredo do HMAC, o id do projeto e os hosts do Hosting', () => {
+  it('junta as chaves (OpenRouter e Stripe), o segredo do HMAC, o id do projeto e os hosts do Hosting', () => {
     expect(
       deploymentProtectedValues({
         openrouterApiKey: 'sk-or-v1-ficticia',
         safetyApiKey: 'sk-or-v1-ficticia-seguranca',
         ipHashSecret: 'segredo-hmac-ficticio',
+        stripeSecretKey: 'sk_test_ficticia',
         projectId: 'projeto-ficticio-42',
         hosts: ['site-ficticio.web.app'],
       }),
@@ -14,6 +15,7 @@ describe('deploymentProtectedValues', () => {
       'sk-or-v1-ficticia',
       'sk-or-v1-ficticia-seguranca',
       'segredo-hmac-ficticio',
+      'sk_test_ficticia',
       'projeto-ficticio-42',
       'site-ficticio.web.app',
     ]);
@@ -25,6 +27,7 @@ describe('deploymentProtectedValues', () => {
         openrouterApiKey: '',
         safetyApiKey: 'sk-or-v1-ficticia-seguranca',
         ipHashSecret: '',
+        stripeSecretKey: '',
         projectId: '',
         hosts: [],
       }),
