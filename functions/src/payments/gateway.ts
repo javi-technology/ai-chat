@@ -1,0 +1,103 @@
+import type Stripe from 'stripe';
+import type { BillingInterval } from './entitlement';
+
+/**
+ * O que o app usa da Stripe (#10). Injetado: os testes passam uma Stripe
+ * falsa e nunca chamam a API real.
+ */
+export interface StripeGateway {
+  retrieveSubscription(subscriptionId: string): Promise<Stripe.Subscription>;
+  createCustomer(uid: string, idempotencyKey: string): Promise<{ id: string }>;
+  createCheckoutSession(
+    params: Stripe.Checkout.SessionCreateParams,
+    idempotencyKey: string,
+  ): Promise<{ id: string; url: string | null }>;
+  /** Troca de plano que só vale na renovação (bloco 5), sem proporcional. */
+  scheduleChangeAtRenewal(
+    subscriptionId: string,
+    next: { priceId: string; interval: BillingInterval },
+  ): Promise<void>;
+  /** Desfaz a troca agendada. */
+  clearScheduledChange(subscriptionId: string): Promise<void>;
+  /** Cancelamento que só vale na renovação; `false` desfaz o pedido. */
+  setCancelAtPeriodEnd(subscriptionId: string, cancel: boolean): Promise<void>;
+  cancelSubscriptionNow(subscriptionId: string): Promise<void>;
+  /** Portal da Stripe, configurado só para trocar o cartão. */
+  createPortalSession(customerId: string, returnUrl: string): Promise<{ url: string }>;
+}
+
+function idOf(value: string | { id: string } | null | undefined): string | null {
+  if (value === null || value === undefined) return null;
+  return typeof value === 'string' ? value : value.id;
+}
+
+/** Adaptador do SDK da Stripe. */
+export function stripeGateway(stripe: Stripe): StripeGateway {
+  async function scheduleOf(subscriptionId: string): Promise<string | null> {
+    return idOf((await stripe.subscriptions.retrieve(subscriptionId)).schedule);
+  }
+
+  return {
+    retrieveSubscription: (subscriptionId) => stripe.subscriptions.retrieve(subscriptionId),
+
+    async createCustomer(uid, idempotencyKey) {
+      const customer = await stripe.customers.create({ metadata: { uid } }, { idempotencyKey });
+      return { id: customer.id };
+    },
+
+    async createCheckoutSession(params, idempotencyKey) {
+      const session = await stripe.checkout.sessions.create(params, { idempotencyKey });
+      return { id: session.id, url: session.url };
+    },
+
+    async scheduleChangeAtRenewal(subscriptionId, next) {
+      const existing = await scheduleOf(subscriptionId);
+      const schedule = existing
+        ? await stripe.subscriptionSchedules.retrieve(existing)
+        : await stripe.subscriptionSchedules.create({ from_subscription: subscriptionId });
+      const current = schedule.phases[0];
+      const currentPrice = idOf(current?.items[0]?.price);
+      if (!current || currentPrice === null) {
+        throw new Error('Schedule da assinatura sem fase vigente.');
+      }
+      await stripe.subscriptionSchedules.update(schedule.id, {
+        end_behavior: 'release',
+        proration_behavior: 'none',
+        phases: [
+          {
+            items: [{ price: currentPrice, quantity: 1 }],
+            start_date: current.start_date,
+            end_date: current.end_date,
+          },
+          {
+            items: [{ price: next.priceId, quantity: 1 }],
+            duration: { interval: next.interval, interval_count: 1 },
+          },
+        ],
+      });
+    },
+
+    async clearScheduledChange(subscriptionId) {
+      const schedule = await scheduleOf(subscriptionId);
+      if (schedule) await stripe.subscriptionSchedules.release(schedule);
+    },
+
+    async setCancelAtPeriodEnd(subscriptionId, cancel) {
+      const schedule = await scheduleOf(subscriptionId);
+      if (schedule) await stripe.subscriptionSchedules.release(schedule);
+      await stripe.subscriptions.update(subscriptionId, { cancel_at_period_end: cancel });
+    },
+
+    async cancelSubscriptionNow(subscriptionId) {
+      await stripe.subscriptions.cancel(subscriptionId);
+    },
+
+    async createPortalSession(customerId, returnUrl) {
+      const session = await stripe.billingPortal.sessions.create({
+        customer: customerId,
+        return_url: returnUrl,
+      });
+      return { url: session.url };
+    },
+  };
+}
