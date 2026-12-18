@@ -116,6 +116,33 @@ describe('syncSubscription', () => {
     expect(await profile(uid)).toMatchObject({ planId: 'plus' });
   });
 
+  it('a renovação com o plano agendado aplica a troca e limpa o agendamento', async () => {
+    const uid = testUid();
+    await seedProfile(uid);
+    await syncSubscription(db, { uid, snapshot: snapshot(uid), eventCreated: T0 });
+    await billingAccountRef(db, uid).update({
+      scheduledChange: { planId: 'pro', interval: 'year' },
+    });
+
+    await syncSubscription(db, {
+      uid,
+      snapshot: snapshot(uid, { planId: 'pro', interval: 'month' }),
+      eventCreated: T0 + 1,
+    });
+    expect((await billingAccountRef(db, uid).get()).get('scheduledChange')).toEqual({
+      planId: 'pro',
+      interval: 'year',
+    });
+
+    await syncSubscription(db, {
+      uid,
+      snapshot: snapshot(uid, { planId: 'pro', interval: 'year' }),
+      eventCreated: T0 + 2,
+    });
+    expect((await billingAccountRef(db, uid).get()).get('scheduledChange')).toBeNull();
+    expect(await profile(uid)).toMatchObject({ planId: 'pro' });
+  });
+
   it('sem perfil, não cria users/{uid}', async () => {
     const uid = testUid();
     await syncSubscription(db, { uid, snapshot: snapshot(uid), eventCreated: T0 });

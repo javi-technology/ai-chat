@@ -308,6 +308,34 @@ export function invalidSignatureError(): HttpError {
   return new HttpError(400, 'INVALID_SIGNATURE', 'Assinatura do evento inválida.');
 }
 
+/** Checkout de assinatura para quem já tem uma em vigor (#10). */
+export function alreadySubscribedError(): HttpError {
+  return new HttpError(
+    409,
+    'ALREADY_SUBSCRIBED',
+    'Você já tem uma assinatura. Troque de plano em vez de assinar de novo.',
+  );
+}
+
+/** Troca, cancelamento ou portal sem assinatura na Stripe (#10). */
+export function noSubscriptionError(): HttpError {
+  return new HttpError(409, 'NO_SUBSCRIPTION', 'Você não tem assinatura ativa.');
+}
+
+/** Troca de plano com cancelamento já pedido (#10). */
+export function subscriptionCancelingError(): HttpError {
+  return new HttpError(
+    409,
+    'SUBSCRIPTION_CANCELING',
+    'Sua assinatura será cancelada na renovação. Retome a assinatura para trocar de plano.',
+  );
+}
+
+/** Plano sem o preço da Stripe cadastrado (`plans/{planId}.stripePriceIds`). */
+export function priceUnavailableError(): HttpError {
+  return new HttpError(503, 'PRICE_UNAVAILABLE', 'Preço do plano indisponível.');
+}
+
 const SERVER_ERROR_MESSAGE = 'Serviço temporariamente indisponível. Tente novamente.';
 
 /**

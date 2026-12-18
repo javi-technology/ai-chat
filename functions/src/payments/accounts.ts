@@ -89,6 +89,28 @@ function inForce(state: StripeState | undefined): boolean {
   return state !== undefined && !TERMINAL.has(state.status);
 }
 
+/** Assinatura que impede um checkout novo: em vigor e já paga alguma vez. */
+export function blocksNewCheckout(state: StripeState | undefined): boolean {
+  return inForce(state) && state?.status !== 'incomplete';
+}
+
+/**
+ * Lê, altera e regrava a conta numa transação, recalculando o plano efetivo.
+ * `mutate` devolve a conta nova (ou lança para abortar sem gravar).
+ */
+export async function updateAccount(
+  db: Firestore,
+  uid: string,
+  now: Date,
+  mutate: (account: BillingAccount) => BillingAccount,
+): Promise<BillingAccount> {
+  return db.runTransaction(async (tx) => {
+    const next = mutate(await readBillingAccountInTransaction(tx, db, uid));
+    await writeAccount(tx, db, uid, next, now.getTime());
+    return next;
+  });
+}
+
 export interface SyncSubscriptionInput {
   uid: string;
   snapshot: SubscriptionSnapshot;
@@ -133,11 +155,16 @@ export async function syncSubscription(
       cancelAtPeriodEnd: state.cancelAtPeriodEnd,
       pastDueSinceMs: failing ? (samePrevious?.pastDueSinceMs ?? eventCreated * 1000) : null,
     };
+    const scheduled = account.scheduledChange;
+    const applied =
+      scheduled && scheduled.planId === stripe.planId && scheduled.interval === stripe.interval;
     const next: BillingAccount = {
       ...account,
       ...(customerId ? { stripeCustomerId: customerId } : {}),
       stripe,
       lastEventCreated: eventCreated,
+      // A renovação com o preço agendado conclui a troca.
+      ...(applied || TERMINAL.has(stripe.status) ? { scheduledChange: null } : {}),
     };
     await writeAccount(tx, db, uid, next, eventCreated * 1000);
     return 'applied';
