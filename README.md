@@ -108,8 +108,13 @@ Nunca use a chave sem limite de desenvolvimento em produção.
 ### Cobrança pela Stripe (#10)
 
 A cobrança fica desligada até a variável `BILLING_ENABLED=true` entrar no
-ambiente das Functions (arquivo `functions/.env.aichat-a7bbe`, versionado, sem
-segredo). Desligada, `GET /billing` mostra os planos com `enabled: false`, o
+ambiente das Functions. Quem a grava é o deploy: o passo "Gravar
+BILLING_ENABLED das Functions" gera `functions/.env.aichat-a7bbe` a partir da
+variável de repositório `BILLING_ENABLE` (Settings → Secrets and variables →
+Actions → Variables; não é segredo). Só o valor exato `true` liga; qualquer
+outro, vazio ou variável ausente grava `BILLING_ENABLED=false`, e o valor não é
+impresso no log. O arquivo é gerado a cada deploy e não é versionado (fica no
+`.gitignore`). Desligada, `GET /billing` mostra os planos com `enabled: false`, o
 checkout e as trocas respondem `503 BILLING_DISABLED` e o webhook também, sem
 processar nada. A concessão manual (`/admin/grants/*`) funciona sempre. Para
 ligar, nesta ordem:
@@ -143,7 +148,9 @@ ligar, nesta ordem:
    a recarga responde `503 TOP_UP_RATE_UNAVAILABLE`. Para mudar o fator, crie
    uma versão nova do documento e aponte o `config/billing` para ela: o checkout
    em andamento credita pela versão em que foi aberto.
-6. `BILLING_ENABLED=true` no `functions/.env.aichat-a7bbe` e deploy.
+6. Variável de repositório `BILLING_ENABLE=true` e um novo deploy (o passo do
+   deploy grava `BILLING_ENABLED=true` no `functions/.env.aichat-a7bbe`). Para
+   desligar, mude a variável para outro valor (ou apague-a) e faça outro deploy.
 
 Coleções novas, só das Functions (as rules negam tudo ao cliente):
 `billingAccounts/{uid}` (assinatura, concessão manual e plano efetivo),
@@ -421,7 +428,9 @@ de uma etapa barra as seguintes):
   os TTLs `ACTIVE`. Falha com a lista do que faltou após 20 min, ou na hora em
   `NEEDS_REPAIR`. O token vem do `gcloud` e não é impresso;
 - `functions:ai-chat` (região `us-central1`, pelo `setGlobalOptions` do
-  `functions/src/index.ts`);
+  `functions/src/index.ts`), com o `functions/.env.aichat-a7bbe` gerado logo
+  antes a partir da variável `BILLING_ENABLE` (ver
+  [Cobrança pela Stripe](#cobrança-pela-stripe-10));
 - checkpoint da API: `GET /catalog` sem token precisa responder
   `401 UNAUTHENTICATED` (até 6 tentativas, a cada 20 s). Se falhar, o Hosting
   não é publicado;
@@ -443,6 +452,9 @@ teste `functions/src/ops/cicd-workflow.spec.ts`.
   `google-github-actions/auth`, que grava a chave num arquivo temporário do
   runner, exporta `GOOGLE_APPLICATION_CREDENTIALS` e apaga o arquivo no fim; um
   passo final (`if: always()`) confere a remoção. A chave nunca é impressa.
+- **Variável do repositório `BILLING_ENABLE`** (opcional, não é segredo): só
+  `true` liga a cobrança no deploy; ausente, desliga (ver
+  [Cobrança pela Stripe](#cobrança-pela-stripe-10)).
 - **Segredos das Functions no Secret Manager** do `aichat-a7bbe`, declarados com
   `defineSecret`: `OPENROUTER_API_KEY`, `OPENROUTER_SAFETY_API_KEY` (chave
   dedicada do classificador, com limite de US$ 10/dia na OpenRouter),

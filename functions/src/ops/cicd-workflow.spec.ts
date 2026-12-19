@@ -3,7 +3,10 @@
 // PR só roda CI, a tag e o deploy dependem da CI, o deploy passa pelo
 // environment `production` (aprovação do dono), publica o SHA validado e
 // segue a ordem da #48.
-import { existsSync, readFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parse } from 'yaml';
 
@@ -246,6 +249,7 @@ describe('pipeline de CI/CD', () => {
         'Autenticar no Google Cloud',
         'Deploy das regras e índices do Firestore',
         'Aguardar índices e TTL do Firestore',
+        'Gravar BILLING_ENABLED das Functions',
         'Deploy das Functions',
         'Validar a API publicada',
         'Deploy do Hosting',
@@ -269,6 +273,82 @@ describe('pipeline de CI/CD', () => {
       expect(runs).toContain('--only hosting:javi-chat');
       expect(JSON.stringify(deploy)).toContain('aichat-a7bbe');
       expect(runs.match(/--project "\$FIREBASE_PROJECT"/g)).toHaveLength(3);
+    });
+  });
+
+  describe('BILLING_ENABLED no deploy (#10)', () => {
+    const STEP = 'Gravar BILLING_ENABLED das Functions';
+    const ROOT = fileURLToPath(new URL('../../../', import.meta.url));
+
+    /** Roda o `run` do passo como o GitHub (`bash -eo pipefail`), num diretório vazio. */
+    function runStep(value: string | undefined) {
+      const dir = mkdtempSync(join(tmpdir(), 'billing-enable-'));
+      try {
+        mkdirSync(join(dir, 'functions'));
+        const env: Record<string, string> = {
+          PATH: process.env['PATH'] ?? '',
+          FIREBASE_PROJECT: 'aichat-a7bbe',
+          ...(value === undefined ? {} : { BILLING_ENABLE: value }),
+        };
+        const result = spawnSync(
+          'bash',
+          ['--noprofile', '--norc', '-eo', 'pipefail', '-c', runOf(deploy, STEP)],
+          {
+            cwd: dir,
+            env,
+            encoding: 'utf8',
+          },
+        );
+        const file = join(dir, 'functions', '.env.aichat-a7bbe');
+        return {
+          status: result.status,
+          output: `${result.stdout}${result.stderr}`,
+          content: existsSync(file) ? readFileSync(file, 'utf8') : undefined,
+        };
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    }
+
+    it('lê só a variável de repositório BILLING_ENABLE, pelo env do passo, sem segredo', () => {
+      const step = deploy.steps[stepIndex(deploy, STEP)];
+      expect(step?.env).toEqual({ BILLING_ENABLE: '${{ vars.BILLING_ENABLE }}' });
+      const run = runOf(deploy, STEP);
+      expect(run).not.toContain('${{');
+      expect(run).not.toMatch(/\becho\b|set -x|xtrace|\bprintenv\b/);
+      expect(JSON.stringify(step)).not.toContain('secrets.');
+    });
+
+    it('liga só com o valor exato true', () => {
+      expect(runStep('true')).toEqual({
+        status: 0,
+        output: '',
+        content: 'BILLING_ENABLED=true\n',
+      });
+    });
+
+    it.each([['TRUE'], ['True'], ['true '], [' true'], ['1'], ['yes'], ['false'], ['']])(
+      'qualquer outro valor desliga (%j), sem imprimir nada',
+      (value) => {
+        expect(runStep(value)).toEqual({
+          status: 0,
+          output: '',
+          content: 'BILLING_ENABLED=false\n',
+        });
+      },
+    );
+
+    it('variável ausente desliga', () => {
+      expect(runStep(undefined)).toMatchObject({ status: 0, content: 'BILLING_ENABLED=false\n' });
+    });
+
+    it('o arquivo gerado não é versionado', () => {
+      const git = (...args: string[]) => spawnSync('git', args, { cwd: ROOT, encoding: 'utf8' });
+      expect(git('ls-files', '--error-unmatch', 'functions/.env.aichat-a7bbe').status).not.toBe(0);
+      expect(git('check-ignore', '-q', 'functions/.env.aichat-a7bbe').status).toBe(0);
+      expect(readFileSync(join(ROOT, '.gitignore'), 'utf8')).toContain(
+        'functions/.env.aichat-a7bbe',
+      );
     });
   });
 });

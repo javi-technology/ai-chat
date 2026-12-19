@@ -247,7 +247,8 @@ PLAN_UNAVAILABLE`/`MODEL_UNAVAILABLE`. No emulador, `npm run seed:emulator
   canvas).
 - **Cobrança (desde a #10)**: Stripe em `functions/src/payments/`, atrás de
   `BILLING_ENABLED` (desligada por padrão; ver README, "Cobrança pela
-  Stripe"). O cliente Stripe é o `StripeGateway` injetado (`gateway.ts`); nos
+  Stripe"). O deploy gera `functions/.env.aichat-a7bbe` (não versionado) a
+  partir da variável de repositório `BILLING_ENABLE`: só `true` liga. O cliente Stripe é o `StripeGateway` injetado (`gateway.ts`); nos
   testes, sempre o `fakeGateway` de `functions/src/testing/stripe.ts`, nunca a
   API real. O webhook (`stripeWebhook`, `webhook-app.ts` e `webhook.ts`) confere
   a assinatura, registra cada evento em `stripeEvents/{id}` (replay) e só aplica
