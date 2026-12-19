@@ -12,7 +12,9 @@ export type LedgerEntryType =
   | 'refund'
   | 'account_closure'
   /** Baixa do saldo não usado de um pacote de franquia vencido (#91). */
-  | 'expiration';
+  | 'expiration'
+  /** Retirada dos créditos não usados de uma cobrança reembolsada ou contestada (#10). */
+  | 'payment_reversal';
 
 /**
  * Lançamento do livro-razão. Só inserção (`create()`): correção é um novo
@@ -26,15 +28,18 @@ export interface LedgerEntry {
   /**
    * Origem do `allowance`: franquia do plano (`plan`) ou cota diária do Free
    * dada ao assinante que zerou (`free_quota`). No `top_up` (#10): pagamento
-   * na Stripe (`stripe`) ou concessão manual do suporte (`manual`).
+   * na Stripe (`stripe`) ou concessão manual do suporte (`manual`). No
+   * `payment_reversal` (#10): reembolso (`refund`) ou contestação (`dispute`).
    */
-  source?: 'plan' | 'free_quota' | 'stripe' | 'manual';
+  source?: 'plan' | 'free_quota' | 'stripe' | 'manual' | 'refund' | 'dispute';
   /** Evento da Stripe que gerou o lançamento (#10); ausente fora do gateway. */
   gatewayEventId?: string;
   /** Fatura, sessão de checkout ou cobrança da Stripe (ou id da concessão manual). */
   gatewayObjectId?: string;
   /** Pacote de franquia criado (`allowance` do plano) ou baixado (`expiration`) (#91). */
   lotId?: string;
+  /** Pacotes da cobrança que o `payment_reversal` retirou (#10). */
+  lotIds?: string[];
   /** Validade do pacote criado; só no `allowance` do plano (#91). */
   lotExpiresAt?: Timestamp;
   /** Valor com sinal, em micropontos; soma de `franchise` e `topup`. */
