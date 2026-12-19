@@ -24,6 +24,7 @@ import {
   refundWindowExpiredError,
 } from '../errors';
 import { billingAccountRef, updateAccount } from './accounts';
+import { resolveEntitlement } from './entitlement';
 import { REFUND_WINDOW_MS, readStripePayment, reversePayment } from './charges';
 import type { StripeGateway } from './gateway';
 
@@ -63,6 +64,14 @@ export function adminRoutes({ db, verifyIdToken, now, gateway }: AdminRoutesDeps
       throw invalidRequestError();
     }
     await requireProfile(uid);
+    // Replay do mesmo pedido: não refaz a concessão nem sobrescreve a auditoria.
+    const auditRef = db.doc(`adminAudit/plan-${requestId}`);
+    if ((await auditRef.get()).exists) {
+      const account = (await billingAccountRef(db, uid).get()).data() ?? {};
+      const current = resolveEntitlement(account, at.getTime());
+      res.json({ planId: current.planId, planSource: current.source });
+      return;
+    }
     const actor = currentUser(res);
     const action = planId === null ? 'revoke_plan' : 'grant_plan';
     const entitlement = await updateAccount(
@@ -77,7 +86,7 @@ export function adminRoutes({ db, verifyIdToken, now, gateway }: AdminRoutesDeps
             : { planId, endsAtMs, grantedBy: actor.uid, reason, grantedAtMs: at.getTime() },
       }),
       (tx) => {
-        tx.set(db.doc(`adminAudit/plan-${requestId}`), {
+        tx.create(auditRef, {
           action,
           actorUid: actor.uid,
           actorRole: actor.role,
@@ -144,7 +153,8 @@ export function adminRoutes({ db, verifyIdToken, now, gateway }: AdminRoutesDeps
     if (at.getTime() - payment.paidAtMs > REFUND_WINDOW_MS) throw refundWindowExpiredError();
 
     const actor = currentUser(res);
-    await gateway.refundPayment(paymentIntentId, `refund:${requestId}`);
+    // Um reembolso por pagamento, mesmo com pedidos diferentes da equipe.
+    await gateway.refundPayment(paymentIntentId, `refund:${paymentIntentId}`);
     await reversePayment(
       { db, gateway, now },
       { paymentIntentId, cause: 'refund', eventId: `refund-${requestId}` },

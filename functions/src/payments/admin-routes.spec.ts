@@ -124,6 +124,32 @@ describe('POST /admin/grants/plan', () => {
   });
 });
 
+describe('replay da concessão de plano (#10)', () => {
+  it('o mesmo requestId não sobrescreve a auditoria nem refaz a concessão', async () => {
+    const target = testUid();
+    await seedProfile(db, target);
+    const requestId = '9d1c8d2e-4b5a-4c6d-8e7f-9a0b1c2d3e4f';
+    const body = { uid: target, planId: 'pro', endsAt: null, reason: 'Primeira', requestId };
+    await request(app())
+      .post('/admin/grants/plan')
+      .set('Authorization', staff('support'))
+      .send(body);
+
+    const replay = await request(app())
+      .post('/admin/grants/plan')
+      .set('Authorization', staff('admin', 'staff-2'))
+      .send({ ...body, planId: 'plus', reason: 'Segunda' });
+
+    expect(replay.status).toBe(200);
+    expect(replay.body).toEqual({ planId: 'pro', planSource: 'manual' });
+    expect(await auditOf(`plan-${requestId}`)).toMatchObject({
+      actorUid: 'staff-1',
+      planId: 'pro',
+      reason: 'Primeira',
+    });
+  });
+});
+
 describe('POST /admin/grants/credits', () => {
   it('credita como recarga, idempotente pelo requestId, com auditoria e rastro no ledger', async () => {
     const target = testUid();
@@ -264,7 +290,7 @@ describe('POST /admin/refunds (reembolso pelo CDC, #10)', () => {
 
     expect(response.status).toBe(200);
     expect(response.body).toEqual({ refunded: true, planId: 'free' });
-    expect(gateway.calls).toEqual([['refundPayment', pi(uid), `refund:${REQUEST_ID}`]]);
+    expect(gateway.calls).toEqual([['refundPayment', pi(uid), `refund:${pi(uid)}`]]);
     expect(await readWallet(db, uid)).toMatchObject({ topupMicropoints: 0 });
     expect(await ledgerSum(db, uid)).toBe(0);
     expect(await auditOf(`refund-${REQUEST_ID}`)).toMatchObject({
