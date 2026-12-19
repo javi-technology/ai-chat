@@ -94,6 +94,21 @@ describe('franquia do plano anual, mês a mês (#10)', () => {
     );
   });
 
+  it('falha transitória na concessão do mês não perde o mês: a rodada seguinte credita', async () => {
+    const { uid, sub, gateway } = await annualSubscriber();
+    const at = new Date(monthStart(1) + HOUR);
+    const plus = (await db.doc('plans/plus').get()).data();
+    await db.doc('plans/plus').set({ invalido: true });
+
+    await reviewDueAccounts({ db, gateway }, at);
+    expect((await entry(uid, sub, 1)).exists).toBe(false);
+
+    await db.doc('plans/plus').set(plus ?? {});
+    await reviewDueAccounts({ db, gateway }, at);
+
+    expect((await entry(uid, sub, 1)).get('amountMicropoints')).toBe(PLUS);
+  });
+
   it('no último mês não agenda mais revisão pelo anual', async () => {
     const { uid, gateway } = await annualSubscriber();
 

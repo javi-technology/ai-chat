@@ -258,17 +258,20 @@ export async function reviewDueAccounts({ db, gateway }: ReviewDeps, now: Date):
   let reviewed = 0;
   for (const doc of due.docs) {
     try {
-      const stripe = (doc.data() as BillingAccount).stripe;
+      const before = doc.data() as BillingAccount;
+      const stripe = before.stripe;
       if (graceExpired(stripe, now.getTime())) {
         await gateway.cancelSubscriptionNow(stripe.subscriptionId);
         logger.info('billing.grace_expired', { uid: doc.id });
       }
-      const account = await db.runTransaction(async (tx) => {
+      // O mês do anual entra antes de o `reviewAt` avançar: se a concessão
+      // falhar, a conta continua vencida e a próxima rodada tenta de novo
+      // (idempotente pelo id do pacote).
+      await creditAnnualMonth(db, doc.id, before, now);
+      await db.runTransaction(async (tx) => {
         const current = await readBillingAccountInTransaction(tx, db, doc.id);
         await writeAccount(tx, db, doc.id, current, now.getTime());
-        return current;
       });
-      await creditAnnualMonth(db, doc.id, account, now);
       reviewed += 1;
     } catch (error) {
       logger.error('billing.review_failed', { uid: doc.id, ...errorLogFields(error) });
