@@ -546,3 +546,42 @@ describe('creditStripeTopUp (#10)', () => {
     expect(await ledgerSum(db, uid)).toBe(0);
   });
 });
+
+describe('recarga tira a marca da cota do Free (bloco 2, #10)', () => {
+  async function walletInFreeQuota(uid: string) {
+    await db.doc(`wallets/${uid}`).set({
+      franchiseMicropoints: 0,
+      topupMicropoints: 0,
+      heldMicropoints: 0,
+      freeQuotaMicropoints: 100,
+      freeQuotaPeriodId: '2027-01-10',
+    });
+  }
+
+  it('creditTopUp remove o freeQuotaPeriodId e mantém o saldo da cota', async () => {
+    const uid = testUid();
+    await walletInFreeQuota(uid);
+
+    await creditTopUp(db, { uid, eventId: 'evt-q', micropoints: 1_000_000 });
+
+    const wallet = await readWallet(db, uid);
+    expect(wallet.freeQuotaPeriodId).toBeUndefined();
+    expect(wallet.freeQuotaMicropoints).toBe(100);
+  });
+
+  it('creditStripeTopUp remove o freeQuotaPeriodId', async () => {
+    const uid = testUid();
+    await walletInFreeQuota(uid);
+    await db.doc('conversionRates/brl-q').set({ pointsPerUsd: RATE, pointsPerBrl: 40 });
+
+    await creditStripeTopUp(db, {
+      uid,
+      sessionId: 'cs_q',
+      amountBrlCents: 1000,
+      conversionRateId: 'brl-q',
+      reference: { gatewayEventId: 'evt_q', gatewayObjectId: 'cs_q' },
+    });
+
+    expect((await readWallet(db, uid)).freeQuotaPeriodId).toBeUndefined();
+  });
+});

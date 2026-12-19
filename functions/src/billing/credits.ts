@@ -137,6 +137,17 @@ export async function creditAllowance(db: Firestore, input: AllowanceInput): Pro
   });
 }
 
+/**
+ * Carteira com a recarga somada. A recarga tem prioridade sobre a cota do
+ * Free (bloco 2): a marca da cota (`freeQuotaPeriodId`, aviso na tela) sai;
+ * o saldo da cota fica como está.
+ */
+function withTopUp(wallet: Wallet, micropoints: number): Wallet {
+  const unmarked = { ...wallet };
+  delete unmarked.freeQuotaPeriodId;
+  return { ...unmarked, topupMicropoints: wallet.topupMicropoints + micropoints };
+}
+
 export interface TopUpInput {
   uid: string;
   /** Id do evento do gateway; torna o crédito idempotente. */
@@ -179,10 +190,7 @@ export async function creditTopUp(db: Firestore, input: TopUpInput): Promise<voi
       tokensIn: null,
       tokensOut: null,
     });
-    writeWallet(tx, db, uid, {
-      ...wallet,
-      topupMicropoints: wallet.topupMicropoints + micropoints,
-    });
+    writeWallet(tx, db, uid, withTopUp(wallet, micropoints));
     alsoWrite?.(tx);
   });
 }
@@ -231,9 +239,6 @@ export async function creditStripeTopUp(db: Firestore, input: StripeTopUpInput):
       tokensIn: null,
       tokensOut: null,
     });
-    writeWallet(tx, db, uid, {
-      ...wallet,
-      topupMicropoints: wallet.topupMicropoints + micropoints,
-    });
+    writeWallet(tx, db, uid, withTopUp(wallet, micropoints));
   });
 }
