@@ -119,6 +119,43 @@ export function fakeInvoice({
   } as unknown as Stripe.Invoice;
 }
 
+export interface FakeTopUpSessionInput {
+  id?: string;
+  uid: string;
+  amountBrlCents?: number;
+  paymentStatus?: 'paid' | 'unpaid' | 'no_payment_required';
+  conversionRateId?: string | null;
+  paymentIntent?: string;
+}
+
+/** Sessão de checkout de recarga (`mode: payment`), só com os campos que o app lê. */
+export function fakeTopUpSession({
+  id = 'cs_topup',
+  uid,
+  amountBrlCents = 2500,
+  paymentStatus = 'paid',
+  conversionRateId = 'rate-brl-40',
+  paymentIntent = 'pi_topup',
+}: FakeTopUpSessionInput): Stripe.Checkout.Session {
+  return {
+    id,
+    object: 'checkout.session',
+    mode: 'payment',
+    payment_status: paymentStatus,
+    amount_total: amountBrlCents,
+    currency: 'brl',
+    client_reference_id: uid,
+    customer: 'cus_1',
+    payment_intent: paymentIntent,
+    subscription: null,
+    metadata: {
+      uid,
+      kind: 'top_up',
+      ...(conversionRateId === null ? {} : { conversionRateId }),
+    },
+  } as unknown as Stripe.Checkout.Session;
+}
+
 export function fakeEvent(
   id: string,
   type: string,

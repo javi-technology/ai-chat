@@ -5,6 +5,7 @@ import {
   fakeGateway,
   fakeInvoice,
   fakeSubscription,
+  fakeTopUpSession,
   seedPaidPlans,
   seedProfile,
 } from '../testing/stripe';
@@ -188,5 +189,92 @@ describe('processStripeEvent', () => {
       processStripeEvent(deps(), fakeEvent('evt_other', 'customer.created', T0, {})),
     ).resolves.toBe('ignored');
     expect((await db.doc('stripeEvents/evt_other').get()).get('outcome')).toBe('ignored');
+  });
+});
+
+describe('recarga paga (#10)', () => {
+  const POINTS_2500 = 2500 * 40 * 10_000; // R$ 25,00 × 40 pontos/R$
+
+  beforeEach(async () => {
+    await db.doc('conversionRates/rate-brl-40').set({ pointsPerUsd: 1000, pointsPerBrl: 40 });
+  });
+
+  async function topUpEntry(uid: string, session: string) {
+    return db.doc(`users/${uid}/ledger/topup-${session}_top_up`).get();
+  }
+
+  it('cartão: checkout.session.completed pago credita a recarga pelo fator do checkout', async () => {
+    const uid = testUid();
+    const session = fakeTopUpSession({ id: `cs_${uid}`, uid });
+
+    const outcome = await processStripeEvent(
+      deps(),
+      fakeEvent(`evt_c_${uid}`, 'checkout.session.completed', T0, session),
+    );
+
+    expect(outcome).toBe('processed');
+    expect((await topUpEntry(uid, `cs_${uid}`)).data()).toMatchObject({
+      source: 'stripe',
+      amountMicropoints: POINTS_2500,
+      amountBrlCents: 2500,
+      conversionRateId: 'rate-brl-40',
+      gatewayEventId: `evt_c_${uid}`,
+      gatewayObjectId: `cs_${uid}`,
+    });
+  });
+
+  it('Pix: o checkout concluído sem pagamento não credita; o async_payment_succeeded credita uma vez', async () => {
+    const uid = testUid();
+    const id = `cs_${uid}`;
+
+    await processStripeEvent(
+      deps(),
+      fakeEvent(
+        `evt_c_${uid}`,
+        'checkout.session.completed',
+        T0,
+        fakeTopUpSession({ id, uid, paymentStatus: 'unpaid' }),
+      ),
+    );
+    expect(await ledgerSum(db, uid)).toBe(0);
+
+    const paid = fakeTopUpSession({ id, uid });
+    await processStripeEvent(
+      deps(),
+      fakeEvent(`evt_p_${uid}`, 'checkout.session.async_payment_succeeded', T0 + 60, paid),
+    );
+    await processStripeEvent(
+      deps(),
+      fakeEvent(`evt_p2_${uid}`, 'checkout.session.async_payment_succeeded', T0 + 61, paid),
+    );
+
+    expect(await ledgerSum(db, uid)).toBe(POINTS_2500);
+  });
+
+  it('sessão sem a versão do fator ou de outra moeda é ignorada', async () => {
+    const uid = testUid();
+    const noRate = fakeTopUpSession({ id: `cs_a_${uid}`, uid, conversionRateId: null });
+    const usd = { ...fakeTopUpSession({ id: `cs_b_${uid}`, uid }), currency: 'usd' };
+
+    for (const [i, session] of [noRate, usd].entries()) {
+      await expect(
+        processStripeEvent(
+          deps(),
+          fakeEvent(`evt_${String(i)}_${uid}`, 'checkout.session.completed', T0, session),
+        ),
+      ).resolves.toBe('ignored');
+    }
+    expect(await ledgerSum(db, uid)).toBe(0);
+  });
+
+  it('fator indisponível falha sem registrar o evento, para a Stripe reenviar', async () => {
+    const uid = testUid();
+    const session = fakeTopUpSession({ id: `cs_${uid}`, uid, conversionRateId: 'nao-existe' });
+    const event = fakeEvent(`evt_r_${uid}`, 'checkout.session.completed', T0, session);
+
+    await expect(processStripeEvent(deps(), event)).rejects.toMatchObject({
+      code: 'TOP_UP_RATE_UNAVAILABLE',
+    });
+    expect((await db.doc(`stripeEvents/evt_r_${uid}`).get()).exists).toBe(false);
   });
 });

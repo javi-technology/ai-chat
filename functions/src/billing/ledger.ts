@@ -52,6 +52,9 @@ export interface LedgerEntry {
   /** `null` quando não há conversão de custo (`account_closure`). */
   conversionRateId: string | null;
   pointsPerUsd: number | null;
+  /** Recarga paga (#10): fator pontos/R$ da versão `conversionRateId` e o valor pago. */
+  pointsPerBrl?: number;
+  amountBrlCents?: number;
   /** Modelo efetivamente servido (campo `model` do stream), não o pedido. */
   model: string | null;
   tokensIn: number | null;

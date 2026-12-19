@@ -1,6 +1,7 @@
 import { Timestamp, type Firestore } from 'firebase-admin/firestore';
 import { logger } from 'firebase-functions';
 import type Stripe from 'stripe';
+import { creditStripeTopUp } from '../billing/credits';
 import { syncSubscription, updateAccount } from './accounts';
 import type { AnnualCycle } from './annual';
 import type { StripeGateway } from './gateway';
@@ -90,6 +91,42 @@ async function handleInvoice(deps: WebhookDeps, event: Stripe.Event, paid: boole
   return outcome;
 }
 
+/**
+ * Recarga paga (#10): o cartão chega pago no `checkout.session.completed`; o
+ * Pix chega `unpaid` nele e pago no `checkout.session.async_payment_succeeded`.
+ * Credita pela versão do fator gravada no checkout; sessão que não é recarga
+ * do app (sem a versão, outra moeda) é ignorada.
+ */
+async function handleTopUp(
+  { db }: WebhookDeps,
+  session: Stripe.Checkout.Session,
+  eventId: string,
+): Promise<Outcome> {
+  const metadata = session.metadata ?? {};
+  const conversionRateId = metadata['conversionRateId'];
+  const uid = session.client_reference_id ?? metadata['uid'] ?? null;
+  const amountBrlCents = session.amount_total;
+  if (
+    metadata['kind'] !== 'top_up' ||
+    !conversionRateId ||
+    !uid ||
+    session.currency !== 'brl' ||
+    typeof amountBrlCents !== 'number' ||
+    amountBrlCents <= 0
+  ) {
+    return 'ignored';
+  }
+  if (session.payment_status !== 'paid') return 'ignored';
+  await creditStripeTopUp(db, {
+    uid,
+    sessionId: session.id,
+    amountBrlCents,
+    conversionRateId,
+    reference: { gatewayEventId: eventId, gatewayObjectId: session.id },
+  });
+  return 'processed';
+}
+
 async function handle(deps: WebhookDeps, event: Stripe.Event): Promise<Outcome> {
   switch (event.type) {
     case 'customer.subscription.created':
@@ -98,11 +135,14 @@ async function handle(deps: WebhookDeps, event: Stripe.Event): Promise<Outcome> 
       return applySubscription(deps, event.data.object, event.created);
     case 'checkout.session.completed': {
       const session = event.data.object;
+      if (session.mode === 'payment') return handleTopUp(deps, session, event.id);
       const subscriptionId = idOf(session.subscription);
       if (session.mode !== 'subscription' || subscriptionId === null) return 'ignored';
       const subscription = await deps.gateway.retrieveSubscription(subscriptionId);
       return applySubscription(deps, subscription, event.created, session.client_reference_id);
     }
+    case 'checkout.session.async_payment_succeeded':
+      return handleTopUp(deps, event.data.object, event.id);
     case 'invoice.paid':
       return handleInvoice(deps, event, true);
     case 'invoice.payment_failed':

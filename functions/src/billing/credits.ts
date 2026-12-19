@@ -4,8 +4,8 @@ import { writeWallet, readWalletInTransaction, walletLots, withLots, type Wallet
 import { applyExpirations } from './expiration';
 import { LEGACY_LOT_ID, addMonths, creditLot, type FranchiseLot } from './lots';
 import { nextSaoPauloDayStart } from './period';
-import { nanoUsdToMicropoints } from './conversion';
-import { readCurrentConversionRate } from './conversion-rate';
+import { brlCentsToMicropoints, nanoUsdToMicropoints } from './conversion';
+import { readCurrentConversionRate, readTopUpRateInTransaction } from './conversion-rate';
 import { createLedgerEntry, ledgerEntryRef, type PaymentReference } from './ledger';
 
 export async function readWallet(db: Firestore, uid: string): Promise<Wallet> {
@@ -184,5 +184,56 @@ export async function creditTopUp(db: Firestore, input: TopUpInput): Promise<voi
       topupMicropoints: wallet.topupMicropoints + micropoints,
     });
     alsoWrite?.(tx);
+  });
+}
+
+export interface StripeTopUpInput {
+  uid: string;
+  /** Sessão de checkout paga: id do lançamento (`topup-<sessão>_top_up`). */
+  sessionId: string;
+  amountBrlCents: number;
+  /** Versão do fator gravada no checkout (o preço que o usuário viu). */
+  conversionRateId: string;
+  reference: PaymentReference;
+}
+
+/**
+ * Recarga paga pela Stripe (#10): converte o valor pago pelo `pointsPerBrl`
+ * da versão do checkout (`brlCentsToMicropoints`) e lança o `top_up` com id
+ * `topup-<sessão>`, idempotente (cartão e Pix confirmados por eventos
+ * diferentes creditam uma vez). Sem fator válido, falha fechado sem lançar.
+ */
+export async function creditStripeTopUp(db: Firestore, input: StripeTopUpInput): Promise<void> {
+  const { uid, sessionId, amountBrlCents, conversionRateId, reference } = input;
+  const requestId = `topup-${sessionId}`;
+  await db.runTransaction(async (tx) => {
+    const wallet = await readWalletInTransaction(tx, db, uid);
+    const existing = await tx.get(ledgerEntryRef(db, uid, requestId, 'top_up'));
+    const rate = await readTopUpRateInTransaction(tx, db, conversionRateId);
+    if (existing.exists) return;
+    const micropoints = brlCentsToMicropoints(amountBrlCents, rate.pointsPerBrl);
+
+    createLedgerEntry(tx, db, {
+      uid,
+      type: 'top_up',
+      requestId,
+      source: 'stripe',
+      ...reference,
+      amountMicropoints: micropoints,
+      franchiseMicropoints: 0,
+      topupMicropoints: micropoints,
+      costNanoUsd: null,
+      conversionRateId: rate.conversionRateId,
+      pointsPerUsd: rate.pointsPerUsd,
+      pointsPerBrl: rate.pointsPerBrl,
+      amountBrlCents,
+      model: null,
+      tokensIn: null,
+      tokensOut: null,
+    });
+    writeWallet(tx, db, uid, {
+      ...wallet,
+      topupMicropoints: wallet.topupMicropoints + micropoints,
+    });
   });
 }

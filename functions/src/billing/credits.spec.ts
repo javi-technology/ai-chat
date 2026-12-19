@@ -1,7 +1,7 @@
 import { testDb, seedConversionRate, ledgerSum, testUid } from '../testing/firestore';
 import { HttpError } from '../errors';
 import { Timestamp } from 'firebase-admin/firestore';
-import { creditAllowance, creditTopUp, readWallet } from './credits';
+import { creditAllowance, creditStripeTopUp, creditTopUp, readWallet } from './credits';
 import { reserve } from './reservation';
 import { settle } from './settlement';
 
@@ -488,5 +488,61 @@ describe('creditAllowance com pacotes (#91)', () => {
         ['2026-12', 'monthly', MONTHLY, Timestamp.fromDate(new Date('2027-03-05T15:00:00Z'))],
       ]);
     });
+  });
+});
+
+describe('creditStripeTopUp (#10)', () => {
+  const REF = { gatewayEventId: 'evt_t', gatewayObjectId: 'cs_t' };
+
+  it('converte o valor pago pelo pointsPerBrl da versão do checkout e lança a recarga rastreável, uma vez', async () => {
+    const uid = testUid();
+    await db.doc('conversionRates/brl-v1').set({ pointsPerUsd: RATE, pointsPerBrl: 40 });
+    const input = {
+      uid,
+      sessionId: 'cs_t',
+      amountBrlCents: 2550,
+      conversionRateId: 'brl-v1',
+      reference: REF,
+    };
+
+    await creditStripeTopUp(db, input);
+    await creditStripeTopUp(db, input);
+
+    expect(await readWallet(db, uid)).toMatchObject({ topupMicropoints: 1_020_000_000 });
+    expect(await ledgerSum(db, uid)).toBe(1_020_000_000);
+    const entry = await db.doc(`users/${uid}/ledger/topup-cs_t_top_up`).get();
+    expect(entry.data()).toMatchObject({
+      type: 'top_up',
+      source: 'stripe',
+      amountMicropoints: 1_020_000_000,
+      topupMicropoints: 1_020_000_000,
+      amountBrlCents: 2550,
+      conversionRateId: 'brl-v1',
+      pointsPerUsd: RATE,
+      pointsPerBrl: 40,
+      gatewayEventId: 'evt_t',
+      gatewayObjectId: 'cs_t',
+    });
+  });
+
+  it.each([
+    ['sem o documento', null],
+    ['sem pointsPerBrl', { pointsPerUsd: RATE }],
+    ['com pointsPerBrl fracionário', { pointsPerUsd: RATE, pointsPerBrl: 2.5 }],
+  ])('%s, falha fechado (503 TOP_UP_RATE_UNAVAILABLE) sem lançar nada', async (_, rate) => {
+    const uid = testUid();
+    const id = `brl-${uid}`;
+    if (rate) await db.doc(`conversionRates/${id}`).set(rate);
+
+    const credit = creditStripeTopUp(db, {
+      uid,
+      sessionId: 'cs_x',
+      amountBrlCents: 1000,
+      conversionRateId: id,
+      reference: REF,
+    });
+
+    await expect(credit).rejects.toMatchObject({ status: 503, code: 'TOP_UP_RATE_UNAVAILABLE' });
+    expect(await ledgerSum(db, uid)).toBe(0);
   });
 });

@@ -3,7 +3,7 @@ import request from 'supertest';
 import { billingStatusSchema } from '@ai-chat/shared';
 import { errorHandler } from '../errors';
 import { fakeIdToken, fakeVerifyIdToken } from '../testing/auth';
-import { testDb, testUid } from '../testing/firestore';
+import { seedConversionRate, testDb, testUid } from '../testing/firestore';
 import { TEST_PRICES, fakeGateway, seedPaidPlans, seedProfile } from '../testing/stripe';
 import { billingAccountRef, syncSubscription } from './accounts';
 import type { SubscriptionSnapshot } from './stripe-mapper';
@@ -16,6 +16,7 @@ const BASE = 'https://javi-chat.web.app';
 const REQUEST_ID = '3f1c8d2e-4b5a-4c6d-8e7f-9a0b1c2d3e4f';
 
 beforeEach(async () => {
+  await seedConversionRate(db, 'rate-brl-40', 1000, { pointsPerBrl: 40 });
   await seedPaidPlans(db);
   await db.doc('plans/free').set({
     maxTokens: 1024,
@@ -250,14 +251,34 @@ describe('POST /billing/checkout', () => {
           },
         ],
         allowed_payment_method_types: ['card', 'pix'],
-        payment_intent_data: { metadata: { uid, kind: 'top_up' } },
-        metadata: { uid, kind: 'top_up' },
+        payment_intent_data: {
+          metadata: { uid, kind: 'top_up', conversionRateId: 'rate-brl-40' },
+        },
+        metadata: { uid, kind: 'top_up', conversionRateId: 'rate-brl-40' },
         success_url: `${BASE}/planos?recarga=sucesso`,
         cancel_url: `${BASE}/planos?recarga=cancelada`,
         locale: 'pt-BR',
       },
       `checkout:${uid}:${REQUEST_ID}`,
     ]);
+  });
+});
+
+describe('fator da recarga (#10)', () => {
+  it('sem pointsPerBrl na versão vigente, 503 TOP_UP_RATE_UNAVAILABLE sem abrir checkout', async () => {
+    const uid = testUid();
+    await seedProfile(db, uid);
+    await seedConversionRate(db, 'rate-sem-brl', 1000);
+    const { app, gateway } = setup();
+
+    const response = await request(app)
+      .post('/billing/checkout')
+      .set('Authorization', auth(uid))
+      .send({ kind: 'top_up', amountBrlCents: 2500, requestId: REQUEST_ID });
+
+    expect(response.status).toBe(503);
+    expect(response.body).toMatchObject({ code: 'TOP_UP_RATE_UNAVAILABLE' });
+    expect(gateway.calls.filter(([name]) => name === 'createCheckoutSession')).toEqual([]);
   });
 });
 

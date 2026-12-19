@@ -13,6 +13,7 @@ import {
 import { detectAutomation } from '../abuse/rate-limit';
 import { requireAiChatUser } from '../account/require-user';
 import { currentUser, type VerifyIdToken } from '../auth/authenticate';
+import { readCurrentTopUpRate } from '../billing/conversion-rate';
 import { readPlan } from '../catalog/catalog';
 import {
   alreadySubscribedError,
@@ -166,6 +167,9 @@ export function billingRoutes({
       ) {
         throw topUpAmountOutOfRangeError();
       }
+      // A versão do fator vai no checkout: o crédito usa a que o usuário viu.
+      const { conversionRateId } = await readCurrentTopUpRate(db);
+      const metadata = { uid, kind: 'top_up', conversionRateId };
       params = {
         mode: 'payment',
         customer: await customerOf(uid),
@@ -181,8 +185,8 @@ export function billingRoutes({
           },
         ],
         allowed_payment_method_types: ['card', 'pix'],
-        payment_intent_data: { metadata: { uid, kind: 'top_up' } },
-        metadata: { uid, kind: 'top_up' },
+        payment_intent_data: { metadata },
+        metadata,
         success_url: `${appBaseUrl}/planos?recarga=sucesso`,
         cancel_url: `${appBaseUrl}/planos?recarga=cancelada`,
         locale: 'pt-BR',

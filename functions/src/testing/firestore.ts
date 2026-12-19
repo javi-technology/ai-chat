@@ -29,13 +29,14 @@ export async function clearReservations(db: Firestore): Promise<void> {
   await db.recursiveDelete(db.collection('reservations'));
 }
 
-/** Grava um fator pontos/USD e o marca como vigente. */
+/** Grava um fator pontos/USD (e, na recarga, pontos/R$) e o marca como vigente. */
 export async function seedConversionRate(
   db: Firestore,
   id: string,
   pointsPerUsd: number,
+  extra: { pointsPerBrl?: number } = {},
 ): Promise<void> {
-  await db.doc(`conversionRates/${id}`).set({ pointsPerUsd });
+  await db.doc(`conversionRates/${id}`).set({ pointsPerUsd, ...extra });
   await db.doc('config/billing').set({ conversionRateId: id });
 }
 
