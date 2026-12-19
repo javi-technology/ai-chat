@@ -1,7 +1,10 @@
 import { Timestamp, type Firestore, type Transaction } from 'firebase-admin/firestore';
 import { logger } from 'firebase-functions';
+import { errorLogFields } from '../error-log';
 import { planIdSchema, type PlanId } from '@ai-chat/shared';
+import type { StripeGateway } from './gateway';
 import {
+  GRACE_PERIOD_MS,
   resolveEntitlement,
   type BillingAccountState,
   type BillingInterval,
@@ -173,20 +176,50 @@ export async function syncSubscription(
   });
 }
 
+/** Falha de pagamento que passou da carência de 7 dias (bloco 5). */
+function graceExpired(state: StripeState | undefined, nowMs: number): state is StripeState {
+  return (
+    state !== undefined &&
+    (state.status === 'past_due' || state.status === 'unpaid') &&
+    state.pastDueSinceMs !== null &&
+    state.pastDueSinceMs + GRACE_PERIOD_MS <= nowMs
+  );
+}
+
+export interface ReviewDeps {
+  db: Firestore;
+  gateway: StripeGateway;
+}
+
 /**
  * Revisa as contas cujo plano pode ter mudado com o tempo (fim da carência,
- * do período cancelado ou da concessão manual): `reviewAt <= now`.
+ * do período cancelado ou da concessão manual): `reviewAt <= now`. No fim da
+ * carência, cancela a assinatura na Stripe antes de rebaixar; se a Stripe
+ * falhar, nada é gravado naquela conta (a próxima rodada tenta de novo) e as
+ * outras seguem. Devolve quantas contas foram revisadas. O
+ * `customer.subscription.deleted` que vem depois confirma o estado.
  */
-export async function reviewDueAccounts(db: Firestore, now: Date): Promise<number> {
+export async function reviewDueAccounts({ db, gateway }: ReviewDeps, now: Date): Promise<number> {
   const due = await db
     .collection('billingAccounts')
     .where('reviewAt', '<=', Timestamp.fromDate(now))
     .get();
+  let reviewed = 0;
   for (const doc of due.docs) {
-    await db.runTransaction(async (tx) => {
-      const account = await readBillingAccountInTransaction(tx, db, doc.id);
-      await writeAccount(tx, db, doc.id, account, now.getTime());
-    });
+    try {
+      const stripe = (doc.data() as BillingAccount).stripe;
+      if (graceExpired(stripe, now.getTime())) {
+        await gateway.cancelSubscriptionNow(stripe.subscriptionId);
+        logger.info('billing.grace_expired', { uid: doc.id });
+      }
+      await db.runTransaction(async (tx) => {
+        const account = await readBillingAccountInTransaction(tx, db, doc.id);
+        await writeAccount(tx, db, doc.id, account, now.getTime());
+      });
+      reviewed += 1;
+    } catch (error) {
+      logger.error('billing.review_failed', { uid: doc.id, ...errorLogFields(error) });
+    }
   }
-  return due.size;
+  return reviewed;
 }

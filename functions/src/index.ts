@@ -128,9 +128,15 @@ export const stripeWebhook = onRequest(
  * por vez; o que falhar fica para a próxima hora.
  */
 export const revisarAssinaturas = onSchedule(
-  { schedule: '15 * * * *', timeZone: SCHEDULE_TIME_ZONE, maxInstances: 1, concurrency: 1 },
+  {
+    schedule: '15 * * * *',
+    timeZone: SCHEDULE_TIME_ZONE,
+    secrets: [stripeSecretKey],
+    maxInstances: 1,
+    concurrency: 1,
+  },
   async () => {
-    await reviewDueAccounts(getDb(), new Date());
+    await reviewDueAccounts({ db: getDb(), gateway: stripe }, new Date());
   },
 );
 

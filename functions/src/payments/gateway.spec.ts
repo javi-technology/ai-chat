@@ -140,16 +140,23 @@ describe('stripeGateway', () => {
     ]);
   });
 
-  it('cancela na hora e lê a assinatura', async () => {
-    const { stripe, calls } = fakeStripe();
-    const gateway = stripeGateway(stripe);
-    await gateway.cancelSubscriptionNow('sub_1');
-    await gateway.retrieveSubscription('sub_1');
+  it('cancela na hora a assinatura em vigor', async () => {
+    const { stripe, calls } = fakeStripe({ status: 'past_due' });
+    await stripeGateway(stripe).cancelSubscriptionNow('sub_1');
     expect(calls).toEqual([
-      ['subscriptions.cancel', 'sub_1'],
       ['subscriptions.retrieve', 'sub_1'],
+      ['subscriptions.cancel', 'sub_1'],
     ]);
   });
+
+  it.each(['canceled', 'incomplete_expired'])(
+    'cancelar de novo a assinatura já encerrada (%s) não chama a Stripe',
+    async (status) => {
+      const { stripe, calls } = fakeStripe({ status });
+      await stripeGateway(stripe).cancelSubscriptionNow('sub_1');
+      expect(calls).toEqual([['subscriptions.retrieve', 'sub_1']]);
+    },
+  );
 });
 
 describe('lazyStripeGateway', () => {

@@ -149,4 +149,10 @@ describe('revisarAssinaturas (#10)', () => {
     expect(revisarAssinaturas.__endpoint.region).toEqual(['us-central1']);
     expect(revisarAssinaturas.__endpoint).toMatchObject({ maxInstances: 1, concurrency: 1 });
   });
+
+  it('recebe a chave da Stripe, para cancelar a assinatura no fim da carência', () => {
+    expect(revisarAssinaturas.__endpoint.secretEnvironmentVariables).toEqual([
+      { key: 'STRIPE_SECRET_KEY' },
+    ]);
+  });
 });

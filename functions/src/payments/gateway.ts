@@ -21,6 +21,7 @@ export interface StripeGateway {
   clearScheduledChange(subscriptionId: string): Promise<void>;
   /** Cancelamento que só vale na renovação; `false` desfaz o pedido. */
   setCancelAtPeriodEnd(subscriptionId: string, cancel: boolean): Promise<void>;
+  /** Cancela na hora; não faz nada se a assinatura já estiver encerrada. */
   cancelSubscriptionNow(subscriptionId: string): Promise<void>;
   /** Portal da Stripe, configurado só para trocar o cartão. */
   createPortalSession(customerId: string, returnUrl: string): Promise<{ url: string }>;
@@ -89,6 +90,9 @@ export function stripeGateway(stripe: Stripe): StripeGateway {
     },
 
     async cancelSubscriptionNow(subscriptionId) {
+      // Idempotente: a Stripe recusa cancelar de novo a assinatura encerrada.
+      const { status } = await stripe.subscriptions.retrieve(subscriptionId);
+      if (status === 'canceled' || status === 'incomplete_expired') return;
       await stripe.subscriptions.cancel(subscriptionId);
     },
 

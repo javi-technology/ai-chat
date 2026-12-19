@@ -1,5 +1,6 @@
 import { Timestamp } from 'firebase-admin/firestore';
 import { testDb, testUid } from '../testing/firestore';
+import { fakeGateway } from '../testing/stripe';
 import { GRACE_PERIOD_MS } from './entitlement';
 import { billingAccountRef, reviewDueAccounts, syncSubscription } from './accounts';
 import type { SubscriptionSnapshot } from './stripe-mapper';
@@ -169,11 +170,62 @@ describe('reviewDueAccounts', () => {
       eventCreated: failedAt + 3 * 86_400,
     });
 
-    const reviewed = await reviewDueAccounts(db, new Date(failedAt * 1000 + GRACE_PERIOD_MS));
+    const gateway = fakeGateway();
+
+    const reviewed = await reviewDueAccounts(
+      { db, gateway },
+      new Date(failedAt * 1000 + GRACE_PERIOD_MS),
+    );
 
     expect(reviewed).toBeGreaterThanOrEqual(1);
     expect(await profile(late)).toMatchObject({ planId: 'free', planSource: 'free' });
     expect((await billingAccountRef(db, late).get()).get('reviewAt')).toBeNull();
     expect(await profile(inGrace)).toMatchObject({ planId: 'plus' });
+  });
+
+  it('no fim da carência cancela a assinatura na Stripe; falha da Stripe deixa a conta para a próxima rodada, sem parar as outras', async () => {
+    const uid = testUid();
+    await seedProfile(uid);
+    await syncSubscription(db, {
+      uid,
+      snapshot: snapshot(uid, { subscriptionId: `sub_${uid}`, status: 'past_due' }),
+      eventCreated: T0,
+    });
+    const other = testUid();
+    await seedProfile(other);
+    await syncSubscription(db, {
+      uid: other,
+      snapshot: snapshot(other, { subscriptionId: `sub_${other}`, status: 'past_due' }),
+      eventCreated: T0,
+    });
+    const at = new Date(T0 * 1000 + GRACE_PERIOD_MS);
+    const failing = fakeGateway();
+    failing.cancelSubscriptionNow = (id) =>
+      id === `sub_${uid}` ? Promise.reject(new Error('stripe fora')) : Promise.resolve();
+
+    await reviewDueAccounts({ db, gateway: failing }, at);
+    expect(await profile(uid)).toMatchObject({ planId: 'plus' });
+    expect(await profile(other)).toMatchObject({ planId: 'free' });
+
+    const gateway = fakeGateway();
+    await reviewDueAccounts({ db, gateway }, at);
+    expect(gateway.calls).toContainEqual(['cancelSubscriptionNow', `sub_${uid}`]);
+    expect(await profile(uid)).toMatchObject({ planId: 'free' });
+  });
+
+  it('o fim do período cancelado rebaixa sem chamar a Stripe', async () => {
+    const uid = testUid();
+    await seedProfile(uid);
+    await syncSubscription(db, {
+      uid,
+      snapshot: snapshot(uid, { subscriptionId: `sub_${uid}`, cancelAtPeriodEnd: true }),
+      eventCreated: T0,
+    });
+    const gateway = fakeGateway();
+
+    await reviewDueAccounts({ db, gateway }, new Date(T0 * 1000 + 30 * DAY));
+
+    expect(await profile(uid)).toMatchObject({ planId: 'free' });
+    expect(gateway.calls).not.toContainEqual(['cancelSubscriptionNow', `sub_${uid}`]);
   });
 });
