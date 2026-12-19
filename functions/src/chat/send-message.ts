@@ -74,6 +74,8 @@ export interface SendMessageDeps extends SafetyDeps {
   openrouterFetch?: typeof fetch;
   /** Intervalo do comentário SSE de keep-alive durante silêncio (ADR: 15 s). */
   heartbeatMs?: number;
+  /** `BILLING_ENABLED` (#10): com a recarga à venda, o `402` avisa. */
+  billingEnabled?: () => boolean;
 }
 
 /**
@@ -266,6 +268,7 @@ export function sendMessage({
   openrouterApiKey,
   openrouterFetch,
   heartbeatMs = 15_000,
+  billingEnabled = () => false,
   ...safety
 }: SendMessageDeps): RequestHandler {
   const safetyDeps: SafetyDeps = { db, now, ...safety };
@@ -359,6 +362,7 @@ export function sendMessage({
         models: [modelPrice(model)],
       }),
       alternatives: () => alternativesFor(db, limits, active, inputTokens, images),
+      topupAvailable: billingEnabled(),
       now: now(),
     });
     // Ninguém mais ouve: devolve o bloqueio sem gerar custo na OpenRouter.

@@ -175,6 +175,21 @@ describe('reserve', () => {
     expect((await db.doc(`reservations/${uid}_req-1`).get()).exists).toBe(false);
   });
 
+  it('com a recarga disponível (#10), o 402 avisa', async () => {
+    const uid = await walletWith(1_000);
+
+    await expect(
+      reserve(db, {
+        uid,
+        requestId: 'req-topup',
+        worstCaseNanoUsd: 1_001,
+        alternatives: [],
+        topupAvailable: true,
+        now: NOW,
+      }),
+    ).rejects.toMatchObject({ status: 402, details: { topupAvailable: true } });
+  });
+
   it('calcula as alternativas só quando o saldo não cobre (função preguiçosa)', async () => {
     const uid = await walletWith(1_000);
     const alternatives = vi.fn(() =>

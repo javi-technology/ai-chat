@@ -115,6 +115,7 @@ export function createApp({
       safetyApiKey,
       ...(safetyFetch ? { safetyFetch } : {}),
       protectedValues,
+      billingEnabled: billing.enabled,
     }),
   );
 

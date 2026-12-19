@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { Firestore } from 'firebase-admin/firestore';
 import { estimateContextTokens, type PlanId } from '@ai-chat/shared';
+import { fakeGateway } from './stripe';
 import { createApp } from '../app';
 import { GENERATOR_POLICY } from '../safety/policy';
 import { fakeIdToken, fakeVerifyIdToken } from './auth';
@@ -74,12 +75,15 @@ export function chatApp(
     safetyApiKey = 'sk-safety-test',
     protectedValues = [],
     now = () => new Date(),
+    billingEnabled = false,
   }: {
     fetch?: typeof globalThis.fetch;
     safetyFetch?: typeof globalThis.fetch;
     safetyApiKey?: string;
     protectedValues?: readonly string[];
     now?: () => Date;
+    /** `BILLING_ENABLED` (#10); o gateway é sempre o falso. */
+    billingEnabled?: boolean;
   } = {},
 ) {
   return createApp({
@@ -97,5 +101,6 @@ export function chatApp(
       (() => Promise.reject(new Error('O classificador real nunca é chamado nos testes.'))),
     protectedValues: () => protectedValues,
     now,
+    billing: { gateway: fakeGateway(), enabled: () => billingEnabled, appBaseUrl: 'https://x' },
   });
 }

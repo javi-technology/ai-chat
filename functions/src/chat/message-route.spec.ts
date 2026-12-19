@@ -403,6 +403,15 @@ describe('POST /conversations/:id/messages', () => {
     expect(await messages(ctx.conversationId)).toEqual([]);
   });
 
+  it('com a cobrança ligada (#10), o 402 avisa que a recarga existe', async () => {
+    const ctx = await setup({ plan: { ...TEST_PLAN, allowanceNanoUsd: 100 } });
+
+    const response = await send(chatApp(db, { billingEnabled: true }), ctx);
+
+    expect(response.status).toBe(402);
+    expect(response.body).toMatchObject({ code: 'INSUFFICIENT_BALANCE', topupAvailable: true });
+  });
+
   it('conversa acima do contexto efetivo: 400 CONTEXT_TOO_LONG sem reservar', async () => {
     const ctx = await setup();
     const fetch = vi.fn<typeof globalThis.fetch>();
