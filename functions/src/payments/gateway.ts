@@ -60,7 +60,10 @@ export function stripeGateway(stripe: Stripe): StripeGateway {
       const schedule = existing
         ? await stripe.subscriptionSchedules.retrieve(existing)
         : await stripe.subscriptionSchedules.create({ from_subscription: subscriptionId });
-      const current = schedule.phases[0];
+      // Depois de uma troca já vigente o schedule continua anexado e a fase
+      // ativa não é mais a primeira: parte sempre da fase atual.
+      const active = schedule.current_phase;
+      const current = schedule.phases.find((phase) => phase.start_date === active?.start_date);
       const currentPrice = idOf(current?.items[0]?.price);
       if (!current || currentPrice === null) {
         throw new Error('Schedule da assinatura sem fase vigente.');

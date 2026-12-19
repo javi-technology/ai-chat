@@ -4,7 +4,10 @@ import { lazyStripeGateway, stripeGateway } from './gateway';
 type Call = [string, ...unknown[]];
 
 /** Stripe falsa: grava as chamadas e devolve o que cada teste define. */
-function fakeStripe(subscription: Record<string, unknown> = {}) {
+function fakeStripe(
+  subscription: Record<string, unknown> = {},
+  existingSchedule: Record<string, unknown> = {},
+) {
   const calls: Call[] = [];
   const record =
     (name: string, result: unknown = {}) =>
@@ -27,11 +30,14 @@ function fakeStripe(subscription: Record<string, unknown> = {}) {
     subscriptionSchedules: {
       create: record('subscriptionSchedules.create', {
         id: 'sub_sched_1',
+        current_phase: { start_date: 1000, end_date: 2000 },
         phases: [{ start_date: 1000, end_date: 2000, items: [{ price: 'price_old' }] }],
       }),
       retrieve: record('subscriptionSchedules.retrieve', {
         id: 'sub_sched_9',
+        current_phase: { start_date: 1000, end_date: 2000 },
         phases: [{ start_date: 1000, end_date: 2000, items: [{ price: { id: 'price_old' } }] }],
+        ...existingSchedule,
       }),
       update: record('subscriptionSchedules.update'),
       release: record('subscriptionSchedules.release'),
@@ -115,6 +121,38 @@ describe('stripeGateway', () => {
       'subscriptionSchedules.update',
     ]);
     expect(calls[2]?.[1]).toBe('sub_sched_9');
+  });
+
+  it('depois de uma troca já vigente (fase ativa é a 2ª), reagenda a partir da fase atual', async () => {
+    const { stripe, calls } = fakeStripe(
+      { schedule: 'sub_sched_9' },
+      {
+        current_phase: { start_date: 2000, end_date: 3000 },
+        phases: [
+          { start_date: 1000, end_date: 2000, items: [{ price: 'price_old' }] },
+          { start_date: 2000, end_date: 3000, items: [{ price: 'price_mid' }] },
+        ],
+      },
+    );
+    await stripeGateway(stripe).scheduleChangeAtRenewal('sub_1', {
+      priceId: 'price_new',
+      interval: 'month',
+    });
+    expect(calls[2]).toEqual([
+      'subscriptionSchedules.update',
+      'sub_sched_9',
+      {
+        end_behavior: 'release',
+        proration_behavior: 'none',
+        phases: [
+          { items: [{ price: 'price_mid', quantity: 1 }], start_date: 2000, end_date: 3000 },
+          {
+            items: [{ price: 'price_new', quantity: 1 }],
+            duration: { interval: 'month', interval_count: 1 },
+          },
+        ],
+      },
+    ]);
   });
 
   it('cancelar no fim do período solta o schedule (desfaz troca agendada) antes', async () => {
