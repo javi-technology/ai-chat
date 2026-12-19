@@ -284,3 +284,31 @@ describe('fim da carência com concessão manual e estado local (#10)', () => {
     });
   });
 });
+
+describe('syncSubscription usa o relógio atual (#10)', () => {
+  it('retry atrasado depois do fim da concessão manual não devolve o plano concedido', async () => {
+    const uid = testUid();
+    await seedProfile(uid);
+    const grantEnd = T0 * 1000 + DAY;
+    await updateAccount(db, uid, new Date(T0 * 1000), (account) => ({
+      ...account,
+      manualGrant: {
+        planId: 'pro',
+        endsAtMs: grantEnd,
+        grantedBy: 'staff',
+        reason: 'teste',
+        grantedAtMs: T0 * 1000,
+      },
+    }));
+
+    // Evento criado durante a concessão, entregue dois dias depois.
+    await syncSubscription(db, {
+      uid,
+      snapshot: snapshot(uid, { subscriptionId: `sub_${uid}`, status: 'canceled' }),
+      eventCreated: T0 + 3600,
+      now: new Date(grantEnd + DAY),
+    });
+
+    expect(await profile(uid)).toMatchObject({ planId: 'free', planSource: 'free' });
+  });
+});

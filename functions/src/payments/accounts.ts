@@ -159,8 +159,10 @@ export async function updateAccount(
 export interface SyncSubscriptionInput {
   uid: string;
   snapshot: SubscriptionSnapshot;
-  /** `created` do evento da Stripe, em segundos. */
+  /** `created` do evento da Stripe, em segundos: ordena os eventos e data a falha. */
   eventCreated: number;
+  /** Relógio atual, que dá o plano efetivo (o evento pode chegar atrasado). */
+  now?: Date;
 }
 
 /**
@@ -172,7 +174,7 @@ export interface SyncSubscriptionInput {
  */
 export async function syncSubscription(
   db: Firestore,
-  { uid, snapshot, eventCreated }: SyncSubscriptionInput,
+  { uid, snapshot, eventCreated, now = new Date() }: SyncSubscriptionInput,
 ): Promise<'applied' | 'stale' | 'superseded'> {
   return db.runTransaction(async (tx) => {
     const account = await readBillingAccountInTransaction(tx, db, uid);
@@ -211,7 +213,7 @@ export async function syncSubscription(
       // A renovação com o preço agendado conclui a troca.
       ...(applied || TERMINAL.has(stripe.status) ? { scheduledChange: null } : {}),
     };
-    await writeAccount(tx, db, uid, next, eventCreated * 1000);
+    await writeAccount(tx, db, uid, next, now.getTime());
     return 'applied';
   });
 }

@@ -33,7 +33,7 @@ async function uidOfCustomer(db: Firestore, customerId: string | null): Promise<
 }
 
 async function applySubscription(
-  { db }: WebhookDeps,
+  { db, now }: WebhookDeps,
   subscription: Stripe.Subscription,
   eventCreated: number,
   uidHint: string | null = null,
@@ -41,7 +41,7 @@ async function applySubscription(
   const snapshot = subscriptionSnapshot(subscription, await readPriceCatalog(db));
   const uid = uidHint ?? snapshot.uid ?? (await uidOfCustomer(db, snapshot.customerId));
   if (uid === null) return 'uid_not_found';
-  const result = await syncSubscription(db, { uid, snapshot, eventCreated });
+  const result = await syncSubscription(db, { uid, snapshot, eventCreated, now: now() });
   return result === 'applied' ? 'processed' : result;
 }
 
