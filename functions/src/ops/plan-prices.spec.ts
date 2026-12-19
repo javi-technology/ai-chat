@@ -2,6 +2,14 @@ import { PLAN_DEFINITIONS } from '@ai-chat/shared';
 import { parsePlanPriceArgs, planPriceUpdates } from './plan-prices';
 
 describe('planPriceUpdates (#10)', () => {
+  it('aceita id de preço da Stripe com sublinhado (ex.: price_1Abc_Xyz)', () => {
+    const updates = planPriceUpdates(
+      { STRIPE_PRICE_PLUS_MONTH: 'price_1Abc_Xyz9' },
+      PLAN_DEFINITIONS,
+    );
+    expect(updates[0]?.fields).toMatchObject({ 'stripePriceIds.month': 'price_1Abc_Xyz9' });
+  });
+
   it('leva os preços da #10 aos documentos plans/plus e plans/pro', () => {
     expect(planPriceUpdates({}, PLAN_DEFINITIONS)).toEqual([
       { path: 'plans/plus', fields: { priceBrlCents: 3000, annualPriceBrlCents: 33_000 } },

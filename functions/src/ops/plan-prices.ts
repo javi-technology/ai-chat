@@ -6,7 +6,7 @@ export interface PlanPriceUpdate {
   fields: Record<string, string | number>;
 }
 
-const STRIPE_PRICE_ID = /^price_[A-Za-z0-9]+$/;
+const STRIPE_PRICE_ID = /^price_[A-Za-z0-9_]+$/;
 
 /**
  * Atualizações dos planos pagos para a #10: preços de exibição das
