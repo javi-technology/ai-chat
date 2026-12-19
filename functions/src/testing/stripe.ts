@@ -200,6 +200,8 @@ export interface FakeGateway extends StripeGateway {
   calls: [string, ...unknown[]][];
   /** Pagamento de cada fatura, devolvido por `invoicePaymentIntent`. */
   invoicePayments: Map<string, string>;
+  /** Dono de cada pagamento, devolvido por `paymentIntentOwner` (padrão: sem dono). */
+  paymentOwners: Map<string, { customerId: string | null; uid: string | null }>;
   /** Assinaturas devolvidas por `retrieveSubscription`, pelo id. */
   subscriptions: Map<string, Stripe.Subscription>;
 }
@@ -209,11 +211,13 @@ export function fakeGateway(): FakeGateway {
   const calls: [string, ...unknown[]][] = [];
   const subscriptions = new Map<string, Stripe.Subscription>();
   const invoicePayments = new Map<string, string>();
+  const paymentOwners = new Map<string, { customerId: string | null; uid: string | null }>();
   let sessions = 0;
   return {
     calls,
     subscriptions,
     invoicePayments,
+    paymentOwners,
     retrieveSubscription(subscriptionId) {
       calls.push(['retrieveSubscription', subscriptionId]);
       const found = subscriptions.get(subscriptionId);
@@ -252,6 +256,10 @@ export function fakeGateway(): FakeGateway {
     invoicePaymentIntent(invoiceId) {
       calls.push(['invoicePaymentIntent', invoiceId]);
       return Promise.resolve(invoicePayments.get(invoiceId) ?? null);
+    },
+    paymentIntentOwner(paymentIntentId) {
+      calls.push(['paymentIntentOwner', paymentIntentId]);
+      return Promise.resolve(paymentOwners.get(paymentIntentId) ?? { customerId: null, uid: null });
     },
     refundPayment(paymentIntentId, idempotencyKey) {
       calls.push(['refundPayment', paymentIntentId, idempotencyKey]);

@@ -29,6 +29,10 @@ export interface StripeGateway {
   invoicePaymentIntent(invoiceId: string): Promise<string | null>;
   /** Reembolso integral do pagamento (CDC, pelo suporte). */
   refundPayment(paymentIntentId: string, idempotencyKey: string): Promise<void>;
+  /** Cliente e `metadata.uid` do pagamento: diz se ele é do app. */
+  paymentIntentOwner(
+    paymentIntentId: string,
+  ): Promise<{ customerId: string | null; uid: string | null }>;
 }
 
 function idOf(value: string | { id: string } | null | undefined): string | null {
@@ -120,6 +124,15 @@ export function stripeGateway(stripe: Stripe): StripeGateway {
       return null;
     },
 
+    async paymentIntentOwner(paymentIntentId) {
+      const intent = await stripe.paymentIntents.retrieve(paymentIntentId);
+      const uid = intent.metadata['uid'];
+      return {
+        customerId: idOf(intent.customer),
+        uid: typeof uid === 'string' && uid !== '' ? uid : null,
+      };
+    },
+
     async refundPayment(paymentIntentId, idempotencyKey) {
       await stripe.refunds.create(
         { payment_intent: paymentIntentId, reason: 'requested_by_customer' },
@@ -154,5 +167,6 @@ export function lazyStripeGateway(secretKey: () => string): StripeGateway {
     createPortalSession: async (...args) => current().createPortalSession(...args),
     invoicePaymentIntent: async (...args) => current().invoicePaymentIntent(...args),
     refundPayment: async (...args) => current().refundPayment(...args),
+    paymentIntentOwner: async (...args) => current().paymentIntentOwner(...args),
   };
 }

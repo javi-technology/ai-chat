@@ -61,6 +61,7 @@ function disabledGateway(): StripeGateway {
     createPortalSession: fail,
     invoicePaymentIntent: fail,
     refundPayment: fail,
+    paymentIntentOwner: fail,
   };
 }
 

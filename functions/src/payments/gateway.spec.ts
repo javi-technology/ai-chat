@@ -49,6 +49,13 @@ function fakeStripe(
       }),
     },
     refunds: { create: record('refunds.create', { id: 're_1' }) },
+    paymentIntents: {
+      retrieve: record('paymentIntents.retrieve', {
+        id: 'pi_9',
+        customer: 'cus_9',
+        metadata: { uid: 'user-9' },
+      }),
+    },
     checkout: {
       sessions: { create: record('checkout.sessions.create', { id: 'cs_1', url: 'https://pay' }) },
     },
@@ -208,6 +215,15 @@ describe('pagamentos (#10)', () => {
     const { stripe, calls } = fakeStripe();
     await expect(stripeGateway(stripe).invoicePaymentIntent('in_1')).resolves.toBe('pi_9');
     expect(calls).toEqual([['invoicePayments.list', { invoice: 'in_1', status: 'paid' }]]);
+  });
+
+  it('diz de quem é o pagamento: cliente e uid dos metadados', async () => {
+    const { stripe, calls } = fakeStripe();
+    await expect(stripeGateway(stripe).paymentIntentOwner('pi_9')).resolves.toEqual({
+      customerId: 'cus_9',
+      uid: 'user-9',
+    });
+    expect(calls).toEqual([['paymentIntents.retrieve', 'pi_9']]);
   });
 
   it('reembolsa o pagamento inteiro com a chave de idempotência', async () => {

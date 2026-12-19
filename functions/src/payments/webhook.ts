@@ -2,6 +2,7 @@ import { Timestamp, type Firestore } from 'firebase-admin/firestore';
 import { logger } from 'firebase-functions';
 import type Stripe from 'stripe';
 import { creditStripeTopUp } from '../billing/credits';
+import { paymentNotRecordedError } from '../errors';
 import { syncSubscription, updateAccount } from './accounts';
 import { recordPayment, reversePayment } from './charges';
 import type { AnnualCycle } from './annual';
@@ -183,7 +184,19 @@ async function reverse(
 ): Promise<Outcome> {
   if (paymentIntentId === null) return 'ignored';
   const result = await reversePayment(deps, { paymentIntentId, cause, eventId });
+  if (result === 'payment_not_found' && (await belongsToApp(deps, paymentIntentId))) {
+    // O registro do pagamento (invoice.paid ou checkout) ainda não chegou:
+    // falha sem gravar o evento, e a Stripe reenvia depois.
+    logger.warn('billing.webhook_payment_not_recorded', { cause });
+    throw paymentNotRecordedError();
+  }
   return result === 'duplicate' ? 'ignored' : result;
+}
+
+/** Pagamento de um usuário do app: `metadata.uid` ou cliente em `stripeCustomers`. */
+async function belongsToApp({ db, gateway }: WebhookDeps, paymentIntentId: string) {
+  const owner = await gateway.paymentIntentOwner(paymentIntentId);
+  return owner.uid !== null || (await uidOfCustomer(db, owner.customerId)) !== null;
 }
 
 async function handle(deps: WebhookDeps, event: Stripe.Event): Promise<Outcome> {

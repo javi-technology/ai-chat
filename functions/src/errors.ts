@@ -413,3 +413,8 @@ export function paymentAlreadyReversedError(): HttpError {
     'Esta cobrança já foi reembolsada ou contestada.',
   );
 }
+
+/** Reembolso ou contestação antes do registro do pagamento: a Stripe reenvia (#10). */
+export function paymentNotRecordedError(): HttpError {
+  return new HttpError(503, 'PAYMENT_NOT_RECORDED', 'Pagamento ainda não registrado.');
+}

@@ -166,3 +166,46 @@ describe('reembolso e contestação pela Stripe (#10)', () => {
     expect(await planOf(uid)).toBe('plus');
   });
 });
+
+describe('reversão antes do registro do pagamento (fora de ordem, #10)', () => {
+  it('cobrança do app: falha para a Stripe reenviar, sem gravar o evento; o reenvio reverte', async () => {
+    const uid = testUid();
+    const sub = `sub_${uid}`;
+    await seedProfile(db, uid);
+    const gateway = fakeGateway();
+    gateway.subscriptions.set(sub, fakeSubscription({ id: sub, uid, start: T0 }));
+    gateway.invoicePayments.set(`in_${uid}`, `pi_${uid}`);
+    gateway.paymentOwners.set(`pi_${uid}`, { customerId: null, uid });
+    const dispute = fakeDispute(`pi_${uid}`);
+
+    await expect(
+      send(gateway, `evt_dp_${uid}`, 'charge.dispute.created', dispute),
+    ).rejects.toMatchObject({
+      status: 503,
+      code: 'PAYMENT_NOT_RECORDED',
+    });
+    expect((await db.doc(`stripeEvents/evt_dp_${uid}`).get()).exists).toBe(false);
+
+    await send(
+      gateway,
+      `evt_paid_${uid}`,
+      'invoice.paid',
+      fakeInvoice({ id: `in_${uid}`, subscription: sub, uid, start: T0, paidAt: T0 }),
+    );
+    await expect(send(gateway, `evt_dp_${uid}`, 'charge.dispute.created', dispute)).resolves.toBe(
+      'processed',
+    );
+    expect(await planOf(uid)).toBe('free');
+  });
+
+  it('cliente conhecido do app (stripeCustomers) também é reenviado', async () => {
+    const uid = testUid();
+    await db.doc(`stripeCustomers/cus_${uid}`).set({ uid });
+    const gateway = fakeGateway();
+    gateway.paymentOwners.set(`pi_${uid}`, { customerId: `cus_${uid}`, uid: null });
+
+    await expect(
+      send(gateway, `evt_r_${uid}`, 'charge.refunded', fakeCharge(`pi_${uid}`)),
+    ).rejects.toMatchObject({ code: 'PAYMENT_NOT_RECORDED' });
+  });
+});
