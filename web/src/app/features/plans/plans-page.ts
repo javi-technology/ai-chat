@@ -135,6 +135,21 @@ export class PlansPage {
     });
   }
 
+  /** Desfaz a troca agendada: pedir o plano e o período atuais limpa o schedule. */
+  protected undoChange(): Promise<void> {
+    const sub = this.current();
+    if (!sub?.planId || !sub.interval) return Promise.resolve();
+    const request = { planId: sub.planId, interval: sub.interval };
+    return this.run(async () => {
+      this.status.set(await this.api.changePlan(request));
+    });
+  }
+
+  /** Pagamento em falha: só atualizar o cartão, sem troca de plano. */
+  protected failing(status: string): boolean {
+    return status === 'past_due' || status === 'unpaid';
+  }
+
   protected cancel(): Promise<void> {
     return this.run(async () => {
       this.status.set(await this.api.cancel());

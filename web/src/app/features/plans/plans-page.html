@@ -40,6 +40,16 @@
             Muda para {{ planLabel(change.planId) }} ({{ intervalLabel(change.interval) }}) na
             renovação.
           </p>
+          @if (s.enabled) {
+            <button
+              type="button"
+              class="self-start rounded-md border border-border px-4 py-2 text-sm"
+              [disabled]="busy()"
+              (click)="undoChange()"
+            >
+              Desfazer troca agendada
+            </button>
+          }
         }
         @if (s.enabled) {
           <div class="flex flex-wrap gap-2">
@@ -115,6 +125,7 @@
               @if (current(); as sub) {
                 @if (
                   !sub.cancelAtPeriodEnd &&
+                  !failing(sub.status) &&
                   (sub.planId !== plan.planId || sub.interval !== interval())
                 ) {
                   <button

@@ -115,6 +115,31 @@ describe('PlansPage (#10)', () => {
     expect(root.querySelectorAll('button[data-action="subscribe"]')).toHaveLength(2);
   });
 
+  it('troca agendada: "Desfazer troca agendada" volta ao plano e período atuais', async () => {
+    const { api, fixture, root } = await render({
+      ...SUBSCRIBED,
+      subscription: { ...SUBSCRIPTION, scheduledChange: { planId: 'pro', interval: 'year' } },
+    });
+
+    buttonByText(root, 'Desfazer troca agendada').click();
+    await settle(fixture);
+
+    expect(api.changePlan).toHaveBeenCalledWith({ planId: 'plus', interval: 'month' });
+  });
+
+  it.each(['past_due', 'unpaid'] as const)(
+    'em %s não oferece troca de plano (só atualizar o cartão)',
+    async (status) => {
+      const { root } = await render({
+        ...SUBSCRIBED,
+        subscription: { ...SUBSCRIPTION, status, graceEndsAt: '2027-01-17T15:00:00.000Z' },
+      });
+
+      expect(text(root)).not.toContain('Mudar para');
+      expect(text(root)).toContain('Atualizar cartão');
+    },
+  );
+
   it('com a cobrança desligada, avisa e não oferece compra', async () => {
     const { root } = await render({ ...FREE, enabled: false });
 
