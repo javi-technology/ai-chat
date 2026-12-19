@@ -1,11 +1,10 @@
 import { Timestamp, type Firestore } from 'firebase-admin/firestore';
 import { logger } from 'firebase-functions';
 import type Stripe from 'stripe';
-import { creditAllowance } from '../billing/credits';
-import { saoPauloDate } from '../billing/period';
-import { readPlan } from '../catalog/catalog';
-import { syncSubscription } from './accounts';
+import { syncSubscription, updateAccount } from './accounts';
+import type { AnnualCycle } from './annual';
 import type { StripeGateway } from './gateway';
+import { creditPlanMonth } from './plan-allowance';
 import { readPriceCatalog } from './prices';
 import { invoiceCycle, subscriptionSnapshot, type InvoiceCycle } from './stripe-mapper';
 
@@ -44,9 +43,9 @@ async function applySubscription(
 }
 
 /**
- * Pacote de franquia do ciclo pago (#10): id `allowance-<assinatura>-<início
- * do mês do ciclo>` e a fatura e o evento no lançamento. Idempotente pelo id:
- * o mesmo ciclo pago por dois eventos credita uma vez.
+ * Pacote de franquia do ciclo pago (#10), com a fatura e o evento no
+ * lançamento. No anual, só o primeiro mês: o ciclo fica em `annualCycle` e a
+ * revisão horária concede os outros 11, um por mês.
  */
 async function creditCycle(
   { db, now }: WebhookDeps,
@@ -54,14 +53,28 @@ async function creditCycle(
   cycle: InvoiceCycle,
   eventId: string,
 ): Promise<void> {
-  const plan = await readPlan(db, cycle.planId);
-  await creditAllowance(db, {
+  if (cycle.interval === 'year') {
+    const annualCycle: AnnualCycle = {
+      subscriptionId: cycle.subscriptionId,
+      invoiceId: cycle.invoiceId,
+      eventId,
+      planId: cycle.planId,
+      periodStartMs: cycle.periodStartMs,
+      periodEndMs: cycle.periodEndMs,
+    };
+    await updateAccount(db, uid, now(), (account) =>
+      (account.annualCycle?.periodStartMs ?? -Infinity) > cycle.periodStartMs
+        ? account
+        : { ...account, annualCycle },
+    );
+  }
+  await creditPlanMonth(db, {
     uid,
-    periodId: `${cycle.subscriptionId}-${saoPauloDate(cycle.periodStartMs)}`,
-    allowanceNanoUsd: plan.allowanceNanoUsd,
-    accumulation: plan.accumulation,
-    now: now(),
+    subscriptionId: cycle.subscriptionId,
+    planId: cycle.planId,
+    monthStartMs: cycle.periodStartMs,
     reference: { gatewayEventId: eventId, gatewayObjectId: cycle.invoiceId },
+    now: now(),
   });
 }
 
