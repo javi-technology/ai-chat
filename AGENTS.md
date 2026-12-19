@@ -257,9 +257,17 @@ PLAN_UNAVAILABLE`/`MODEL_UNAVAILABLE`. No emulador, `npm run seed:emulator
   cancelamento no fim do período); fica em `billingAccounts/{uid}` e é copiado
   em `users/{uid}.planId` com `planSource`. Assinante `stripe` recebe a
   franquia no `invoice.paid` de cada ciclo (`allowance-<assinatura>-<dia>`),
-  não por mês civil (`ensureAllowance` pula). A `revisarAssinaturas` (de hora em
-  hora) rebaixa sem evento. Concessão manual em `/admin/grants/*`, com o claim
-  `javiChatRole` e auditoria em `adminAudit`. Log sem payload da Stripe.
+  não por mês civil (`ensureAllowance` pula); no anual, um mês por vez
+  (`annual.ts`, `annualCycle` na conta). A `revisarAssinaturas` (de hora em
+  hora) rebaixa sem evento, concede o mês do anual e cancela na Stripe no fim
+  da carência. Recarga de R$ 10 a R$ 500 convertida pelo `pointsPerBrl` da
+  versão gravada no checkout (`creditStripeTopUp`). Cada pagamento fica em
+  `stripePayments/{paymentIntentId}` (`charges.ts`); reembolso (só a equipe,
+  `POST /admin/refunds`, CDC) e contestação passam por `reversePayment`, que
+  cancela a assinatura e retira o não usado com o lançamento `payment_reversal`
+  (`billing/reversal.ts`). Excluir a conta cancela a assinatura
+  (`cancelSubscriptionOnDeletion`). Concessão manual em `/admin/grants/*`, com o
+  claim `javiChatRole` e auditoria em `adminAudit`. Log sem payload da Stripe.
 - **E-mails do Auth (desde a #8)**: nova senha e reenvio da verificação vão
   por `POST /auth/password-reset` e `POST /auth/verification-email`
   (`functions/src/auth/email-routes.ts`), com limite por IP e HMAC do e-mail

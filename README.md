@@ -121,26 +121,44 @@ ligar, nesta ordem:
    valer na renovação).
 2. **Endpoint do webhook** apontando para a função `stripeWebhook`
    (`https://us-central1-aichat-a7bbe.cloudfunctions.net/stripeWebhook`), com
-   os eventos `checkout.session.completed`, `customer.subscription.created`,
-   `customer.subscription.updated`, `customer.subscription.deleted`,
-   `invoice.paid` e `invoice.payment_failed`.
+   os eventos `checkout.session.completed`,
+   `checkout.session.async_payment_succeeded` (Pix da recarga),
+   `customer.subscription.created`, `customer.subscription.updated`,
+   `customer.subscription.deleted`, `invoice.paid`, `invoice.payment_failed`,
+   `charge.refunded` e `charge.dispute.created`.
 3. **Segredos** `STRIPE_SECRET_KEY` (chave secreta, `sk_…`) e
    `STRIPE_WEBHOOK_SECRET` (segredo de assinatura do endpoint, `whsec_…`) no
    Secret Manager, com `secretAccessor` para a conta de runtime. Eles precisam
    existir **antes do deploy da #10**, mesmo com a cobrança desligada (pode ser
    um valor provisório, como `desligado`), senão o deploy das Functions falha.
+   A `STRIPE_SECRET_KEY` também vai para a `revisarAssinaturas` (cancela a
+   assinatura no fim da carência) e a `completeAccountDeletions` (cancela a de
+   quem excluiu a conta).
 4. **Preços nos planos**: `functions/scripts/update-plan-prices.ts` grava os
    preços da #10 e os ids dos preços da Stripe em `plans/{plus,pro}`. Sem
    `--apply` só mostra o que mudaria; com `--apply --project aichat-a7bbe`
    grava, com as credenciais de quem opera (nunca no CI).
-5. `BILLING_ENABLED=true` no `functions/.env.aichat-a7bbe` e deploy.
+5. **Fator da recarga**: o campo inteiro `pointsPerBrl` (pontos por real) no
+   `conversionRates/{id}` vigente (`config/billing.conversionRateId`). Sem ele,
+   a recarga responde `503 TOP_UP_RATE_UNAVAILABLE`. Para mudar o fator, crie
+   uma versão nova do documento e aponte o `config/billing` para ela: o checkout
+   em andamento credita pela versão em que foi aberto.
+6. `BILLING_ENABLED=true` no `functions/.env.aichat-a7bbe` e deploy.
 
 Coleções novas, só das Functions (as rules negam tudo ao cliente):
 `billingAccounts/{uid}` (assinatura, concessão manual e plano efetivo),
 `stripeCustomers/{customerId}` (uid do cliente), `stripeEvents/{eventId}`
-(eventos processados, sem payload) e `adminAudit/{id}` (concessões manuais).
+(eventos processados, sem payload), `stripePayments/{paymentIntentId}` (cada
+cobrança paga, para o reembolso e a contestação) e `adminAudit/{id}`
+(concessões manuais e reembolsos).
 O papel da equipe é o custom claim `javiChatRole` (`support` ou `admin`),
 definido por quem administra o Auth (por exemplo, com o Admin SDK).
+
+Recarga com valor livre de R$ 10,00 a R$ 500,00. Reembolso pelo CDC só pela
+equipe, em `POST /admin/refunds` (primeira cobrança da assinatura ou recarga, em
+até 7 dias corridos); a política completa está no bloco 5 de
+`docs/regras-de-negocio-chat-ia.md`. Reembolso feito no painel da Stripe chega
+pelo `charge.refunded` e tem o mesmo efeito.
 
 ### Modelos por plano e marcas (#92, #102)
 
