@@ -127,7 +127,7 @@ export async function writeAccount(
 
 const TERMINAL = new Set(['canceled', 'incomplete_expired']);
 
-function inForce(state: StripeState | undefined): boolean {
+export function inForce(state: StripeState | undefined): boolean {
   return state !== undefined && !TERMINAL.has(state.status);
 }
 

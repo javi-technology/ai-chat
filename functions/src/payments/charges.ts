@@ -1,7 +1,13 @@
 import { Timestamp, type Firestore } from 'firebase-admin/firestore';
 import { logger } from 'firebase-functions';
 import { reversePaymentCredits } from '../billing/reversal';
-import { billingAccountRef, canceledLocally, updateAccount, type BillingAccount } from './accounts';
+import {
+  billingAccountRef,
+  canceledLocally,
+  inForce,
+  updateAccount,
+  type BillingAccount,
+} from './accounts';
 import { annualMonthStarts } from './annual';
 import type { BillingInterval, PaidPlanId } from './entitlement';
 import type { StripeGateway } from './gateway';
@@ -79,18 +85,24 @@ function lotIdsOf(payment: StripePayment): string[] {
 }
 
 /**
- * Assinatura que a reversão encerra: a da cobrança, no reembolso ou na
- * contestação da assinatura; na contestação de uma recarga, a vigente.
+ * Assinaturas que a reversão encerra: a da cobrança, no reembolso ou na
+ * contestação da assinatura; na contestação, também a vigente da conta,
+ * quando é outra e ainda está em vigor (a contestação rebaixa a conta).
  */
-async function subscriptionToCancel(
+async function subscriptionsToCancel(
   db: Firestore,
   payment: StripePayment,
   cause: 'refund' | 'dispute',
-): Promise<string | null> {
-  if (payment.kind === 'subscription') return payment.subscriptionId;
-  if (cause !== 'dispute') return null;
+): Promise<string[]> {
+  const ids =
+    payment.kind === 'subscription' && payment.subscriptionId ? [payment.subscriptionId] : [];
+  if (cause !== 'dispute') return ids;
   const account = ((await billingAccountRef(db, payment.uid).get()).data() ?? {}) as BillingAccount;
-  return account.stripe?.subscriptionId ?? null;
+  const current = account.stripe;
+  if (current && inForce(current) && !ids.includes(current.subscriptionId)) {
+    ids.push(current.subscriptionId);
+  }
+  return ids;
 }
 
 export interface ReversePaymentInput {
@@ -116,8 +128,7 @@ export async function reversePayment(
   if (payment === null) return 'payment_not_found';
   if (payment.reversal !== null) return 'duplicate';
 
-  const subscriptionId = await subscriptionToCancel(db, payment, cause);
-  if (subscriptionId !== null) {
+  for (const subscriptionId of await subscriptionsToCancel(db, payment, cause)) {
     await gateway.cancelSubscriptionNow(subscriptionId);
     await updateAccount(db, payment.uid, now(), (account) =>
       account.stripe?.subscriptionId === subscriptionId ? canceledLocally(account) : account,

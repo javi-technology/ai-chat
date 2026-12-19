@@ -209,3 +209,29 @@ describe('reversão antes do registro do pagamento (fora de ordem, #10)', () => 
     ).rejects.toMatchObject({ code: 'PAYMENT_NOT_RECORDED' });
   });
 });
+
+describe('contestação com outra assinatura vigente (#10)', () => {
+  it('disputa sobre sub_1 com sub_2 ativa: cancela as duas e vai para o Free', async () => {
+    const { uid, sub, gateway } = await subscriber();
+    const sub2 = `${sub}_2`;
+    await send(
+      gateway,
+      `evt_sub2_${uid}`,
+      'customer.subscription.created',
+      fakeSubscription({ id: sub2, uid, start: T0 + 60 }),
+      T0 + 60,
+    );
+
+    await send(
+      gateway,
+      `evt_dp_${uid}`,
+      'charge.dispute.created',
+      fakeDispute(`pi_${uid}`),
+      T0 + 120,
+    );
+
+    expect(gateway.calls).toContainEqual(['cancelSubscriptionNow', sub]);
+    expect(gateway.calls).toContainEqual(['cancelSubscriptionNow', sub2]);
+    expect(await planOf(uid)).toBe('free');
+  });
+});
