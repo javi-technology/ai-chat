@@ -1,4 +1,4 @@
-import { Timestamp } from 'firebase-admin/firestore';
+import { Query, Timestamp } from 'firebase-admin/firestore';
 import { testDb, testUid } from '../testing/firestore';
 import { fakeGateway } from '../testing/stripe';
 import { GRACE_PERIOD_MS } from './entitlement';
@@ -310,5 +310,30 @@ describe('syncSubscription usa o relógio atual (#10)', () => {
     });
 
     expect(await profile(uid)).toMatchObject({ planId: 'free', planSource: 'free' });
+  });
+});
+
+describe('reviewDueAccounts em páginas (#10)', () => {
+  it('percorre as contas vencidas em páginas até o fim', async () => {
+    const uids = [testUid(), testUid(), testUid()];
+    for (const uid of uids) {
+      await seedProfile(uid);
+      await syncSubscription(db, {
+        uid,
+        snapshot: snapshot(uid, { subscriptionId: `sub_${uid}`, status: 'past_due' }),
+        eventCreated: T0,
+      });
+    }
+
+    const limit = vi.spyOn(Query.prototype, 'limit');
+
+    await reviewDueAccounts(
+      { db, gateway: fakeGateway(), batchSize: 1 },
+      new Date(T0 * 1000 + GRACE_PERIOD_MS),
+    );
+
+    expect(limit).toHaveBeenCalledWith(1);
+    limit.mockRestore();
+    for (const uid of uids) expect(await profile(uid)).toMatchObject({ planId: 'free' });
   });
 });

@@ -1,4 +1,10 @@
-import { Timestamp, type Firestore, type Transaction } from 'firebase-admin/firestore';
+import {
+  Timestamp,
+  type Firestore,
+  type QueryDocumentSnapshot,
+  type QuerySnapshot,
+  type Transaction,
+} from 'firebase-admin/firestore';
 import { logger } from 'firebase-functions';
 import { errorLogFields } from '../error-log';
 import { planIdSchema, type PlanId } from '@ai-chat/shared';
@@ -262,6 +268,8 @@ export function canceledLocally(account: BillingAccount): BillingAccount {
 export interface ReviewDeps {
   db: Firestore;
   gateway: StripeGateway;
+  /** Contas lidas por página (padrão 100). */
+  batchSize?: number;
 }
 
 /**
@@ -273,39 +281,60 @@ export interface ReviewDeps {
  * outras seguem. Devolve quantas contas foram revisadas. O
  * `customer.subscription.deleted` que vem depois confirma o estado.
  */
-export async function reviewDueAccounts({ db, gateway }: ReviewDeps, now: Date): Promise<number> {
-  const due = await db
+export async function reviewDueAccounts(
+  { db, gateway, batchSize = 100 }: ReviewDeps,
+  now: Date,
+): Promise<number> {
+  const query = db
     .collection('billingAccounts')
     .where('reviewAt', '<=', Timestamp.fromDate(now))
-    .get();
+    .orderBy('reviewAt')
+    .limit(batchSize);
   let reviewed = 0;
-  for (const doc of due.docs) {
-    try {
-      const before = doc.data() as BillingAccount;
-      const stripe = before.stripe;
-      const canceledId = graceExpired(stripe, now.getTime()) ? stripe.subscriptionId : null;
-      if (canceledId !== null) {
-        await gateway.cancelSubscriptionNow(canceledId);
-        logger.info('billing.grace_expired', { uid: doc.id });
-      }
-      // O mês do anual entra antes de o `reviewAt` avançar: se a concessão
-      // falhar, a conta continua vencida e a próxima rodada tenta de novo
-      // (idempotente pelo id do pacote).
-      await creditAnnualMonth(db, doc.id, before, now);
-      await db.runTransaction(async (tx) => {
-        const current = await readBillingAccountInTransaction(tx, db, doc.id);
-        const next =
-          canceledId !== null && current.stripe?.subscriptionId === canceledId
-            ? canceledLocally(current)
-            : current;
-        await writeAccount(tx, db, doc.id, next, now.getTime());
-      });
-      reviewed += 1;
-    } catch (error) {
-      logger.error('billing.review_failed', { uid: doc.id, ...errorLogFields(error) });
+  let last: QueryDocumentSnapshot | null = null;
+  for (;;) {
+    const page: QuerySnapshot = await (last === null ? query : query.startAfter(last)).get();
+    for (const doc of page.docs) {
+      if (await reviewAccount(db, gateway, doc, now)) reviewed += 1;
     }
+    if (page.size < batchSize) return reviewed;
+    last = page.docs[page.docs.length - 1] ?? null;
+    if (last === null) return reviewed;
   }
-  return reviewed;
+}
+
+/** Revisa uma conta; falha fica no log e a conta, para a próxima rodada. */
+async function reviewAccount(
+  db: Firestore,
+  gateway: StripeGateway,
+  doc: QueryDocumentSnapshot,
+  now: Date,
+): Promise<boolean> {
+  try {
+    const before = doc.data() as BillingAccount;
+    const stripe = before.stripe;
+    const canceledId = graceExpired(stripe, now.getTime()) ? stripe.subscriptionId : null;
+    if (canceledId !== null) {
+      await gateway.cancelSubscriptionNow(canceledId);
+      logger.info('billing.grace_expired', { uid: doc.id });
+    }
+    // O mês do anual entra antes de o `reviewAt` avançar: se a concessão
+    // falhar, a conta continua vencida e a próxima rodada tenta de novo
+    // (idempotente pelo id do pacote).
+    await creditAnnualMonth(db, doc.id, before, now);
+    await db.runTransaction(async (tx) => {
+      const current = await readBillingAccountInTransaction(tx, db, doc.id);
+      const next =
+        canceledId !== null && current.stripe?.subscriptionId === canceledId
+          ? canceledLocally(current)
+          : current;
+      await writeAccount(tx, db, doc.id, next, now.getTime());
+    });
+    return true;
+  } catch (error) {
+    logger.error('billing.review_failed', { uid: doc.id, ...errorLogFields(error) });
+    return false;
+  }
 }
 
 /**
