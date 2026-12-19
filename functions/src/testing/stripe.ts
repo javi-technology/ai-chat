@@ -89,6 +89,11 @@ export interface FakeInvoiceInput {
   priceId?: string;
   start: number;
   end?: number;
+  /** `subscription_create` na primeira cobrança; `subscription_cycle` na renovação. */
+  billingReason?: string;
+  amountPaid?: number;
+  /** Pagamento, em segundos (`status_transitions.paid_at`). */
+  paidAt?: number | null;
 }
 
 export function fakeInvoice({
@@ -98,11 +103,18 @@ export function fakeInvoice({
   priceId = TEST_PRICES.plus.month,
   start,
   end = start + 30 * 86_400,
+  billingReason = 'subscription_create',
+  amountPaid = 3000,
+  paidAt = null,
 }: FakeInvoiceInput): Stripe.Invoice {
   return {
     id,
     object: 'invoice',
     customer: 'cus_1',
+    billing_reason: billingReason,
+    amount_paid: amountPaid,
+    currency: 'brl',
+    status_transitions: { paid_at: paidAt },
     parent: {
       type: 'subscription_details',
       subscription_details: { subscription, metadata: uid ? { uid } : {} },
@@ -156,6 +168,25 @@ export function fakeTopUpSession({
   } as unknown as Stripe.Checkout.Session;
 }
 
+/** Cobrança reembolsada (`charge.refunded`); `refunded: false` é reembolso parcial. */
+export function fakeCharge(paymentIntent: string, refunded = true): Stripe.Charge {
+  return {
+    id: `ch_${paymentIntent}`,
+    object: 'charge',
+    payment_intent: paymentIntent,
+    refunded,
+  } as unknown as Stripe.Charge;
+}
+
+/** Contestação aberta (`charge.dispute.created`). */
+export function fakeDispute(paymentIntent: string): Stripe.Dispute {
+  return {
+    id: `dp_${paymentIntent}`,
+    object: 'dispute',
+    payment_intent: paymentIntent,
+  } as unknown as Stripe.Dispute;
+}
+
 export function fakeEvent(
   id: string,
   type: string,
@@ -167,6 +198,8 @@ export function fakeEvent(
 
 export interface FakeGateway extends StripeGateway {
   calls: [string, ...unknown[]][];
+  /** Pagamento de cada fatura, devolvido por `invoicePaymentIntent`. */
+  invoicePayments: Map<string, string>;
   /** Assinaturas devolvidas por `retrieveSubscription`, pelo id. */
   subscriptions: Map<string, Stripe.Subscription>;
 }
@@ -175,10 +208,12 @@ export interface FakeGateway extends StripeGateway {
 export function fakeGateway(): FakeGateway {
   const calls: [string, ...unknown[]][] = [];
   const subscriptions = new Map<string, Stripe.Subscription>();
+  const invoicePayments = new Map<string, string>();
   let sessions = 0;
   return {
     calls,
     subscriptions,
+    invoicePayments,
     retrieveSubscription(subscriptionId) {
       calls.push(['retrieveSubscription', subscriptionId]);
       const found = subscriptions.get(subscriptionId);
@@ -213,6 +248,14 @@ export function fakeGateway(): FakeGateway {
     createPortalSession(customerId, returnUrl) {
       calls.push(['createPortalSession', customerId, returnUrl]);
       return Promise.resolve({ url: 'https://portal.test' });
+    },
+    invoicePaymentIntent(invoiceId) {
+      calls.push(['invoicePaymentIntent', invoiceId]);
+      return Promise.resolve(invoicePayments.get(invoiceId) ?? null);
+    },
+    refundPayment(paymentIntentId, idempotencyKey) {
+      calls.push(['refundPayment', paymentIntentId, idempotencyKey]);
+      return Promise.resolve();
     },
   };
 }

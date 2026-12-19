@@ -25,6 +25,10 @@ export interface StripeGateway {
   cancelSubscriptionNow(subscriptionId: string): Promise<void>;
   /** Portal da Stripe, configurado só para trocar o cartão. */
   createPortalSession(customerId: string, returnUrl: string): Promise<{ url: string }>;
+  /** Pagamento (`PaymentIntent`) que quitou a fatura; `null` sem pagamento. */
+  invoicePaymentIntent(invoiceId: string): Promise<string | null>;
+  /** Reembolso integral do pagamento (CDC, pelo suporte). */
+  refundPayment(paymentIntentId: string, idempotencyKey: string): Promise<void>;
 }
 
 function idOf(value: string | { id: string } | null | undefined): string | null {
@@ -103,6 +107,22 @@ export function stripeGateway(stripe: Stripe): StripeGateway {
       });
       return { url: session.url };
     },
+
+    async invoicePaymentIntent(invoiceId) {
+      const payments = await stripe.invoicePayments.list({ invoice: invoiceId, status: 'paid' });
+      for (const { payment } of payments.data) {
+        const id = idOf(payment.payment_intent);
+        if (payment.type === 'payment_intent' && id !== null) return id;
+      }
+      return null;
+    },
+
+    async refundPayment(paymentIntentId, idempotencyKey) {
+      await stripe.refunds.create(
+        { payment_intent: paymentIntentId, reason: 'requested_by_customer' },
+        { idempotencyKey },
+      );
+    },
   };
 }
 
@@ -129,5 +149,7 @@ export function lazyStripeGateway(secretKey: () => string): StripeGateway {
     setCancelAtPeriodEnd: async (...args) => current().setCancelAtPeriodEnd(...args),
     cancelSubscriptionNow: async (...args) => current().cancelSubscriptionNow(...args),
     createPortalSession: async (...args) => current().createPortalSession(...args),
+    invoicePaymentIntent: async (...args) => current().invoicePaymentIntent(...args),
+    refundPayment: async (...args) => current().refundPayment(...args),
   };
 }

@@ -37,6 +37,12 @@ function fakeStripe(subscription: Record<string, unknown> = {}) {
       release: record('subscriptionSchedules.release'),
     },
     customers: { create: record('customers.create', { id: 'cus_1' }) },
+    invoicePayments: {
+      list: record('invoicePayments.list', {
+        data: [{ status: 'paid', payment: { type: 'payment_intent', payment_intent: 'pi_9' } }],
+      }),
+    },
+    refunds: { create: record('refunds.create', { id: 're_1' }) },
     checkout: {
       sessions: { create: record('checkout.sessions.create', { id: 'cs_1', url: 'https://pay' }) },
     },
@@ -157,6 +163,26 @@ describe('stripeGateway', () => {
       expect(calls).toEqual([['subscriptions.retrieve', 'sub_1']]);
     },
   );
+});
+
+describe('pagamentos (#10)', () => {
+  it('acha o pagamento da fatura paga', async () => {
+    const { stripe, calls } = fakeStripe();
+    await expect(stripeGateway(stripe).invoicePaymentIntent('in_1')).resolves.toBe('pi_9');
+    expect(calls).toEqual([['invoicePayments.list', { invoice: 'in_1', status: 'paid' }]]);
+  });
+
+  it('reembolsa o pagamento inteiro com a chave de idempotência', async () => {
+    const { stripe, calls } = fakeStripe();
+    await stripeGateway(stripe).refundPayment('pi_9', 'refund:abc');
+    expect(calls).toEqual([
+      [
+        'refunds.create',
+        { payment_intent: 'pi_9', reason: 'requested_by_customer' },
+        { idempotencyKey: 'refund:abc' },
+      ],
+    ]);
+  });
 });
 
 describe('lazyStripeGateway', () => {

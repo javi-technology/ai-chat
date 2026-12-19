@@ -59,6 +59,8 @@ function disabledGateway(): StripeGateway {
     setCancelAtPeriodEnd: fail,
     cancelSubscriptionNow: fail,
     createPortalSession: fail,
+    invoicePaymentIntent: fail,
+    refundPayment: fail,
   };
 }
 
