@@ -105,6 +105,16 @@ describe('PlansPage (#10)', () => {
     expect(text(root)).toContain('12 meses pelo preço de 11');
   });
 
+  it('assinatura incompleta (primeiro pagamento sem concluir) não conta: oferece assinar de novo', async () => {
+    const { root } = await render({
+      ...FREE,
+      subscription: { ...SUBSCRIPTION, status: 'incomplete' },
+    });
+
+    expect(text(root)).not.toContain('Seu plano:');
+    expect(root.querySelectorAll('button[data-action="subscribe"]')).toHaveLength(2);
+  });
+
   it('com a cobrança desligada, avisa e não oferece compra', async () => {
     const { root } = await render({ ...FREE, enabled: false });
 

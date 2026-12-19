@@ -24,6 +24,8 @@ const BRL = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' 
 const DATE = new Intl.DateTimeFormat('pt-BR', { timeZone: 'America/Sao_Paulo' });
 const POINTS = new Intl.NumberFormat('pt-BR');
 
+const ENDED: ReadonlySet<string> = new Set(['canceled', 'incomplete', 'incomplete_expired']);
+
 const INTERVAL_LABEL: Record<BillingInterval, string> = { month: 'mensal', year: 'anual' };
 
 /** Reais digitados ("25", "25,50" ou "25.50") em centavos; `null` se inválido. */
@@ -68,10 +70,13 @@ export class PlansPage {
   })?.[1];
 
   protected readonly subscription = computed(() => this.status()?.subscription ?? null);
-  /** Assinatura que ainda conta: em vigor ou em carência. */
+  /**
+   * Assinatura que ainda conta: em vigor ou em carência. A incompleta (primeiro
+   * pagamento sem concluir) não conta, como no `blocksNewCheckout` da API.
+   */
   protected readonly current = computed(() => {
     const sub = this.subscription();
-    return sub && sub.status !== 'canceled' && sub.status !== 'incomplete_expired' ? sub : null;
+    return sub && !ENDED.has(sub.status) ? sub : null;
   });
 
   constructor() {
