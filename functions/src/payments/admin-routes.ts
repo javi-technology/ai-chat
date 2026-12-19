@@ -1,7 +1,11 @@
 import { Router, type RequestHandler } from 'express';
 import { Timestamp, type Firestore } from 'firebase-admin/firestore';
 import { logger } from 'firebase-functions';
-import { adminCreditGrantRequestSchema, adminPlanGrantRequestSchema } from '@ai-chat/shared';
+import {
+  adminCreditGrantRequestSchema,
+  adminPlanGrantRequestSchema,
+  adminRefundRequestSchema,
+} from '@ai-chat/shared';
 import {
   authenticate,
   currentUser,
@@ -10,13 +14,25 @@ import {
 } from '../auth/authenticate';
 import { creditTopUp } from '../billing/credits';
 import { MICROPOINTS_PER_POINT } from '../billing/conversion';
-import { forbiddenError, invalidRequestError, profileNotFoundError } from '../errors';
-import { updateAccount } from './accounts';
+import {
+  forbiddenError,
+  invalidRequestError,
+  paymentAlreadyReversedError,
+  paymentNotFoundError,
+  profileNotFoundError,
+  refundNotEligibleError,
+  refundWindowExpiredError,
+} from '../errors';
+import { billingAccountRef, updateAccount } from './accounts';
+import { REFUND_WINDOW_MS, readStripePayment, reversePayment } from './charges';
+import type { StripeGateway } from './gateway';
 
 export interface AdminRoutesDeps {
   db: Firestore;
   verifyIdToken: VerifyIdToken;
   now: () => Date;
+  /** Reembolso na Stripe (#10). */
+  gateway: StripeGateway;
 }
 
 const requireStaff: RequestHandler = (_req, res, next) => {
@@ -24,12 +40,12 @@ const requireStaff: RequestHandler = (_req, res, next) => {
 };
 
 /**
- * Concessão manual de plano e de créditos pela equipe (#10): papel `support`
+ * Concessão manual de plano e de créditos e reembolso pela equipe (#10): papel `support`
  * ou `admin` no claim `javiChatRole`. Cada concessão grava `adminAudit/{id}`
  * na mesma transação (ator, papel, alvo, o que foi dado e o motivo); o motivo
  * fica só na auditoria, nunca no log.
  */
-export function adminRoutes({ db, verifyIdToken, now }: AdminRoutesDeps): Router {
+export function adminRoutes({ db, verifyIdToken, now, gateway }: AdminRoutesDeps): Router {
   const router = Router();
   const staff = [authenticate(verifyIdToken), requireVerifiedEmail, requireStaff];
 
@@ -108,6 +124,48 @@ export function adminRoutes({ db, verifyIdToken, now }: AdminRoutesDeps): Router
       targetUid: uid,
     });
     res.json({ points });
+  });
+
+  /**
+   * Reembolso pelo CDC (art. 49), só pela equipe: a primeira cobrança da
+   * assinatura ou uma recarga, em até 7 dias corridos do pagamento. Reembolsa
+   * na Stripe e já aplica a reversão (`reversePayment`); o `charge.refunded`
+   * que chega depois não reverte de novo.
+   */
+  router.post('/admin/refunds', ...staff, async (req, res) => {
+    const parsed = adminRefundRequestSchema.safeParse(req.body);
+    if (!parsed.success) throw invalidRequestError();
+    const { uid, paymentIntentId, reason, requestId } = parsed.data;
+    const payment = await readStripePayment(db, paymentIntentId);
+    if (payment?.uid !== uid) throw paymentNotFoundError();
+    if (payment.reversal !== null) throw paymentAlreadyReversedError();
+    if (!payment.firstCharge) throw refundNotEligibleError();
+    const at = now();
+    if (at.getTime() - payment.paidAtMs > REFUND_WINDOW_MS) throw refundWindowExpiredError();
+
+    const actor = currentUser(res);
+    await gateway.refundPayment(paymentIntentId, `refund:${requestId}`);
+    await reversePayment(
+      { db, gateway, now },
+      { paymentIntentId, cause: 'refund', eventId: `refund-${requestId}` },
+    );
+    await db.doc(`adminAudit/refund-${requestId}`).set({
+      action: 'refund',
+      actorUid: actor.uid,
+      actorRole: actor.role,
+      targetUid: uid,
+      paymentIntentId,
+      kind: payment.kind,
+      reason,
+      createdAt: Timestamp.fromDate(at),
+    });
+    logger.info('billing.admin_refund', {
+      actorUid: actor.uid,
+      targetUid: uid,
+      kind: payment.kind,
+    });
+    const planId: unknown = (await billingAccountRef(db, uid).get()).get('planId');
+    res.json({ refunded: true, planId: typeof planId === 'string' ? planId : 'free' });
   });
 
   return router;

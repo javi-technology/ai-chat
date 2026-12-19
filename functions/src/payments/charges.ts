@@ -30,6 +30,9 @@ export interface StripePayment {
   reversal: { cause: 'refund' | 'dispute'; eventId: string; atMs: number } | null;
 }
 
+/** Prazo do arrependimento (CDC, art. 49): 7 dias corridos do pagamento. */
+export const REFUND_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
+
 export function stripePaymentRef(db: Firestore, paymentIntentId: string) {
   return db.doc(`stripePayments/${paymentIntentId}`);
 }

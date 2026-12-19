@@ -119,3 +119,16 @@ export const adminCreditGrantRequestSchema = z.object({
   requestId: z.uuid(),
 });
 export type AdminCreditGrantRequest = z.infer<typeof adminCreditGrantRequestSchema>;
+
+/**
+ * `POST /admin/refunds` (#10, suporte e admin): reembolso integral pelo CDC
+ * (art. 49), sem rota self-service. Só a primeira cobrança da assinatura e
+ * cada recarga, em até 7 dias corridos do pagamento.
+ */
+export const adminRefundRequestSchema = z.object({
+  uid: z.string().min(1).max(128),
+  paymentIntentId: z.string().regex(/^pi_[A-Za-z0-9_]+$/),
+  reason: grantReasonSchema,
+  requestId: z.uuid(),
+});
+export type AdminRefundRequest = z.infer<typeof adminRefundRequestSchema>;

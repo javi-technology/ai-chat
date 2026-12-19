@@ -128,7 +128,7 @@ export function createApp({
       appBaseUrl: billing.appBaseUrl,
     }),
   );
-  app.use(adminRoutes({ db, verifyIdToken, now }));
+  app.use(adminRoutes({ db, verifyIdToken, now, gateway: billing.gateway }));
 
   app.use((_req, res) => {
     res.status(404).json({ code: 'ROUTE_NOT_FOUND', message: 'Rota não encontrada.' });

@@ -381,3 +381,35 @@ export function topUpAmountOutOfRangeError(): HttpError {
     'A recarga precisa ser de R$ 10,00 a R$ 500,00.',
   );
 }
+
+/** Cobrança da Stripe que não existe ou não é do usuário (#10). */
+export function paymentNotFoundError(): HttpError {
+  return new HttpError(404, 'PAYMENT_NOT_FOUND', 'Cobrança não encontrada para este usuário.');
+}
+
+/** Renovação da assinatura: o CDC só cobre a primeira cobrança e as recargas (#10). */
+export function refundNotEligibleError(): HttpError {
+  return new HttpError(
+    409,
+    'REFUND_NOT_ELIGIBLE',
+    'Só a primeira cobrança da assinatura e as recargas podem ser reembolsadas.',
+  );
+}
+
+/** Passaram os 7 dias corridos do pagamento (#10). */
+export function refundWindowExpiredError(): HttpError {
+  return new HttpError(
+    409,
+    'REFUND_WINDOW_EXPIRED',
+    'O prazo de 7 dias para o reembolso desta cobrança já passou.',
+  );
+}
+
+/** Cobrança já reembolsada ou contestada (#10). */
+export function paymentAlreadyReversedError(): HttpError {
+  return new HttpError(
+    409,
+    'PAYMENT_ALREADY_REVERSED',
+    'Esta cobrança já foi reembolsada ou contestada.',
+  );
+}
