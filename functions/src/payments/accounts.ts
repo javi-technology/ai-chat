@@ -51,6 +51,12 @@ export async function readBillingAccountInTransaction(
   return (await tx.get(billingAccountRef(db, uid))).data() ?? {};
 }
 
+/** Fim da carência da assinatura em falha de pagamento; `null` sem falha. */
+function graceEndOf(state: StripeState | undefined): number | null {
+  if (!state || (state.status !== 'past_due' && state.status !== 'unpaid')) return null;
+  return state.pastDueSinceMs === null ? null : state.pastDueSinceMs + GRACE_PERIOD_MS;
+}
+
 function earliest(a: number | null, b: number | null): number | null {
   if (a === null) return b;
   return b === null ? a : Math.min(a, b);
@@ -88,8 +94,13 @@ export async function writeAccount(
   const profile = await tx.get(profileRef);
   const entitlement = resolveEntitlement(account, nowMs);
   const reviewAtMs = earliest(
-    entitlement.reviewAtMs,
-    annualCycleInForce(account, entitlement) ? nextAnnualMonth(account.annualCycle, nowMs) : null,
+    earliest(
+      entitlement.reviewAtMs,
+      annualCycleInForce(account, entitlement) ? nextAnnualMonth(account.annualCycle, nowMs) : null,
+    ),
+    // Mesmo com concessão manual vigente, a assinatura em falha precisa ser
+    // cancelada na Stripe no fim da carência.
+    graceEndOf(account.stripe),
   );
   tx.set(billingAccountRef(db, uid), {
     ...account,
@@ -236,6 +247,16 @@ async function creditAnnualMonth(
   });
 }
 
+/** Conta com a assinatura cancelada na hora, antes do evento da Stripe confirmar. */
+export function canceledLocally(account: BillingAccount): BillingAccount {
+  if (!account.stripe) return account;
+  return {
+    ...account,
+    stripe: { ...account.stripe, status: 'canceled', cancelAtPeriodEnd: false },
+    scheduledChange: null,
+  };
+}
+
 export interface ReviewDeps {
   db: Firestore;
   gateway: StripeGateway;
@@ -260,8 +281,9 @@ export async function reviewDueAccounts({ db, gateway }: ReviewDeps, now: Date):
     try {
       const before = doc.data() as BillingAccount;
       const stripe = before.stripe;
-      if (graceExpired(stripe, now.getTime())) {
-        await gateway.cancelSubscriptionNow(stripe.subscriptionId);
+      const canceledId = graceExpired(stripe, now.getTime()) ? stripe.subscriptionId : null;
+      if (canceledId !== null) {
+        await gateway.cancelSubscriptionNow(canceledId);
         logger.info('billing.grace_expired', { uid: doc.id });
       }
       // O mês do anual entra antes de o `reviewAt` avançar: se a concessão
@@ -270,7 +292,11 @@ export async function reviewDueAccounts({ db, gateway }: ReviewDeps, now: Date):
       await creditAnnualMonth(db, doc.id, before, now);
       await db.runTransaction(async (tx) => {
         const current = await readBillingAccountInTransaction(tx, db, doc.id);
-        await writeAccount(tx, db, doc.id, current, now.getTime());
+        const next =
+          canceledId !== null && current.stripe?.subscriptionId === canceledId
+            ? canceledLocally(current)
+            : current;
+        await writeAccount(tx, db, doc.id, next, now.getTime());
       });
       reviewed += 1;
     } catch (error) {
@@ -294,12 +320,10 @@ export async function cancelSubscriptionOnDeletion(
   const stripe = account.stripe;
   if (!stripe || !inForce(stripe)) return;
   await gateway.cancelSubscriptionNow(stripe.subscriptionId);
-  await updateAccount(db, uid, now, (current) => ({
-    ...current,
-    ...(current.stripe?.subscriptionId === stripe.subscriptionId
-      ? { stripe: { ...current.stripe, status: 'canceled', cancelAtPeriodEnd: false } }
-      : {}),
-    scheduledChange: null,
-  }));
+  await updateAccount(db, uid, now, (current) =>
+    current.stripe?.subscriptionId === stripe.subscriptionId
+      ? canceledLocally(current)
+      : { ...current, scheduledChange: null },
+  );
   logger.info('billing.subscription_canceled_on_deletion', { uid });
 }

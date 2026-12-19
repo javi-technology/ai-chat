@@ -1,7 +1,7 @@
 import { Timestamp, type Firestore } from 'firebase-admin/firestore';
 import { logger } from 'firebase-functions';
 import { reversePaymentCredits } from '../billing/reversal';
-import { billingAccountRef, updateAccount, type BillingAccount } from './accounts';
+import { billingAccountRef, canceledLocally, updateAccount, type BillingAccount } from './accounts';
 import { annualMonthStarts } from './annual';
 import type { BillingInterval, PaidPlanId } from './entitlement';
 import type { StripeGateway } from './gateway';
@@ -120,13 +120,7 @@ export async function reversePayment(
   if (subscriptionId !== null) {
     await gateway.cancelSubscriptionNow(subscriptionId);
     await updateAccount(db, payment.uid, now(), (account) =>
-      account.stripe?.subscriptionId === subscriptionId
-        ? {
-            ...account,
-            stripe: { ...account.stripe, status: 'canceled', cancelAtPeriodEnd: false },
-            scheduledChange: null,
-          }
-        : account,
+      account.stripe?.subscriptionId === subscriptionId ? canceledLocally(account) : account,
     );
   }
   await reversePaymentCredits(db, {

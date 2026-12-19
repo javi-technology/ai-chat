@@ -2,7 +2,7 @@ import { Timestamp } from 'firebase-admin/firestore';
 import { testDb, testUid } from '../testing/firestore';
 import { fakeGateway } from '../testing/stripe';
 import { GRACE_PERIOD_MS } from './entitlement';
-import { billingAccountRef, reviewDueAccounts, syncSubscription } from './accounts';
+import { billingAccountRef, reviewDueAccounts, syncSubscription, updateAccount } from './accounts';
 import type { SubscriptionSnapshot } from './stripe-mapper';
 
 const db = testDb();
@@ -227,5 +227,60 @@ describe('reviewDueAccounts', () => {
 
     expect(await profile(uid)).toMatchObject({ planId: 'free' });
     expect(gateway.calls).not.toContainEqual(['cancelSubscriptionNow', `sub_${uid}`]);
+  });
+});
+
+describe('fim da carência com concessão manual e estado local (#10)', () => {
+  it('com concessão manual vigente, a revisão vence no fim da carência e cancela a assinatura', async () => {
+    const uid = testUid();
+    await seedProfile(uid);
+    await syncSubscription(db, {
+      uid,
+      snapshot: snapshot(uid, { subscriptionId: `sub_${uid}`, status: 'past_due' }),
+      eventCreated: T0,
+    });
+    await updateAccount(db, uid, new Date(T0 * 1000), (account) => ({
+      ...account,
+      manualGrant: {
+        planId: 'pro',
+        endsAtMs: null,
+        grantedBy: 'staff',
+        reason: 'teste',
+        grantedAtMs: T0 * 1000,
+      },
+    }));
+    const graceEnd = T0 * 1000 + GRACE_PERIOD_MS;
+    expect((await billingAccountRef(db, uid).get()).get('reviewAt')).toEqual(
+      Timestamp.fromMillis(graceEnd),
+    );
+
+    const gateway = fakeGateway();
+    await reviewDueAccounts({ db, gateway }, new Date(graceEnd));
+
+    expect(gateway.calls).toContainEqual(['cancelSubscriptionNow', `sub_${uid}`]);
+    expect(await profile(uid)).toMatchObject({ planId: 'pro', planSource: 'manual' });
+  });
+
+  it('depois de cancelar pelo fim da carência, a conta mostra a assinatura cancelada', async () => {
+    const uid = testUid();
+    await seedProfile(uid);
+    await syncSubscription(db, {
+      uid,
+      snapshot: snapshot(uid, { subscriptionId: `sub_${uid}`, status: 'past_due' }),
+      eventCreated: T0,
+    });
+    await updateAccount(db, uid, new Date(T0 * 1000), (account) => ({
+      ...account,
+      scheduledChange: { planId: 'pro', interval: 'month' },
+    }));
+
+    await reviewDueAccounts({ db, gateway: fakeGateway() }, new Date(T0 * 1000 + GRACE_PERIOD_MS));
+
+    const account = (await billingAccountRef(db, uid).get()).data();
+    expect(account).toMatchObject({
+      stripe: { status: 'canceled', cancelAtPeriodEnd: false },
+      scheduledChange: null,
+      reviewAt: null,
+    });
   });
 });
