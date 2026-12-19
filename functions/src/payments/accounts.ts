@@ -133,6 +133,16 @@ export async function writeAccount(
 
 const TERMINAL = new Set(['canceled', 'incomplete_expired']);
 
+/**
+ * Transição que o ciclo de vida da Stripe não faz na mesma assinatura: sair de
+ * um estado terminal ou voltar para `incomplete`. Chega só como evento fora de
+ * ordem, inclusive com `created` igual ou maior, e é descartada.
+ */
+function regresses(previous: StripeState, snapshot: SubscriptionSnapshot): boolean {
+  if (TERMINAL.has(previous.status)) return !TERMINAL.has(snapshot.status);
+  return snapshot.status === 'incomplete' && previous.status !== 'incomplete';
+}
+
 export function inForce(state: StripeState | undefined): boolean {
   return state !== undefined && !TERMINAL.has(state.status);
 }
@@ -173,7 +183,9 @@ export interface SyncSubscriptionInput {
 
 /**
  * Aplica o estado da assinatura (#10). Evento mais antigo que o último
- * aplicado é ignorado (`stale`): a Stripe não garante ordem. Assinatura
+ * aplicado é ignorado (`stale`): a Stripe não garante ordem. Na mesma
+ * assinatura, a regressão do ciclo de vida também (`regresses`), porque o
+ * `created` tem resolução de segundos. Assinatura
  * encerrada que não é a vigente também (`superseded`). A falha de pagamento
  * guarda o instante do primeiro `past_due` (o `created` do evento), que conta
  * a carência; o pagamento em dia limpa.
@@ -186,6 +198,9 @@ export async function syncSubscription(
     const account = await readBillingAccountInTransaction(tx, db, uid);
     if ((account.lastEventCreated ?? -Infinity) > eventCreated) return 'stale';
     const previous = account.stripe;
+    if (previous?.subscriptionId === snapshot.subscriptionId && regresses(previous, snapshot)) {
+      return 'stale';
+    }
     if (
       previous &&
       previous.subscriptionId !== snapshot.subscriptionId &&

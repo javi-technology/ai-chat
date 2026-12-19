@@ -337,3 +337,110 @@ describe('reviewDueAccounts em páginas (#10)', () => {
     for (const uid of uids) expect(await profile(uid)).toMatchObject({ planId: 'free' });
   });
 });
+
+describe('syncSubscription não regride o ciclo de vida da mesma assinatura (#10)', () => {
+  it.each([
+    ['no mesmo segundo', 0],
+    ['com created maior', 5],
+  ])('cancelada não volta a ativa por evento atrasado %s', async (_label, delta) => {
+    const uid = testUid();
+    await seedProfile(uid);
+    await syncSubscription(db, { uid, snapshot: snapshot(uid), eventCreated: T0 - 10 });
+    await syncSubscription(db, {
+      uid,
+      snapshot: snapshot(uid, { status: 'canceled' }),
+      eventCreated: T0,
+    });
+
+    await expect(
+      syncSubscription(db, { uid, snapshot: snapshot(uid), eventCreated: T0 + delta }),
+    ).resolves.toBe('stale');
+
+    expect(await profile(uid)).not.toMatchObject({ planId: 'plus' });
+    const account = (await billingAccountRef(db, uid).get()).data();
+    expect(account).toMatchObject({ stripe: { subscriptionId: 'sub_1', status: 'canceled' } });
+  });
+
+  it('incomplete_expired também é terminal para a mesma assinatura', async () => {
+    const uid = testUid();
+    await seedProfile(uid);
+    await syncSubscription(db, {
+      uid,
+      snapshot: snapshot(uid, { status: 'incomplete_expired' }),
+      eventCreated: T0,
+    });
+
+    await expect(
+      syncSubscription(db, { uid, snapshot: snapshot(uid), eventCreated: T0 }),
+    ).resolves.toBe('stale');
+
+    const account = (await billingAccountRef(db, uid).get()).data();
+    expect(account).toMatchObject({ stripe: { status: 'incomplete_expired' } });
+  });
+
+  it.each([
+    ['no mesmo segundo', 0],
+    ['com created maior', 5],
+  ])('ativa não volta a incomplete %s', async (_label, delta) => {
+    const uid = testUid();
+    await seedProfile(uid);
+    await syncSubscription(db, { uid, snapshot: snapshot(uid), eventCreated: T0 });
+
+    await expect(
+      syncSubscription(db, {
+        uid,
+        snapshot: snapshot(uid, { status: 'incomplete' }),
+        eventCreated: T0 + delta,
+      }),
+    ).resolves.toBe('stale');
+
+    expect(await profile(uid)).toMatchObject({ planId: 'plus', planSource: 'stripe' });
+    const account = (await billingAccountRef(db, uid).get()).data();
+    expect(account).toMatchObject({ stripe: { status: 'active' } });
+  });
+
+  it('incomplete segue para active e depois para past_due normalmente', async () => {
+    const uid = testUid();
+    await seedProfile(uid);
+    await syncSubscription(db, {
+      uid,
+      snapshot: snapshot(uid, { status: 'incomplete' }),
+      eventCreated: T0,
+    });
+    await expect(
+      syncSubscription(db, { uid, snapshot: snapshot(uid), eventCreated: T0 }),
+    ).resolves.toBe('applied');
+    await expect(
+      syncSubscription(db, {
+        uid,
+        snapshot: snapshot(uid, { status: 'past_due' }),
+        eventCreated: T0 + 1,
+      }),
+    ).resolves.toBe('applied');
+
+    const account = (await billingAccountRef(db, uid).get()).data();
+    expect(account).toMatchObject({ stripe: { status: 'past_due' } });
+  });
+
+  it('assinatura nova (outro id) depois de uma cancelada é aplicada, mesmo no mesmo segundo', async () => {
+    const uid = testUid();
+    await seedProfile(uid);
+    await syncSubscription(db, {
+      uid,
+      snapshot: snapshot(uid, { status: 'canceled' }),
+      eventCreated: T0,
+    });
+
+    await expect(
+      syncSubscription(db, {
+        uid,
+        snapshot: snapshot(uid, { subscriptionId: 'sub_2', planId: 'pro' }),
+        eventCreated: T0,
+      }),
+    ).resolves.toBe('applied');
+
+    expect(await profile(uid)).toMatchObject({ planId: 'pro', planSource: 'stripe' });
+    const account = (await billingAccountRef(db, uid).get()).data();
+    expect(account).toMatchObject({ stripe: { subscriptionId: 'sub_2', status: 'active' } });
+  });
+});
