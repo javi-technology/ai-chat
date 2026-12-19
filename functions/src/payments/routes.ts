@@ -5,6 +5,8 @@ import {
   changePlanRequestSchema,
   checkoutRequestSchema,
   PLAN_DEFINITIONS,
+  TOP_UP_MAX_BRL_CENTS,
+  TOP_UP_MIN_BRL_CENTS,
   type BillingStatus,
   type CheckoutResponse,
 } from '@ai-chat/shared';
@@ -19,6 +21,7 @@ import {
   noSubscriptionError,
   priceUnavailableError,
   subscriptionCancelingError,
+  topUpAmountOutOfRangeError,
 } from '../errors';
 import {
   billingAccountRef,
@@ -157,6 +160,12 @@ export function billingRoutes({
         locale: 'pt-BR',
       };
     } else {
+      if (
+        body.amountBrlCents < TOP_UP_MIN_BRL_CENTS ||
+        body.amountBrlCents > TOP_UP_MAX_BRL_CENTS
+      ) {
+        throw topUpAmountOutOfRangeError();
+      }
       params = {
         mode: 'payment',
         customer: await customerOf(uid),

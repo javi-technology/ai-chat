@@ -261,6 +261,39 @@ describe('POST /billing/checkout', () => {
   });
 });
 
+describe('faixa da recarga (R$ 10,00 a R$ 500,00)', () => {
+  it.each([999, 50_001])(
+    '%i centavos: 400 TOP_UP_AMOUNT_OUT_OF_RANGE sem abrir checkout',
+    async (amount) => {
+      const uid = testUid();
+      await seedProfile(db, uid);
+      const { app, gateway } = setup();
+
+      const response = await request(app)
+        .post('/billing/checkout')
+        .set('Authorization', auth(uid))
+        .send({ kind: 'top_up', amountBrlCents: amount, requestId: REQUEST_ID });
+
+      expect(response.status).toBe(400);
+      expect(response.body).toMatchObject({ code: 'TOP_UP_AMOUNT_OUT_OF_RANGE' });
+      expect(gateway.calls.filter(([name]) => name === 'createCheckoutSession')).toEqual([]);
+    },
+  );
+
+  it.each([1000, 50_000])('%i centavos (limite incluído) abre o checkout', async (amount) => {
+    const uid = testUid();
+    await seedProfile(db, uid);
+    const { app } = setup();
+
+    const response = await request(app)
+      .post('/billing/checkout')
+      .set('Authorization', auth(uid))
+      .send({ kind: 'top_up', amountBrlCents: amount, requestId: REQUEST_ID });
+
+    expect(response.status).toBe(200);
+  });
+});
+
 describe('troca de plano e cancelamento (valem na renovação)', () => {
   it('sem assinatura, 409 NO_SUBSCRIPTION', async () => {
     const uid = testUid();

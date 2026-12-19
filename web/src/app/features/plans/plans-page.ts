@@ -8,6 +8,7 @@ import type {
   CheckoutRequest,
   PaidPlanId,
 } from '@ai-chat/shared';
+import { TOP_UP_MAX_BRL_CENTS, TOP_UP_MIN_BRL_CENTS } from '@ai-chat/shared';
 import { ApiRequestError } from '../../core/api/account-api';
 import { BillingApi } from '../../core/billing/billing-api';
 
@@ -33,6 +34,10 @@ export function parseBrlCents(value: string): number | null {
   return cents > 0 ? cents : null;
 }
 
+/** Faixa da recarga, como a API confere (#10). */
+const reais = (cents: number) => BRL.format(cents / 100).replace(/\s/g, ' ');
+const TOP_UP_RANGE = `${reais(TOP_UP_MIN_BRL_CENTS)} a ${reais(TOP_UP_MAX_BRL_CENTS)}`;
+
 const RETURN_MESSAGES: Record<string, string> = {
   'checkout=sucesso': 'Pagamento recebido. Seu plano é atualizado em instantes.',
   'checkout=cancelado': 'Checkout cancelado. Nada foi cobrado.',
@@ -55,6 +60,7 @@ export class PlansPage {
   protected readonly interval = signal<BillingInterval>('month');
   protected readonly busy = signal(false);
   protected readonly error = signal<string | null>(null);
+  protected readonly topUpRange = TOP_UP_RANGE;
   protected readonly amount = new FormControl('', { nonNullable: true });
   protected readonly notice = Object.entries(RETURN_MESSAGES).find(([key]) => {
     const [name, value] = key.split('=') as [string, string];
@@ -109,6 +115,10 @@ export class PlansPage {
     const amountBrlCents = parseBrlCents(this.amount.value);
     if (amountBrlCents === null) {
       this.error.set('Digite um valor em reais, como 25 ou 25,50.');
+      return Promise.resolve();
+    }
+    if (amountBrlCents < TOP_UP_MIN_BRL_CENTS || amountBrlCents > TOP_UP_MAX_BRL_CENTS) {
+      this.error.set(`A recarga precisa ser de ${TOP_UP_RANGE}.`);
       return Promise.resolve();
     }
     return this.checkout({ kind: 'top_up', amountBrlCents, requestId: crypto.randomUUID() });

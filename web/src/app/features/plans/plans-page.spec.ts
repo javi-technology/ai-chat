@@ -200,6 +200,21 @@ describe('PlansPage (#10)', () => {
     expect(text(root)).toContain('Digite um valor em reais');
   });
 
+  it.each(['9,99', '500,01'])(
+    'recusa recarga de %s, fora da faixa de R$ 10,00 a R$ 500,00, sem chamar a API',
+    async (value) => {
+      const { api, fixture, root } = await render(FREE);
+      expect(text(root)).toContain('De R$ 10,00 a R$ 500,00');
+
+      type(root, '#top-up-amount', value);
+      buttonByText(root, 'Recarregar').click();
+      await settle(fixture);
+
+      expect(api.checkout).not.toHaveBeenCalled();
+      expect(text(root)).toContain('A recarga precisa ser de R$ 10,00 a R$ 500,00.');
+    },
+  );
+
   it('mostra o erro da API', async () => {
     const { api, fixture, root } = await render(FREE);
     api.checkout.mockRejectedValue(

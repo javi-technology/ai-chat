@@ -372,3 +372,12 @@ export const errorHandler: ErrorRequestHandler = (caught: unknown, req, res, _ne
   const body: ApiError = { code: 'INTERNAL_ERROR', message: 'Erro interno. Tente novamente.' };
   res.status(500).json(body);
 };
+
+/** Recarga fora da faixa de R$ 10,00 a R$ 500,00 (#10). */
+export function topUpAmountOutOfRangeError(): HttpError {
+  return new HttpError(
+    400,
+    'TOP_UP_AMOUNT_OUT_OF_RANGE',
+    'A recarga precisa ser de R$ 10,00 a R$ 500,00.',
+  );
+}

@@ -8,11 +8,17 @@ export type PaidPlanId = z.infer<typeof paidPlanIdSchema>;
 export const billingIntervalSchema = z.enum(['month', 'year']);
 export type BillingInterval = z.infer<typeof billingIntervalSchema>;
 
+/** Faixa da recarga com valor livre (#10), em centavos, limites incluídos: R$ 10,00 a R$ 500,00. */
+export const TOP_UP_MIN_BRL_CENTS = 1_000;
+export const TOP_UP_MAX_BRL_CENTS = 50_000;
+
 /**
  * `POST /billing/checkout` (#10): abre o checkout da Stripe. O cliente gera um
  * `requestId` novo a cada intenção de compra; repetir o mesmo devolve a mesma
  * sessão (chave de idempotência na Stripe). Assinatura só com cartão; recarga
- * avulsa com cartão ou Pix, em valor livre (centavos de real).
+ * avulsa com cartão ou Pix, em valor livre (centavos de real); a faixa
+ * (`TOP_UP_MIN_BRL_CENTS` a `TOP_UP_MAX_BRL_CENTS`) é conferida na API, que
+ * responde `400 TOP_UP_AMOUNT_OUT_OF_RANGE` fora dela.
  */
 export const checkoutRequestSchema = z.discriminatedUnion('kind', [
   z.object({
