@@ -276,3 +276,27 @@ export async function reviewDueAccounts({ db, gateway }: ReviewDeps, now: Date):
   }
   return reviewed;
 }
+
+/**
+ * Exclusão da conta (#10): cancela na hora, na Stripe, a assinatura em vigor,
+ * sem reembolso automático (pedido de reembolso segue a política do CDC pelo
+ * suporte). Idempotente: sem assinatura em vigor, não chama a Stripe.
+ */
+export async function cancelSubscriptionOnDeletion(
+  { db, gateway }: ReviewDeps,
+  uid: string,
+  now: Date,
+): Promise<void> {
+  const account = ((await billingAccountRef(db, uid).get()).data() ?? {}) as BillingAccount;
+  const stripe = account.stripe;
+  if (!stripe || !inForce(stripe)) return;
+  await gateway.cancelSubscriptionNow(stripe.subscriptionId);
+  await updateAccount(db, uid, now, (current) => ({
+    ...current,
+    ...(current.stripe?.subscriptionId === stripe.subscriptionId
+      ? { stripe: { ...current.stripe, status: 'canceled', cancelAtPeriodEnd: false } }
+      : {}),
+    scheduledChange: null,
+  }));
+  logger.info('billing.subscription_canceled_on_deletion', { uid });
+}

@@ -21,7 +21,18 @@ export const CONVERSATIONS = 'conversations';
  * Idempotente: repetir depois de uma falha parcial conclui o que faltou, e a
  * rodada agendada (`completePendingDeletions`) faz o mesmo sozinha.
  */
-export async function deleteAccount(db: Firestore, uid: string): Promise<void> {
+/**
+ * Cancela a assinatura paga do usuário (#10). Roda em toda conclusão da
+ * exclusão, antes de apagar o marcador: se falhar, a próxima tentativa (ou a
+ * rodada agendada) cancela.
+ */
+export type CancelSubscription = (uid: string) => Promise<void>;
+
+export async function deleteAccount(
+  db: Firestore,
+  uid: string,
+  cancelSubscription: CancelSubscription,
+): Promise<void> {
   // Primeiro a carteira e o perfil, juntos com o marcador: sem perfil o chat
   // já nega acesso, e se houver reserva em aberto nada é apagado.
   await db.runTransaction(async (tx) => {
@@ -29,11 +40,16 @@ export async function deleteAccount(db: Firestore, uid: string): Promise<void> {
     tx.delete(profileRef(db, uid));
     tx.set(accountDeletionRef(db, uid), { uid, requestedAt: FieldValue.serverTimestamp() });
   });
-  await finishDeletion(db, uid);
+  await finishDeletion(db, uid, cancelSubscription);
 }
 
-/** Apaga as conversas e, por último, o marcador. */
-async function finishDeletion(db: Firestore, uid: string): Promise<void> {
+/** Cancela a assinatura, apaga as conversas e, por último, o marcador. */
+async function finishDeletion(
+  db: Firestore,
+  uid: string,
+  cancelSubscription: CancelSubscription,
+): Promise<void> {
+  await cancelSubscription(uid);
   const conversations = await db.collection(CONVERSATIONS).where('uid', '==', uid).get();
   for (const conversation of conversations.docs) {
     await db.recursiveDelete(conversation.ref);
@@ -52,7 +68,10 @@ const BATCH_SIZE = 100;
  */
 export async function completePendingDeletions(
   db: Firestore,
-  { batchSize = BATCH_SIZE }: { batchSize?: number } = {},
+  {
+    batchSize = BATCH_SIZE,
+    cancelSubscription,
+  }: { batchSize?: number; cancelSubscription: CancelSubscription },
 ): Promise<void> {
   const markers = db.collection('accountDeletions').orderBy(FieldPath.documentId());
   let lastId: string | null = null;
@@ -62,7 +81,7 @@ export async function completePendingDeletions(
       .get();
     for (const marker of page.docs) {
       try {
-        await finishDeletion(db, marker.id);
+        await finishDeletion(db, marker.id, cancelSubscription);
       } catch (error) {
         logger.error('account.deletion_retry_failed', {
           uid: marker.id,

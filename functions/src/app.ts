@@ -10,6 +10,7 @@ import { corsFor } from './cors';
 import { errorHandler } from './errors';
 import { adminRoutes } from './payments/admin-routes';
 import type { StripeGateway } from './payments/gateway';
+import { cancelSubscriptionOnDeletion } from './payments/accounts';
 import { billingRoutes } from './payments/routes';
 
 /** Dependências externas do app, injetadas para os testes. */
@@ -90,7 +91,16 @@ export function createApp({
     res.json(body);
   });
 
-  app.use(accountRoutes({ db, verifyIdToken, ipHashSecret, now }));
+  app.use(
+    accountRoutes({
+      db,
+      verifyIdToken,
+      ipHashSecret,
+      now,
+      cancelSubscription: (uid) =>
+        cancelSubscriptionOnDeletion({ db, gateway: billing.gateway }, uid, now()),
+    }),
+  );
   app.use(authEmailRoutes({ db, verifyIdToken, ipHashSecret, now, sendOobEmail }));
   app.use(
     chatRoutes({

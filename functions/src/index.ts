@@ -10,7 +10,7 @@ import { reconcileReservations as reconcile } from './billing/reconciliation';
 import { runModelSync } from './catalog/sync';
 import { getDb } from './firestore/db';
 import { fetchGenerationCost } from './openrouter/generation';
-import { reviewDueAccounts } from './payments/accounts';
+import { cancelSubscriptionOnDeletion, reviewDueAccounts } from './payments/accounts';
 import { isBillingEnabled } from './payments/flag';
 import { lazyStripeGateway } from './payments/gateway';
 import { createWebhookApp, stripeEventVerifier } from './payments/webhook-app';
@@ -172,9 +172,13 @@ export const reconcileReservations = onSchedule(
  * conclui antes.
  */
 export const completeAccountDeletions = onSchedule(
-  { schedule: '30 4 * * 0', timeZone: SCHEDULE_TIME_ZONE },
+  { schedule: '30 4 * * 0', timeZone: SCHEDULE_TIME_ZONE, secrets: [stripeSecretKey] },
   async () => {
-    await completePendingDeletions(getDb());
+    const db = getDb();
+    await completePendingDeletions(db, {
+      cancelSubscription: (uid) =>
+        cancelSubscriptionOnDeletion({ db, gateway: stripe }, uid, new Date()),
+    });
   },
 );
 

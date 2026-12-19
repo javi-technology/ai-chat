@@ -108,6 +108,12 @@ describe('completeAccountDeletions', () => {
     });
     expect(completeAccountDeletions.__endpoint.region).toEqual(['us-central1']);
   });
+
+  it('recebe a chave da Stripe, para cancelar a assinatura de quem excluiu a conta (#10)', () => {
+    expect(completeAccountDeletions.__endpoint.secretEnvironmentVariables).toEqual([
+      { key: 'STRIPE_SECRET_KEY' },
+    ]);
+  });
 });
 
 describe('sincronizarModelos', () => {
