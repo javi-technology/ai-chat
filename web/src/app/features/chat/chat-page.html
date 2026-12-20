@@ -394,6 +394,16 @@
             {{ message }}
           </p>
         }
+        <!-- Mensagem que falhou antes do start e não voltou ao campo (#121). -->
+        @if (unsentText(); as text) {
+          <div
+            data-testid="unsent-text"
+            class="rounded-lg border border-border-subtle bg-surface-raised px-3 py-2 text-sm"
+          >
+            <p class="text-text-muted">Mensagem não enviada:</p>
+            <p class="line-clamp-4 whitespace-pre-wrap [overflow-wrap:anywhere]">{{ text }}</p>
+          </div>
+        }
       </div>
     </section>
 
