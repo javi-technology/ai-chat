@@ -31,7 +31,12 @@
         Minha conta
       </a>
     </div>
-    @if (planLink(); as plan) {
+    @if (billingPending()) {
+      @if (reservePlanLink) {
+        <!-- Reserva a altura do botão do plano até o status chegar (#113): Novo chat não pula. -->
+        <div data-testid="plan-link-placeholder" aria-hidden="true" class="min-h-11"></div>
+      }
+    } @else if (planLink(); as plan) {
       <!--
         Assinatura (#113), abaixo da marca e separada dela: no Free, "Ver planos"
         em destaque leve (cor primária); no plano pago, o nome com chevron, para

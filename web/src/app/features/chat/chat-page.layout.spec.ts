@@ -75,7 +75,10 @@ const BILLING: BillingStatus = {
 /** No Free com a cobrança ligada, o botão vira "Ver planos". */
 const FREE_BILLING: BillingStatus = { ...BILLING, planId: 'free', planSource: 'free' };
 
-async function render(billing: BillingStatus = BILLING) {
+async function render(
+  billing: BillingStatus = BILLING,
+  loadBilling: () => Promise<BillingStatus> = () => Promise.resolve(billing),
+) {
   const data = new FakeChatData();
   TestBed.configureTestingModule({
     providers: [
@@ -83,7 +86,7 @@ async function render(billing: BillingStatus = BILLING) {
       { provide: AuthGateway, useValue: new FakeAuthGateway() },
       { provide: ChatData, useValue: data },
       { provide: ChatApi, useValue: { catalog: () => Promise.resolve(CATALOG) } },
-      { provide: BillingApi, useValue: { status: () => Promise.resolve(billing) } },
+      { provide: BillingApi, useValue: { status: loadBilling } },
     ],
   });
   const fixture = TestBed.createComponent(ChatPage);
@@ -272,6 +275,24 @@ describe.each(VIEWPORTS)('chat em $width px', (viewport) => {
       });
     },
   );
+
+  it('Novo chat não muda de lugar quando o status da cobrança chega', async () => {
+    let resolve: (status: BillingStatus) => void = () => undefined;
+    const pending = new Promise<BillingStatus>((r) => (resolve = r));
+    const { root, update } = await render(BILLING, () => pending);
+    const toggle = buttonByText(root, 'Conversas');
+    if (toggle.offsetWidth > 0) toggle.click();
+    await update();
+
+    const newChat = buttonByText(query(root, 'aside'), 'Novo chat');
+    const before = newChat.getBoundingClientRect().top;
+    expect(root.querySelector('[data-testid="plan-link"]')).toBeNull();
+
+    resolve(BILLING);
+    await update();
+    expect(query(root, '[data-testid="plan-link"]')).toBeTruthy();
+    expect(newChat.getBoundingClientRect().top).toBe(before);
+  });
 
   it.each(THEMES)('logo carregada com borda de 3:1 sobre o painel, no tema %s', async (theme) => {
     await useTheme(theme);

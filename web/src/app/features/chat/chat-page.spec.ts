@@ -223,6 +223,77 @@ describe('ChatPage', () => {
       expect(billingApi.status).toHaveBeenCalledTimes(1);
     });
 
+    describe('sem salto enquanto a cobrança carrega', () => {
+      beforeEach(() => {
+        localStorage.clear();
+      });
+      afterEach(() => {
+        localStorage.clear();
+      });
+
+      /** Status que só responde quando o teste manda. */
+      function deferredBilling() {
+        let resolve: (status: BillingStatus) => void = () => undefined;
+        const promise = new Promise<BillingStatus>((r) => (resolve = r));
+        return { load: () => promise, resolve };
+      }
+
+      function placeholder(root: HTMLElement): HTMLElement | null {
+        return query(root, 'aside').querySelector<HTMLElement>(
+          '[data-testid="plan-link-placeholder"]',
+        );
+      }
+
+      it('reserva a altura do botão, sem nada interativo, até o status chegar', async () => {
+        const billing = deferredBilling();
+        const { root, update } = await render(undefined, billing.load);
+
+        const reserved = required(placeholder(root), 'reserva do botão');
+        expect(reserved.getAttribute('aria-hidden')).toBe('true');
+        expect(reserved.classList).toContain('min-h-11');
+        expect(reserved.querySelector('a, button, [tabindex]')).toBeNull();
+        expect(reserved.textContent.trim()).toBe('');
+        expect(planLink(root)).toBeNull();
+
+        billing.resolve(billingStatus({ enabled: true }));
+        await update();
+        expect(placeholder(root)).toBeNull();
+        expect(planLink(root)).not.toBeNull();
+      });
+
+      it('sem botão (Free com a cobrança desligada), a reserva some e não volta', async () => {
+        const first = deferredBilling();
+        const { root, update } = await render(undefined, first.load);
+        first.resolve(billingStatus());
+        await update();
+        expect(placeholder(root)).toBeNull();
+        expect(planLink(root)).toBeNull();
+
+        // Na próxima visita neste aparelho, nada é reservado: o painel já nasce certo.
+        TestBed.resetTestingModule();
+        const second = deferredBilling();
+        const next = await render(undefined, second.load);
+        expect(placeholder(next.root)).toBeNull();
+      });
+
+      it('com o botão na última visita, reserva de novo na próxima', async () => {
+        const { update } = await render(undefined, () =>
+          Promise.resolve(billingStatus({ enabled: true })),
+        );
+        await update();
+
+        TestBed.resetTestingModule();
+        const { root } = await render(undefined, deferredBilling().load);
+        expect(placeholder(root)).not.toBeNull();
+      });
+
+      it('se o status falha, a reserva sai e vale o plano do catálogo', async () => {
+        const { root } = await render(undefined, () => Promise.reject(new Error('offline')));
+        expect(placeholder(root)).toBeNull();
+        expect(planLink(root)).toBeNull();
+      });
+    });
+
     it('fica abaixo de javi-chat e acima de Novo chat, com alvo de 44 px', async () => {
       const { root } = await render(undefined, () =>
         Promise.resolve(billingStatus({ enabled: true })),

@@ -55,6 +55,28 @@ import {
   streamErrorMessage,
 } from './chat-format';
 
+/** Chave, por usuário, de se o botão do plano apareceu na última visita (#113). */
+const PLAN_LINK_HINT_PREFIX = 'javi-chat.plan-link.';
+
+/** Armazenamento indisponível conta como "sem dado": a altura fica reservada. */
+function readPlanLinkHint(uid: string | null): string | null {
+  if (!uid) return null;
+  try {
+    return localStorage.getItem(PLAN_LINK_HINT_PREFIX + uid);
+  } catch {
+    return null;
+  }
+}
+
+function writePlanLinkHint(uid: string | null, value: 'shown' | 'hidden'): void {
+  if (!uid) return;
+  try {
+    localStorage.setItem(PLAN_LINK_HINT_PREFIX + uid, value);
+  } catch {
+    // Sem armazenamento: a próxima visita reserva a altura de novo.
+  }
+}
+
 /** Gera o ID do painel Conversas, único entre as instâncias da página. */
 let nextPanelId = 0;
 
@@ -107,6 +129,14 @@ export class ChatPage {
   protected readonly catalog = signal<CatalogResponse | null>(null);
   /** Status da cobrança (#10), o mesmo de Minha conta; `null` carregando ou sem resposta. */
   private readonly billing = signal<BillingStatus | null>(null);
+  /** O status da cobrança ainda não respondeu (nem com erro). */
+  protected readonly billingPending = signal(true);
+  /**
+   * Reserva a altura do botão enquanto o status carrega, para Novo chat não
+   * pular (#113). Não reserva quando, na última visita neste aparelho, o botão
+   * não apareceu: assim o Free com a cobrança desligada não fica com buraco.
+   */
+  protected readonly reservePlanLink = readPlanLinkHint(this.uid) !== 'hidden';
   /**
    * Botão de assinatura no painel (#113): com a cobrança ligada, ou para quem
    * já tem plano pago (Stripe ou concessão). Sem o status, vale o plano do catálogo.
@@ -266,9 +296,13 @@ export class ChatPage {
       .status()
       .then((status) => {
         this.billing.set(status);
+        writePlanLinkHint(this.uid, this.planLink() ? 'shown' : 'hidden');
       })
       .catch(() => {
         // Sem o status, o botão segue o plano do catálogo; o chat continua.
+      })
+      .finally(() => {
+        this.billingPending.set(false);
       });
     // Um erro novo fecha a lista no celular (o painel não pode cobrir o
     // alerta) e leva o log ao fim, onde o alerta aparece inteiro.
