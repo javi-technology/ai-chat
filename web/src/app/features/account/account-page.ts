@@ -1,5 +1,5 @@
 import { NgTemplateOutlet } from '@angular/common';
-import { Component, computed, inject, signal } from '@angular/core';
+import { Component, computed, effect, inject, signal, untracked } from '@angular/core';
 import { FormControl, ReactiveFormsModule } from '@angular/forms';
 import { Router, RouterLink } from '@angular/router';
 import { AccountApi, ApiRequestError } from '../../core/api/account-api';
@@ -46,8 +46,17 @@ export class AccountPage {
    * Em `pending`, reserva a altura do cartão só se ele não sumiu da última vez
    * para este usuário: sem dica (ou sem armazenamento) reserva, como antes.
    */
-  protected readonly reserveBillingCard =
-    readVisibilityHint(BILLING_CARD_HINT_PREFIX, this.user()?.uid) !== 'hidden';
+  protected readonly reserveBillingCard = computed(
+    () => readVisibilityHint(BILLING_CARD_HINT_PREFIX, this.user()?.uid) !== 'hidden',
+  );
+  private readonly billingApi = inject(BillingApi);
+  /**
+   * Dono do status pedido: `undefined` enquanto o Auth carrega (o primeiro
+   * usuário que aparecer herda o pedido), `null` depois de sair.
+   */
+  private billingOwner: string | null | undefined;
+  /** Sobe a cada troca de usuário; resposta de um pedido antigo é descartada. */
+  private billingRequest = 0;
   /** Rótulo do login atual, ou `null` sem os dados da conta. */
   protected readonly providerLabel = computed(() => {
     const user = this.user();
@@ -55,23 +64,47 @@ export class AccountPage {
   });
 
   constructor() {
-    // Usuário que pediu o status: a resposta só vale para ele (#115). Com o
-    // Auth ainda carregando, vale para o primeiro usuário que aparecer.
-    const requestedBy = this.user()?.uid;
-    const isStale = () => requestedBy !== undefined && this.user()?.uid !== requestedBy;
-    inject(BillingApi)
+    this.billingOwner = this.user()?.uid;
+    this.loadBilling();
+    // A página segue o usuário atual (#115): trocou de conta, volta a pending
+    // com a dica dela e pede o status de novo; saiu, a cobrança some.
+    effect(() => {
+      const uid = this.user()?.uid ?? null;
+      untracked(() => {
+        if (uid === this.billingOwner) return;
+        if (this.billingOwner === undefined) {
+          // Auth terminou de carregar: o pedido em andamento já é deste usuário.
+          if (uid !== null) this.billingOwner = uid;
+          return;
+        }
+        this.billingOwner = uid;
+        this.billingRequest += 1;
+        if (uid === null) {
+          this.billing.set('disabled');
+          return;
+        }
+        this.billing.set('pending');
+        this.loadBilling();
+      });
+    });
+  }
+
+  /** Pede o status da cobrança; só a resposta do pedido mais recente vale. */
+  private loadBilling(): void {
+    const request = this.billingRequest;
+    this.billingApi
       .status()
       .then((status) => {
-        if (isStale()) return;
+        if (request !== this.billingRequest) return;
         this.billing.set(status.enabled ? 'enabled' : 'disabled');
         writeVisibilityHint(
           BILLING_CARD_HINT_PREFIX,
-          requestedBy ?? this.user()?.uid,
+          this.billingOwner ?? undefined,
           status.enabled ? 'shown' : 'hidden',
         );
       })
       .catch(() => {
-        if (isStale()) return;
+        if (request !== this.billingRequest) return;
         // Sem o status, o cartão fica escondido; a conta continua funcionando.
         // Não grava dica: o erro não diz se a cobrança está ligada.
         this.billing.set('disabled');

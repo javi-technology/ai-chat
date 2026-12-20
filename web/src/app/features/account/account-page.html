@@ -78,7 +78,7 @@
         Reserva a altura do cartão Assinatura até o status chegar, para nada abaixo
         pular; não reserva se o cartão não apareceu da última vez (dica por usuário).
       -->
-      @if (reserveBillingCard) {
+      @if (reserveBillingCard()) {
         <div
           data-testid="billing-placeholder"
           aria-hidden="true"

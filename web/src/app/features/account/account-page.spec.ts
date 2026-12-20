@@ -15,7 +15,12 @@ import { AccountPage } from './account-page';
 interface RenderOptions {
   provider?: 'password' | 'google.com';
   /** `pending` deixa o status da cobrança sem resposta; `error` o recusa. */
-  billing?: boolean | 'pending' | 'error' | Promise<{ enabled: boolean }>;
+  billing?:
+    | boolean
+    | 'pending'
+    | 'error'
+    | Promise<{ enabled: boolean }>
+    | (() => Promise<{ enabled: boolean }>);
   /** Estado do Auth: `undefined` carregando, `null` indisponível. */
   user?: SessionUser | null | undefined;
 }
@@ -30,6 +35,7 @@ async function render(
   const api = { deleteAccount: vi.fn(() => Promise.resolve()) };
   const confirm = vi.spyOn(window, 'confirm');
   const status = vi.fn(() => {
+    if (typeof billingEnabled === 'function') return billingEnabled();
     if (billingEnabled instanceof Promise) return billingEnabled;
     if (billingEnabled === 'pending') return new Promise<never>(() => undefined);
     if (billingEnabled === 'error') return Promise.reject(new Error('falhou'));
@@ -47,7 +53,7 @@ async function render(
   const fixture = TestBed.createComponent(AccountPage);
   await settle(fixture);
   const root = fixture.nativeElement as HTMLElement;
-  return { auth, api, confirm, navigate, fixture, root };
+  return { auth, api, confirm, navigate, fixture, root, status };
 }
 
 /** Cartão (`section`) cujo `h2`, apontado pelo `aria-labelledby`, tem o texto. */
@@ -261,9 +267,15 @@ describe('AccountPage', () => {
     const USER_B: SessionUser = { ...VERIFIED_USER, uid: 'bruno', email: 'bruno@example.com' };
     const KEY_B = `javi-chat.billing-card.${USER_B.uid}`;
 
-    function deferredStatus() {
-      let resolve: (status: { enabled: boolean }) => void = () => undefined;
-      let reject: (error: Error) => void = () => undefined;
+    interface Deferred {
+      promise: Promise<{ enabled: boolean }>;
+      resolve: (status: { enabled: boolean }) => void;
+      reject: (error: Error) => void;
+    }
+
+    function deferredStatus(): Deferred {
+      let resolve: Deferred['resolve'] = () => undefined;
+      let reject: Deferred['reject'] = () => undefined;
       const promise = new Promise<{ enabled: boolean }>((ok, fail) => {
         resolve = ok;
         reject = fail;
@@ -271,64 +283,127 @@ describe('AccountPage', () => {
       return { promise, resolve, reject };
     }
 
-    it.each([
-      ['ligada', true],
-      ['desligada', false],
-    ] as const)(
-      'troca de usuário: a resposta %s de A não grava dica nem cobrança para B',
-      async (_label, enabled) => {
-        localStorage.setItem(KEY_B, enabled ? 'hidden' : 'shown');
-        const status = deferredStatus();
-        const { auth, fixture, root } = await render('password', status.promise);
+    /** Um status pendente por chamada, na ordem em que a tela os pede. */
+    function statusQueue() {
+      const calls: Deferred[] = [];
+      const next = () => {
+        const call = deferredStatus();
+        calls.push(call);
+        return call.promise;
+      };
+      return { calls, next };
+    }
+
+    const finishA = [
+      [
+        'ligada',
+        (call: Deferred) => {
+          call.resolve({ enabled: true });
+        },
+      ],
+      [
+        'desligada',
+        (call: Deferred) => {
+          call.resolve({ enabled: false });
+        },
+      ],
+      [
+        'com erro',
+        (call: Deferred) => {
+          call.reject(new Error('falhou'));
+        },
+      ],
+    ] as const;
+
+    it.each(finishA)(
+      'A→B com a resposta %s de A: B volta a pending pela dica dele e pede o próprio status',
+      async (_label, finish) => {
+        localStorage.setItem(KEY_B, 'hidden');
+        const queue = statusQueue();
+        const { auth, fixture, root, status } = await render('password', queue.next);
+        expect(root.querySelector('[data-testid="billing-placeholder"]')).not.toBeNull();
 
         auth.state.set(USER_B);
-        status.resolve({ enabled });
+        await settle(fixture);
+        // Dica de B: o cartão não costuma aparecer, então não reserva.
+        expect(root.querySelector('[data-testid="billing-placeholder"]')).toBeNull();
+        expect(status).toHaveBeenCalledTimes(2);
+
+        const [callA] = queue.calls;
+        finish(required(callA));
         await settle(fixture);
 
-        expect(localStorage.getItem(KEY_B)).toBe(enabled ? 'hidden' : 'shown');
-        expect(localStorage.getItem(HINT_KEY)).toBeNull();
         expect(root.querySelector('a[href="/planos"]')).toBeNull();
-        expect(root.querySelector('section[aria-labelledby="account-billing-title"]')).toBeNull();
+        expect(root.querySelector('[data-testid="billing-placeholder"]')).toBeNull();
+        expect(localStorage.getItem(HINT_KEY)).toBeNull();
+        expect(localStorage.getItem(KEY_B)).toBe('hidden');
+        expect(status).toHaveBeenCalledTimes(2);
       },
     );
 
-    it('troca de usuário: o erro do status de A não esconde a cobrança de B', async () => {
-      const status = deferredStatus();
-      const { auth, fixture, root } = await render('password', status.promise);
+    it('A→B: B termina carregado com o próprio status e grava a própria dica', async () => {
+      const queue = statusQueue();
+      const { auth, fixture, root, status } = await render('password', queue.next);
 
       auth.state.set(USER_B);
-      status.reject(new Error('falhou'));
+      await settle(fixture);
+      const [callA, callB] = queue.calls;
+      required(callA).resolve({ enabled: false });
+      required(callB).resolve({ enabled: true });
       await settle(fixture);
 
-      // A resposta de A é ignorada: B continua com o cartão reservado.
-      expect(root.querySelector('[data-testid="billing-placeholder"]')).not.toBeNull();
-      expect(localStorage.getItem(KEY_B)).toBeNull();
+      expect(card(root, 'Assinatura').querySelector('a[href="/planos"]')).not.toBeNull();
+      expect(localStorage.getItem(KEY_B)).toBe('shown');
+      expect(localStorage.getItem(HINT_KEY)).toBeNull();
+      expect(status).toHaveBeenCalledTimes(2);
     });
 
-    it('logout: a resposta de A não grava dica nem mostra o cartão', async () => {
-      const status = deferredStatus();
-      const { auth, fixture, root } = await render('password', status.promise);
+    it('uma chamada de status() por uid, mesmo com o mesmo usuário emitido de novo', async () => {
+      const queue = statusQueue();
+      const { auth, fixture, status } = await render('password', queue.next);
+
+      auth.state.set({ ...VERIFIED_USER });
+      await settle(fixture);
+      expect(status).toHaveBeenCalledTimes(1);
+
+      auth.state.set(USER_B);
+      await settle(fixture);
+      auth.state.set({ ...USER_B });
+      await settle(fixture);
+      expect(status).toHaveBeenCalledTimes(2);
+    });
+
+    it('logout com o status pendente: cobrança desligada, sem nova chamada nem dica', async () => {
+      const queue = statusQueue();
+      const { auth, fixture, root, status } = await render('password', queue.next);
 
       auth.state.set(null);
-      status.resolve({ enabled: true });
+      await settle(fixture);
+      expect(root.querySelector('[data-testid="billing-placeholder"]')).toBeNull();
+
+      required(queue.calls[0]).resolve({ enabled: true });
       await settle(fixture);
 
+      expect(status).toHaveBeenCalledTimes(1);
       expect(localStorage.length).toBe(0);
       expect(root.querySelector('a[href="/planos"]')).toBeNull();
+      expect(root.querySelector('[data-testid="billing-placeholder"]')).toBeNull();
     });
 
-    it('Auth que termina de carregar no mesmo usuário aplica a resposta e grava a dica', async () => {
-      const status = deferredStatus();
-      const { auth, fixture, root } = await render('password', status.promise, {
+    it('Auth undefined→A: a resposta vale para A, com uma chamada só', async () => {
+      const queue = statusQueue();
+      const { auth, fixture, root, status } = await render('password', queue.next, {
         user: undefined,
       });
 
       auth.state.set(VERIFIED_USER);
-      status.resolve({ enabled: true });
+      await settle(fixture);
+      required(queue.calls[0]).resolve({ enabled: true });
       await settle(fixture);
 
       expect(card(root, 'Assinatura').querySelector('a[href="/planos"]')).not.toBeNull();
       expect(localStorage.getItem(HINT_KEY)).toBe('shown');
+      expect(status).toHaveBeenCalledTimes(1);
     });
   });
 
