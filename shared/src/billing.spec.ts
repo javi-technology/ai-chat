@@ -3,6 +3,7 @@ import {
   changePlanRequestSchema,
   checkoutRequestSchema,
   checkoutResponseSchema,
+  portalRequestSchema,
 } from './billing';
 
 const REQUEST_ID = '3f1c8d2e-4b5a-4c6d-8e7f-9a0b1c2d3e4f';
@@ -145,5 +146,15 @@ describe('concessão manual (#10)', () => {
       expect(adminCreditGrantRequestSchema.safeParse({ ...grant, points }).success).toBe(false);
     }
     expect(adminCreditGrantRequestSchema.safeParse({ ...grant, reason: '' }).success).toBe(false);
+  });
+});
+
+describe('portalRequestSchema (#113)', () => {
+  it('origem do portal: só chat; o resto é ignorado, sem recusar', () => {
+    expect(portalRequestSchema.parse({ origin: 'chat' })).toEqual({ origin: 'chat' });
+    expect(portalRequestSchema.parse({})).toEqual({});
+    for (const origin of ['https://exemplo.com', '//exemplo.com', 'account', 1, null]) {
+      expect(portalRequestSchema.parse({ origin })).toEqual({});
+    }
   });
 });

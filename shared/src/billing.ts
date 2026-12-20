@@ -48,6 +48,13 @@ export type CheckoutRequest = z.infer<typeof checkoutRequestSchema>;
 export const checkoutResponseSchema = z.object({ url: z.url() });
 export type CheckoutResponse = z.infer<typeof checkoutResponseSchema>;
 
+/**
+ * `POST /billing/portal` (#113): a mesma origem fechada do checkout, devolvida
+ * como `?de=` no retorno do portal da Stripe.
+ */
+export const portalRequestSchema = z.object({ origin: checkoutOriginSchema });
+export type PortalRequest = z.infer<typeof portalRequestSchema>;
+
 /** `POST /billing/subscription/change`: troca agendada para a renovação. */
 export const changePlanRequestSchema = z.object({
   planId: paidPlanIdSchema,

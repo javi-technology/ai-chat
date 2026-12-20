@@ -242,6 +242,27 @@ describe('PlansPage (#10)', () => {
     expect(buttonByText(root, 'Retomar assinatura')).toBeTruthy();
   });
 
+  it('quem veio do chat (#113) leva a origem ao portal; sem origem, corpo vazio', async () => {
+    const past = {
+      ...SUBSCRIBED,
+      subscription: {
+        ...SUBSCRIPTION,
+        status: 'past_due' as const,
+        graceEndsAt: '2027-01-17T15:00:00.000Z',
+      },
+    };
+    const fromChat = await render(past, { de: 'chat' });
+    buttonByText(fromChat.root, 'Atualizar cartão').click();
+    await settle(fromChat.fixture);
+    expect(fromChat.api.portal).toHaveBeenLastCalledWith({ origin: 'chat' });
+
+    TestBed.resetTestingModule();
+    const direct = await render(past);
+    buttonByText(direct.root, 'Atualizar cartão').click();
+    await settle(direct.fixture);
+    expect(direct.api.portal).toHaveBeenLastCalledWith({});
+  });
+
   it('em carência, avisa o prazo e abre o portal para trocar o cartão', async () => {
     const { api, redirect, fixture, root } = await render({
       ...SUBSCRIBED,

@@ -5,6 +5,7 @@ import {
   changePlanRequestSchema,
   checkoutRequestSchema,
   PLAN_DEFINITIONS,
+  portalRequestSchema,
   TOP_UP_MAX_BRL_CENTS,
   TOP_UP_MIN_BRL_CENTS,
   type BillingStatus,
@@ -250,12 +251,15 @@ export function billingRoutes({
     });
   }
 
-  router.post('/billing/portal', ...user, async (_req, res) => {
+  router.post('/billing/portal', ...user, async (req: Request, res) => {
     enabled();
     const { uid } = currentUser(res);
     const customer: unknown = (await billingAccountRef(db, uid).get()).get('stripeCustomerId');
     if (typeof customer !== 'string') throw noSubscriptionError();
-    res.json(await gateway.createPortalSession(customer, `${appBaseUrl}/planos`));
+    // Origem só da lista do schema (#113); corpo ausente ou fora do formato fica sem origem.
+    const origin = portalRequestSchema.safeParse(req.body).data?.origin;
+    const from = origin ? `?de=${origin}` : '';
+    res.json(await gateway.createPortalSession(customer, `${appBaseUrl}/planos${from}`));
   });
 
   return router;

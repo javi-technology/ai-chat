@@ -90,6 +90,16 @@ describe('BillingApi (#10)', () => {
     expect(portal).toBe('https://billing.stripe.com/p/x');
   });
 
+  it('portal leva a origem do chat no corpo (#113)', async () => {
+    const { api, http } = setup();
+    const result = api.portal({ origin: 'chat' });
+    await flushMicrotasks();
+    const req = http.expectOne('https://api.test/billing/portal');
+    expect(req.request.body).toEqual({ origin: 'chat' });
+    req.flush({ url: 'https://billing.stripe.com/p/x' });
+    expect(await result).toBe('https://billing.stripe.com/p/x');
+  });
+
   it('converte o erro do contrato', async () => {
     const { api, http } = setup();
     const result = api.cancel();

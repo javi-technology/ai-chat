@@ -173,7 +173,8 @@ export class PlansPage {
 
   protected updateCard(): Promise<void> {
     return this.run(async () => {
-      this.redirect(await this.api.portal());
+      // Origem do chat no retorno do portal também (#113).
+      this.redirect(await this.api.portal(this.fromChat ? { origin: 'chat' } : {}));
     });
   }
 

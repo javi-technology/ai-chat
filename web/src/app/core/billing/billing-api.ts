@@ -7,6 +7,7 @@ import {
   type BillingStatus,
   type ChangePlanRequest,
   type CheckoutRequest,
+  type PortalRequest,
 } from '@ai-chat/shared';
 import { toApiError } from '../api/account-api';
 import { AuthGateway } from '../auth/auth-gateway';
@@ -54,8 +55,13 @@ export class BillingApi {
   }
 
   /** Portal da Stripe para trocar o cartão. */
-  portal(): Promise<string> {
-    return this.request('POST', '/portal', {}, (body) => checkoutResponseSchema.parse(body).url);
+  portal(request: PortalRequest = {}): Promise<string> {
+    return this.request(
+      'POST',
+      '/portal',
+      request,
+      (body) => checkoutResponseSchema.parse(body).url,
+    );
   }
 
   private async request<T>(

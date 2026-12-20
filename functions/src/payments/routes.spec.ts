@@ -473,6 +473,26 @@ describe('POST /billing/portal', () => {
     expect(gateway.calls).toEqual([['createPortalSession', `cus_${uid}`, `${BASE}/planos`]]);
   });
 
+  it('origem chat (#113): o retorno do portal leva de=chat; outra origem é ignorada', async () => {
+    const uid = testUid();
+    await seedProfile(db, uid);
+    await subscribe(uid);
+    const { app, gateway } = setup();
+
+    for (const origin of ['chat', 'https://exemplo.com']) {
+      const response = await request(app)
+        .post('/billing/portal')
+        .set('Authorization', auth(uid))
+        .send({ origin });
+      expect(response.status).toBe(200);
+    }
+
+    expect(gateway.calls).toEqual([
+      ['createPortalSession', `cus_${uid}`, `${BASE}/planos?de=chat`],
+      ['createPortalSession', `cus_${uid}`, `${BASE}/planos`],
+    ]);
+  });
+
   it('sem cliente na Stripe, 409 NO_SUBSCRIPTION', async () => {
     const uid = testUid();
     await seedProfile(db, uid);
