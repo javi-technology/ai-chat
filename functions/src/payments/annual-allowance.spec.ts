@@ -1,6 +1,8 @@
 import { Timestamp } from 'firebase-admin/firestore';
 import { logger } from 'firebase-functions';
+import { readWallet } from '../billing/credits';
 import { addMonths } from '../billing/lots';
+import { walletLots } from '../billing/wallet';
 import { saoPauloDate } from '../billing/period';
 import { seedConversionRate, testDb, testUid } from '../testing/firestore';
 import {
@@ -95,24 +97,43 @@ describe('franquia do plano anual, mês a mês, sob demanda (#10, #111)', () => 
     );
   });
 
-  it('quem volta depois de meses recebe, em ordem, os meses já iniciados, com validade contada do início de cada mês e o teto de 2×', async () => {
+  it('quem volta depois de meses recebe, em ordem, os meses já iniciados, cada um como se tivesse entrado no início dele (validade e teto de 2×)', async () => {
     const { uid, sub, gateway } = await annualSubscriber();
 
     await reviewAccount({ db, gateway }, uid, new Date(monthStart(3) + HOUR));
 
     const months = await Promise.all([1, 2, 3].map((k) => entry(uid, sub, k)));
-    // O mês 0 venceu no início do mês 3; os meses 1 e 2 enchem o teto (2×) e o
-    // mês 3 entra zerado, como se cada mês tivesse sido concedido no início.
-    expect(months.map((m) => m.get('amountMicropoints') as unknown)).toEqual([PLUS, PLUS, 0]);
+    // No início do mês 2, os meses 0 e 1 enchem o teto (2×) e o mês 2 entra
+    // zerado; no início do mês 3 o mês 0 vence e o mês 3 entra inteiro.
+    expect(months.map((m) => m.get('amountMicropoints') as unknown)).toEqual([PLUS, 0, PLUS]);
     expect(months[0]?.get('lotExpiresAt')).toEqual(
       Timestamp.fromMillis(addMonths(monthStart(1), 3)),
     );
-    expect(months[1]?.get('lotExpiresAt')).toEqual(
-      Timestamp.fromMillis(addMonths(monthStart(2), 3)),
+    expect(months[2]?.get('lotExpiresAt')).toEqual(
+      Timestamp.fromMillis(addMonths(monthStart(3), 3)),
     );
+    const wallet = await readWallet(db, uid);
+    expect(wallet.franchiseMicropoints).toBe(2 * PLUS);
     expect((await billingAccountRef(db, uid).get()).get('reviewAt')).toEqual(
       Timestamp.fromMillis(monthStart(4)),
     );
+  });
+
+  it('quem volta depois do vencimento do último pacote não fica com pacote vencido na carteira', async () => {
+    const { uid, sub, gateway } = await annualSubscriber();
+    const at = addMonths(T0 * 1000, 14) + HOUR;
+
+    await reviewAccount({ db, gateway }, uid, new Date(at));
+
+    expect((await entry(uid, sub, 10)).get('amountMicropoints')).toBe(PLUS);
+    const wallet = await readWallet(db, uid);
+    expect(walletLots(wallet).filter((lot) => (lot.expiresAtMs ?? Infinity) <= at)).toEqual([]);
+    expect(wallet.franchiseMicropoints).toBe(0);
+    const expirations = await db
+      .collection(`users/${uid}/ledger`)
+      .where('type', '==', 'expiration')
+      .get();
+    expect(expirations.size).toBeGreaterThan(0);
   });
 
   it('requisições concorrentes concedem cada mês uma vez só', async () => {

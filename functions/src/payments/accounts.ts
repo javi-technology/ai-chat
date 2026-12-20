@@ -1,5 +1,6 @@
 import { Timestamp, type Firestore, type Transaction } from 'firebase-admin/firestore';
 import { logger } from 'firebase-functions';
+import { expireDueLots } from '../billing/expiration';
 import { errorLogFields } from '../error-log';
 import { planIdSchema, type PlanId } from '@ai-chat/shared';
 import { annualMonthStarts, nextAnnualMonth, reviewedThrough, type AnnualCycle } from './annual';
@@ -278,8 +279,9 @@ function reviewAtOf(account: BillingAccount & { reviewAt?: unknown }): number | 
 
 /**
  * Concede, em ordem, os meses do ciclo anual já iniciados e ainda não
- * revisados (#111): mês a mês, com a validade de 3 meses contada do início de
- * cada mês, como se cada um tivesse entrado na hora. Idempotente pelo id do
+ * revisados (#111): cada um com o relógio do início dele (validade de 3 meses,
+ * vencimentos e teto de 2× como se tivesse entrado na hora), e no fim a baixa
+ * dos pacotes vencidos no relógio real. Idempotente pelo id do
  * pacote (`allowance-<assinatura>-<mês>`): requisições concorrentes não
  * duplicam. Só depois de todos entrarem a conta avança o `reviewedThroughMs`;
  * se um falhar, a próxima requisição tenta de novo.
@@ -301,11 +303,14 @@ export async function creditDueAnnualMonths(db: Firestore, uid: string, now: Dat
       subscriptionId: cycle.subscriptionId,
       planId: cycle.planId,
       monthStartMs: start,
-      lotStartMs: start,
       reference: { gatewayEventId: cycle.eventId, gatewayObjectId: cycle.invoiceId },
-      now,
+      // Relógio do início do mês: vencimentos, validade e teto de 2× como se
+      // o mês tivesse entrado na hora (o `createdAt` do ledger segue real).
+      now: new Date(start),
     });
   }
+  // O que venceu entre o último mês concedido e a volta do usuário sai agora.
+  await expireDueLots(db, uid, now);
   await db.runTransaction(async (tx) => {
     const current = await readBillingAccountInTransaction(tx, db, uid);
     const stored = current.annualCycle;

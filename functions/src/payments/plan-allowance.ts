@@ -13,8 +13,6 @@ export interface PlanMonthInput {
   monthStartMs: number;
   reference: PaymentReference;
   now: Date;
-  /** Início da validade do pacote (padrão: `now`); ver `AllowanceInput.lotStartMs`. */
-  lotStartMs?: number;
 }
 
 /** Id do pacote do mês do ciclo: `<assinatura>-<início do mês do ciclo>`. */
@@ -37,6 +35,5 @@ export async function creditPlanMonth(db: Firestore, input: PlanMonthInput): Pro
     accumulation: plan.accumulation,
     now: input.now,
     reference: input.reference,
-    ...(input.lotStartMs === undefined ? {} : { lotStartMs: input.lotStartMs }),
   });
 }

@@ -26,11 +26,6 @@ export interface AllowanceInput {
   now?: Date;
   /** Fatura e evento da Stripe que pagaram o ciclo (#10). */
   reference?: PaymentReference;
-  /**
-   * Início da validade do pacote que acumula (padrão: `now`). O mês do anual
-   * concedido sob demanda (#111) conta os 3 meses do início daquele mês.
-   */
-  lotStartMs?: number;
 }
 
 /**
@@ -95,7 +90,7 @@ export async function creditAllowance(db: Firestore, input: AllowanceInput): Pro
       const expiresAtMs =
         accumulation === null
           ? nextSaoPauloDayStart(now.getTime())
-          : addMonths(input.lotStartMs ?? now.getTime(), accumulation.validityMonths);
+          : addMonths(now.getTime(), accumulation.validityMonths);
       const lot = {
         id: periodId,
         kind: accumulation === null ? ('daily' as const) : ('monthly' as const),
