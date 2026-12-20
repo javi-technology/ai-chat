@@ -1,0 +1,38 @@
+name: Título do PR
+
+# Confere o título do PR em `tipo(#N): descrição` (#117): o squash merge usa o
+# título como cabeçalho do commit na main, e a versão (next-version.ts) sai
+# dele. Workflow à parte do CI/CD de propósito: o `edited` (título renomeado)
+# só reexecuta esta checagem leve, sem cancelar nem repetir os builds do
+# ci-cd.yml. As invariantes estão em functions/src/ops/cicd-workflow.spec.ts.
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened]
+
+permissions: {}
+
+# Nova edição ou push no mesmo PR substitui a validação antiga.
+concurrency:
+  group: pr-title-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  titulo:
+    name: Validar título do PR
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+
+      # O título chega só pelo env: nunca interpolado no script (injeção).
+      - name: Validar o título do PR
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+        run: node functions/scripts/check-pr-title.ts

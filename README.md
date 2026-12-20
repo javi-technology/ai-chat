@@ -384,6 +384,16 @@ Lint ─────────────────┘   Build and Test Web
   com sucesso; falha ou cancelamento impedem o deploy. Depois disso ele fica
   parado no environment `production` até `viniciusks` aprovar. Nenhum passo do
   job roda antes da aprovação.
+- **Título do PR (#117):** o workflow à parte
+  [`.github/workflows/pr-title.yml`](.github/workflows/pr-title.yml) (**Título
+  do PR**, job `Validar título do PR`) confere se o título está em
+  `tipo(#N): descrição` (tipos `feat`, `fix`, `test`, `refactor`, `chore`,
+  `docs`, `style`; `!` antes dos dois-pontos para breaking change), porque o
+  squash merge usa o título como commit na `main` e a versão sai dele. Roda ao
+  abrir, atualizar, reabrir e renomear o PR (`edited`); fica fora do `ci-cd.yml`
+  para que renomear o PR não repita nem cancele os builds. Lê o título só pelo
+  `env` do passo e não instala dependências. Para exigi-lo no merge, inclua
+  `Validar título do PR` nos checks obrigatórios da `main`.
 - O workflow nega permissões por padrão (`permissions: {}`) e cada job só lê o
   conteúdo do repositório, menos `Criar tag da versão` (`contents: write`, só
   para a tag). A credencial do Google Cloud só existe no job de deploy, depois

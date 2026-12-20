@@ -4,7 +4,7 @@
 // environment `production` (aprovação do dono), publica o SHA validado e
 // segue a ordem da #48.
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -40,6 +40,7 @@ interface Job {
 
 interface Workflow {
   name: string;
+  'run-name'?: string;
   on: Record<string, unknown>;
   permissions?: Record<string, string>;
   concurrency?: Concurrency;
@@ -90,10 +91,15 @@ const deploy = job('deploy');
 const tag = job('tag');
 
 describe('pipeline de CI/CD', () => {
-  it('é um workflow só, ci-cd.yml, chamado CI/CD, sem os workflows antigos', () => {
+  it('ci-cd.yml, chamado CI/CD, mais só o leve do título do PR (#117)', () => {
     expect(workflow.name).toBe('CI/CD');
-    expect(existsSync(`${WORKFLOWS}ci.yml`)).toBe(false);
-    expect(existsSync(`${WORKFLOWS}deploy.yml`)).toBe(false);
+    expect(readdirSync(WORKFLOWS).sort()).toEqual(['ci-cd.yml', 'pr-title.yml']);
+  });
+
+  it('não reexecuta a CI quando só o título do PR muda (#117)', () => {
+    // `pull_request` sem `types` = opened, synchronize e reopened; `edited`
+    // ficaria no workflow leve, senão cancelaria a CI do mesmo PR.
+    expect(workflow.on['pull_request']).toBeNull();
   });
 
   it('roda em PR, em push na main e por disparo manual', () => {
@@ -399,5 +405,91 @@ describe('pipeline de CI/CD', () => {
         'functions/.env.aichat-a7bbe',
       );
     });
+  });
+});
+
+describe('workflow do título do PR (#117)', () => {
+  const ROOT = fileURLToPath(new URL('../../../', import.meta.url));
+  const prTitle = parse(readFileSync(`${WORKFLOWS}pr-title.yml`, 'utf8')) as Workflow;
+  const check = required(prTitle.jobs['titulo'], 'job titulo do pr-title.yml');
+  const STEP = 'Validar o título do PR';
+
+  it('roda em PR aberto, atualizado, reaberto ou com o título editado, e só nisso', () => {
+    expect(prTitle.name).toBe('Título do PR');
+    expect(prTitle.on).toEqual({
+      pull_request: { types: ['opened', 'edited', 'synchronize', 'reopened'] },
+    });
+  });
+
+  it('um job só, leve, sem segredo, environment nem escrita', () => {
+    expect(Object.keys(prTitle.jobs)).toEqual(['titulo']);
+    expect(check.name).toBe('Validar título do PR');
+    expect(prTitle.permissions).toEqual({});
+    expect(check.permissions).toEqual({ contents: 'read' });
+    expect(check.environment).toBeUndefined();
+    expect(check.needs).toBeUndefined();
+    expect(JSON.stringify(prTitle)).not.toMatch(/secrets\.|npm (ci|install)/);
+  });
+
+  it('edição nova do mesmo PR cancela a validação antiga, sem tocar na CI/CD', () => {
+    expect(prTitle.concurrency).toEqual({
+      group: 'pr-title-${{ github.event.pull_request.number }}',
+      'cancel-in-progress': true,
+    });
+    expect(prTitle.concurrency?.group).not.toBe(workflow.concurrency?.group);
+  });
+
+  it('lê o título pelo env do passo, sem interpolar ${{ }} no run (injeção)', () => {
+    const step = check.steps[stepIndex(check, STEP)];
+    expect(step?.env).toEqual({ PR_TITLE: '${{ github.event.pull_request.title }}' });
+    const run = runOf(check, STEP);
+    expect(run).toBe('node functions/scripts/check-pr-title.ts');
+    for (const s of check.steps) expect(s.run ?? '', s.name).not.toContain('${{');
+  });
+
+  it('checkout sem credencial persistida, antes da validação', () => {
+    const index = check.steps.findIndex((s) => s.uses?.startsWith('actions/checkout@'));
+    expect(index).toBeGreaterThanOrEqual(0);
+    expect(check.steps[index]?.with).toMatchObject({ 'persist-credentials': false });
+    expect(index).toBeLessThan(stepIndex(check, STEP));
+  });
+
+  /** Roda o script do passo como o GitHub, com o título no env. */
+  function runCheck(title: string | undefined) {
+    const env: Record<string, string> = {
+      PATH: process.env['PATH'] ?? '',
+      ...(title === undefined ? {} : { PR_TITLE: title }),
+    };
+    const result = spawnSync(
+      'bash',
+      ['--noprofile', '--norc', '-eo', 'pipefail', '-c', runOf(check, STEP)],
+      {
+        cwd: ROOT,
+        env,
+        encoding: 'utf8',
+      },
+    );
+    return { status: result.status, output: `${result.stdout}${result.stderr}` };
+  }
+
+  it('passa com título no padrão', () => {
+    const result = runCheck('chore(#117): padronizar títulos de PR e squash merges');
+    expect(result.status, result.output).toBe(0);
+    expect(result.output).toContain('Título do PR no padrão');
+  });
+
+  it.each([
+    ['[Feature] - Reestruturar a tela Minha conta'],
+    ['feat: sem issue'],
+    ['$(touch /tmp/pr-title-injecao) `id`'],
+  ])('falha com título fora do padrão (%j), com anotação de erro', (title) => {
+    const result = runCheck(title);
+    expect(result.status).toBe(1);
+    expect(result.output).toContain('::error');
+    expect(result.output).toContain('tipo(#N): descrição');
+  });
+
+  it('falha sem título', () => {
+    expect(runCheck(undefined).status).toBe(1);
   });
 });
