@@ -5,7 +5,6 @@ import {
   api,
   completeAccountDeletions,
   reconcileReservations,
-  revisarAssinaturas,
   sincronizarModelos,
 } from './index';
 import * as functions from './index';
@@ -152,20 +151,9 @@ describe('stripeWebhook (#111)', () => {
   });
 });
 
-describe('revisarAssinaturas (#10)', () => {
-  it('revisa de hora em hora, em uma instância, o fim da carência, do cancelamento e da concessão', () => {
-    expect(revisarAssinaturas.__endpoint.scheduleTrigger).toMatchObject({
-      schedule: '15 * * * *',
-      timeZone: 'America/Sao_Paulo',
-    });
-    expect(revisarAssinaturas.__endpoint.region).toEqual(['us-central1']);
-    expect(revisarAssinaturas.__endpoint).toMatchObject({ maxInstances: 1, concurrency: 1 });
-  });
-
-  it('recebe a chave da Stripe, para cancelar a assinatura no fim da carência', () => {
-    expect(revisarAssinaturas.__endpoint.secretEnvironmentVariables).toEqual([
-      { key: 'STRIPE_SECRET_KEY' },
-    ]);
+describe('revisarAssinaturas (#111)', () => {
+  it('não existe mais: a revisão da assinatura roda sob demanda nas requisições', () => {
+    expect(functions).not.toHaveProperty('revisarAssinaturas');
   });
 });
 

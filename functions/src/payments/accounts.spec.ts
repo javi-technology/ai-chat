@@ -1,8 +1,9 @@
-import { Query, Timestamp } from 'firebase-admin/firestore';
+import { Timestamp } from 'firebase-admin/firestore';
+import { logger } from 'firebase-functions';
 import { testDb, testUid } from '../testing/firestore';
 import { fakeGateway } from '../testing/stripe';
 import { GRACE_PERIOD_MS } from './entitlement';
-import { billingAccountRef, reviewDueAccounts, syncSubscription, updateAccount } from './accounts';
+import { billingAccountRef, reviewAccount, syncSubscription, updateAccount } from './accounts';
 import type { SubscriptionSnapshot } from './stripe-mapper';
 
 const db = testDb();
@@ -152,8 +153,8 @@ describe('syncSubscription', () => {
   });
 });
 
-describe('reviewDueAccounts', () => {
-  it('rebaixa para o Free quem passou da carência, sem mexer em quem ainda está nela', async () => {
+describe('reviewAccount: revisão sob demanda da conta (#111)', () => {
+  it('rebaixa para o Free quem passou da carência e deixa quem ainda está nela', async () => {
     const late = testUid();
     const inGrace = testUid();
     await seedProfile(late);
@@ -161,29 +162,28 @@ describe('reviewDueAccounts', () => {
     const failedAt = T0;
     await syncSubscription(db, {
       uid: late,
-      snapshot: snapshot(late, { status: 'past_due' }),
+      snapshot: snapshot(late, { subscriptionId: `sub_${late}`, status: 'past_due' }),
       eventCreated: failedAt,
     });
     await syncSubscription(db, {
       uid: inGrace,
-      snapshot: snapshot(inGrace, { status: 'past_due' }),
+      snapshot: snapshot(inGrace, { subscriptionId: `sub_${inGrace}`, status: 'past_due' }),
       eventCreated: failedAt + 3 * 86_400,
     });
-
     const gateway = fakeGateway();
+    const at = new Date(failedAt * 1000 + GRACE_PERIOD_MS);
 
-    const reviewed = await reviewDueAccounts(
-      { db, gateway },
-      new Date(failedAt * 1000 + GRACE_PERIOD_MS),
-    );
+    await reviewAccount({ db, gateway }, late, at);
+    await reviewAccount({ db, gateway }, inGrace, at);
 
-    expect(reviewed).toBeGreaterThanOrEqual(1);
     expect(await profile(late)).toMatchObject({ planId: 'free', planSource: 'free' });
     expect((await billingAccountRef(db, late).get()).get('reviewAt')).toBeNull();
+    expect(gateway.calls).toContainEqual(['cancelSubscriptionNow', `sub_${late}`]);
     expect(await profile(inGrace)).toMatchObject({ planId: 'plus' });
+    expect(gateway.calls).not.toContainEqual(['cancelSubscriptionNow', `sub_${inGrace}`]);
   });
 
-  it('no fim da carência cancela a assinatura na Stripe; falha da Stripe deixa a conta para a próxima rodada, sem parar as outras', async () => {
+  it('conta sem revisão vencida não chama a Stripe nem grava nada', async () => {
     const uid = testUid();
     await seedProfile(uid);
     await syncSubscription(db, {
@@ -191,26 +191,44 @@ describe('reviewDueAccounts', () => {
       snapshot: snapshot(uid, { subscriptionId: `sub_${uid}`, status: 'past_due' }),
       eventCreated: T0,
     });
-    const other = testUid();
-    await seedProfile(other);
+    const before = (await billingAccountRef(db, uid).get()).get('updatedAt') as unknown;
+    const gateway = fakeGateway();
+
+    await reviewAccount({ db, gateway }, uid, new Date(T0 * 1000 + DAY));
+    await reviewAccount({ db, gateway }, testUid(), new Date(T0 * 1000 + DAY));
+
+    expect(gateway.calls).toEqual([]);
+    expect((await billingAccountRef(db, uid).get()).get('updatedAt')).toEqual(before);
+  });
+
+  it('falha da Stripe no fim da carência rebaixa mesmo assim e tenta cancelar de novo na próxima requisição', async () => {
+    const error = vi.spyOn(logger, 'error').mockImplementation(() => undefined);
+    const uid = testUid();
+    await seedProfile(uid);
     await syncSubscription(db, {
-      uid: other,
-      snapshot: snapshot(other, { subscriptionId: `sub_${other}`, status: 'past_due' }),
+      uid,
+      snapshot: snapshot(uid, { subscriptionId: `sub_${uid}`, status: 'past_due' }),
       eventCreated: T0,
     });
     const at = new Date(T0 * 1000 + GRACE_PERIOD_MS);
     const failing = fakeGateway();
-    failing.cancelSubscriptionNow = (id) =>
-      id === `sub_${uid}` ? Promise.reject(new Error('stripe fora')) : Promise.resolve();
+    failing.cancelSubscriptionNow = () => Promise.reject(new Error('stripe fora'));
 
-    await reviewDueAccounts({ db, gateway: failing }, at);
-    expect(await profile(uid)).toMatchObject({ planId: 'plus' });
-    expect(await profile(other)).toMatchObject({ planId: 'free' });
+    await reviewAccount({ db, gateway: failing }, uid, at);
+
+    expect(await profile(uid)).toMatchObject({ planId: 'free', planSource: 'free' });
+    expect((await billingAccountRef(db, uid).get()).get('stripe.status')).toBe('past_due');
+    expect(error).toHaveBeenCalledWith(
+      'billing.review_failed',
+      expect.objectContaining({ uid, errorName: 'Error' }),
+    );
+    expect(JSON.stringify(error.mock.calls)).not.toContain('stripe fora');
 
     const gateway = fakeGateway();
-    await reviewDueAccounts({ db, gateway }, at);
+    await reviewAccount({ db, gateway }, uid, new Date(at.getTime() + DAY));
     expect(gateway.calls).toContainEqual(['cancelSubscriptionNow', `sub_${uid}`]);
-    expect(await profile(uid)).toMatchObject({ planId: 'free' });
+    expect((await billingAccountRef(db, uid).get()).get('stripe.status')).toBe('canceled');
+    error.mockRestore();
   });
 
   it('o fim do período cancelado rebaixa sem chamar a Stripe', async () => {
@@ -223,10 +241,32 @@ describe('reviewDueAccounts', () => {
     });
     const gateway = fakeGateway();
 
-    await reviewDueAccounts({ db, gateway }, new Date(T0 * 1000 + 30 * DAY));
+    await reviewAccount({ db, gateway }, uid, new Date(T0 * 1000 + 30 * DAY));
 
     expect(await profile(uid)).toMatchObject({ planId: 'free' });
     expect(gateway.calls).not.toContainEqual(['cancelSubscriptionNow', `sub_${uid}`]);
+  });
+
+  it('o fim da concessão manual rebaixa para o Free', async () => {
+    const uid = testUid();
+    await seedProfile(uid);
+    const endsAtMs = T0 * 1000 + DAY;
+    await updateAccount(db, uid, new Date(T0 * 1000), (account) => ({
+      ...account,
+      manualGrant: {
+        planId: 'pro',
+        endsAtMs,
+        grantedBy: 'staff',
+        reason: 'teste',
+        grantedAtMs: T0 * 1000,
+      },
+    }));
+    expect(await profile(uid)).toMatchObject({ planId: 'pro', planSource: 'manual' });
+
+    await reviewAccount({ db, gateway: fakeGateway() }, uid, new Date(endsAtMs));
+
+    expect(await profile(uid)).toMatchObject({ planId: 'free', planSource: 'free' });
+    expect((await billingAccountRef(db, uid).get()).get('reviewAt')).toBeNull();
   });
 });
 
@@ -255,7 +295,7 @@ describe('fim da carência com concessão manual e estado local (#10)', () => {
     );
 
     const gateway = fakeGateway();
-    await reviewDueAccounts({ db, gateway }, new Date(graceEnd));
+    await reviewAccount({ db, gateway }, uid, new Date(graceEnd));
 
     expect(gateway.calls).toContainEqual(['cancelSubscriptionNow', `sub_${uid}`]);
     expect(await profile(uid)).toMatchObject({ planId: 'pro', planSource: 'manual' });
@@ -274,7 +314,7 @@ describe('fim da carência com concessão manual e estado local (#10)', () => {
       scheduledChange: { planId: 'pro', interval: 'month' },
     }));
 
-    await reviewDueAccounts({ db, gateway: fakeGateway() }, new Date(T0 * 1000 + GRACE_PERIOD_MS));
+    await reviewAccount({ db, gateway: fakeGateway() }, uid, new Date(T0 * 1000 + GRACE_PERIOD_MS));
 
     const account = (await billingAccountRef(db, uid).get()).data();
     expect(account).toMatchObject({
@@ -310,31 +350,6 @@ describe('syncSubscription usa o relógio atual (#10)', () => {
     });
 
     expect(await profile(uid)).toMatchObject({ planId: 'free', planSource: 'free' });
-  });
-});
-
-describe('reviewDueAccounts em páginas (#10)', () => {
-  it('percorre as contas vencidas em páginas até o fim', async () => {
-    const uids = [testUid(), testUid(), testUid()];
-    for (const uid of uids) {
-      await seedProfile(uid);
-      await syncSubscription(db, {
-        uid,
-        snapshot: snapshot(uid, { subscriptionId: `sub_${uid}`, status: 'past_due' }),
-        eventCreated: T0,
-      });
-    }
-
-    const limit = vi.spyOn(Query.prototype, 'limit');
-
-    await reviewDueAccounts(
-      { db, gateway: fakeGateway(), batchSize: 1 },
-      new Date(T0 * 1000 + GRACE_PERIOD_MS),
-    );
-
-    expect(limit).toHaveBeenCalledWith(1);
-    limit.mockRestore();
-    for (const uid of uids) expect(await profile(uid)).toMatchObject({ planId: 'free' });
   });
 });
 

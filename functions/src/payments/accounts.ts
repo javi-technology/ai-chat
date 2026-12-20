@@ -1,14 +1,8 @@
-import {
-  Timestamp,
-  type Firestore,
-  type QueryDocumentSnapshot,
-  type QuerySnapshot,
-  type Transaction,
-} from 'firebase-admin/firestore';
+import { Timestamp, type Firestore, type Transaction } from 'firebase-admin/firestore';
 import { logger } from 'firebase-functions';
 import { errorLogFields } from '../error-log';
 import { planIdSchema, type PlanId } from '@ai-chat/shared';
-import { currentAnnualMonth, nextAnnualMonth, type AnnualCycle } from './annual';
+import { annualMonthStarts, nextAnnualMonth, reviewedThrough, type AnnualCycle } from './annual';
 import type { StripeGateway } from './gateway';
 import { creditPlanMonth } from './plan-allowance';
 import {
@@ -35,7 +29,7 @@ export interface BillingAccount extends BillingAccountState {
   /** Troca de plano agendada para a renovação. */
   scheduledChange?: { planId: PaidPlanId; interval: BillingInterval } | null;
   manualGrant?: StoredManualGrant | null;
-  /** Ciclo anual pago: a revisão concede a franquia de cada mês dele. */
+  /** Ciclo anual pago: a revisão sob demanda concede a franquia de cada mês dele. */
   annualCycle?: AnnualCycle | null;
 }
 
@@ -69,19 +63,29 @@ function earliest(a: number | null, b: number | null): number | null {
 }
 
 /**
- * O ciclo anual concede o mês só enquanto a assinatura dele dá o plano: a
- * concessão manual vigente tem a franquia própria (mês civil).
+ * Ciclo anual que ainda pode conceder mês: o da assinatura vigente, em vigor
+ * na Stripe. Se o mês é concedido, decide `annualMonthEligible`.
  */
-function annualCycleInForce(
+function annualCycleOpen(
   account: BillingAccount,
-  entitlement: Entitlement,
 ): account is BillingAccount & { annualCycle: AnnualCycle } {
   const cycle = account.annualCycle;
   return (
-    !!cycle &&
-    entitlement.source === 'stripe' &&
-    account.stripe?.subscriptionId === cycle.subscriptionId
+    !!cycle && account.stripe?.subscriptionId === cycle.subscriptionId && inForce(account.stripe)
   );
+}
+
+/**
+ * O mês do anual é concedido se a assinatura dele dava o plano no início do
+ * mês. A concessão manual vigente naquele instante tem a franquia própria
+ * (mês civil); a dada depois do início do mês não conta.
+ */
+function annualMonthEligible(account: BillingAccount, cycle: AnnualCycle, startMs: number) {
+  if (account.stripe?.subscriptionId !== cycle.subscriptionId) return false;
+  const grant = account.manualGrant;
+  const atStart =
+    grant && grant.grantedAtMs > startMs ? { ...account, manualGrant: null } : account;
+  return resolveEntitlement(atStart, startMs).source === 'stripe';
 }
 
 /**
@@ -102,7 +106,10 @@ export async function writeAccount(
   const reviewAtMs = earliest(
     earliest(
       entitlement.reviewAtMs,
-      annualCycleInForce(account, entitlement) ? nextAnnualMonth(account.annualCycle, nowMs) : null,
+      // Próximo mês do anual ainda não revisado, mesmo que já tenha começado.
+      annualCycleOpen(account)
+        ? nextAnnualMonth(account.annualCycle, reviewedThrough(account.annualCycle))
+        : null,
     ),
     // Mesmo com concessão manual vigente, a assinatura em falha precisa ser
     // cancelada na Stripe no fim da carência.
@@ -249,27 +256,6 @@ function graceExpired(state: StripeState | undefined, nowMs: number): state is S
   );
 }
 
-/** Franquia do mês vigente do ciclo anual (idempotente pelo id do pacote). */
-async function creditAnnualMonth(
-  db: Firestore,
-  uid: string,
-  account: BillingAccount,
-  now: Date,
-): Promise<void> {
-  if (!annualCycleInForce(account, resolveEntitlement(account, now.getTime()))) return;
-  const cycle = account.annualCycle;
-  const monthStartMs = currentAnnualMonth(cycle, now.getTime());
-  if (monthStartMs === null) return;
-  await creditPlanMonth(db, {
-    uid,
-    subscriptionId: cycle.subscriptionId,
-    planId: cycle.planId,
-    monthStartMs,
-    reference: { gatewayEventId: cycle.eventId, gatewayObjectId: cycle.invoiceId },
-    now,
-  });
-}
-
 /** Conta com a assinatura cancelada na hora, antes do evento da Stripe confirmar. */
 export function canceledLocally(account: BillingAccount): BillingAccount {
   if (!account.stripe) return account;
@@ -283,73 +269,105 @@ export function canceledLocally(account: BillingAccount): BillingAccount {
 export interface ReviewDeps {
   db: Firestore;
   gateway: StripeGateway;
-  /** Contas lidas por página (padrão 100). */
-  batchSize?: number;
+}
+
+/** Instante da próxima revisão gravado na conta; `null` sem revisão. */
+function reviewAtOf(account: BillingAccount & { reviewAt?: unknown }): number | null {
+  return account.reviewAt instanceof Timestamp ? account.reviewAt.toMillis() : null;
 }
 
 /**
- * Revisa as contas cujo plano pode ter mudado com o tempo (fim da carência,
- * do período cancelado ou da concessão manual) ou que começam um mês do
- * ciclo anual, que recebe a franquia do mês: `reviewAt <= now`. No fim da
- * carência, cancela a assinatura na Stripe antes de rebaixar; se a Stripe
- * falhar, nada é gravado naquela conta (a próxima rodada tenta de novo) e as
- * outras seguem. Devolve quantas contas foram revisadas. O
- * `customer.subscription.deleted` que vem depois confirma o estado.
+ * Concede, em ordem, os meses do ciclo anual já iniciados e ainda não
+ * revisados (#111): mês a mês, com a validade de 3 meses contada do início de
+ * cada mês, como se cada um tivesse entrado na hora. Idempotente pelo id do
+ * pacote (`allowance-<assinatura>-<mês>`): requisições concorrentes não
+ * duplicam. Só depois de todos entrarem a conta avança o `reviewedThroughMs`;
+ * se um falhar, a próxima requisição tenta de novo.
  */
-export async function reviewDueAccounts(
-  { db, gateway, batchSize = 100 }: ReviewDeps,
-  now: Date,
-): Promise<number> {
-  const query = db
-    .collection('billingAccounts')
-    .where('reviewAt', '<=', Timestamp.fromDate(now))
-    .orderBy('reviewAt')
-    .limit(batchSize);
-  let reviewed = 0;
-  let last: QueryDocumentSnapshot | null = null;
-  for (;;) {
-    const page: QuerySnapshot = await (last === null ? query : query.startAfter(last)).get();
-    for (const doc of page.docs) {
-      if (await reviewAccount(db, gateway, doc, now)) reviewed += 1;
-    }
-    if (page.size < batchSize) return reviewed;
-    last = page.docs[page.docs.length - 1] ?? null;
-    if (last === null) return reviewed;
+export async function creditDueAnnualMonths(db: Firestore, uid: string, now: Date): Promise<void> {
+  const account = ((await billingAccountRef(db, uid).get()).data() ?? {}) as BillingAccount;
+  const cycle = account.annualCycle;
+  if (!cycle) return;
+  const nowMs = now.getTime();
+  const due = annualMonthStarts(cycle).filter(
+    (start) => start > reviewedThrough(cycle) && start <= nowMs,
+  );
+  const last = due.at(-1);
+  if (last === undefined) return;
+  for (const start of due) {
+    if (!annualMonthEligible(account, cycle, start)) continue;
+    await creditPlanMonth(db, {
+      uid,
+      subscriptionId: cycle.subscriptionId,
+      planId: cycle.planId,
+      monthStartMs: start,
+      lotStartMs: start,
+      reference: { gatewayEventId: cycle.eventId, gatewayObjectId: cycle.invoiceId },
+      now,
+    });
   }
+  await db.runTransaction(async (tx) => {
+    const current = await readBillingAccountInTransaction(tx, db, uid);
+    const stored = current.annualCycle;
+    if (
+      !stored ||
+      stored.subscriptionId !== cycle.subscriptionId ||
+      stored.periodStartMs !== cycle.periodStartMs ||
+      reviewedThrough(stored) >= last
+    ) {
+      return;
+    }
+    const next = { ...current, annualCycle: { ...stored, reviewedThroughMs: last } };
+    await writeAccount(tx, db, uid, next, nowMs);
+  });
 }
 
-/** Revisa uma conta; falha fica no log e a conta, para a próxima rodada. */
-async function reviewAccount(
-  db: Firestore,
-  gateway: StripeGateway,
-  doc: QueryDocumentSnapshot,
+/**
+ * Revisão sob demanda da conta (#111), nas requisições do usuário: substitui
+ * a antiga revisão agendada. Só age com a revisão vencida (`reviewAt <= now`):
+ * fim da carência de 7 dias (cancela na Stripe e rebaixa), do período
+ * cancelado ou da concessão manual (rebaixa) e meses do ciclo anual
+ * (`creditDueAnnualMonths`). Se a Stripe falhar, rebaixa mesmo assim e a
+ * assinatura segue `past_due`, para a próxima requisição tentar cancelar de
+ * novo. Falha na concessão do mês do anual fica no log e não barra a
+ * requisição. Devolve o plano efetivo quando revisou; `null` sem revisão.
+ */
+export async function reviewAccount(
+  { db, gateway }: ReviewDeps,
+  uid: string,
   now: Date,
-): Promise<boolean> {
-  try {
-    const before = doc.data() as BillingAccount;
-    const stripe = before.stripe;
-    const canceledId = graceExpired(stripe, now.getTime()) ? stripe.subscriptionId : null;
-    if (canceledId !== null) {
-      await gateway.cancelSubscriptionNow(canceledId);
-      logger.info('billing.grace_expired', { uid: doc.id });
+): Promise<Entitlement | null> {
+  const nowMs = now.getTime();
+  const before = (await billingAccountRef(db, uid).get()).data() as
+    (BillingAccount & { reviewAt?: unknown }) | undefined;
+  const reviewAtMs = before === undefined ? null : reviewAtOf(before);
+  if (before === undefined || reviewAtMs === null || reviewAtMs > nowMs) return null;
+  const stripe = before.stripe;
+  let canceledId: string | null = null;
+  if (graceExpired(stripe, nowMs)) {
+    try {
+      await gateway.cancelSubscriptionNow(stripe.subscriptionId);
+      canceledId = stripe.subscriptionId;
+      logger.info('billing.grace_expired', { uid });
+    } catch (error) {
+      logger.error('billing.review_failed', { uid, ...errorLogFields(error) });
     }
-    // O mês do anual entra antes de o `reviewAt` avançar: se a concessão
-    // falhar, a conta continua vencida e a próxima rodada tenta de novo
-    // (idempotente pelo id do pacote).
-    await creditAnnualMonth(db, doc.id, before, now);
-    await db.runTransaction(async (tx) => {
-      const current = await readBillingAccountInTransaction(tx, db, doc.id);
-      const next =
-        canceledId !== null && current.stripe?.subscriptionId === canceledId
-          ? canceledLocally(current)
-          : current;
-      await writeAccount(tx, db, doc.id, next, now.getTime());
-    });
-    return true;
-  } catch (error) {
-    logger.error('billing.review_failed', { uid: doc.id, ...errorLogFields(error) });
-    return false;
   }
+  const entitlement = await db.runTransaction(async (tx) => {
+    const current = await readBillingAccountInTransaction(tx, db, uid);
+    const next =
+      canceledId !== null && current.stripe?.subscriptionId === canceledId
+        ? canceledLocally(current)
+        : current;
+    await writeAccount(tx, db, uid, next, nowMs);
+    return resolveEntitlement(next, nowMs);
+  });
+  try {
+    await creditDueAnnualMonths(db, uid, now);
+  } catch (error) {
+    logger.error('billing.review_failed', { uid, ...errorLogFields(error) });
+  }
+  return entitlement;
 }
 
 /**

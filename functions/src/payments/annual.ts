@@ -4,7 +4,8 @@ import type { PaidPlanId } from './entitlement';
 /**
  * Ciclo anual pago (#10), gravado em `billingAccounts/{uid}.annualCycle` no
  * `invoice.paid`. A franquia do anual é concedida mês a mês durante os 12
- * meses: o primeiro mês no `invoice.paid`, os outros na revisão horária.
+ * meses: o primeiro mês no `invoice.paid`, os outros sob demanda (#111), nas
+ * requisições do usuário e nos eventos da assinatura.
  */
 export interface AnnualCycle {
   subscriptionId: string;
@@ -14,6 +15,16 @@ export interface AnnualCycle {
   planId: PaidPlanId;
   periodStartMs: number;
   periodEndMs: number;
+  /**
+   * Início do último mês do ciclo já revisado (concedido ou recusado); ausente,
+   * o primeiro mês, que entra no `invoice.paid`.
+   */
+  reviewedThroughMs?: number;
+}
+
+/** Início do último mês do ciclo já revisado. */
+export function reviewedThrough(cycle: AnnualCycle): number {
+  return cycle.reviewedThroughMs ?? cycle.periodStartMs;
 }
 
 /** Inícios dos meses do ciclo (no calendário de São Paulo), antes do fim do ciclo. */
@@ -25,13 +36,6 @@ export function annualMonthStarts(cycle: AnnualCycle): number[] {
     starts.push(start);
   }
   return starts;
-}
-
-/** Início do mês vigente do ciclo; `null` antes do início ou depois do fim. */
-export function currentAnnualMonth(cycle: AnnualCycle, nowMs: number): number | null {
-  if (nowMs >= cycle.periodEndMs) return null;
-  const reached = annualMonthStarts(cycle).filter((start) => start <= nowMs);
-  return reached.at(-1) ?? null;
 }
 
 /** Início do próximo mês do ciclo; `null` no último mês. */

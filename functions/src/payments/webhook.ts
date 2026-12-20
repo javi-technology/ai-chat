@@ -3,7 +3,7 @@ import { logger } from 'firebase-functions';
 import type Stripe from 'stripe';
 import { creditStripeTopUp } from '../billing/credits';
 import { paymentNotRecordedError } from '../errors';
-import { syncSubscription, updateAccount } from './accounts';
+import { creditDueAnnualMonths, syncSubscription, updateAccount } from './accounts';
 import { recordPayment, reversePayment } from './charges';
 import type { AnnualCycle } from './annual';
 import type { StripeGateway } from './gateway';
@@ -42,14 +42,17 @@ async function applySubscription(
   const snapshot = subscriptionSnapshot(subscription, await readPriceCatalog(db));
   const uid = uidHint ?? snapshot.uid ?? (await uidOfCustomer(db, snapshot.customerId));
   if (uid === null) return 'uid_not_found';
+  // Antes de o evento mudar a assinatura, os meses do anual já iniciados
+  // entram pelo estado anterior (#111): quem não abriu o app não os perde.
+  await creditDueAnnualMonths(db, uid, now());
   const result = await syncSubscription(db, { uid, snapshot, eventCreated, now: now() });
   return result === 'applied' ? 'processed' : result;
 }
 
 /**
  * Pacote de franquia do ciclo pago (#10), com a fatura e o evento no
- * lançamento. No anual, só o primeiro mês: o ciclo fica em `annualCycle` e a
- * revisão horária concede os outros 11, um por mês.
+ * lançamento. No anual, só o primeiro mês: o ciclo fica em `annualCycle` e os
+ * outros 11 entram sob demanda (#111, `creditDueAnnualMonths`).
  */
 async function creditCycle(
   { db, now }: WebhookDeps,

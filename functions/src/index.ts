@@ -10,7 +10,7 @@ import { reconcileReservations as reconcile } from './billing/reconciliation';
 import { runModelSync } from './catalog/sync';
 import { getDb } from './firestore/db';
 import { fetchGenerationCost } from './openrouter/generation';
-import { cancelSubscriptionOnDeletion, reviewDueAccounts } from './payments/accounts';
+import { cancelSubscriptionOnDeletion } from './payments/accounts';
 import { isBillingEnabled } from './payments/flag';
 import { lazyStripeGateway } from './payments/gateway';
 import { stripeEventVerifier } from './payments/webhook-app';
@@ -109,24 +109,6 @@ export const api = onRequest(
       verifyEvent: stripeEventVerifier(() => stripeWebhookSecret.value()),
     },
   }),
-);
-
-/**
- * De hora em hora (#10): rebaixa ao fim da carência de 7 dias, do período
- * cancelado ou da concessão manual, mesmo sem evento da Stripe. Uma rodada
- * por vez; o que falhar fica para a próxima hora.
- */
-export const revisarAssinaturas = onSchedule(
-  {
-    schedule: '15 * * * *',
-    timeZone: SCHEDULE_TIME_ZONE,
-    secrets: [stripeSecretKey],
-    maxInstances: 1,
-    concurrency: 1,
-  },
-  async () => {
-    await reviewDueAccounts({ db: getDb(), gateway: stripe }, new Date());
-  },
 );
 
 /**
