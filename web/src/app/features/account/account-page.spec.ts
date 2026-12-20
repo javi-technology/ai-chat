@@ -201,6 +201,15 @@ describe('AccountPage', () => {
     expect(root.querySelector('a[href="/planos"]')).toBeNull();
   });
 
+  it('placeholder sem h2 invisível: o título vira um p com o mesmo estilo', async () => {
+    const { root } = await render('password', 'pending');
+
+    const placeholder = query(root, '[data-testid="billing-placeholder"]');
+    expect(placeholder.querySelector('h2, [id]')).toBeNull();
+    const title = query(placeholder, 'p.text-lg.font-semibold');
+    expect(title.textContent.trim()).toBe('Assinatura');
+  });
+
   it.each([
     ['sem dica', null],
     ['com a dica de que aparece', 'shown'],

@@ -183,9 +183,12 @@
   id) e no cartão real, para os dois terem a mesma altura em toda largura.
 -->
 <ng-template #billingContent let-live="live">
-  <h2 [attr.id]="live ? 'account-billing-title' : null" class="text-lg font-semibold">
-    Assinatura
-  </h2>
+  @if (live) {
+    <h2 id="account-billing-title" class="text-lg font-semibold">Assinatura</h2>
+  } @else {
+    <!-- No placeholder, sem h2 invisível no DOM: só a mesma altura do título. -->
+    <p class="text-lg font-semibold">Assinatura</p>
+  }
   <p class="text-sm text-text-muted">
     Veja os planos, assine, troque de plano ou faça uma recarga.
   </p>
