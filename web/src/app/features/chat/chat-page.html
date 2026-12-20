@@ -8,14 +8,67 @@
   >
     <div class="flex items-center justify-between gap-2">
       <!-- Marca, não título: o h1 é o do cabeçalho, que segue visível com o painel oculto (#73). -->
-      <p data-testid="app-name" class="text-lg font-semibold tracking-tight">javi-chat</p>
+      <div class="flex min-w-0 items-center gap-2">
+        <!--
+          Logo decorativa (#113): o nome ao lado já diz o que é. O contorno de
+          1 px na cor primária some no claro (é a cor da tile) e, no escuro,
+          dá à tile #1d4ed8 o contraste de 3:1 sobre o painel (WCAG 1.4.11).
+        -->
+        <img
+          src="favicon.svg"
+          alt=""
+          aria-hidden="true"
+          width="24"
+          height="24"
+          class="size-6 shrink-0 rounded-[5.25px] outline-1 outline-primary"
+        />
+        <p data-testid="app-name" class="text-lg font-semibold tracking-tight">javi-chat</p>
+      </div>
       <a
         routerLink="/account"
-        class="rounded-md px-2 py-1 text-sm text-text-muted hover:bg-surface-raised hover:text-text"
+        class="shrink-0 rounded-md px-2 py-1 text-sm text-text-muted hover:bg-surface-raised hover:text-text"
       >
         Minha conta
       </a>
     </div>
+    @if (planUnknown()) {
+      @if (reservePlanLink) {
+        <!-- Reserva a altura do botão do plano até o plano ser conhecido (#113): Novo chat não pula. -->
+        <div data-testid="plan-link-placeholder" aria-hidden="true" class="min-h-11"></div>
+      }
+    } @else if (planLink(); as plan) {
+      <!--
+        Assinatura (#113), abaixo da marca e separada dela: no Free, "Ver planos"
+        em destaque leve (cor primária); no plano pago, o nome com chevron, para
+        parecer clicável. Os dois vão a /planos, cujo Voltar traz de volta ao chat.
+      -->
+      <a
+        data-testid="plan-link"
+        routerLink="/planos"
+        [queryParams]="{ de: 'chat' }"
+        class="flex min-h-11 items-center justify-between gap-2 rounded-lg border px-3 text-sm font-medium hover:bg-surface-raised focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+        [class.border-border]="plan.paid"
+        [class.border-primary]="!plan.paid"
+        [class.text-primary]="!plan.paid"
+      >
+        <span data-testid="plan-label" class="truncate">{{ plan.label }}</span>
+        @if (plan.paid) {
+          <span class="sr-only">, gerenciar assinatura</span>
+          <svg
+            aria-hidden="true"
+            viewBox="0 0 16 16"
+            class="size-4 shrink-0 text-text-muted"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.5"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          >
+            <path d="m6 3.5 4.5 4.5L6 12.5" />
+          </svg>
+        }
+      </a>
+    }
     <div class="flex">
       <button
         #newChatButton

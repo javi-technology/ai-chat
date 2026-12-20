@@ -137,7 +137,7 @@ function textWidth(text: string, like: Element): number {
 }
 
 /** Razão de contraste da WCAG entre duas cores `rgb(r, g, b)`. */
-function contrastRatio(a: string, b: string): number {
+export function contrastRatio(a: string, b: string): number {
   const [light = 0, dark = 0] = [luminance(a), luminance(b)].sort((x, y) => y - x);
   return (light + 0.05) / (dark + 0.05);
 }
