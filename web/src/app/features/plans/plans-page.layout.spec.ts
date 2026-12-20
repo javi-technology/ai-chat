@@ -2,7 +2,7 @@ import { TestBed } from '@angular/core/testing';
 import { ActivatedRoute, convertToParamMap, provideRouter } from '@angular/router';
 import type { BillingStatus } from '@ai-chat/shared';
 import { BillingApi } from '../../core/billing/billing-api';
-import { buttonByText, query } from '../../../testing/dom';
+import { buttonByText, query, required } from '../../../testing/dom';
 import { settle } from '../../../testing/fake-auth-gateway';
 import {
   THEMES,
@@ -24,14 +24,14 @@ const STATUS: BillingStatus = {
       planId: 'plus',
       label: 'Plus',
       priceBrlCents: 3000,
-      annualPriceBrlCents: 33_000,
+      annualPriceBrlCents: 30_000,
       allowancePoints: 5000,
     },
     {
       planId: 'pro',
       label: 'Pro',
       priceBrlCents: 9000,
-      annualPriceBrlCents: 99_000,
+      annualPriceBrlCents: 90_000,
       allowancePoints: 16_000,
     },
   ],
@@ -45,6 +45,16 @@ const STATUS: BillingStatus = {
     scheduledChange: { planId: 'pro', interval: 'year' },
   },
 };
+
+/** O aviso do anual com o texto da #118 (12 meses pelo preço de 10). */
+function annualNote(root: HTMLElement): HTMLElement {
+  return required(
+    [...root.querySelectorAll<HTMLElement>('p')].find(
+      (p) => p.textContent.trim() === '12 meses pelo preço de 10, pagos de uma vez.',
+    ),
+    'aviso do anual',
+  );
+}
 
 async function render(status: BillingStatus) {
   TestBed.configureTestingModule({
@@ -85,6 +95,7 @@ describe.each(VIEWPORTS)('planos em $width px (#10)', (viewport) => {
     expectInsideViewport({
       'Assinar Plus': buttonByText(root, 'Assinar Plus'),
       'Assinar Pro': buttonByText(root, 'Assinar Pro'),
+      'aviso do anual': annualNote(root),
     });
   });
 

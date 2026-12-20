@@ -121,7 +121,7 @@ processar nada. A concessão manual (`/admin/grants/*`) funciona sempre. Para
 ligar, nesta ordem:
 
 1. **Stripe** (modo de teste primeiro): produtos Plus e Pro com quatro preços
-   recorrentes em BRL (Plus R$ 30/mês e R$ 330/ano; Pro R$ 90/mês e R$ 990/ano),
+   recorrentes em BRL (Plus R$ 30/mês e R$ 300/ano; Pro R$ 90/mês e R$ 900/ano),
    Pix habilitado (só a recarga usa) e o Customer Portal configurado só para
    trocar o cartão (sem cancelar nem trocar plano: isso passa pela API, para
    valer na renovação).

@@ -4,7 +4,7 @@ import { z } from 'zod';
 export const paidPlanIdSchema = z.enum(['plus', 'pro']);
 export type PaidPlanId = z.infer<typeof paidPlanIdSchema>;
 
-/** Mensal ou anual (12 meses pelo preço de 11). */
+/** Mensal ou anual (12 meses pelo preço de 10). */
 export const billingIntervalSchema = z.enum(['month', 'year']);
 export type BillingInterval = z.infer<typeof billingIntervalSchema>;
 

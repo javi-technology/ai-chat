@@ -12,14 +12,14 @@ const PLANS: BillingStatus['plans'] = [
     planId: 'plus',
     label: 'Plus',
     priceBrlCents: 3000,
-    annualPriceBrlCents: 33_000,
+    annualPriceBrlCents: 30_000,
     allowancePoints: 5000,
   },
   {
     planId: 'pro',
     label: 'Pro',
     priceBrlCents: 9000,
-    annualPriceBrlCents: 99_000,
+    annualPriceBrlCents: 90_000,
     allowancePoints: 16_000,
   },
 ];
@@ -117,7 +117,7 @@ describe('PlansPage (#10)', () => {
     });
   });
 
-  it('mostra os planos com os preços mensais e, no anual, 12 meses pelo preço de 11', async () => {
+  it('mostra os planos com os preços mensais e, no anual, 12 meses pelo preço de 10', async () => {
     const { fixture, root } = await render(FREE);
 
     expect(text(root)).toContain('R$ 30,00/mês');
@@ -127,9 +127,9 @@ describe('PlansPage (#10)', () => {
     buttonByText(root, 'Anual').click();
     await settle(fixture);
 
-    expect(text(root)).toContain('R$ 330,00/ano');
-    expect(text(root)).toContain('R$ 990,00/ano');
-    expect(text(root)).toContain('12 meses pelo preço de 11');
+    expect(text(root)).toContain('R$ 300,00/ano');
+    expect(text(root)).toContain('R$ 900,00/ano');
+    expect(text(root)).toContain('12 meses pelo preço de 10, pagos de uma vez.');
   });
 
   it('assinatura incompleta (primeiro pagamento sem concluir) não conta: oferece assinar de novo', async () => {

@@ -53,7 +53,7 @@ export type Plan = Omit<
   label: string;
   /** Preço mensal de exibição; a cobrança usa o preço cadastrado na Stripe (#10). */
   priceBrlCents: number;
-  /** Preço anual de exibição (12 meses pelo preço de 11). */
+  /** Preço anual de exibição (12 meses pelo preço de 10). */
   annualPriceBrlCents: number;
   /** Validade e teto dos pacotes mensais; `null` sem acúmulo (Free). */
   accumulation: PlanAccumulation | null;

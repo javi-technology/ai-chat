@@ -182,8 +182,12 @@ mensagem só consome mais de ~25% da franquia restante.
 
 ## 3.2 Plano anual com desconto?
 
-**Decidido:** 1 mês grátis, quando o gateway existir. As opções ficam abaixo
-como registro.
+**Decidido (#118, prevalece sobre a decisão anterior):** 2 meses grátis
+(opção C), 12 meses pelo preço de 10, sobre os preços da #10 (Plus R$ 30 e Pro
+R$ 90): **Plus R$ 300/ano** e **Pro R$ 900/ano**, com a mesma franquia mensal.
+A decisão anterior (1 mês grátis, opção B, R$ 330 e R$ 990) fica só como
+registro histórico, assim como as opções abaixo, cuja margem usa os preços de
+R$ 29,90 e R$ 89,90.
 
 O plano anual paga 12 meses de uma vez e mantém a franquia **mensal** (bloco 2:
 não acumula). O desconto sai da margem, então a conta é direta.
@@ -196,7 +200,7 @@ não acumula). O desconto sai da margem, então a conta é direta.
   oferecem anual; o churn mensal fica exposto.
 - **Margem:** 54,0% (a mensal, sem desconto).
 
-### Opção B: anual com 1 mês grátis (8,3%)
+### Opção B: anual com 1 mês grátis (8,3%) — substituída pela C na #118
 
 12 meses pelo preço de 11.
 
@@ -209,7 +213,7 @@ não acumula). O desconto sai da margem, então a conta é direta.
   R$ 14,80/mês (54% do líquido). Para voltar aos 40%, a franquia teria de cair
   ~8% (US$ 1,73).
 
-### Opção C: anual com 2 meses grátis (16,7%)
+### Opção C: anual com 2 meses grátis (16,7%) — decidida na #118
 
 12 meses pelo preço de 10. É o desconto que o mercado usa.
 
@@ -313,8 +317,8 @@ Especificação para as issues #5, #7 e #10:
 - **Preço:** Free R$ 0, Plus R$ 29,90 e Pro R$ 89,90; 40% de verba de
   inferência = US$ 1,88 e US$ 5,66 por mês (R$ 10,76 e R$ 32,36); sobra de 54%
   antes de infraestrutura.
-- **Anual:** 1 mês grátis (11/12), franquia mensal igual à mensal; só com
-  gateway.
+- **Anual:** 2 meses grátis (10/12; #118, antes 1 mês grátis), franquia
+  mensal igual à mensal; só com gateway.
 - **Teste:** nenhum teste grátis; o Free é o teste.
 - **Troca de plano:** no MVP só na renovação; depois, upgrade proporcional
   imediato e downgrade no fim do ciclo.

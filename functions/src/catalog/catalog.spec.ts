@@ -50,7 +50,7 @@ describe('readPlan', () => {
     expect(await readPlan(db, 'plus')).toMatchObject({
       label: 'Plus',
       priceBrlCents: 3000,
-      annualPriceBrlCents: 33_000,
+      annualPriceBrlCents: 30_000,
       accumulation: { validityMonths: 3, capMultiplier: 2 },
     });
   });

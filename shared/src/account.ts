@@ -39,7 +39,7 @@ export interface PlanDefinition {
   label: string;
   /** Preço mensal em centavos de real; o Free é gratuito de fato (0). */
   priceBrlCents: number;
-  /** Preço do anual em centavos de real: 12 meses pelo preço de 11 (bloco 3). */
+  /** Preço do anual em centavos de real: 12 meses pelo preço de 10 (#118). */
   annualPriceBrlCents: number;
   allowancePoints: number;
   allowancePeriod: 'day' | 'month';
@@ -60,7 +60,7 @@ export const PLAN_DEFINITIONS: Readonly<Record<PlanId, PlanDefinition>> = {
   plus: {
     label: 'Plus',
     priceBrlCents: 3000,
-    annualPriceBrlCents: 33_000,
+    annualPriceBrlCents: 30_000,
     allowancePoints: 5000,
     allowancePeriod: 'month',
     accumulation: ACCUMULATES,
@@ -68,7 +68,7 @@ export const PLAN_DEFINITIONS: Readonly<Record<PlanId, PlanDefinition>> = {
   pro: {
     label: 'Pro',
     priceBrlCents: 9000,
-    annualPriceBrlCents: 99_000,
+    annualPriceBrlCents: 90_000,
     allowancePoints: 16_000,
     allowancePeriod: 'month',
     accumulation: ACCUMULATES,

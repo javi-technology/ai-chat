@@ -10,7 +10,7 @@ const STRIPE_PRICE_ID = /^price_[A-Za-z0-9_]+$/;
 
 /**
  * Atualizações dos planos pagos para a #10: preços de exibição das
- * definições (`PLAN_DEFINITIONS`; R$ 30 e R$ 90; anual pelo preço de 11 meses) e, quando
+ * definições (`PLAN_DEFINITIONS`; R$ 30 e R$ 90; anual pelo preço de 10 meses, #118) e, quando
  * informados, os ids dos preços cadastrados na Stripe
  * (`STRIPE_PRICE_<PLANO>_<MONTH|YEAR>`). Só os campos listados mudam.
  */
