@@ -10,6 +10,7 @@ import {
 import { profileNotFoundError, recentLoginRequiredError, termsNotAcceptedError } from '../errors';
 import { detectAutomation, rateLimitProfileCreation } from '../abuse/rate-limit';
 import { deleteAccount, type CancelSubscription } from './deletion';
+import type { ReviewAccount } from './require-user';
 import { createProfile, readProfile } from './profile';
 
 export interface AccountRoutesDeps {
@@ -19,6 +20,8 @@ export interface AccountRoutesDeps {
   now: () => Date;
   /** Cancela a assinatura da Stripe na exclusão da conta (#10). */
   cancelSubscription: CancelSubscription;
+  /** Revisão sob demanda da conta (#111): o `GET /me` devolve o plano revisado. */
+  reviewAccount: ReviewAccount;
 }
 
 /** Idade máxima do login para excluir a conta (claim `auth_time`). */
@@ -31,13 +34,16 @@ export function accountRoutes({
   ipHashSecret,
   now,
   cancelSubscription,
+  reviewAccount,
 }: AccountRoutesDeps): Router {
   const router = Router();
   const automation = detectAutomation({ db, now });
   const signedIn = [authenticate(verifyIdToken), requireVerifiedEmail, automation];
 
   router.get('/me', ...signedIn, async (_req, res) => {
-    const profile = await readProfile(db, currentUser(res).uid);
+    const { uid } = currentUser(res);
+    await reviewAccount(uid);
+    const profile = await readProfile(db, uid);
     if (!profile) throw profileNotFoundError();
     res.json(profile);
   });

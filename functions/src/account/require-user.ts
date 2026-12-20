@@ -1,5 +1,6 @@
 import type { RequestHandler } from 'express';
 import type { Firestore } from 'firebase-admin/firestore';
+import type { PlanId } from '@ai-chat/shared';
 import {
   authenticate,
   currentUser,
@@ -23,7 +24,16 @@ export interface RequireAiChatUserDeps {
    * paga não é a conta Free falsa que o telefone barra.
    */
   requirePhone?: boolean;
+  /**
+   * Revisão sob demanda da conta (#111): roda antes da exigência do telefone,
+   * que segue o plano já revisado. Devolve o plano efetivo quando revisou;
+   * `null` sem revisão.
+   */
+  reviewAccount?: ReviewAccount;
 }
+
+/** Revisa a conta do usuário (fim de ciclo, carência, concessão, mês do anual). */
+export type ReviewAccount = (uid: string) => Promise<{ planId: PlanId } | null>;
 
 /**
  * Cadeia das rotas do chat: ID token válido, e-mail verificado, perfil
@@ -35,6 +45,7 @@ export function requireAiChatUser({
   db,
   verifyIdToken,
   requirePhone = true,
+  reviewAccount,
 }: RequireAiChatUserDeps): RequestHandler[] {
   const requireProfile: RequestHandler = async (_req, res, next) => {
     const user = currentUser(res);
@@ -50,8 +61,9 @@ export function requireAiChatUser({
       next(profileRequiredError());
       return;
     }
-    const needsPhone =
-      requirePhone && planIdOf(profile, user.uid) === 'free' && !user.phoneVerified;
+    const reviewed = reviewAccount ? await reviewAccount(user.uid) : null;
+    const planId = reviewed?.planId ?? planIdOf(profile, user.uid);
+    const needsPhone = requirePhone && planId === 'free' && !user.phoneVerified;
     next(needsPhone ? phoneNotVerifiedError() : undefined);
   };
   return [authenticate(verifyIdToken), requireVerifiedEmail, requireProfile];

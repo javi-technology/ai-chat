@@ -10,7 +10,7 @@ import { corsFor } from './cors';
 import { errorHandler } from './errors';
 import { adminRoutes } from './payments/admin-routes';
 import type { StripeGateway } from './payments/gateway';
-import { cancelSubscriptionOnDeletion } from './payments/accounts';
+import { cancelSubscriptionOnDeletion, reviewAccount } from './payments/accounts';
 import { billingRoutes } from './payments/routes';
 import { stripeWebhookRoutes, type VerifyStripeEvent } from './payments/webhook-app';
 
@@ -109,6 +109,8 @@ export function createApp({
     }),
   );
   app.use(corsFor(allowedOrigins));
+  // Revisão sob demanda da conta (#111), no lugar da antiga função agendada.
+  const review = (uid: string) => reviewAccount({ db, gateway: billing.gateway }, uid, now);
   // Folga para `MAX_MESSAGE_CHARS` em UTF-8; acima disso, 413 MESSAGE_TOO_LONG.
   // No envio de mensagem, 2 MB: cabe também a imagem de até 700 KB em base64 (#83).
   // O parser geral pula o corpo já lido pelo da rota.
@@ -128,6 +130,7 @@ export function createApp({
       now,
       cancelSubscription: (uid) =>
         cancelSubscriptionOnDeletion({ db, gateway: billing.gateway }, uid, now()),
+      reviewAccount: review,
     }),
   );
   app.use(authEmailRoutes({ db, verifyIdToken, ipHashSecret, now, sendOobEmail }));
@@ -143,6 +146,7 @@ export function createApp({
       ...(safetyFetch ? { safetyFetch } : {}),
       protectedValues,
       billingEnabled: billing.enabled,
+      reviewAccount: review,
     }),
   );
 
@@ -154,6 +158,7 @@ export function createApp({
       gateway: billing.gateway,
       billingEnabled: billing.enabled,
       appBaseUrl: billing.appBaseUrl,
+      reviewAccount: review,
     }),
   );
   app.use(adminRoutes({ db, verifyIdToken, now, gateway: billing.gateway }));

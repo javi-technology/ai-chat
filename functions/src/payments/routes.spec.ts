@@ -5,7 +5,7 @@ import { errorHandler } from '../errors';
 import { fakeIdToken, fakeVerifyIdToken } from '../testing/auth';
 import { seedConversionRate, testDb, testUid } from '../testing/firestore';
 import { TEST_PRICES, fakeGateway, seedPaidPlans, seedProfile } from '../testing/stripe';
-import { billingAccountRef, syncSubscription } from './accounts';
+import { billingAccountRef, reviewAccount, syncSubscription } from './accounts';
 import type { SubscriptionSnapshot } from './stripe-mapper';
 import { billingRoutes } from './routes';
 
@@ -38,6 +38,7 @@ function setup(enabled = true) {
       gateway,
       billingEnabled: () => enabled,
       appBaseUrl: BASE,
+      reviewAccount: (uid) => reviewAccount({ db, gateway }, uid, NOW),
     }),
   );
   app.use(errorHandler);

@@ -1,12 +1,7 @@
 import type { RequestListener } from 'node:http';
 import request from 'supertest';
 import { createApp } from './app';
-import {
-  api,
-  completeAccountDeletions,
-  reconcileReservations,
-  sincronizarModelos,
-} from './index';
+import { api, completeAccountDeletions, reconcileReservations, sincronizarModelos } from './index';
 import * as functions from './index';
 
 // O app continua o real; o espião só mostra com que dependências ele nasce.

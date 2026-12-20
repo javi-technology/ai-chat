@@ -331,17 +331,20 @@ export async function creditDueAnnualMonths(db: Firestore, uid: string, now: Dat
  * assinatura segue `past_due`, para a próxima requisição tentar cancelar de
  * novo. Falha na concessão do mês do anual fica no log e não barra a
  * requisição. Devolve o plano efetivo quando revisou; `null` sem revisão.
+ * `clock` pode ser o relógio do app, lido só se houver revisão agendada.
  */
 export async function reviewAccount(
   { db, gateway }: ReviewDeps,
   uid: string,
-  now: Date,
+  clock: Date | (() => Date),
 ): Promise<Entitlement | null> {
-  const nowMs = now.getTime();
   const before = (await billingAccountRef(db, uid).get()).data() as
     (BillingAccount & { reviewAt?: unknown }) | undefined;
   const reviewAtMs = before === undefined ? null : reviewAtOf(before);
-  if (before === undefined || reviewAtMs === null || reviewAtMs > nowMs) return null;
+  if (before === undefined || reviewAtMs === null) return null;
+  const now = typeof clock === 'function' ? clock() : clock;
+  const nowMs = now.getTime();
+  if (reviewAtMs > nowMs) return null;
   const stripe = before.stripe;
   let canceledId: string | null = null;
   if (graceExpired(stripe, nowMs)) {
