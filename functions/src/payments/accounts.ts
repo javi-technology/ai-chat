@@ -287,9 +287,14 @@ function reviewAtOf(account: BillingAccount & { reviewAt?: unknown }): number | 
  * se um falhar, a próxima requisição tenta de novo.
  */
 export async function creditDueAnnualMonths(db: Firestore, uid: string, now: Date): Promise<void> {
-  const account = ((await billingAccountRef(db, uid).get()).data() ?? {}) as BillingAccount;
+  const [accountDoc, profile] = await Promise.all([
+    billingAccountRef(db, uid).get(),
+    db.doc(`users/${uid}`).get(),
+  ]);
+  const account = (accountDoc.data() ?? {}) as BillingAccount;
   const cycle = account.annualCycle;
-  if (!cycle) return;
+  // Conta excluída (sem perfil): a carteira já foi fechada e não renasce.
+  if (!cycle || !profile.exists) return;
   const nowMs = now.getTime();
   const due = annualMonthStarts(cycle).filter(
     (start) => start > reviewedThrough(cycle) && start <= nowMs,

@@ -1,3 +1,5 @@
+import express from 'express';
+import request from 'supertest';
 import { Timestamp } from 'firebase-admin/firestore';
 import { logger } from 'firebase-functions';
 import { readWallet } from '../billing/credits';
@@ -16,6 +18,9 @@ import {
 } from '../testing/stripe';
 import { billingAccountRef, reviewAccount } from './accounts';
 import { processStripeEvent } from './webhook';
+import { adminRoutes } from './admin-routes';
+import { errorHandler } from '../errors';
+import { fakeIdToken, fakeVerifyIdToken } from '../testing/auth';
 
 const db = testDb();
 const T0 = 1_798_000_000; // segundos
@@ -227,5 +232,69 @@ describe('franquia do plano anual, mês a mês, sob demanda (#10, #111)', () => 
     expect((await entry(uid, sub, 1)).exists).toBe(true);
     expect((await entry(uid, sub, 2)).exists).toBe(true);
     expect((await entry(uid, sub, 3)).exists).toBe(false);
+  });
+
+  /** Concessão ou revogação do plano pelo suporte em `at`. */
+  async function grantPlan(uid: string, planId: 'pro' | null, at: number) {
+    const server = express();
+    server.use(express.json());
+    server.use(
+      adminRoutes({
+        db,
+        verifyIdToken: fakeVerifyIdToken,
+        now: () => new Date(at),
+        gateway: fakeGateway(),
+      }),
+    );
+    server.use(errorHandler);
+    const response = await request(server)
+      .post('/admin/grants/plan')
+      .set('Authorization', `Bearer ${fakeIdToken({ uid: 'staff-1', role: 'support' })}`)
+      .send({ uid, planId, endsAt: null, reason: 'teste', requestId: crypto.randomUUID() });
+    expect(response.status).toBe(200);
+  }
+
+  it.each([
+    ['a consulta vem antes da revogação', true],
+    ['a revogação vem antes da consulta', false],
+  ])(
+    'mês iniciado com concessão manual vigente segue a concessão, mesmo que %s',
+    async (_label, reviewFirst) => {
+      const { uid, sub, gateway } = await annualSubscriber();
+      await grantPlan(uid, 'pro', T0 * 1000 + HOUR);
+      const at = monthStart(1) + HOUR;
+
+      if (reviewFirst) await reviewAccount({ db, gateway }, uid, new Date(at));
+      await grantPlan(uid, null, at + HOUR);
+      await reviewAccount({ db, gateway }, uid, new Date(at + 2 * HOUR));
+
+      expect((await entry(uid, sub, 1)).exists).toBe(false);
+      expect((await readWallet(db, uid)).franchiseMicropoints).toBe(PLUS);
+    },
+  );
+
+  it('conta excluída não recebe mês do anual nem ganha carteira nova', async () => {
+    const { uid, sub, gateway } = await annualSubscriber();
+    await db.doc(`users/${uid}`).delete();
+    await db.doc(`wallets/${uid}`).delete();
+
+    await processStripeEvent(
+      { db, gateway, now: () => new Date(monthStart(2) + HOUR) },
+      fakeEvent(
+        `evt_upd_${uid}`,
+        'customer.subscription.updated',
+        Math.floor((monthStart(2) + HOUR) / 1000),
+        fakeSubscription({
+          id: sub,
+          uid,
+          priceId: TEST_PRICES.plus.year,
+          start: T0,
+          end: T0 + YEAR,
+        }),
+      ),
+    );
+
+    expect((await entry(uid, sub, 1)).exists).toBe(false);
+    expect((await db.doc(`wallets/${uid}`).get()).exists).toBe(false);
   });
 });
