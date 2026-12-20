@@ -132,7 +132,16 @@ export class ChatPage {
   /** O status da cobrança ainda não respondeu (nem com erro). */
   protected readonly billingPending = signal(true);
   /**
-   * Reserva a altura do botão enquanto o status carrega, para Novo chat não
+   * O plano efetivo ainda é desconhecido: o status não respondeu, ou falhou e o
+   * catálogo (o plano de reserva) ainda não chegou nem falhou (#113).
+   */
+  protected readonly planUnknown = computed(
+    () =>
+      this.billingPending() ||
+      (this.billing() === null && this.catalog() === null && !this.catalogFailed()),
+  );
+  /**
+   * Reserva a altura do botão enquanto o plano é desconhecido, para Novo chat não
    * pular (#113). Não reserva quando, na última visita neste aparelho, o botão
    * não apareceu: assim o Free com a cobrança desligada não fica com buraco.
    */

@@ -78,6 +78,7 @@ const FREE_BILLING: BillingStatus = { ...BILLING, planId: 'free', planSource: 'f
 async function render(
   billing: BillingStatus = BILLING,
   loadBilling: () => Promise<BillingStatus> = () => Promise.resolve(billing),
+  loadCatalog: () => Promise<CatalogResponse> = () => Promise.resolve(CATALOG),
 ) {
   const data = new FakeChatData();
   TestBed.configureTestingModule({
@@ -85,7 +86,7 @@ async function render(
       provideRouter([]),
       { provide: AuthGateway, useValue: new FakeAuthGateway() },
       { provide: ChatData, useValue: data },
-      { provide: ChatApi, useValue: { catalog: () => Promise.resolve(CATALOG) } },
+      { provide: ChatApi, useValue: { catalog: loadCatalog } },
       { provide: BillingApi, useValue: { status: loadBilling } },
     ],
   });
@@ -102,6 +103,17 @@ async function render(
   data.conversations$.next([{ id: 'c1', title: LONG_TITLE, updatedAt: new Date() }]);
   await update();
   return { data, root, update };
+}
+
+/** Promessa que o teste resolve ou rejeita quando quiser. */
+function deferred<T>() {
+  let resolve: (value: T) => void = () => undefined;
+  let reject: (error: Error) => void = () => undefined;
+  const promise = new Promise<T>((ok, fail) => {
+    resolve = ok;
+    reject = fail;
+  });
+  return { load: () => promise, resolve, reject };
 }
 
 /** `#rrggbb` em `rgb(r, g, b)`, o formato do `contrastRatio`. */
@@ -152,8 +164,15 @@ function controls(root: HTMLElement) {
 }
 
 describe.each(VIEWPORTS)('chat em $width px', (viewport) => {
-  beforeEach(() => useViewport(viewport));
-  afterEach(() => useTheme('light'));
+  beforeEach(async () => {
+    // A dica do botão do plano (#113) fica no localStorage: cada teste começa limpo.
+    localStorage.clear();
+    await useViewport(viewport);
+  });
+  afterEach(async () => {
+    localStorage.clear();
+    await useTheme('light');
+  });
 
   it('conversa longa cabe na largura, com o compositor inteiro', async () => {
     const { data, root, update } = await render();
@@ -292,6 +311,86 @@ describe.each(VIEWPORTS)('chat em $width px', (viewport) => {
     await update();
     expect(query(root, '[data-testid="plan-link"]')).toBeTruthy();
     expect(newChat.getBoundingClientRect().top).toBe(before);
+  });
+
+  describe('status e catálogo fora de ordem (#113)', () => {
+    /** Plus por concessão: cobrança desligada, plano pago. */
+    const PLUS_MANUAL: BillingStatus = {
+      ...BILLING,
+      enabled: false,
+      planId: 'plus',
+      planSource: 'manual',
+    };
+    const unavailable = () => new Error('503 BILLING_UNAVAILABLE');
+
+    /** Abre o painel com a dica "shown" da última visita e as duas respostas pendentes. */
+    async function renderPending() {
+      localStorage.setItem('javi-chat.plan-link.ana', 'shown');
+      const billing = deferred<BillingStatus>();
+      const catalog = deferred<CatalogResponse>();
+      const view = await render(PLUS_MANUAL, billing.load, catalog.load);
+      const toggle = buttonByText(view.root, 'Conversas');
+      if (toggle.offsetWidth > 0) toggle.click();
+      await view.update();
+      const newChat = buttonByText(query(view.root, 'aside'), 'Novo chat');
+      const top = () => newChat.getBoundingClientRect().top;
+      const link = () => view.root.querySelector('[data-testid="plan-link"]');
+      return { ...view, billing, catalog, top, link, reserved: top() };
+    }
+
+    it('status falha antes do catálogo: a reserva fica até o catálogo dizer Plus', async () => {
+      const { billing, catalog, update, top, link, reserved } = await renderPending();
+
+      billing.reject(unavailable());
+      await update();
+      expect(top(), 'depois da falha do status').toBe(reserved);
+      expect(link()).toBeNull();
+
+      catalog.resolve({ ...CATALOG, planId: 'plus' });
+      await update();
+      expect(top(), 'depois do catálogo').toBe(reserved);
+      expect(link()?.textContent).toContain('Plano Plus');
+    });
+
+    it('catálogo antes do status que falha: Novo chat não se move', async () => {
+      const { billing, catalog, update, top, link, reserved } = await renderPending();
+
+      catalog.resolve({ ...CATALOG, planId: 'plus' });
+      await update();
+      expect(top(), 'depois do catálogo').toBe(reserved);
+
+      billing.reject(unavailable());
+      await update();
+      expect(top(), 'depois da falha do status').toBe(reserved);
+      expect(link()?.textContent).toContain('Plano Plus');
+    });
+
+    it('status e catálogo falham: a reserva sai, sem botão', async () => {
+      const { billing, catalog, update, top, link, reserved, root } = await renderPending();
+
+      billing.reject(unavailable());
+      await update();
+      expect(top(), 'só o status falhou').toBe(reserved);
+
+      catalog.reject(unavailable());
+      await update();
+      expect(link()).toBeNull();
+      expect(root.querySelector('[data-testid="plan-link-placeholder"]')).toBeNull();
+      expect(top()).toBeLessThan(reserved);
+    });
+
+    it('status falha e o catálogo diz Free: a reserva sai, sem botão', async () => {
+      const { billing, catalog, update, top, link, reserved } = await renderPending();
+
+      billing.reject(unavailable());
+      await update();
+      expect(top(), 'só o status falhou').toBe(reserved);
+
+      catalog.resolve({ ...CATALOG, planId: 'free' });
+      await update();
+      expect(link()).toBeNull();
+      expect(top()).toBeLessThan(reserved);
+    });
   });
 
   it.each(THEMES)('logo carregada com borda de 3:1 sobre o painel, no tema %s', async (theme) => {

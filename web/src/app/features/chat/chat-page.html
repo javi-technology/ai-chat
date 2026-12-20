@@ -31,9 +31,9 @@
         Minha conta
       </a>
     </div>
-    @if (billingPending()) {
+    @if (planUnknown()) {
       @if (reservePlanLink) {
-        <!-- Reserva a altura do botão do plano até o status chegar (#113): Novo chat não pula. -->
+        <!-- Reserva a altura do botão do plano até o plano ser conhecido (#113): Novo chat não pula. -->
         <div data-testid="plan-link-placeholder" aria-hidden="true" class="min-h-11"></div>
       }
     } @else if (planLink(); as plan) {
