@@ -1,11 +1,13 @@
 import { TestBed } from '@angular/core/testing';
 import { commands, page } from 'vitest/browser';
 import { provideRouter } from '@angular/router';
-import type { BillingStatus, CatalogResponse } from '@ai-chat/shared';
+import type { BillingStatus, CatalogResponse, StreamEvent } from '@ai-chat/shared';
+import { ApiRequestError } from '../../core/api/account-api';
 import { AuthGateway } from '../../core/auth/auth-gateway';
 import { BillingApi } from '../../core/billing/billing-api';
 import { ChatApi } from '../../core/chat/chat-api';
 import { ChatData, type ChatMessageView } from '../../core/chat/chat-data';
+import { ImageEncoder } from '../../core/chat/image-encoder';
 import { buttonByText, query, required } from '../../../testing/dom';
 import { FakeAuthGateway, settle } from '../../../testing/fake-auth-gateway';
 import { FakeChatData } from '../../../testing/fake-chat-data';
@@ -75,10 +77,38 @@ const BILLING: BillingStatus = {
 /** No Free com a cobrança ligada, o botão vira "Ver planos". */
 const FREE_BILLING: BillingStatus = { ...BILLING, planId: 'free', planSource: 'free' };
 
+/** Envio que o teste conduz (#121): eventos e falha quando o teste quiser. */
+function controlledSend() {
+  const ctl: {
+    emit: (event: StreamEvent) => void;
+    fail: (error: Error) => void;
+    sendMessage: (
+      id: string | null,
+      request: unknown,
+      onEvent: (event: StreamEvent) => void,
+    ) => Promise<void>;
+  } = {
+    emit: () => undefined,
+    fail: () => undefined,
+    sendMessage: (
+      _id: string | null,
+      _request: unknown,
+      onEvent: (event: StreamEvent) => void,
+    ): Promise<void> =>
+      new Promise((_resolve, reject) => {
+        ctl.emit = onEvent;
+        ctl.fail = reject;
+      }),
+  };
+  return ctl;
+}
+
 async function render(
   billing: BillingStatus = BILLING,
   loadBilling: () => Promise<BillingStatus> = () => Promise.resolve(billing),
   loadCatalog: () => Promise<CatalogResponse> = () => Promise.resolve(CATALOG),
+  sendMessage: ReturnType<typeof controlledSend>['sendMessage'] = () =>
+    new Promise(() => undefined),
 ) {
   const data = new FakeChatData();
   TestBed.configureTestingModule({
@@ -86,7 +116,7 @@ async function render(
       provideRouter([]),
       { provide: AuthGateway, useValue: new FakeAuthGateway() },
       { provide: ChatData, useValue: data },
-      { provide: ChatApi, useValue: { catalog: loadCatalog } },
+      { provide: ChatApi, useValue: { catalog: loadCatalog, sendMessage } },
       { provide: BillingApi, useValue: { status: loadBilling } },
     ],
   });
@@ -447,6 +477,137 @@ describe.each(VIEWPORTS)('chat em $width px', (viewport) => {
     const toggles = page.getByRole('button', { name: 'Conversas', exact: true }).elements();
     expect(toggles).toHaveLength(mobile ? 1 : 0);
   });
+
+  describe.each(THEMES)(
+    'compositor limpo no envio e restaurado no erro, tema %s (#121)',
+    (theme) => {
+      /** Imagem anexada pela colagem, com o encoder simulado (a prévia usa o data URL). */
+      const IMAGE = {
+        // PNG de 1×1 válido: a prévia carrega como no app.
+        dataUrl:
+          'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=',
+        mimeType: 'image/png',
+        width: 1,
+        height: 1,
+        bytes: 70,
+      };
+      const DRAFT = Array.from({ length: 6 }, (_, i) => `Linha ${String(i + 1)} do rascunho`).join(
+        '\n',
+      );
+
+      beforeEach(async () => {
+        await useTheme(theme);
+        TestBed.configureTestingModule({
+          providers: [
+            { provide: ImageEncoder, useValue: { encode: () => Promise.resolve(IMAGE) } },
+          ],
+        });
+      });
+
+      function pasteImage(root: HTMLElement): void {
+        const file = new File(['x'], 'foto.png', { type: 'image/png' });
+        const event = new Event('paste', { bubbles: true, cancelable: true });
+        Object.defineProperty(event, 'clipboardData', {
+          value: {
+            files: [file],
+            items: [{ kind: 'file', type: 'image/png', getAsFile: () => file }],
+            getData: () => '',
+          },
+        });
+        query(root, 'textarea').dispatchEvent(event);
+      }
+
+      function typeDraft(root: HTMLElement, text: string): void {
+        const box = query(root, 'textarea') as HTMLTextAreaElement;
+        box.value = text;
+        box.dispatchEvent(new Event('input'));
+      }
+
+      /** Conversa aberta com mensagens, compositor com rascunho de várias linhas e imagem. */
+      async function composeAndSend() {
+        const ctl = controlledSend();
+        const rendered = await render(BILLING, undefined, undefined, ctl.sendMessage);
+        const { data, root, update } = rendered;
+        buttonByText(root, LONG_TITLE).click();
+        await update();
+        required(data.messages$.get('c1')).next(LONG_CONVERSATION.slice(0, 4));
+        await update();
+        const box = query(root, 'textarea') as HTMLTextAreaElement;
+        const minHeight = box.offsetHeight;
+        pasteImage(root);
+        typeDraft(root, DRAFT);
+        await update();
+        const draftHeight = box.offsetHeight;
+        expect(draftHeight, 'rascunho mais alto que o campo vazio').toBeGreaterThan(minHeight);
+
+        buttonByText(root, 'Enviar').click();
+        // Antes do próximo quadro: o campo vazio já está na altura mínima.
+        expect(box.offsetHeight, 'altura no envio').toBe(minHeight);
+        await update();
+        return { ...rendered, ctl, box, minHeight, draftHeight };
+      }
+
+      it('(f) mínimo no envio, a nova bolha à vista acima do compositor', async () => {
+        const { root, update, box, minHeight } = await composeAndSend();
+
+        expect(box.value).toBe('');
+        expect(box.offsetHeight).toBe(minHeight);
+        expect(root.querySelector('[data-testid="attachment-preview"]')).toBeNull();
+        // O log segue o encolhimento: a espera fica inteira acima do compositor.
+        const composerBox = required(query(root, 'textarea').parentElement);
+        const waiting = required(
+          Array.from(root.querySelectorAll('[role="log"] article')).find((a) =>
+            a.textContent.includes('Gerando e verificando a resposta'),
+          ),
+        );
+        await expect
+          .poll(async () => {
+            await update();
+            return waiting.getBoundingClientRect().bottom;
+          })
+          .toBeLessThanOrEqual(composerBox.getBoundingClientRect().top);
+        expect(document.activeElement).toBe(box);
+        expectNoHorizontalOverflow(containers(root));
+      });
+
+      it('(f, h) restauração volta à altura do texto, com a prévia e tudo na tela', async () => {
+        const { root, update, ctl, box, draftHeight } = await composeAndSend();
+
+        ctl.fail(new ApiRequestError('RATE_LIMITED', 'Muitas tentativas em pouco tempo.', 429));
+        await update();
+
+        expect(box.value).toBe(DRAFT);
+        expect(box.offsetHeight, 'altura na restauração').toBe(draftHeight);
+        expect(document.activeElement).toBe(box);
+        expect(box.selectionStart).toBe(DRAFT.length);
+        expectNoHorizontalOverflow(containers(root));
+        expectInsideViewport({
+          ...controls(root),
+          'prévia da imagem': query(root, '[data-testid="attachment-preview"]'),
+          'botão Remover imagem': query(root, 'button[aria-label="Remover imagem"]'),
+          'alerta de erro': query(root, '[data-testid="chat-error"]'),
+        });
+      });
+
+      it('(h) mensagem que não voltou aparece no alerta sem estourar a largura', async () => {
+        const { root, update, ctl } = await composeAndSend();
+        typeDraft(root, 'Outra pergunta');
+        await update();
+
+        ctl.fail(new ApiRequestError('RATE_LIMITED', 'Muitas tentativas em pouco tempo.', 429));
+        await update();
+
+        const unsent = query(root, '[data-testid="unsent-text"]');
+        expect(unsent.textContent).toContain('Linha 1 do rascunho');
+        expectNoHorizontalOverflow({ ...containers(root), 'mensagem não enviada': unsent });
+        expectInsideViewport({
+          ...controls(root),
+          'alerta de erro': query(root, '[data-testid="chat-error"]'),
+          'mensagem não enviada': unsent,
+        });
+      });
+    },
+  );
 
   // No desktop o botão some: a lista de conversas é coluna fixa.
   describe.runIf(viewport.width < 768).each(THEMES)('botão Conversas no tema %s', (theme) => {
