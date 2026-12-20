@@ -1028,6 +1028,9 @@ describe('ChatPage', () => {
       api.sendMessage.mockImplementationOnce(() => new Promise(() => undefined));
       sendButton(root).click();
       await update();
+      // O próximo rascunho, escrito enquanto o segundo envio corre (#121).
+      typeDraft(root, 'Rascunho');
+      await update();
 
       lateEmit({
         type: 'start',
@@ -1042,7 +1045,7 @@ describe('ChatPage', () => {
       expect(data.messages).not.toHaveBeenCalledWith('antiga');
       expect(root.textContent).not.toContain('resposta velha');
       expect(root.querySelector('[data-testid="chat-error"]')).toBeNull();
-      expect((query(root, 'textarea') as HTMLTextAreaElement).value).toBe('Primeira');
+      expect((query(root, 'textarea') as HTMLTextAreaElement).value).toBe('Rascunho');
     });
 
     it('Parar aborta o envio em andamento', async () => {
@@ -2392,7 +2395,7 @@ describe('ChatPage', () => {
       expect(document.activeElement).toBe(query(root, 'textarea'));
     });
 
-    it('envia texto e imagem juntos; o anexo sai do compositor quando o servidor aceita', async () => {
+    it('envia texto e imagem juntos; o anexo sai do compositor no envio (#121)', async () => {
       withEncoder();
       const { api, root, update } = await render();
       let emit!: (event: StreamEvent) => void;
@@ -2415,7 +2418,7 @@ describe('ChatPage', () => {
       // A bolha do envio em andamento mostra a imagem.
       const log = query(root, '[aria-label="Mensagens"]');
       expect(log.querySelector(`img[src="${ENCODED.dataUrl}"]`)).not.toBeNull();
-      expect(preview(root)).not.toBeNull();
+      expect(preview(root)).toBeNull();
 
       emit({ type: 'start', conversationId: 'c1', userMessageId: 'u1', assistantMessageId: 'a1' });
       await update();
@@ -2686,7 +2689,7 @@ describe('ChatPage', () => {
         expect(root.querySelector('[data-testid="attachment-error"]')).toBeNull();
       });
 
-      it('o servidor aceitar o envio cancela um anexo em andamento', async () => {
+      it('um anexo colado durante o envio fica para a próxima mensagem (#121)', async () => {
         const pending = slowEncoder();
         const { api, root, update } = await render();
         let emit!: (event: StreamEvent) => void;
@@ -2710,7 +2713,7 @@ describe('ChatPage', () => {
         required(pending[0]).resolve(FIRST);
         await update();
 
-        expect(preview(root)).toBeNull();
+        expect(query(required(preview(root)), 'img').getAttribute('src')).toBe(FIRST.dataUrl);
       });
     });
 
@@ -2768,6 +2771,524 @@ describe('ChatPage', () => {
         await update();
 
         expect(root.querySelector('[data-testid="long-conversation"]')).toBeNull();
+      });
+    });
+  });
+
+  describe('compositor limpo no envio, restaurado em erro antes do start (#121)', () => {
+    const IMAGE: EncodedImage = {
+      dataUrl: 'data:image/jpeg;base64,/9j/',
+      mimeType: 'image/jpeg',
+      width: 1568,
+      height: 1176,
+      bytes: 200_000,
+    };
+    const OTHER_IMAGE: EncodedImage = { ...IMAGE, dataUrl: 'data:image/jpeg;base64,BBBB' };
+
+    /** Encoder que devolve as imagens dadas, uma por anexo. */
+    function withEncoder(...images: EncodedImage[]) {
+      const queue = images.length === 0 ? [IMAGE] : [...images];
+      TestBed.configureTestingModule({
+        providers: [
+          {
+            provide: ImageEncoder,
+            useValue: { encode: vi.fn(() => Promise.resolve(queue.shift() ?? IMAGE)) },
+          },
+        ],
+      });
+    }
+
+    function pasteFile(root: HTMLElement, type = 'image/png'): void {
+      const file = new File(['x'], 'foto.png', { type });
+      Object.defineProperty(file, 'size', { value: 1000 });
+      const event = new Event('paste', { bubbles: true, cancelable: true });
+      Object.defineProperty(event, 'clipboardData', {
+        value: {
+          files: [file],
+          items: [{ kind: 'file', type, getAsFile: () => file }],
+          getData: () => '',
+        },
+      });
+      query(root, 'textarea').dispatchEvent(event);
+    }
+
+    function preview(root: HTMLElement): HTMLElement | null {
+      return root.querySelector('[data-testid="attachment-preview"]');
+    }
+
+    function box(root: HTMLElement): HTMLTextAreaElement {
+      return query(root, 'textarea') as HTMLTextAreaElement;
+    }
+
+    function errorText(root: HTMLElement): string {
+      return query(root, '[data-testid="chat-error"]').textContent.replace(/\s+/g, ' ');
+    }
+
+    /** Envio que o teste conduz: eventos, falha, fim e o sinal do Parar. */
+    function controlledSend(api: ReturnType<typeof fakeApi>) {
+      const ctl: {
+        emit: (event: StreamEvent) => void;
+        fail: (error: Error) => void;
+        finish: () => void;
+      } = { emit: () => undefined, fail: () => undefined, finish: () => undefined };
+      api.sendMessage.mockImplementation((_id, _request, onEvent, signal) => {
+        ctl.emit = onEvent;
+        return new Promise((resolve, reject) => {
+          ctl.fail = reject;
+          ctl.finish = resolve;
+          // Como o `ChatApi`: o Parar termina o envio sem erro.
+          signal.addEventListener('abort', () => {
+            resolve();
+          });
+        });
+      });
+      return ctl;
+    }
+
+    const START: StreamEvent = {
+      type: 'start',
+      conversationId: 'c1',
+      userMessageId: 'u1',
+      assistantMessageId: 'a1',
+    };
+
+    describe('(a) limpa na hora', () => {
+      it('clique em Enviar limpa campo e anexo antes de qualquer evento do servidor', async () => {
+        withEncoder();
+        const { api, root, update } = await render();
+        controlledSend(api);
+        pasteFile(root);
+        typeDraft(root, 'O que tem aqui?');
+        await update();
+
+        sendButton(root).click();
+        // Síncrono: antes do primeiro await do envio.
+        expect(box(root).value).toBe('');
+        await update();
+
+        expect(box(root).value).toBe('');
+        expect(preview(root)).toBeNull();
+        // A bolha do envio em andamento continua mostrando o que saiu.
+        const log = query(root, '[aria-label="Mensagens"]');
+        expect(log.textContent).toContain('O que tem aqui?');
+        expect(log.querySelector(`img[src="${IMAGE.dataUrl}"]`)).not.toBeNull();
+      });
+
+      it('Enter também limpa na hora', async () => {
+        const { api, root, update } = await render();
+        controlledSend(api);
+        typeDraft(root, 'Oi');
+        await update();
+
+        pressKey(root, { key: 'Enter' });
+        expect(box(root).value).toBe('');
+      });
+
+      it('o campo segue editável durante o envio, e Enter nele não envia nem dá erro', async () => {
+        const { api, root, update } = await render();
+        controlledSend(api);
+        typeDraft(root, 'Oi');
+        await update();
+        sendButton(root).click();
+        await update();
+
+        expect(box(root).disabled).toBe(false);
+        expect(box(root).readOnly).toBe(false);
+        typeDraft(root, 'Próxima');
+        await update();
+        pressKey(root, { key: 'Enter' });
+        await update();
+
+        expect(api.sendMessage).toHaveBeenCalledTimes(1);
+        expect(box(root).value).toBe('Próxima');
+        expect(root.querySelector('[data-testid="chat-error"]')).toBeNull();
+      });
+    });
+
+    describe('(b) erro antes do start restaura', () => {
+      it.each([
+        ['429', new ApiRequestError('RATE_LIMITED', 'Muitas tentativas em pouco tempo.', 429)],
+        ['402', new ApiRequestError('INSUFFICIENT_BALANCE', 'Saldo insuficiente.', 402)],
+        [
+          'rede',
+          new ApiRequestError('NETWORK_ERROR', 'Sem conexão com o servidor. Tente de novo.', 0),
+        ],
+        [
+          'MODEL_NOT_IN_PLAN',
+          new ApiRequestError('MODEL_NOT_IN_PLAN', 'Modelo fora do plano.', 403),
+        ],
+      ])('%s: texto e anexo voltam, com foco e cursor no fim', async (_name, error) => {
+        withEncoder();
+        const { api, root, update } = await render();
+        const ctl = controlledSend(api);
+        pasteFile(root);
+        typeDraft(root, 'Minha pergunta\ncom duas linhas');
+        await update();
+        sendButton(root).click();
+        await update();
+
+        ctl.fail(error);
+        await update();
+
+        expect(box(root).value).toBe('Minha pergunta\ncom duas linhas');
+        expect(query(required(preview(root)), 'img').getAttribute('src')).toBe(IMAGE.dataUrl);
+        expect(query(root, 'button[aria-label="Remover imagem"]')).toBeTruthy();
+        expect(errorText(root)).toContain('Sua mensagem voltou para o campo.');
+        expect(document.activeElement).toBe(box(root));
+        expect(box(root).selectionStart).toBe(box(root).value.length);
+        expect(box(root).selectionEnd).toBe(box(root).value.length);
+        // A bolha do envio some: a mensagem está de novo no campo, não no log.
+        const log = query(root, '[aria-label="Mensagens"]');
+        expect(log.querySelector('article')).toBeNull();
+        expect(sendButton(root).disabled).toBe(false);
+      });
+
+      it('restaura o texto como foi digitado, com os espaços das pontas', async () => {
+        const { api, root, update } = await render();
+        const ctl = controlledSend(api);
+        typeDraft(root, '  Oi  ');
+        await update();
+        sendButton(root).click();
+        await update();
+
+        ctl.fail(new ApiRequestError('RATE_LIMITED', 'Muitas tentativas.', 429));
+        await update();
+
+        expect(box(root).value).toBe('  Oi  ');
+      });
+
+      it('a imagem restaurada segue bloqueada se o modelo escolhido não tem visão', async () => {
+        withEncoder();
+        const { api, root, update } = await render();
+        const ctl = controlledSend(api);
+        pasteFile(root);
+        await update();
+        sendButton(root).click();
+        await update();
+        // Durante o envio, o usuário troca para um modelo sem visão.
+        query(root, '[role="combobox"]').click();
+        await update();
+        required(
+          Array.from(root.querySelectorAll<HTMLElement>('[role="option"]')).find((o) =>
+            o.textContent.includes('GPT'),
+          ),
+        ).click();
+        await update();
+
+        ctl.fail(new ApiRequestError('RATE_LIMITED', 'Muitas tentativas.', 429));
+        await update();
+
+        expect(preview(root)).not.toBeNull();
+        expect(root.querySelector('[data-testid="attachment-unsupported"]')).not.toBeNull();
+        expect(sendButton(root).disabled).toBe(true);
+      });
+
+      it('não apaga o erro de um anexo tentado durante o envio', async () => {
+        withEncoder();
+        const { api, root, update } = await render();
+        const ctl = controlledSend(api);
+        typeDraft(root, 'Oi');
+        await update();
+        sendButton(root).click();
+        await update();
+        pasteFile(root, 'image/gif');
+        await update();
+        const message = query(root, '[data-testid="attachment-error"]').textContent.trim();
+
+        ctl.fail(new ApiRequestError('RATE_LIMITED', 'Muitas tentativas.', 429));
+        await update();
+
+        expect(box(root).value).toBe('Oi');
+        expect(query(root, '[data-testid="attachment-error"]').textContent.trim()).toBe(message);
+      });
+    });
+
+    describe('(c) erro depois do start nunca restaura', () => {
+      it('erro no stream deixa o campo como está', async () => {
+        const { api, root, update } = await render();
+        const ctl = controlledSend(api);
+        typeDraft(root, 'Oi');
+        await update();
+        sendButton(root).click();
+        await update();
+
+        ctl.emit(START);
+        ctl.emit({ type: 'error', code: 'MODEL_UNAVAILABLE', message: 'x' });
+        ctl.finish();
+        await update();
+
+        expect(box(root).value).toBe('');
+        expect(errorText(root)).not.toContain('voltou para o campo');
+      });
+
+      it('falha de rede depois do start não restaura e não apaga o que foi digitado', async () => {
+        const { api, root, update } = await render();
+        const ctl = controlledSend(api);
+        typeDraft(root, 'Oi');
+        await update();
+        sendButton(root).click();
+        await update();
+        ctl.emit(START);
+        await update();
+        typeDraft(root, 'Próxima pergunta');
+        await update();
+
+        ctl.fail(new ApiRequestError('NETWORK_ERROR', 'Sem conexão.', 0));
+        await update();
+
+        expect(box(root).value).toBe('Próxima pergunta');
+        expect(errorText(root)).not.toContain('voltou para o campo');
+        expect(errorText(root)).not.toContain('não voltou ao campo');
+      });
+
+      it('o start não apaga o texto nem a imagem do próximo envio', async () => {
+        withEncoder();
+        const { api, root, update } = await render();
+        const ctl = controlledSend(api);
+        typeDraft(root, 'Oi');
+        await update();
+        sendButton(root).click();
+        await update();
+        typeDraft(root, 'Rascunho');
+        pasteFile(root);
+        await update();
+
+        ctl.emit(START);
+        await update();
+
+        expect(box(root).value).toBe('Rascunho');
+        expect(preview(root)).not.toBeNull();
+      });
+    });
+
+    describe('(d) não sobrescreve o que é novo', () => {
+      it('texto novo na mesma conversa fica, e o alerta avisa e mostra a mensagem anterior', async () => {
+        const { api, root, update } = await render();
+        const ctl = controlledSend(api);
+        typeDraft(root, 'Primeira');
+        await update();
+        sendButton(root).click();
+        await update();
+        typeDraft(root, 'Segunda');
+        await update();
+
+        ctl.fail(new ApiRequestError('RATE_LIMITED', 'Muitas tentativas em pouco tempo.', 429));
+        await update();
+
+        expect(box(root).value).toBe('Segunda');
+        const text = errorText(root);
+        expect(text).toContain('Muitas tentativas em pouco tempo.');
+        expect(text).toContain(
+          'Sua mensagem anterior não voltou ao campo porque você já escreveu outra.',
+        );
+        expect(text).not.toContain('Sua mensagem voltou para o campo.');
+        expect(query(root, '[data-testid="unsent-text"]').textContent).toContain('Primeira');
+      });
+
+      it('imagem nova fica, sem a anterior por cima', async () => {
+        withEncoder(IMAGE, OTHER_IMAGE);
+        const { api, root, update } = await render();
+        const ctl = controlledSend(api);
+        pasteFile(root);
+        typeDraft(root, 'Primeira');
+        await update();
+        sendButton(root).click();
+        await update();
+        pasteFile(root);
+        await update();
+
+        ctl.fail(new ApiRequestError('RATE_LIMITED', 'Muitas tentativas.', 429));
+        await update();
+
+        expect(box(root).value).toBe('');
+        expect(query(required(preview(root)), 'img').getAttribute('src')).toBe(OTHER_IMAGE.dataUrl);
+        const text = errorText(root);
+        expect(text).toContain('não voltou ao campo porque você já anexou outra imagem.');
+        expect(text).not.toContain('Sua mensagem voltou para o campo.');
+      });
+
+      it('em outra conversa, não restaura nem diz que voltou', async () => {
+        const { api, fixture, root, update } = await render();
+        const ctl = controlledSend(api);
+        typeDraft(root, 'Primeira');
+        await update();
+        sendButton(root).click();
+        await update();
+        // A navegação fica bloqueada durante o envio; o teste troca direto.
+        const page = fixture.componentInstance as unknown as {
+          activeId: { set: (id: string | null) => void };
+        };
+        page.activeId.set('outra');
+        await update();
+
+        ctl.fail(new ApiRequestError('RATE_LIMITED', 'Muitas tentativas.', 429));
+        await update();
+
+        expect(box(root).value).toBe('');
+        expect(errorText(root)).not.toContain('voltou para o campo');
+      });
+    });
+
+    describe('(e) Parar', () => {
+      it('antes do start, restaura e avisa que a mensagem voltou', async () => {
+        withEncoder();
+        const { api, root, update } = await render();
+        controlledSend(api);
+        pasteFile(root);
+        typeDraft(root, 'Oi');
+        await update();
+        sendButton(root).click();
+        await update();
+
+        buttonByText(root, 'Parar').click();
+        await update();
+
+        expect(box(root).value).toBe('Oi');
+        expect(preview(root)).not.toBeNull();
+        expect(document.activeElement).toBe(box(root));
+        expect(query(root, '[data-testid="chat-notice"]').textContent).toContain(
+          'Sua mensagem voltou para o campo.',
+        );
+        expect(query(root, '[aria-label="Mensagens"]').querySelector('article')).toBeNull();
+      });
+
+      it('antes do start, com texto novo, mantém o novo e avisa', async () => {
+        const { api, root, update } = await render();
+        controlledSend(api);
+        typeDraft(root, 'Primeira');
+        await update();
+        sendButton(root).click();
+        await update();
+        typeDraft(root, 'Segunda');
+        await update();
+
+        buttonByText(root, 'Parar').click();
+        await update();
+
+        expect(box(root).value).toBe('Segunda');
+        expect(query(root, '[data-testid="chat-notice"]').textContent).toContain(
+          'não voltou ao campo porque você já escreveu outra.',
+        );
+        expect(query(root, '[data-testid="unsent-text"]').textContent).toContain('Primeira');
+      });
+
+      it('antes do start, com o foco no Parar (que some), o foco volta ao campo', async () => {
+        const { api, root, update } = await render();
+        controlledSend(api);
+        typeDraft(root, 'Oi');
+        await update();
+        sendButton(root).click();
+        await update();
+
+        const stop = buttonByText(root, 'Parar');
+        // No navegador, o clique foca o botão; o jsdom não faz isso sozinho.
+        stop.focus();
+        stop.click();
+        await update();
+
+        expect(document.activeElement).toBe(box(root));
+      });
+
+      it('depois do start, não restaura', async () => {
+        const { api, root, update } = await render();
+        const ctl = controlledSend(api);
+        typeDraft(root, 'Oi');
+        await update();
+        sendButton(root).click();
+        await update();
+        ctl.emit(START);
+        await update();
+
+        buttonByText(root, 'Parar').click();
+        await update();
+
+        expect(box(root).value).toBe('');
+        expect(root.textContent).not.toContain('voltou para o campo');
+      });
+    });
+
+    describe('(f) altura do campo', () => {
+      it('volta ao mínimo na hora do envio e à altura do texto na restauração', async () => {
+        const { api, root, update } = await render();
+        const ctl = controlledSend(api);
+        const field = box(root);
+        // O jsdom não calcula layout: a altura do conteúdo segue o valor.
+        Object.defineProperty(field, 'scrollHeight', {
+          configurable: true,
+          get: () => (field.value === '' ? 48 : 120),
+        });
+        typeDraft(root, 'Linha 1\nLinha 2\nLinha 3\nLinha 4');
+        await update();
+        expect(field.style.height).toBe('120px');
+
+        sendButton(root).click();
+        // Antes do próximo quadro: sem campo vazio com a altura antiga.
+        expect(field.style.height).toBe('48px');
+        await update();
+
+        ctl.fail(new ApiRequestError('RATE_LIMITED', 'Muitas tentativas.', 429));
+        await update();
+        expect(field.style.height).toBe('120px');
+      });
+    });
+
+    describe('(g) foco', () => {
+      it.each([
+        ['renomeando uma conversa', 'rename'],
+        ['no seletor de modelos', 'combobox'],
+      ])('a restauração não tira o foco de quem já saiu do campo (%s)', async (_name, target) => {
+        const { api, data, root, update } = await render();
+        data.conversations$.next([{ id: 'c1', title: 'Viagem', updatedAt: null }]);
+        await update();
+        const ctl = controlledSend(api);
+        typeDraft(root, 'Oi');
+        await update();
+        sendButton(root).click();
+        await update();
+        let elsewhere: HTMLElement;
+        if (target === 'rename') {
+          query(root, 'button[aria-label="Renomear Viagem"]').click();
+          await update();
+          elsewhere = query(root, 'aside input');
+        } else {
+          elsewhere = query(root, '[role="combobox"]');
+        }
+        elsewhere.focus();
+        expect(document.activeElement).toBe(elsewhere);
+
+        ctl.fail(new ApiRequestError('RATE_LIMITED', 'Muitas tentativas.', 429));
+        await update();
+
+        // O texto volta, mas o foco fica onde o usuário está.
+        expect(box(root).value).toBe('Oi');
+        expect(document.activeElement).toBe(elsewhere);
+      });
+
+      it('clique em Enviar devolve o foco ao campo', async () => {
+        const { api, root, update } = await render();
+        controlledSend(api);
+        typeDraft(root, 'Oi');
+        await update();
+        const button = sendButton(root);
+        button.focus();
+
+        button.click();
+        await update();
+
+        expect(document.activeElement).toBe(box(root));
+      });
+
+      it('Enter mantém o foco no campo', async () => {
+        const { api, root, update } = await render();
+        controlledSend(api);
+        typeDraft(root, 'Oi');
+        box(root).focus();
+        await update();
+
+        pressKey(root, { key: 'Enter' });
+        await update();
+
+        expect(document.activeElement).toBe(box(root));
       });
     });
   });

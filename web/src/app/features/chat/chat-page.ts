@@ -103,6 +103,18 @@ interface PendingReply {
   text: string;
 }
 
+/** Junta frases de um aviso, sem espaço sobrando quando uma vem vazia. */
+function sentences(...parts: string[]): string {
+  return parts.filter((part) => part !== '').join(' ');
+}
+
+/** Envio que ainda não chegou ao `start`, para devolver ao compositor (#121). */
+interface UnsentMessage {
+  draft: string;
+  image: ImageInput | null;
+  conversationId: string | null;
+}
+
 /** Chat: histórico, seleção de modelo por faixa, envio com streaming e saldo. */
 @Component({
   selector: 'app-chat',
@@ -191,6 +203,11 @@ export class ChatPage {
   protected readonly pending = signal<PendingReply | null>(null);
   protected readonly error = signal<string | null>(null);
   protected readonly notice = signal<string | null>(null);
+  /**
+   * Texto de um envio que falhou antes do `start` e não voltou ao campo porque
+   * o usuário já escreveu outra coisa (#121): aparece junto do aviso.
+   */
+  protected readonly unsentText = signal<string | null>(null);
   private controller: AbortController | null = null;
 
   /** Imagem anexada ao próximo envio (#83): uma por mensagem. */
@@ -228,6 +245,7 @@ export class ChatPage {
     return height === null ? null : height + COMPOSER_GAP_PX;
   });
   private readonly draftBox = viewChild.required<ElementRef<HTMLTextAreaElement>>('draftBox');
+  private readonly stopButton = viewChild<ElementRef<HTMLButtonElement>>('stopButton');
   /** Acompanha o fim da conversa; para quando o usuário sobe para ler. */
   private following = true;
   protected readonly deleteTarget = signal<ConversationSummary | null>(null);
@@ -441,8 +459,7 @@ export class ChatPage {
     this.conversationsOpen.set(false);
     this.following = true;
     this.pending.set(null);
-    this.error.set(null);
-    this.notice.set(null);
+    this.clearFeedback();
     this.cancelAttaching();
     this.activeId.set(id);
   }
@@ -451,8 +468,7 @@ export class ChatPage {
     if (this.sending()) return;
     this.conversationsOpen.set(false);
     this.pending.set(null);
-    this.error.set(null);
-    this.notice.set(null);
+    this.clearFeedback();
     this.cancelAttaching();
     this.activeId.set(null);
   }
@@ -568,32 +584,47 @@ export class ChatPage {
   }
 
   /**
-   * Envia a mensagem. O botão fica desabilitado até a resposta, inclusive em
-   * falha; o texto digitado só sai da caixa quando o servidor aceita o envio.
+   * Envia a mensagem. O campo e o anexo saem do compositor na hora (#121) e o
+   * foco fica no campo, que segue editável para a próxima mensagem; o botão
+   * fica desabilitado até a resposta. Se o envio falhar ou for parado antes do
+   * `start`, a mensagem volta ao campo (ver `restoreUnsent`); depois do
+   * `start` ela já está gravada no servidor e nunca volta.
    */
   protected async send(): Promise<void> {
     if (!this.canSend()) return;
-    const content = this.draft.value.trim();
+    const draft = this.draft.value;
+    const content = draft.trim();
     const image = this.attachment();
     const modelId = this.selectedModelId();
+    // Chat novo vai sem conversa: o servidor só a cria se aceitar o envio,
+    // e o id chega no evento `start`.
+    const conversationId = this.activeId();
     this.following = true;
     this.conversationsOpen.set(false);
     this.sending.set(true);
-    this.error.set(null);
-    this.notice.set(null);
+    this.clearFeedback();
+    this.pending.set({
+      userContent: content,
+      userImage: image,
+      userMessageId: null,
+      assistantMessageId: null,
+      text: '',
+    });
+    // Tudo antes do primeiro await: o campo volta à altura mínima no mesmo
+    // quadro e o foco não cai no body quando o Enviar fica desabilitado.
+    this.draft.setValue('');
+    this.attachment.set(null);
+    this.cancelAttaching();
+    this.fitDraft();
+    this.draftBox().nativeElement.focus();
     const controller = new AbortController();
     this.controller = controller;
+    // Função, não leitura direta: o `start` chega dentro do callback, e o
+    // TypeScript estreitaria `started` para sempre falso depois do await.
+    let started = false;
+    const hasStarted = () => started;
+    const unsent: UnsentMessage = { draft, image, conversationId };
     try {
-      // Chat novo vai sem conversa: o servidor só a cria se aceitar o envio,
-      // e o id chega no evento `start`.
-      const conversationId = this.activeId();
-      this.pending.set({
-        userContent: content,
-        userImage: image,
-        userMessageId: null,
-        assistantMessageId: null,
-        text: '',
-      });
       await this.api.sendMessage(
         conversationId,
         // Um requestId novo a cada envio: o servidor recusa reenvio do mesmo.
@@ -606,13 +637,21 @@ export class ChatPage {
         (event) => {
           // Só o envio atual mexe na tela: um evento atrasado de um envio
           // parado não pode prender um chat novo à conversa antiga.
-          if (this.controller === controller) this.onEvent(event);
+          if (this.controller !== controller) return;
+          if (event.type === 'start') started = true;
+          this.onEvent(event);
         },
         controller.signal,
       );
+      // Parar antes do `start`: o `ChatApi` termina sem erro.
+      if (!hasStarted() && controller.signal.aborted) {
+        this.pending.set(null);
+        this.notice.set(sentences('Envio cancelado.', this.restoreUnsent(unsent)));
+      }
     } catch (error) {
       this.pending.set(null);
-      this.error.set(chatErrorMessage(error, this.modelNames()));
+      const message = chatErrorMessage(error, this.modelNames());
+      this.error.set(hasStarted() ? message : sentences(message, this.restoreUnsent(unsent)));
       // O conjunto muda quando o saldo acaba (#102): na cota diária valem só os
       // do Free, e com crédito ou recarga volta o conjunto do plano.
       if (error instanceof ApiRequestError && error.code === 'MODEL_NOT_IN_PLAN') {
@@ -622,6 +661,53 @@ export class ChatPage {
       this.controller = null;
       this.sending.set(false);
     }
+  }
+
+  /**
+   * Devolve ao compositor um envio que não chegou ao `start` (#121), só se o
+   * campo está vazio, sem anexo novo (nem em preparo) e na mesma conversa:
+   * nunca sobrescreve o que o usuário escreveu depois. Devolve a frase do
+   * aviso, que só diz que a mensagem voltou quando ela de fato voltou.
+   */
+  private restoreUnsent({ draft, image, conversationId }: UnsentMessage): string {
+    if (this.activeId() !== conversationId) return '';
+    const newText = this.draft.value !== '';
+    const newImage = this.attachment() !== null || this.attaching();
+    if (newText || newImage) {
+      if (draft.trim() !== '') this.unsentText.set(draft);
+      return newText
+        ? 'Sua mensagem anterior não voltou ao campo porque você já escreveu outra.'
+        : 'Sua mensagem anterior não voltou ao campo porque você já anexou outra imagem.';
+    }
+    // O `attachmentError` fica: pode ser de um anexo tentado durante o envio.
+    this.attachment.set(image);
+    this.draft.setValue(draft);
+    this.fitDraft();
+    const box = this.draftBox().nativeElement;
+    if (this.focusIsFree(box)) box.focus();
+    box.setSelectionRange(draft.length, draft.length);
+    return 'Sua mensagem voltou para o campo.';
+  }
+
+  /**
+   * O foco pode voltar ao campo: está no body, no próprio campo ou no Parar,
+   * que some com o fim do envio. Quem foi para outro lugar (renomear, painel,
+   * seletor) não é puxado de volta.
+   */
+  private focusIsFree(box: HTMLTextAreaElement): boolean {
+    const active = document.activeElement;
+    return (
+      active === null ||
+      active === document.body ||
+      active === box ||
+      active === this.stopButton()?.nativeElement
+    );
+  }
+
+  private clearFeedback(): void {
+    this.error.set(null);
+    this.notice.set(null);
+    this.unsentText.set(null);
   }
 
   protected onMessagesScroll(): void {
@@ -682,9 +768,8 @@ export class ChatPage {
   private onEvent(event: StreamEvent): void {
     switch (event.type) {
       case 'start':
-        this.draft.setValue('');
-        this.cancelAttaching();
-        this.attachment.set(null);
+        // O compositor já foi limpo no envio; o que estiver nele agora é a
+        // próxima mensagem (#121).
         this.pending.update(
           (p) =>
             p && {
