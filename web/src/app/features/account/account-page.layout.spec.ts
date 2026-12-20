@@ -43,6 +43,23 @@ async function render(email: string, options: Options = {}) {
   return { auth, fixture, root: fixture.nativeElement as HTMLElement };
 }
 
+interface Deferred {
+  promise: Promise<{ enabled: boolean }>;
+  resolve: (status: { enabled: boolean }) => void;
+  reject: (error: Error) => void;
+}
+
+/** Status da cobrança que o teste resolve ou recusa quando quiser. */
+function deferred(): Deferred {
+  let resolve: Deferred['resolve'] = () => undefined;
+  let reject: Deferred['reject'] = () => undefined;
+  const promise = new Promise<{ enabled: boolean }>((ok, fail) => {
+    resolve = ok;
+    reject = fail;
+  });
+  return { promise, resolve, reject };
+}
+
 function linkByText(root: ParentNode, label: string): HTMLAnchorElement {
   return required(
     Array.from(root.querySelectorAll('a')).find((a) => a.textContent.trim() === label),
@@ -69,8 +86,14 @@ function expectTouchTargets(targets: Record<string, HTMLElement>): void {
 }
 
 describe.each(VIEWPORTS)('conta em $width px', (viewport) => {
-  beforeEach(() => useViewport(viewport));
-  afterEach(() => useTheme('light'));
+  beforeEach(async () => {
+    localStorage.clear();
+    await useViewport(viewport);
+  });
+  afterEach(async () => {
+    localStorage.clear();
+    await useTheme('light');
+  });
 
   it('cabe na largura, também com o modal de exclusão aberto', async () => {
     const { fixture, root } = await render('ana@example.com');
@@ -153,6 +176,37 @@ describe.each(VIEWPORTS)('conta em $width px', (viewport) => {
     const top = buttonByText(root, 'Excluir conta').getBoundingClientRect().top;
     expect(Math.abs(top - topWhilePending)).toBeLessThanOrEqual(1);
   });
+
+  it.each([
+    [
+      'desligada',
+      (done: Deferred) => {
+        done.resolve({ enabled: false });
+      },
+    ],
+    [
+      'com erro',
+      (done: Deferred) => {
+        done.reject(new Error('falhou'));
+      },
+    ],
+  ] as const)(
+    'com a dica de que o cartão não aparece, Excluir conta fica parado com a cobrança %s',
+    async (_label, finish) => {
+      localStorage.setItem(`javi-chat.billing-card.${VERIFIED_USER.uid}`, 'hidden');
+      const done = deferred();
+      const { fixture, root } = await render('ana@example.com', { billing: done.promise });
+      expect(root.querySelector('[data-testid="billing-placeholder"]')).toBeNull();
+      const topWhilePending = buttonByText(root, 'Excluir conta').getBoundingClientRect().top;
+
+      finish(done);
+      await settle(fixture);
+
+      expect(root.querySelector('a[href="/planos"]')).toBeNull();
+      const top = buttonByText(root, 'Excluir conta').getBoundingClientRect().top;
+      expect(Math.abs(top - topWhilePending)).toBeLessThanOrEqual(1);
+    },
+  );
 
   it.each(THEMES)('títulos e Zona de perigo legíveis no tema %s', async (theme) => {
     await useTheme(theme);

@@ -74,19 +74,24 @@
 
   @switch (billing()) {
     @case ('pending') {
-      <!-- Reserva a altura do cartão Assinatura até o status chegar: nada abaixo pula. -->
-      <div
-        data-testid="billing-placeholder"
-        aria-hidden="true"
-        class="rounded-md border border-border-subtle bg-surface p-4 sm:p-6"
-      >
-        <div class="invisible flex flex-col gap-3">
-          <ng-container
-            [ngTemplateOutlet]="billingContent"
-            [ngTemplateOutletContext]="{ live: false }"
-          />
+      <!--
+        Reserva a altura do cartão Assinatura até o status chegar, para nada abaixo
+        pular; não reserva se o cartão não apareceu da última vez (dica por usuário).
+      -->
+      @if (reserveBillingCard) {
+        <div
+          data-testid="billing-placeholder"
+          aria-hidden="true"
+          class="rounded-md border border-border-subtle bg-surface p-4 sm:p-6"
+        >
+          <div class="invisible flex flex-col gap-3">
+            <ng-container
+              [ngTemplateOutlet]="billingContent"
+              [ngTemplateOutletContext]="{ live: false }"
+            />
+          </div>
         </div>
-      </div>
+      }
     }
     @case ('enabled') {
       <section

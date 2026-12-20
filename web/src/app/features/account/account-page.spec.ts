@@ -76,9 +76,17 @@ async function openDialog(fixture: { whenStable: () => Promise<unknown> }, root:
   await settle(fixture);
 }
 
+/** Chave da dica, por usuário, de se o cartão Assinatura apareceu (#115). */
+const HINT_KEY = `javi-chat.billing-card.${VERIFIED_USER.uid}`;
+
 describe('AccountPage', () => {
+  beforeEach(() => {
+    localStorage.clear();
+  });
+
   afterEach(() => {
     vi.restoreAllMocks();
+    localStorage.clear();
   });
 
   it('mostra o link de planos só com a cobrança ligada (#10)', async () => {
@@ -191,6 +199,67 @@ describe('AccountPage', () => {
     const placeholder = query(root, '[data-testid="billing-placeholder"]');
     expect(placeholder.getAttribute('aria-hidden')).toBe('true');
     expect(root.querySelector('a[href="/planos"]')).toBeNull();
+  });
+
+  it.each([
+    ['sem dica', null],
+    ['com a dica de que aparece', 'shown'],
+  ] as const)('cobrança pendente %s: reserva a altura', async (_label, hint) => {
+    if (hint) localStorage.setItem(HINT_KEY, hint);
+    const { root } = await render('password', 'pending');
+
+    expect(root.querySelector('[data-testid="billing-placeholder"]')).not.toBeNull();
+  });
+
+  it('cobrança pendente com a dica de que não aparece: sem placeholder', async () => {
+    localStorage.setItem(HINT_KEY, 'hidden');
+    const { root } = await render('password', 'pending');
+
+    expect(root.querySelector('[data-testid="billing-placeholder"]')).toBeNull();
+    expect(root.querySelector('a[href="/planos"]')).toBeNull();
+  });
+
+  it('a dica é de cada usuário', async () => {
+    localStorage.setItem('javi-chat.billing-card.outra-pessoa', 'hidden');
+    const { root } = await render('password', 'pending');
+
+    expect(root.querySelector('[data-testid="billing-placeholder"]')).not.toBeNull();
+  });
+
+  it.each([
+    ['ligada', true, 'shown'],
+    ['desligada', false, 'hidden'],
+  ] as const)('cobrança %s grava a dica do usuário', async (_label, billing, hint) => {
+    await render('password', billing);
+
+    expect(localStorage.getItem(HINT_KEY)).toBe(hint);
+  });
+
+  it('erro do status não grava dica', async () => {
+    localStorage.setItem(HINT_KEY, 'shown');
+    await render('password', 'error');
+
+    expect(localStorage.getItem(HINT_KEY)).toBe('shown');
+    localStorage.clear();
+    TestBed.resetTestingModule();
+
+    await render('password', 'error');
+    expect(localStorage.getItem(HINT_KEY)).toBeNull();
+  });
+
+  it('localStorage indisponível: reserva a altura e a tela segue funcionando', async () => {
+    vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
+      throw new Error('bloqueado');
+    });
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new Error('bloqueado');
+    });
+    const pending = await render('password', 'pending');
+    expect(pending.root.querySelector('[data-testid="billing-placeholder"]')).not.toBeNull();
+    TestBed.resetTestingModule();
+
+    const on = await render('password', true);
+    expect(card(on.root, 'Assinatura').querySelector('a[href="/planos"]')).not.toBeNull();
   });
 
   it.each([

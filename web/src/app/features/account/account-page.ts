@@ -7,9 +7,13 @@ import { AuthGateway, type SignInProvider } from '../../core/auth/auth-gateway';
 import { BillingApi } from '../../core/billing/billing-api';
 import { authErrorMessage } from '../../core/auth/auth-errors';
 import { ConfirmDialog } from '../../shared/confirm-dialog/confirm-dialog';
+import { readVisibilityHint, writeVisibilityHint } from './visibility-hint';
 
 /** Status da cobrança na tela: `pending` até o `BillingApi` responder. */
 export type BillingState = 'pending' | 'enabled' | 'disabled';
+
+/** Chave, por usuário, de se o cartão Assinatura apareceu da última vez (#115). */
+const BILLING_CARD_HINT_PREFIX = 'javi-chat.billing-card.';
 
 const PROVIDER_LABELS: Record<SignInProvider, string> = {
   password: 'E-mail e senha',
@@ -38,6 +42,12 @@ export class AccountPage {
    * `pending` a tela reserva a altura dele; desligada ou com erro, ele some.
    */
   protected readonly billing = signal<BillingState>('pending');
+  /**
+   * Em `pending`, reserva a altura do cartão só se ele não sumiu da última vez
+   * para este usuário: sem dica (ou sem armazenamento) reserva, como antes.
+   */
+  protected readonly reserveBillingCard =
+    readVisibilityHint(BILLING_CARD_HINT_PREFIX, this.user()?.uid) !== 'hidden';
   /** Rótulo do login atual, ou `null` sem os dados da conta. */
   protected readonly providerLabel = computed(() => {
     const user = this.user();
@@ -49,9 +59,15 @@ export class AccountPage {
       .status()
       .then((status) => {
         this.billing.set(status.enabled ? 'enabled' : 'disabled');
+        writeVisibilityHint(
+          BILLING_CARD_HINT_PREFIX,
+          this.user()?.uid,
+          status.enabled ? 'shown' : 'hidden',
+        );
       })
       .catch(() => {
         // Sem o status, o cartão fica escondido; a conta continua funcionando.
+        // Não grava dica: o erro não diz se a cobrança está ligada.
         this.billing.set('disabled');
       });
   }
