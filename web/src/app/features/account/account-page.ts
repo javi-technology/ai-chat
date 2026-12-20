@@ -1,15 +1,27 @@
-import { Component, inject, signal } from '@angular/core';
+import { NgTemplateOutlet } from '@angular/common';
+import { Component, computed, inject, signal } from '@angular/core';
 import { FormControl, ReactiveFormsModule } from '@angular/forms';
 import { Router, RouterLink } from '@angular/router';
 import { AccountApi, ApiRequestError } from '../../core/api/account-api';
-import { AuthGateway } from '../../core/auth/auth-gateway';
+import { AuthGateway, type SignInProvider } from '../../core/auth/auth-gateway';
 import { BillingApi } from '../../core/billing/billing-api';
 import { authErrorMessage } from '../../core/auth/auth-errors';
 import { ConfirmDialog } from '../../shared/confirm-dialog/confirm-dialog';
 
+/** Status da cobrança na tela: `pending` até o `BillingApi` responder. */
+export type BillingState = 'pending' | 'enabled' | 'disabled';
+
+const PROVIDER_LABELS: Record<SignInProvider, string> = {
+  password: 'E-mail e senha',
+  'google.com': 'Google',
+  other: 'Outro provedor',
+};
+
 @Component({
-  imports: [ConfirmDialog, ReactiveFormsModule, RouterLink],
+  imports: [ConfirmDialog, NgTemplateOutlet, ReactiveFormsModule, RouterLink],
   templateUrl: './account-page.html',
+  // A página inteira em `bg-canvas`, com os cartões em `bg-surface` (#115).
+  host: { class: 'block min-h-dvh bg-canvas' },
 })
 export class AccountPage {
   private readonly auth = inject(AuthGateway);
@@ -21,17 +33,26 @@ export class AccountPage {
   protected readonly deleting = signal(false);
   protected readonly error = signal<string | null>(null);
   protected readonly password = new FormControl('', { nonNullable: true });
-  /** Link de planos só com a cobrança ligada (`BILLING_ENABLED`, #10). */
-  protected readonly billingEnabled = signal(false);
+  /**
+   * Cartão Assinatura só com a cobrança ligada (`BILLING_ENABLED`, #10). Em
+   * `pending` a tela reserva a altura dele; desligada ou com erro, ele some.
+   */
+  protected readonly billing = signal<BillingState>('pending');
+  /** Rótulo do login atual, ou `null` sem os dados da conta. */
+  protected readonly providerLabel = computed(() => {
+    const user = this.user();
+    return user ? PROVIDER_LABELS[user.signInProvider] : null;
+  });
 
   constructor() {
     inject(BillingApi)
       .status()
       .then((status) => {
-        this.billingEnabled.set(status.enabled);
+        this.billing.set(status.enabled ? 'enabled' : 'disabled');
       })
       .catch(() => {
-        // Sem o status, o link fica escondido; a conta continua funcionando.
+        // Sem o status, o cartão fica escondido; a conta continua funcionando.
+        this.billing.set('disabled');
       });
   }
 

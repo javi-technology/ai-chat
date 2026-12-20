@@ -1,29 +1,118 @@
-<main class="mx-auto flex min-h-dvh max-w-md flex-col gap-6 p-6">
-  <a routerLink="/" class="text-sm text-primary underline">Voltar</a>
-  <h1 class="text-2xl font-semibold">Minha conta</h1>
-  <p class="text-sm [overflow-wrap:anywhere]">
-    E-mail: <strong>{{ user()?.email }}</strong>
-  </p>
-  @if (billingEnabled()) {
-    <a routerLink="/planos" class="text-sm text-primary underline">Planos e pagamento</a>
-  }
-  <button
-    type="button"
-    class="self-start rounded-md border border-border px-4 py-2 text-sm"
-    (click)="signOut()"
+<main class="mx-auto flex max-w-2xl flex-col gap-4 p-4 sm:p-6">
+  <a
+    routerLink="/"
+    class="inline-flex min-h-11 items-center gap-1 self-start rounded-md text-sm font-medium text-primary hover:underline"
   >
-    Sair
-  </button>
+    <svg
+      aria-hidden="true"
+      viewBox="0 0 16 16"
+      class="size-4 shrink-0"
+      fill="none"
+      stroke="currentColor"
+      stroke-width="1.5"
+      stroke-linecap="round"
+      stroke-linejoin="round"
+    >
+      <path d="M10 3.5 5.5 8l4.5 4.5" />
+    </svg>
+    Voltar ao chat
+  </a>
+  <h1 class="text-2xl font-semibold">Minha conta</h1>
 
-  <section class="mt-6 flex flex-col gap-3 border-t border-border pt-6">
-    <h2 class="text-lg font-semibold text-danger">Excluir conta</h2>
+  <section
+    aria-labelledby="account-profile-title"
+    class="flex flex-col gap-4 rounded-md border border-border-subtle bg-surface p-4 sm:p-6"
+    [attr.aria-busy]="user() === undefined ? 'true' : null"
+  >
+    <h2 id="account-profile-title" class="text-lg font-semibold">Perfil e acesso</h2>
+    @let current = user();
+    <dl class="flex flex-col gap-3 text-sm">
+      <div class="grid min-w-0 gap-1 sm:grid-cols-[11rem_minmax(0,1fr)] sm:gap-4">
+        <dt class="text-text-muted">E-mail</dt>
+        <dd data-testid="account-email" class="min-w-0 font-medium [overflow-wrap:anywhere]">
+          @if (current === undefined) {
+            <ng-container [ngTemplateOutlet]="skeleton" />
+          } @else {
+            {{ current?.email || '—' }}
+          }
+        </dd>
+      </div>
+      <div class="grid min-w-0 gap-1 sm:grid-cols-[11rem_minmax(0,1fr)] sm:gap-4">
+        <dt class="text-text-muted">Login</dt>
+        <dd class="min-w-0">
+          @if (current === undefined) {
+            <ng-container [ngTemplateOutlet]="skeleton" />
+          } @else {
+            {{ providerLabel() ?? '—' }}
+          }
+        </dd>
+      </div>
+      <div class="grid min-w-0 gap-1 sm:grid-cols-[11rem_minmax(0,1fr)] sm:gap-4">
+        <dt class="text-text-muted">Verificação do e-mail</dt>
+        <dd class="min-w-0">
+          @if (current === undefined) {
+            <ng-container [ngTemplateOutlet]="skeleton" />
+          } @else if (current) {
+            {{ current.emailVerified ? 'Verificado' : 'Não verificado' }}
+          } @else {
+            —
+          }
+        </dd>
+      </div>
+    </dl>
+    @if (current === null || (current && !current.email)) {
+      <p class="text-sm text-text-muted">Dados da conta indisponíveis no momento.</p>
+    }
+    <button
+      type="button"
+      class="inline-flex min-h-11 w-full items-center justify-center rounded-md border border-border px-4 text-sm font-medium hover:bg-surface-raised sm:w-auto sm:self-start"
+      (click)="signOut()"
+    >
+      Sair
+    </button>
+  </section>
+
+  @switch (billing()) {
+    @case ('pending') {
+      <!-- Reserva a altura do cartão Assinatura até o status chegar: nada abaixo pula. -->
+      <div
+        data-testid="billing-placeholder"
+        aria-hidden="true"
+        class="rounded-md border border-border-subtle bg-surface p-4 sm:p-6"
+      >
+        <div class="invisible flex flex-col gap-3">
+          <ng-container
+            [ngTemplateOutlet]="billingContent"
+            [ngTemplateOutletContext]="{ live: false }"
+          />
+        </div>
+      </div>
+    }
+    @case ('enabled') {
+      <section
+        aria-labelledby="account-billing-title"
+        class="flex flex-col gap-3 rounded-md border border-border-subtle bg-surface p-4 sm:p-6"
+      >
+        <ng-container
+          [ngTemplateOutlet]="billingContent"
+          [ngTemplateOutletContext]="{ live: true }"
+        />
+      </section>
+    }
+  }
+
+  <section
+    aria-labelledby="account-delete-title"
+    class="mt-4 flex flex-col gap-3 rounded-md border border-danger bg-danger-soft p-4 sm:p-6"
+  >
+    <h2 id="account-delete-title" class="text-lg font-semibold text-danger">Excluir conta</h2>
     <p class="text-sm text-text-muted">
       Apaga suas conversas, seu saldo e seus dados do javi-chat na hora. Não pode ser desfeito. Seu
       login, compartilhado com outros apps, continua existindo.
     </p>
     <button
       type="button"
-      class="self-start rounded-md bg-danger px-4 py-2 text-sm font-medium text-on-danger"
+      class="inline-flex min-h-11 w-full items-center justify-center rounded-md bg-danger px-4 text-sm font-medium text-on-danger sm:w-auto sm:self-start"
       (click)="openDialog()"
     >
       Excluir conta
@@ -75,3 +164,38 @@
     </app-confirm-dialog>
   }
 </main>
+
+<!-- Bloco de 1 linha (altura do `text-sm`) no lugar do valor enquanto o Auth carrega. -->
+<ng-template #skeleton>
+  <span
+    data-testid="skeleton"
+    class="block h-5 w-full max-w-48 animate-pulse rounded bg-surface-raised motion-reduce:animate-none"
+  ></span>
+</ng-template>
+
+<!--
+  Conteúdo do cartão Assinatura, igual no placeholder (invisível, sem link nem
+  id) e no cartão real, para os dois terem a mesma altura em toda largura.
+-->
+<ng-template #billingContent let-live="live">
+  <h2 [attr.id]="live ? 'account-billing-title' : null" class="text-lg font-semibold">
+    Assinatura
+  </h2>
+  <p class="text-sm text-text-muted">
+    Veja os planos, assine, troque de plano ou faça uma recarga.
+  </p>
+  @if (live) {
+    <a
+      routerLink="/planos"
+      class="inline-flex min-h-11 w-full items-center justify-center rounded-md border border-primary px-4 text-sm font-medium text-primary hover:bg-surface-raised sm:w-auto sm:self-start"
+    >
+      Planos e pagamento
+    </a>
+  } @else {
+    <span
+      class="inline-flex min-h-11 w-full items-center justify-center rounded-md border border-primary px-4 text-sm font-medium sm:w-auto sm:self-start"
+    >
+      Planos e pagamento
+    </span>
+  }
+</ng-template>

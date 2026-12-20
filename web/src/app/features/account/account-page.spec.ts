@@ -2,8 +2,8 @@ import { TestBed } from '@angular/core/testing';
 import { Router, provideRouter } from '@angular/router';
 import { AccountApi, ApiRequestError } from '../../core/api/account-api';
 import { BillingApi } from '../../core/billing/billing-api';
-import { AuthGateway } from '../../core/auth/auth-gateway';
-import { buttonByText, input, query, type } from '../../../testing/dom';
+import { AuthGateway, type SessionUser } from '../../core/auth/auth-gateway';
+import { buttonByText, input, query, required, type } from '../../../testing/dom';
 import {
   FakeAuthGateway,
   VERIFIED_USER,
@@ -12,27 +12,63 @@ import {
 } from '../../../testing/fake-auth-gateway';
 import { AccountPage } from './account-page';
 
-async function render(provider: 'password' | 'google.com' = 'password', billingEnabled = false) {
+interface RenderOptions {
+  provider?: 'password' | 'google.com';
+  /** `pending` deixa o status da cobrança sem resposta; `error` o recusa. */
+  billing?: boolean | 'pending' | 'error';
+  /** Estado do Auth: `undefined` carregando, `null` indisponível. */
+  user?: SessionUser | null | undefined;
+}
+
+async function render(
+  provider: 'password' | 'google.com' = 'password',
+  billingEnabled: RenderOptions['billing'] = false,
+  options: Pick<RenderOptions, 'user'> = {},
+) {
   const auth = new FakeAuthGateway();
-  auth.state.set({ ...VERIFIED_USER, signInProvider: provider });
+  auth.state.set('user' in options ? options.user : { ...VERIFIED_USER, signInProvider: provider });
   const api = { deleteAccount: vi.fn(() => Promise.resolve()) };
   const confirm = vi.spyOn(window, 'confirm');
+  const status = vi.fn(() => {
+    if (billingEnabled === 'pending') return new Promise<never>(() => undefined);
+    if (billingEnabled === 'error') return Promise.reject(new Error('falhou'));
+    return Promise.resolve({ enabled: billingEnabled });
+  });
   TestBed.configureTestingModule({
     providers: [
       provideRouter([]),
       { provide: AuthGateway, useValue: auth },
       { provide: AccountApi, useValue: api },
-      {
-        provide: BillingApi,
-        useValue: { status: () => Promise.resolve({ enabled: billingEnabled }) },
-      },
+      { provide: BillingApi, useValue: { status } },
     ],
   });
   const navigate = vi.spyOn(TestBed.inject(Router), 'navigateByUrl').mockResolvedValue(true);
   const fixture = TestBed.createComponent(AccountPage);
-  await fixture.whenStable();
+  await settle(fixture);
   const root = fixture.nativeElement as HTMLElement;
   return { auth, api, confirm, navigate, fixture, root };
+}
+
+/** Cartão (`section`) cujo `h2`, apontado pelo `aria-labelledby`, tem o texto. */
+function card(root: HTMLElement, title: string): HTMLElement {
+  return required(
+    Array.from(root.querySelectorAll<HTMLElement>('section')).find((section) => {
+      const id = section.getAttribute('aria-labelledby');
+      const heading = id ? root.querySelector(`[id="${id}"]`) : null;
+      return heading?.tagName === 'H2' && heading.textContent.trim() === title;
+    }),
+    `cartão "${title}"`,
+  );
+}
+
+/** Pares `termo: valor` da lista de definição do cartão. */
+function definitions(section: HTMLElement): Record<string, string> {
+  const result: Record<string, string> = {};
+  for (const dt of Array.from(section.querySelectorAll('dl dt'))) {
+    const dd = dt.nextElementSibling;
+    result[dt.textContent.trim()] = dd?.textContent.trim() ?? '';
+  }
+  return result;
 }
 
 async function openDialog(fixture: { whenStable: () => Promise<unknown> }, root: HTMLElement) {
@@ -53,6 +89,133 @@ describe('AccountPage', () => {
     const on = await render('password', true);
     await settle(on.fixture);
     expect(on.root.querySelector('a[href="/planos"]')?.textContent).toContain('Planos e pagamento');
+  });
+
+  it('topo com "Voltar ao chat" para / e o h1 direto no main', async () => {
+    const { root } = await render();
+
+    const back = required(
+      Array.from(root.querySelectorAll('a')).find((a) => a.textContent.trim() === 'Voltar ao chat'),
+      'link Voltar ao chat',
+    );
+    expect(back.getAttribute('href')).toBe('/');
+    expect(back.classList).toContain('min-h-11');
+    expect(query(root, 'main > h1').textContent.trim()).toBe('Minha conta');
+  });
+
+  it('cartão Perfil e acesso com e-mail, login e verificação, e o Sair dentro', async () => {
+    const { root } = await render();
+
+    const profile = card(root, 'Perfil e acesso');
+    expect(definitions(profile)).toEqual({
+      'E-mail': 'ana@example.com',
+      Login: 'E-mail e senha',
+      'Verificação do e-mail': 'Verificado',
+    });
+    expect(profile.getAttribute('aria-busy')).not.toBe('true');
+    expect(profile.contains(buttonByText(root, 'Sair'))).toBe(true);
+    expect(profile.querySelector('dd')?.className).toContain('[overflow-wrap:anywhere]');
+    expect(profile.querySelector('dd')?.className).toContain('min-w-0');
+  });
+
+  it('mostra o login pelo Google e o e-mail não verificado', async () => {
+    const { root } = await render('google.com', false, {
+      user: { ...VERIFIED_USER, signInProvider: 'google.com', emailVerified: false },
+    });
+
+    expect(definitions(card(root, 'Perfil e acesso'))).toMatchObject({
+      Login: 'Google',
+      'Verificação do e-mail': 'Não verificado',
+    });
+  });
+
+  it('carregando: mesmas linhas com placeholder, aria-busy e sem texto solto', async () => {
+    const { auth, navigate, fixture, root } = await render('password', false, {
+      user: undefined,
+    });
+
+    const profile = card(root, 'Perfil e acesso');
+    expect(profile.getAttribute('aria-busy')).toBe('true');
+    expect(Object.keys(definitions(profile))).toEqual(['E-mail', 'Login', 'Verificação do e-mail']);
+    expect(profile.querySelectorAll('dd [data-testid="skeleton"]')).toHaveLength(3);
+    expect(root.textContent).not.toContain('Carregando');
+    expect(root.textContent).not.toContain('Dados da conta indisponíveis');
+
+    buttonByText(root, 'Sair').click();
+    await settle(fixture);
+    expect(auth.signOut).toHaveBeenCalled();
+    expect(navigate).toHaveBeenCalledWith('/login');
+
+    buttonByText(root, 'Excluir conta').click();
+    await settle(fixture);
+    expect(root.querySelector('[role="dialog"]')).not.toBeNull();
+  });
+
+  it('indisponível (user null): avisa, mostra "—" no e-mail e mantém o Sair', async () => {
+    const { auth, fixture, root } = await render('password', false, { user: null });
+
+    const profile = card(root, 'Perfil e acesso');
+    expect(profile.textContent).toContain('Dados da conta indisponíveis no momento.');
+    expect(definitions(profile)['E-mail']).toBe('—');
+    expect(profile.getAttribute('aria-busy')).not.toBe('true');
+    expect(profile.querySelector('[data-testid="skeleton"]')).toBeNull();
+
+    buttonByText(root, 'Sair').click();
+    await settle(fixture);
+    expect(auth.signOut).toHaveBeenCalled();
+  });
+
+  it('sem e-mail na sessão: avisa e mostra "—" no e-mail', async () => {
+    const { root } = await render('password', false, { user: { ...VERIFIED_USER, email: null } });
+
+    const profile = card(root, 'Perfil e acesso');
+    expect(profile.textContent).toContain('Dados da conta indisponíveis no momento.');
+    expect(definitions(profile)['E-mail']).toBe('—');
+    expect(definitions(profile)['Login']).toBe('E-mail e senha');
+  });
+
+  it('cobrança ligada: cartão Assinatura com o link, sem plano nem pontos', async () => {
+    const { root } = await render('password', true);
+
+    const billing = card(root, 'Assinatura');
+    const link = query(billing, 'a[href="/planos"]');
+    expect(link.textContent.trim()).toBe('Planos e pagamento');
+    expect(link.classList).toContain('min-h-11');
+    expect(billing.textContent).not.toMatch(/pontos|Plano (Free|Plus|Pro)/);
+    expect(root.querySelector('[data-testid="billing-placeholder"]')).toBeNull();
+  });
+
+  it('cobrança pendente: placeholder do cartão Assinatura, sem o link', async () => {
+    const { root } = await render('password', 'pending');
+
+    const placeholder = query(root, '[data-testid="billing-placeholder"]');
+    expect(placeholder.getAttribute('aria-hidden')).toBe('true');
+    expect(root.querySelector('a[href="/planos"]')).toBeNull();
+  });
+
+  it.each([
+    ['desligada', false],
+    ['com erro', 'error'],
+  ] as const)('cobrança %s: sem cartão Assinatura nem placeholder', async (_label, billing) => {
+    const { root } = await render('password', billing);
+
+    expect(root.querySelector('a[href="/planos"]')).toBeNull();
+    expect(root.querySelector('[data-testid="billing-placeholder"]')).toBeNull();
+    expect(root.textContent).not.toContain('Assinatura');
+  });
+
+  it('Zona de perigo: cartão Excluir conta separado, com o botão que abre o modal', async () => {
+    const { fixture, root } = await render();
+
+    const danger = card(root, 'Excluir conta');
+    expect(danger.classList).toContain('border-danger');
+    expect(danger.classList).toContain('bg-danger-soft');
+    expect(danger.contains(buttonByText(root, 'Sair'))).toBe(false);
+    const button = buttonByText(danger, 'Excluir conta');
+    expect(button.classList).toContain('min-h-11');
+    button.click();
+    await settle(fixture);
+    expect(query(root, '[role="dialog"]').textContent).toContain('Excluir sua conta?');
   });
 
   it('mostra o e-mail da conta', async () => {
