@@ -48,8 +48,8 @@ seção CI/CD).
 ## Fluxo de trabalho
 
 1. **Issue antes do código**, nos templates de `.github/ISSUE_TEMPLATE/`
-   (Contexto / DoR / DOD), título `[Feature] - ...` ou `[Bug] - ...` com a label
-   `enhancement` ou `bug`. Sem project board: as issues do repositório são o
+   (Contexto / DoR / DOD), título `[Feature] - ...` ou `[Bug] - ...` (formato
+   só de issue) com a label `enhancement` ou `bug`. Sem project board: as issues do repositório são o
    backlog.
 2. **Branch `issue-<N>`** a partir da `main` atualizada. Nunca commitar na
    `main`.
@@ -60,8 +60,13 @@ seção CI/CD).
    `test`, `refactor`, `chore`, `docs`, `style`), pt-BR, até 72 caracteres,
    atômicos.
 5. **PR** de `issue-<N>` para `main` com o template
-   (`.github/PULL_REQUEST_TEMPLATE.md`) e `Closes #N`. CI verde é obrigatório;
-   merge na `main` equivale a publicar.
+   (`.github/PULL_REQUEST_TEMPLATE.md`) e `Closes #N`, **título** no mesmo
+   padrão dos commits, `<tipo>(#<N>): <descrição no imperativo>` (`!` antes
+   dos dois-pontos para breaking change), nunca `[Feature] - ...`: o squash
+   merge usa o título do PR como commit na `main`, e a versão sai dele. O
+   workflow `Título do PR` (`pr-title.yml`, #117) confere ao abrir, atualizar
+   ou renomear o PR. CI verde é obrigatório; merge na `main` equivale a
+   publicar.
 
 ## Convenções
 
@@ -209,7 +214,11 @@ PLAN_UNAVAILABLE`/`MODEL_UNAVAILABLE`. No emulador, `npm run seed:emulator
   atualizar a proteção. As invariantes ficam em
   `functions/src/ops/cicd-workflow.spec.ts`; ao mexer no workflow, rode também
   o `actionlint`. A versão segue o tipo do commit (`feat` → minor, `!` ou
-  `BREAKING CHANGE:` → major, o resto → patch). Desde a #111 o deploy das
+  `BREAKING CHANGE:` → major, o resto → patch). Desde a #117 o título do PR
+  é conferido no workflow à parte `pr-title.yml` (job `Validar título do PR`),
+  com a regra em `functions/src/ops/pr-title.ts`, que reaproveita os
+  `COMMIT_TYPES` e o `BREAKING_MARK` do `next-version.ts`; o `ci-cd.yml` fica
+  sem `edited`, para renomear o PR não repetir nem cancelar a CI. Desde a #111 o deploy das
   Functions é filtrado por função (`--only functions:ai-chat:<nome>,…`): função
   nova exportada no `index.ts` entra também nessa lista, senão o teste falha
   (motivo e volta ao codebase inteiro no README, "Troca para a `api`").
