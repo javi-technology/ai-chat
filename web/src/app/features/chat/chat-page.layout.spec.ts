@@ -1,5 +1,5 @@
 import { TestBed } from '@angular/core/testing';
-import { page } from 'vitest/browser';
+import { commands, page } from 'vitest/browser';
 import { provideRouter } from '@angular/router';
 import type { BillingStatus, CatalogResponse } from '@ai-chat/shared';
 import { AuthGateway } from '../../core/auth/auth-gateway';
@@ -12,6 +12,7 @@ import { FakeChatData } from '../../../testing/fake-chat-data';
 import {
   THEMES,
   VIEWPORTS,
+  contrastRatio,
   expectInsideViewport,
   expectNoHorizontalOverflow,
   expectReadableTitle,
@@ -98,6 +99,29 @@ async function render(billing: BillingStatus = BILLING) {
   data.conversations$.next([{ id: 'c1', title: LONG_TITLE, updatedAt: new Date() }]);
   await update();
   return { data, root, update };
+}
+
+/** `#rrggbb` em `rgb(r, g, b)`, o formato do `contrastRatio`. */
+function hexToRgb(hex: string): string {
+  const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+  return `rgb(${String(r)}, ${String(g)}, ${String(b)})`;
+}
+
+/**
+ * Carrega o `favicon.svg` de verdade na logo: o servidor do teste não serve o
+ * `public/`, então o arquivo é lido do disco (caminho relativo a `web/`, onde o
+ * runner roda) e vira data URL. Devolve a cor da
+ * tile (o `rect` de fundo do símbolo).
+ */
+async function loadRealLogo(logo: HTMLImageElement): Promise<string> {
+  const svg = await commands.readFile('public/favicon.svg');
+  logo.src = `data:image/svg+xml,${encodeURIComponent(svg)}`;
+  await logo.decode();
+  const tile = new DOMParser()
+    .parseFromString(svg, 'image/svg+xml')
+    .querySelector('rect')
+    ?.getAttribute('fill');
+  return hexToRgb(required(tile, 'cor da tile'));
 }
 
 /** Contêineres que não podem ter conteúdo mais largo que eles. */
@@ -248,6 +272,27 @@ describe.each(VIEWPORTS)('chat em $width px', (viewport) => {
       });
     },
   );
+
+  it.each(THEMES)('logo carregada com borda de 3:1 sobre o painel, no tema %s', async (theme) => {
+    await useTheme(theme);
+    const { root, update } = await render();
+    const toggle = buttonByText(root, 'Conversas');
+    if (toggle.offsetWidth > 0) toggle.click();
+    await update();
+
+    const panel = query(root, 'aside');
+    const logo = query(panel, 'img[src="favicon.svg"]') as HTMLImageElement;
+    const tile = await loadRealLogo(logo);
+    expect(logo.naturalWidth, 'logo carregada').toBeGreaterThan(0);
+
+    // Elemento gráfico (WCAG 1.4.11): a borda de fora da logo, o contorno se
+    // houver ou a própria tile, precisa de 3:1 sobre o fundo do painel.
+    const style = getComputedStyle(logo);
+    const outlined = style.outlineStyle !== 'none' && parseFloat(style.outlineWidth) >= 1;
+    const edge = outlined ? style.outlineColor : tile;
+    const background = getComputedStyle(panel).backgroundColor;
+    expect(contrastRatio(edge, background), 'contraste da borda da logo').toBeGreaterThanOrEqual(3);
+  });
 
   it.each(THEMES)('título do cabeçalho legível ao lado do saldo, no tema %s', async (theme) => {
     await useTheme(theme);
