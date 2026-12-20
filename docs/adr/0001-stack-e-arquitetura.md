@@ -895,7 +895,14 @@ registro histórico; onde falam da `chatApi`, leia `api`.
   (política de inadimplência de 7 dias no painel).
 - **Custo:** uma leitura de `billingAccounts/{uid}` a mais por requisição
   dessas rotas, e nenhum job do Cloud Scheduler para a cobrança.
-- **Transição:** o deploy sem `--force` mantém as funções antigas ao lado da
-  `api`; a remoção é manual, na ordem `revisarAssinaturas`, `stripeWebhook`
-  (depois de trocar o endpoint na Stripe) e `chatApi` (README, "Cobrança pela
-  Stripe").
+- **Transição:** a Firebase CLI 15.38.0 aborta o deploy não interativo do
+  codebase (`--only functions:ai-chat`) quando o projeto tem funções removidas
+  do código, porque pediria confirmação para apagá-las. O workflow passa a
+  publicar filtrado por função (`--only functions:ai-chat:api,…`, sem
+  `--force`), o que não toca nas antigas. A lista acompanha as exportações do
+  `functions/src/index.ts`, e o `cicd-workflow.spec.ts` falha se divergirem.
+  Ordem em produção, aprovada pelo Vinicius: IAM; deploy da `main`; apagar a
+  `revisarAssinaturas`; trocar o endpoint na Stripe e configurar o
+  cancelamento em 7 dias; apagar a `stripeWebhook`; apagar a `chatApi`
+  (README, "Cobrança pela Stripe"). Apagadas as antigas, um PR futuro pode
+  voltar ao `--only functions:ai-chat` do codebase inteiro.

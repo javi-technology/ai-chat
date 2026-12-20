@@ -209,7 +209,10 @@ PLAN_UNAVAILABLE`/`MODEL_UNAVAILABLE`. No emulador, `npm run seed:emulator
   atualizar a proteção. As invariantes ficam em
   `functions/src/ops/cicd-workflow.spec.ts`; ao mexer no workflow, rode também
   o `actionlint`. A versão segue o tipo do commit (`feat` → minor, `!` ou
-  `BREAKING CHANGE:` → major, o resto → patch).
+  `BREAKING CHANGE:` → major, o resto → patch). Desde a #111 o deploy das
+  Functions é filtrado por função (`--only functions:ai-chat:<nome>,…`): função
+  nova exportada no `index.ts` entra também nessa lista, senão o teste falha
+  (motivo e volta ao codebase inteiro no README, "Troca para a `api`").
 - **Rate limit e abuso (bloco 6, desde a #8)**: a rota de mensagem do chat
   usa `requireAiChatUser` seguido de `rateLimitMessages`
   (`functions/src/abuse/rate-limit.ts`), com um `MemoryRateLimiter` criado no

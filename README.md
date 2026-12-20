@@ -168,22 +168,38 @@ anual já iniciados (`allowance-<assinatura>-<mês>`, validade de 3 meses contad
 do início de cada mês, teto de 2×). Os eventos da Stripe seguem aplicando o
 estado da assinatura; antes de mudá-lo, concedem os meses do anual já iniciados.
 
-**Troca para a `api` (#111), no painel da Stripe e no Firebase:**
+**Troca para a `api` (#111), no painel da Stripe e no Firebase.** A Firebase
+CLI 15.38.0 aborta o deploy não interativo de um codebase (`--only
+functions:ai-chat`) quando o projeto tem funções que saíram do código: ela
+pede confirmação para apagá-las e, com `--non-interactive` e sem `--force`,
+recusa. Por isso o workflow publica as Functions filtradas por função
+(`--only functions:ai-chat:api,functions:ai-chat:reconcileReservations,…`), o
+que publica a `api`, atualiza as demais e não toca nas antigas (`chatApi`,
+`stripeWebhook` e `revisarAssinaturas`), que ficam no ar até serem apagadas à
+mão. A lista do workflow precisa acompanhar as exportações de
+`functions/src/index.ts`: o `functions/src/ops/cicd-workflow.spec.ts` falha se
+houver função exportada fora dela ou nome nela que não é exportado. Ordem em
+produção:
 
-1. Depois do deploy da `api`, em Developers → Webhooks, trocar a URL do
-   endpoint de `…/stripeWebhook` para
+1. IAM: antes do deploy, as permissões de que ele precisa (a `api` é função
+   HTTPS nova; ver "Antes do primeiro deploy").
+2. Deploy da `main` pelo workflow (aprovação no environment `production`).
+3. Apagar a `revisarAssinaturas` (e o job dela no Cloud Scheduler, se ficar).
+4. Na Stripe, em Developers → Webhooks, trocar a URL do endpoint de
+   `…/stripeWebhook` para
    `https://us-central1-aichat-a7bbe.cloudfunctions.net/api/webhooks/stripe`,
    mantendo os 9 eventos acima, e conferir uma entrega com `200`. Se criar um
    endpoint novo em vez de editar o atual, grave o `whsec_…` novo em
-   `STRIPE_WEBHOOK_SECRET` no Secret Manager.
-2. Configurar o cancelamento automático em 7 dias (passo 6 acima).
-3. O deploy sem `--force` não apaga as funções antigas; elas convivem com a
-   `api` na transição. Apague-as à mão, nesta ordem, com
-   `npx firebase functions:delete <nome> --region us-central1 --project aichat-a7bbe`:
-   1. `revisarAssinaturas` (e o job dela no Cloud Scheduler, se ficar);
-   2. `stripeWebhook`, depois de confirmar o endpoint novo ativo na Stripe;
-   3. `chatApi`, por último, com o Hosting novo no ar e estável (abas abertas
-      na versão antiga ainda chamam a `chatApi`).
+   `STRIPE_WEBHOOK_SECRET` no Secret Manager. Configurar também o cancelamento
+   automático em 7 dias (passo 6 acima).
+5. Apagar a `stripeWebhook`, com o endpoint novo ativo na Stripe.
+6. Apagar a `chatApi`, por último, com o Hosting novo no ar e estável (abas
+   abertas na versão antiga ainda chamam a `chatApi`).
+
+Cada função sai com
+`npx firebase functions:delete <nome> --region us-central1 --project aichat-a7bbe`.
+Apagadas as três, um PR futuro pode voltar ao `--only functions:ai-chat` do
+codebase inteiro (e retirar o teste da lista).
 
 Coleções novas, só das Functions (as rules negam tudo ao cliente):
 `billingAccounts/{uid}` (assinatura, concessão manual e plano efetivo),
@@ -460,8 +476,10 @@ de uma etapa barra as seguintes):
   Firestore Admin a cada 15 s até todos os índices do arquivo ficarem `READY` e
   os TTLs `ACTIVE`. Falha com a lista do que faltou após 20 min, ou na hora em
   `NEEDS_REPAIR`. O token vem do `gcloud` e não é impresso;
-- `functions:ai-chat` (região `us-central1`, pelo `setGlobalOptions` do
-  `functions/src/index.ts`), com o `functions/.env.aichat-a7bbe` gerado logo
+- as Functions do codebase `ai-chat`, filtradas por função desde a #111
+  (`--only functions:ai-chat:<função>,…`, uma por exportação do
+  `functions/src/index.ts`; ver [Cobrança pela Stripe](#cobrança-pela-stripe-10),
+  "Troca para a `api`"), na região `us-central1` (pelo `setGlobalOptions`), com o `functions/.env.aichat-a7bbe` gerado logo
   antes a partir da variável `BILLING_ENABLE` (ver
   [Cobrança pela Stripe](#cobrança-pela-stripe-10));
 - checkpoint da API: `GET /catalog` sem token precisa responder
