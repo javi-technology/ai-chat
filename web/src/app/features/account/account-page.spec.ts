@@ -390,6 +390,67 @@ describe('AccountPage', () => {
       expect(root.querySelector('[data-testid="billing-placeholder"]')).toBeNull();
     });
 
+    describe('resposta no mesmo tick da troca, antes do effect', () => {
+      it('A→B: a resposta de A não grava dica nem chega a B', async () => {
+        localStorage.setItem(KEY_B, 'hidden');
+        const queue = statusQueue();
+        const { auth, fixture, root, status } = await render('password', queue.next);
+        const setItem = vi.spyOn(Storage.prototype, 'setItem');
+
+        auth.state.set(USER_B);
+        required(queue.calls[0]).resolve({ enabled: true });
+        await settle(fixture);
+
+        expect(setItem).not.toHaveBeenCalled();
+        expect(localStorage.getItem(HINT_KEY)).toBeNull();
+        expect(localStorage.getItem(KEY_B)).toBe('hidden');
+        expect(root.querySelector('a[href="/planos"]')).toBeNull();
+        expect(status).toHaveBeenCalledTimes(2);
+      });
+
+      it('A→null: a resposta de A não grava dica depois do logout', async () => {
+        const queue = statusQueue();
+        const { auth, fixture, root, status } = await render('password', queue.next);
+        const setItem = vi.spyOn(Storage.prototype, 'setItem');
+
+        auth.state.set(null);
+        required(queue.calls[0]).resolve({ enabled: true });
+        await settle(fixture);
+
+        expect(setItem).not.toHaveBeenCalled();
+        expect(localStorage.length).toBe(0);
+        expect(root.querySelector('a[href="/planos"]')).toBeNull();
+        expect(status).toHaveBeenCalledTimes(1);
+      });
+
+      it('A→null com erro de A: nada muda além da cobrança desligada', async () => {
+        const queue = statusQueue();
+        const { auth, fixture, root } = await render('password', queue.next);
+
+        auth.state.set(null);
+        required(queue.calls[0]).reject(new Error('falhou'));
+        await settle(fixture);
+
+        expect(localStorage.length).toBe(0);
+        expect(root.querySelector('[data-testid="billing-placeholder"]')).toBeNull();
+      });
+
+      it('undefined→A: a resposta vale para A e grava a dica dele', async () => {
+        const queue = statusQueue();
+        const { auth, fixture, root, status } = await render('password', queue.next, {
+          user: undefined,
+        });
+
+        auth.state.set(VERIFIED_USER);
+        required(queue.calls[0]).resolve({ enabled: true });
+        await settle(fixture);
+
+        expect(card(root, 'Assinatura').querySelector('a[href="/planos"]')).not.toBeNull();
+        expect(localStorage.getItem(HINT_KEY)).toBe('shown');
+        expect(status).toHaveBeenCalledTimes(1);
+      });
+    });
+
     it('Auth undefined→A: a resposta vale para A, com uma chamada só', async () => {
       const queue = statusQueue();
       const { auth, fixture, root, status } = await render('password', queue.next, {

@@ -21,6 +21,19 @@ const PROVIDER_LABELS: Record<SignInProvider, string> = {
   other: 'Outro provedor',
 };
 
+/**
+ * Resposta do status ainda vale: é do pedido mais recente e, se o pedido tinha
+ * dono, a sessão atual é dele. Sem dono (Auth carregando), vale para quem vier.
+ */
+export function isCurrentBillingRequest(
+  request: number,
+  latestRequest: number,
+  owner: string | undefined,
+  currentUid: string | undefined,
+): boolean {
+  return request === latestRequest && (owner === undefined || currentUid === owner);
+}
+
 @Component({
   imports: [ConfirmDialog, NgTemplateOutlet, ReactiveFormsModule, RouterLink],
   templateUrl: './account-page.html',
@@ -89,22 +102,29 @@ export class AccountPage {
     });
   }
 
-  /** Pede o status da cobrança; só a resposta do pedido mais recente vale. */
+  /**
+   * Pede o status da cobrança para o dono atual. A resposta só vale se ainda
+   * for o pedido mais recente e a sessão for do mesmo dono, conferida na hora:
+   * a troca de usuário pode chegar antes do effect que sobe o contador.
+   */
   private loadBilling(): void {
     const request = this.billingRequest;
+    const owner = this.billingOwner ?? undefined;
+    const current = () =>
+      isCurrentBillingRequest(request, this.billingRequest, owner, this.user()?.uid);
     this.billingApi
       .status()
       .then((status) => {
-        if (request !== this.billingRequest) return;
+        if (!current()) return;
         this.billing.set(status.enabled ? 'enabled' : 'disabled');
         writeVisibilityHint(
           BILLING_CARD_HINT_PREFIX,
-          this.billingOwner ?? undefined,
+          owner ?? this.user()?.uid,
           status.enabled ? 'shown' : 'hidden',
         );
       })
       .catch(() => {
-        if (request !== this.billingRequest) return;
+        if (!current()) return;
         // Sem o status, o cartão fica escondido; a conta continua funcionando.
         // Não grava dica: o erro não diz se a cobrança está ligada.
         this.billing.set('disabled');
