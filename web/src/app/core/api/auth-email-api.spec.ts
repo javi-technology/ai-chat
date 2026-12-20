@@ -26,7 +26,7 @@ async function flushMicrotasks(): Promise<void> {
 }
 
 describe('AuthEmailApi', () => {
-  it('pede o e-mail de nova senha à chatApi, sem login', async () => {
+  it('pede o e-mail de nova senha à api, sem login', async () => {
     const { api, http } = setup();
 
     const result = api.sendPasswordReset('ana@example.com');

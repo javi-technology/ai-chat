@@ -44,7 +44,7 @@ function isAbort(error: unknown): boolean {
   return error instanceof DOMException && error.name === 'AbortError';
 }
 
-/** Rotas do chat na `chatApi`, com o ID token no cabeçalho. */
+/** Rotas do chat na `api`, com o ID token no cabeçalho. */
 @Injectable({ providedIn: 'root' })
 export class ChatApi {
   private readonly http = inject(HttpClient);

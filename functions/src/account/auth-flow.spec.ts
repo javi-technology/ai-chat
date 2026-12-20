@@ -202,7 +202,7 @@ describe('fluxo de conta com o Firebase Auth', () => {
     expect(apiErrorSchema.parse(response.body).code).toBe('UNAUTHENTICATED');
   });
 
-  it('pede pela chatApi o e-mail de nova senha e o reenvio da verificação', async () => {
+  it('pede pela api o e-mail de nova senha e o reenvio da verificação', async () => {
     const email = `oob-${randomUUID()}@example.com`;
     const signUp = await identityToolkit<SignInResult>('signUp', {
       email,

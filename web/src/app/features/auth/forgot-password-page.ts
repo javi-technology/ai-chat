@@ -18,7 +18,7 @@ export class ForgotPasswordPage {
   protected readonly sent = signal(false);
   protected readonly error = signal<string | null>(null);
 
-  /** A `chatApi` responde igual exista ou não conta com o e-mail. */
+  /** A `api` responde igual exista ou não conta com o e-mail. */
   protected async submit(): Promise<void> {
     if (this.pending()) return;
     this.pending.set(true);

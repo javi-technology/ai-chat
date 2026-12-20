@@ -7,7 +7,7 @@ import { APP_ENVIRONMENT } from '../environment';
 import { toApiError } from './account-api';
 
 /**
- * E-mails do Auth pedidos à `chatApi`, que aplica o limite do ai-chat
+ * E-mails do Auth pedidos à `api`, que aplica o limite do ai-chat
  * (bloco 6) e pede o envio ao Firebase: nova senha e reenvio da verificação.
  */
 @Injectable({ providedIn: 'root' })

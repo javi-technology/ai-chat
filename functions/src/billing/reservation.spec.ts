@@ -50,7 +50,7 @@ describe('reserve', () => {
       generationId: null,
       attempts: 0,
     });
-    // expiresAt = timeout da chatApi (900 s) + margem
+    // expiresAt = timeout da api (900 s) + margem
     expect((doc.get('expiresAt') as Timestamp).toMillis()).toBeGreaterThan(NOW.getTime() + 900_000);
   });
 

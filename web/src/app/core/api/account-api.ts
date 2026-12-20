@@ -33,7 +33,7 @@ export function toApiError(error: unknown): ApiRequestError {
   return new ApiRequestError('NETWORK_ERROR', NETWORK_MESSAGE, 0);
 }
 
-/** Rotas da conta (`/me`) da `chatApi`, com o ID token no cabeçalho. */
+/** Rotas da conta (`/me`) da `api`, com o ID token no cabeçalho. */
 @Injectable({ providedIn: 'root' })
 export class AccountApi {
   private readonly http = inject(HttpClient);

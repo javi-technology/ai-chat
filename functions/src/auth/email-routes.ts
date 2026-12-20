@@ -12,7 +12,7 @@ export interface AuthEmailRoutesDeps extends AbuseDeps {
 
 /**
  * E-mails do Auth com limite do ai-chat (bloco 6): nova senha e reenvio da
- * verificação. Quem envia é o Firebase; a `chatApi` só limita e pede. O login
+ * verificação. Quem envia é o Firebase; a `api` só limita e pede. O login
  * continua direto no Firebase (desvio registrado no bloco 6 e no ADR).
  */
 export function authEmailRoutes(deps: AuthEmailRoutesDeps): Router {

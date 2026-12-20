@@ -12,7 +12,7 @@ import { toApiError } from '../api/account-api';
 import { AuthGateway } from '../auth/auth-gateway';
 import { APP_ENVIRONMENT } from '../environment';
 
-/** Rotas de cobrança (#10) da `chatApi`, com o ID token no cabeçalho. */
+/** Rotas de cobrança (#10) da `api`, com o ID token no cabeçalho. */
 @Injectable({ providedIn: 'root' })
 export class BillingApi {
   private readonly http = inject(HttpClient);

@@ -266,6 +266,12 @@ describe('pipeline de CI/CD', () => {
       expect(last?.if).toBe('always()');
     });
 
+    it('valida a API publicada na função api (#111)', () => {
+      const run = runOf(deploy, 'Validar a API publicada');
+      expect(run).toContain('cloudfunctions.net/api/catalog');
+      expect(run).not.toContain('chatApi');
+    });
+
     it('não muda projeto nem alvos', () => {
       const runs = deploy.steps.map((s) => s.run ?? '').join('\n');
       expect(runs).toContain('--only firestore:rules,firestore:indexes');

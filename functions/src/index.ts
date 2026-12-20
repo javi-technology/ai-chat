@@ -77,7 +77,7 @@ const ALLOWED_ORIGINS = [
  * Configuração do ADR 0001: 15 min de timeout (raciocínio longo), stream é
  * espera de rede (dezenas de conversas por instância).
  */
-export const chatApi = onRequest(
+export const api = onRequest(
   {
     secrets: [ipHashSecret, openrouterApiKey, safetyApiKey, stripeSecretKey, stripeWebhookSecret],
     timeoutSeconds: 900,

@@ -31,7 +31,7 @@ describe('VerifyEmailPage', () => {
     expect(root.textContent).toContain('ana@example.com');
   });
 
-  it('reenvia o e-mail de verificação pela chatApi', async () => {
+  it('reenvia o e-mail de verificação pela api', async () => {
     const { api, fixture, root } = await render();
 
     buttonByText(root, 'Reenviar e-mail').click();

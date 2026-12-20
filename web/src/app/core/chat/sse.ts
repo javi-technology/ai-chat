@@ -1,7 +1,7 @@
 import { streamEventSchema, type StreamEvent } from '@ai-chat/shared';
 
 /**
- * Decodifica o SSE da `chatApi` (`data: <json>` separados por linha em
+ * Decodifica o SSE da `api` (`data: <json>` separados por linha em
  * branco). O texto chega em pedaços arbitrários: o resto incompleto fica
  * guardado até o próximo `push`.
  */

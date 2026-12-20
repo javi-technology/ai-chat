@@ -385,7 +385,7 @@ jobs:
       - name: Validar a API publicada
         timeout-minutes: 5
         run: |
-          url="https://us-central1-${FIREBASE_PROJECT}.cloudfunctions.net/chatApi/catalog"
+          url="https://us-central1-${FIREBASE_PROJECT}.cloudfunctions.net/api/catalog"
           for attempt in 1 2 3 4 5 6; do
             status=$(curl -sS -o response.json -w '%{http_code}' "$url" || true)
             if [ "$status" = "401" ] && grep -q '"UNAUTHENTICATED"' response.json; then
