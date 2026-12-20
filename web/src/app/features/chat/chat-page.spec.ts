@@ -3172,6 +3172,23 @@ describe('ChatPage', () => {
         expect(query(root, '[data-testid="unsent-text"]').textContent).toContain('Primeira');
       });
 
+      it('antes do start, com o foco no Parar (que some), o foco volta ao campo', async () => {
+        const { api, root, update } = await render();
+        controlledSend(api);
+        typeDraft(root, 'Oi');
+        await update();
+        sendButton(root).click();
+        await update();
+
+        const stop = buttonByText(root, 'Parar');
+        // No navegador, o clique foca o botão; o jsdom não faz isso sozinho.
+        stop.focus();
+        stop.click();
+        await update();
+
+        expect(document.activeElement).toBe(box(root));
+      });
+
       it('depois do start, não restaura', async () => {
         const { api, root, update } = await render();
         const ctl = controlledSend(api);
@@ -3216,6 +3233,37 @@ describe('ChatPage', () => {
     });
 
     describe('(g) foco', () => {
+      it.each([
+        ['renomeando uma conversa', 'rename'],
+        ['no seletor de modelos', 'combobox'],
+      ])('a restauração não tira o foco de quem já saiu do campo (%s)', async (_name, target) => {
+        const { api, data, root, update } = await render();
+        data.conversations$.next([{ id: 'c1', title: 'Viagem', updatedAt: null }]);
+        await update();
+        const ctl = controlledSend(api);
+        typeDraft(root, 'Oi');
+        await update();
+        sendButton(root).click();
+        await update();
+        let elsewhere: HTMLElement;
+        if (target === 'rename') {
+          query(root, 'button[aria-label="Renomear Viagem"]').click();
+          await update();
+          elsewhere = query(root, 'aside input');
+        } else {
+          elsewhere = query(root, '[role="combobox"]');
+        }
+        elsewhere.focus();
+        expect(document.activeElement).toBe(elsewhere);
+
+        ctl.fail(new ApiRequestError('RATE_LIMITED', 'Muitas tentativas.', 429));
+        await update();
+
+        // O texto volta, mas o foco fica onde o usuário está.
+        expect(box(root).value).toBe('Oi');
+        expect(document.activeElement).toBe(elsewhere);
+      });
+
       it('clique em Enviar devolve o foco ao campo', async () => {
         const { api, root, update } = await render();
         controlledSend(api);

@@ -245,6 +245,7 @@ export class ChatPage {
     return height === null ? null : height + COMPOSER_GAP_PX;
   });
   private readonly draftBox = viewChild.required<ElementRef<HTMLTextAreaElement>>('draftBox');
+  private readonly stopButton = viewChild<ElementRef<HTMLButtonElement>>('stopButton');
   /** Acompanha o fim da conversa; para quando o usuário sobe para ler. */
   private following = true;
   protected readonly deleteTarget = signal<ConversationSummary | null>(null);
@@ -683,9 +684,24 @@ export class ChatPage {
     this.draft.setValue(draft);
     this.fitDraft();
     const box = this.draftBox().nativeElement;
-    box.focus();
+    if (this.focusIsFree(box)) box.focus();
     box.setSelectionRange(draft.length, draft.length);
     return 'Sua mensagem voltou para o campo.';
+  }
+
+  /**
+   * O foco pode voltar ao campo: está no body, no próprio campo ou no Parar,
+   * que some com o fim do envio. Quem foi para outro lugar (renomear, painel,
+   * seletor) não é puxado de volta.
+   */
+  private focusIsFree(box: HTMLTextAreaElement): boolean {
+    const active = document.activeElement;
+    return (
+      active === null ||
+      active === document.body ||
+      active === box ||
+      active === this.stopButton()?.nativeElement
+    );
   }
 
   private clearFeedback(): void {
