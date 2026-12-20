@@ -2,6 +2,7 @@ import { TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 import { AccountApi } from '../../core/api/account-api';
 import { AuthGateway } from '../../core/auth/auth-gateway';
+import { BillingApi } from '../../core/billing/billing-api';
 import { buttonByText, query } from '../../../testing/dom';
 import { FakeAuthGateway, VERIFIED_USER, settle } from '../../../testing/fake-auth-gateway';
 import {
@@ -23,6 +24,8 @@ async function render(email: string) {
       provideRouter([]),
       { provide: AuthGateway, useValue: auth },
       { provide: AccountApi, useValue: {} },
+      // Cobrança ligada: o link de planos (#10) entra no layout medido.
+      { provide: BillingApi, useValue: { status: () => Promise.resolve({ enabled: true }) } },
     ],
   });
   const fixture = TestBed.createComponent(AccountPage);

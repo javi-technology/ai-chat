@@ -25,6 +25,29 @@ export function nanoUsdToMicropoints(costNanoUsd: number, pointsPerUsd: number):
   return Number(micropoints);
 }
 
+/** 1 real = 100 centavos; 1 ponto = 10.000 micropontos por centavo a cada ponto/R$. */
+const MICROPOINTS_PER_POINT_PER_CENT = MICROPOINTS_PER_POINT / 100;
+
+/**
+ * Converte o valor pago numa recarga (#10), em centavos de real, em
+ * micropontos com o fator inteiro de pontos por real (`pointsPerBrl` da
+ * versão em `conversionRates/{id}`): `centavos × pointsPerBrl × 10.000`,
+ * exato, sem arredondamento.
+ */
+export function brlCentsToMicropoints(amountBrlCents: number, pointsPerBrl: number): number {
+  if (!Number.isSafeInteger(amountBrlCents) || amountBrlCents <= 0) {
+    throw new RangeError('Valor em centavos precisa ser inteiro positivo.');
+  }
+  if (!Number.isSafeInteger(pointsPerBrl) || pointsPerBrl <= 0) {
+    throw new RangeError('Fator pontos/R$ precisa ser inteiro positivo.');
+  }
+  const micropoints = amountBrlCents * pointsPerBrl * MICROPOINTS_PER_POINT_PER_CENT;
+  if (!Number.isSafeInteger(micropoints)) {
+    throw new RangeError('Valor em micropontos acima do maior inteiro seguro.');
+  }
+  return micropoints;
+}
+
 /**
  * Converte o custo em USD devolvido pela OpenRouter (`usage.cost`,
  * `total_cost`) em nano-USD inteiros, arredondando para cima a fração.

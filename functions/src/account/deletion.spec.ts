@@ -6,6 +6,8 @@ import { creditTopUp } from '../billing/credits';
 import { reserve } from '../billing/reservation';
 import { fakeIdToken, fakeVerifyIdToken } from '../testing/auth';
 import { ledgerSum, seedConversionRate, testDb, testUid } from '../testing/firestore';
+import { fakeGateway, type FakeGateway } from '../testing/stripe';
+import { billingAccountRef, syncSubscription } from '../payments/accounts';
 
 const db = testDb();
 const NOW = new Date('2026-12-03T12:00:00.000Z');
@@ -51,6 +53,8 @@ async function conversationsOf(uid: string) {
 beforeEach(async () => {
   await seedConversionRate(db, 'rate-1000', 1000);
 });
+
+const noSubscription = () => Promise.resolve();
 
 describe('DELETE /me', () => {
   it('responde 401 sem autenticação', async () => {
@@ -221,7 +225,7 @@ describe('exclusão que falha no meio', () => {
   it('a rodada agendada conclui as exclusões pendentes e apaga o marcador no fim', async () => {
     const uid = await failedDeletion();
 
-    await completePendingDeletions(db);
+    await completePendingDeletions(db, { cancelSubscription: noSubscription });
 
     expect(await conversationsOf(uid)).toHaveLength(0);
     expect(await exists(`accountDeletions/${uid}`)).toBe(false);
@@ -230,7 +234,7 @@ describe('exclusão que falha no meio', () => {
   it('a rodada agendada percorre os marcadores em páginas até o fim', async () => {
     const uids = [await failedDeletion(), await failedDeletion(), await failedDeletion()];
 
-    await completePendingDeletions(db, { batchSize: 1 });
+    await completePendingDeletions(db, { batchSize: 1, cancelSubscription: noSubscription });
 
     for (const uid of uids) {
       expect(await conversationsOf(uid)).toHaveLength(0);
@@ -244,5 +248,85 @@ describe('exclusão que falha no meio', () => {
     await request(createApp(deps())).delete('/me').set('Authorization', bearer(uid));
 
     expect(await exists(`accountDeletions/${uid}`)).toBe(false);
+  });
+});
+
+describe('exclusão com assinatura na Stripe (#10)', () => {
+  function withGateway(gateway: FakeGateway): AppDeps {
+    return deps({ billing: { gateway, enabled: () => true, appBaseUrl: 'https://x' } });
+  }
+
+  async function subscriber(status: 'active' | 'canceled' = 'active'): Promise<string> {
+    const uid = await seedUser();
+    await syncSubscription(db, {
+      uid,
+      eventCreated: NOW_SECONDS - 3600,
+      snapshot: {
+        uid,
+        customerId: `cus_${uid}`,
+        subscriptionId: `sub_${uid}`,
+        status,
+        planId: 'plus',
+        interval: 'month',
+        currentPeriodStartMs: NOW.getTime() - 86_400_000,
+        currentPeriodEndMs: NOW.getTime() + 29 * 86_400_000,
+        cancelAtPeriodEnd: false,
+      },
+    });
+    return uid;
+  }
+
+  it('cancela a assinatura na Stripe na hora, sem reembolso, e conclui a exclusão', async () => {
+    const uid = await subscriber();
+    const gateway = fakeGateway();
+
+    const response = await request(createApp(withGateway(gateway)))
+      .delete('/me')
+      .set('Authorization', bearer(uid));
+
+    expect(response.status).toBe(204);
+    expect(gateway.calls).toEqual([['cancelSubscriptionNow', `sub_${uid}`]]);
+    expect((await billingAccountRef(db, uid).get()).data()).toMatchObject({
+      stripe: { status: 'canceled' },
+      planId: 'free',
+    });
+    expect(await exists(`users/${uid}`)).toBe(false);
+  });
+
+  it('sem assinatura em vigor, não chama a Stripe', async () => {
+    const gateway = fakeGateway();
+    for (const uid of [await seedUser(), await subscriber('canceled')]) {
+      const response = await request(createApp(withGateway(gateway)))
+        .delete('/me')
+        .set('Authorization', bearer(uid));
+      expect(response.status).toBe(204);
+    }
+    expect(gateway.calls).toEqual([]);
+  });
+
+  it('falha da Stripe deixa o marcador; a rodada agendada cancela e conclui', async () => {
+    const uid = await subscriber();
+    const failing = fakeGateway();
+    failing.cancelSubscriptionNow = () => Promise.reject(new Error('stripe fora'));
+
+    const response = await request(createApp(withGateway(failing)))
+      .delete('/me')
+      .set('Authorization', bearer(uid));
+
+    expect(response.status).toBe(500);
+    expect(await exists(`accountDeletions/${uid}`)).toBe(true);
+    expect(await exists(`users/${uid}`)).toBe(false);
+
+    const canceled: string[] = [];
+    await completePendingDeletions(db, {
+      cancelSubscription: (target) => {
+        canceled.push(target);
+        return Promise.resolve();
+      },
+    });
+
+    expect(canceled).toContain(uid);
+    expect(await exists(`accountDeletions/${uid}`)).toBe(false);
+    expect(await conversationsOf(uid)).toHaveLength(0);
   });
 });

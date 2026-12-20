@@ -36,7 +36,7 @@ describe('seedEmulator', () => {
     });
   });
 
-  it('planos com a franquia, o rótulo, o preço e o acúmulo da #91', async () => {
+  it('planos com a franquia, o rótulo, os preços (#10) e o acúmulo da #91', async () => {
     await seedEmulator(db, { FIRESTORE_EMULATOR_HOST: '127.0.0.1:8080' });
 
     for (const planId of ['free', 'plus', 'pro'] as const) {
@@ -53,6 +53,7 @@ describe('seedEmulator', () => {
       expect(plan).toMatchObject({
         label: definition.label,
         priceBrlCents: definition.priceBrlCents,
+        annualPriceBrlCents: definition.annualPriceBrlCents,
         accumulation: definition.accumulation,
       });
       expect((await db.doc(`plans/${planId}`).get()).get('label')).toBe(definition.label);

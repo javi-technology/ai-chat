@@ -84,15 +84,15 @@ está no `.gitignore`).
 O código não grava valores de negócio por seed: sem estes documentos no banco
 padrão `(default)` do projeto `aichat-a7bbe`, a rota correspondente falha fechado com `503`.
 
-| Documento               | Campos                                                                                                                                                                                                                                                                                                                                                                                                           | Sem ele                                                                   |
-| ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
-| `config/legal`          | `termsVersion`, `privacyVersion` (strings)                                                                                                                                                                                                                                                                                                                                                                       | `503 TERMS_VERSION_UNAVAILABLE` no cadastro                               |
-| `config/billing`        | `conversionRateId` (string)                                                                                                                                                                                                                                                                                                                                                                                      | `503 CONVERSION_RATE_UNAVAILABLE`                                         |
-| `conversionRates/{id}`  | `pointsPerUsd` (inteiro > 0; valor decidido: 2857)                                                                                                                                                                                                                                                                                                                                                               | `503 CONVERSION_RATE_UNAVAILABLE`                                         |
-| `plans/{free,plus,pro}` | `maxTokens`, `contextTokens` (inteiros > 0), `allowanceNanoUsd` (inteiro ≥ 0, franquia diária no Free e mensal nos pagos), `models` (marca → id do `models/{id}`: `claude`, `gpt`, `gemini`, ao menos uma; ver abaixo); opcionais (#91) `label`, `priceBrlCents` (só exibição) e `accumulation` (`{ validityMonths, capMultiplier }` ou `null`), que valem o `PLAN_DEFINITIONS` do código quando ausentes        | `503 PLAN_UNAVAILABLE` no catálogo e no envio                             |
-| `models/{id}`           | `openrouterId` (slug da OpenRouter), `name`, `tier`, `contextTokens`, `promptNanoUsdPerMTokens` e `completionNanoUsdPerMTokens` (nano-USD por milhão de tokens), opcionais `overrides`, `hidden`, `inputModalities` (cópia de `architecture.input_modalities`; sem `image`, o modelo não aceita imagem) e `imageNanoUsdPerImage` (`pricing.image` em nano-USD), `hiddenBySync` (só a `sincronizarModelos` grava) | o modelo some do catálogo; pedido direto responde `503 MODEL_UNAVAILABLE` |
-| `config/rateLimits`     | opcional (bloco 6)                                                                                                                                                                                                                                                                                                                                                                                               | vale o padrão do código                                                   |
-| `config/safety`         | `promptNanoUsdPerMTokens` e `completionNanoUsdPerMTokens` (preço do classificador `gpt-oss-safeguard-20b`), `providerKeyDailyLimitUsd` (limite configurado na chave dedicada, até 10)                                                                                                                                                                                                                            | todo envio falha com `503 SAFETY_UNAVAILABLE`, sem reservar (#104)        |
+| Documento               | Campos                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             | Sem ele                                                                   |
+| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------- |
+| `config/legal`          | `termsVersion`, `privacyVersion` (strings)                                                                                                                                                                                                                                                                                                                                                                                                                                                                         | `503 TERMS_VERSION_UNAVAILABLE` no cadastro                               |
+| `config/billing`        | `conversionRateId` (string)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        | `503 CONVERSION_RATE_UNAVAILABLE`                                         |
+| `conversionRates/{id}`  | `pointsPerUsd` (inteiro > 0; valor decidido: 2857)                                                                                                                                                                                                                                                                                                                                                                                                                                                                 | `503 CONVERSION_RATE_UNAVAILABLE`                                         |
+| `plans/{free,plus,pro}` | `maxTokens`, `contextTokens` (inteiros > 0), `allowanceNanoUsd` (inteiro ≥ 0, franquia diária no Free e mensal nos pagos), `models` (marca → id do `models/{id}`: `claude`, `gpt`, `gemini`, ao menos uma; ver abaixo); opcionais (#91) `label`, `priceBrlCents` e `annualPriceBrlCents` (exibição, #10) e `accumulation` (`{ validityMonths, capMultiplier }` ou `null`), que valem o `PLAN_DEFINITIONS` do código quando ausentes; nos pagos, `stripePriceIds` (`{ month, year }`, ids `price_…` da Stripe, #10) | `503 PLAN_UNAVAILABLE` no catálogo e no envio                             |
+| `models/{id}`           | `openrouterId` (slug da OpenRouter), `name`, `tier`, `contextTokens`, `promptNanoUsdPerMTokens` e `completionNanoUsdPerMTokens` (nano-USD por milhão de tokens), opcionais `overrides`, `hidden`, `inputModalities` (cópia de `architecture.input_modalities`; sem `image`, o modelo não aceita imagem) e `imageNanoUsdPerImage` (`pricing.image` em nano-USD), `hiddenBySync` (só a `sincronizarModelos` grava)                                                                                                   | o modelo some do catálogo; pedido direto responde `503 MODEL_UNAVAILABLE` |
+| `config/rateLimits`     | opcional (bloco 6)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 | vale o padrão do código                                                   |
+| `config/safety`         | `promptNanoUsdPerMTokens` e `completionNanoUsdPerMTokens` (preço do classificador `gpt-oss-safeguard-20b`), `providerKeyDailyLimitUsd` (limite configurado na chave dedicada, até 10)                                                                                                                                                                                                                                                                                                                              | todo envio falha com `503 SAFETY_UNAVAILABLE`, sem reservar (#104)        |
 
 A franquia de `plans/*` segue a #91 (Free 30 pts/dia, Plus 5.000 pts/mês e
 Pro 16.000 pts/mês); com o fator 2857, `allowanceNanoUsd` é 10.500.525 no
@@ -104,6 +104,68 @@ e `IP_HASH_SECRET` ficam no Secret Manager. A `OPENROUTER_SAFETY_API_KEY` é uma
 chave da OpenRouter **só do classificador**, com limite de crédito de US$ 10 por
 dia configurado no provedor (ver [guardrails](docs/guardrails-seguranca.md)).
 Nunca use a chave sem limite de desenvolvimento em produção.
+
+### Cobrança pela Stripe (#10)
+
+A cobrança fica desligada até a variável `BILLING_ENABLED=true` entrar no
+ambiente das Functions. Quem a grava é o deploy: o passo "Gravar
+BILLING_ENABLED das Functions" gera `functions/.env.aichat-a7bbe` a partir da
+variável de repositório `BILLING_ENABLE` (Settings → Secrets and variables →
+Actions → Variables; não é segredo). Só o valor exato `true` liga; qualquer
+outro, vazio ou variável ausente grava `BILLING_ENABLED=false`, e o valor não é
+impresso no log. O arquivo é gerado a cada deploy e não é versionado (fica no
+`.gitignore`). Desligada, `GET /billing` mostra os planos com `enabled: false`, o
+checkout e as trocas respondem `503 BILLING_DISABLED` e o webhook também, sem
+processar nada. A concessão manual (`/admin/grants/*`) funciona sempre. Para
+ligar, nesta ordem:
+
+1. **Stripe** (modo de teste primeiro): produtos Plus e Pro com quatro preços
+   recorrentes em BRL (Plus R$ 30/mês e R$ 330/ano; Pro R$ 90/mês e R$ 990/ano),
+   Pix habilitado (só a recarga usa) e o Customer Portal configurado só para
+   trocar o cartão (sem cancelar nem trocar plano: isso passa pela API, para
+   valer na renovação).
+2. **Endpoint do webhook** apontando para a função `stripeWebhook`
+   (`https://us-central1-aichat-a7bbe.cloudfunctions.net/stripeWebhook`), com
+   os eventos `checkout.session.completed`,
+   `checkout.session.async_payment_succeeded` (Pix da recarga),
+   `customer.subscription.created`, `customer.subscription.updated`,
+   `customer.subscription.deleted`, `invoice.paid`, `invoice.payment_failed`,
+   `charge.refunded` e `charge.dispute.created`.
+3. **Segredos** `STRIPE_SECRET_KEY` (chave secreta, `sk_…`) e
+   `STRIPE_WEBHOOK_SECRET` (segredo de assinatura do endpoint, `whsec_…`) no
+   Secret Manager, com `secretAccessor` para a conta de runtime. Eles precisam
+   existir **antes do deploy da #10**, mesmo com a cobrança desligada (pode ser
+   um valor provisório, como `desligado`), senão o deploy das Functions falha.
+   A `STRIPE_SECRET_KEY` também vai para a `revisarAssinaturas` (cancela a
+   assinatura no fim da carência) e a `completeAccountDeletions` (cancela a de
+   quem excluiu a conta).
+4. **Preços nos planos**: `functions/scripts/update-plan-prices.ts` grava os
+   preços da #10 e os ids dos preços da Stripe em `plans/{plus,pro}`. Sem
+   `--apply` só mostra o que mudaria; com `--apply --project aichat-a7bbe`
+   grava, com as credenciais de quem opera (nunca no CI).
+5. **Fator da recarga**: o campo inteiro `pointsPerBrl` (pontos por real) no
+   `conversionRates/{id}` vigente (`config/billing.conversionRateId`). Sem ele,
+   a recarga responde `503 TOP_UP_RATE_UNAVAILABLE`. Para mudar o fator, crie
+   uma versão nova do documento e aponte o `config/billing` para ela: o checkout
+   em andamento credita pela versão em que foi aberto.
+6. Variável de repositório `BILLING_ENABLE=true` e um novo deploy (o passo do
+   deploy grava `BILLING_ENABLED=true` no `functions/.env.aichat-a7bbe`). Para
+   desligar, mude a variável para outro valor (ou apague-a) e faça outro deploy.
+
+Coleções novas, só das Functions (as rules negam tudo ao cliente):
+`billingAccounts/{uid}` (assinatura, concessão manual e plano efetivo),
+`stripeCustomers/{customerId}` (uid do cliente), `stripeEvents/{eventId}`
+(eventos processados, sem payload), `stripePayments/{paymentIntentId}` (cada
+cobrança paga, para o reembolso e a contestação) e `adminAudit/{id}`
+(concessões manuais e reembolsos).
+O papel da equipe é o custom claim `javiChatRole` (`support` ou `admin`),
+definido por quem administra o Auth (por exemplo, com o Admin SDK).
+
+Recarga com valor livre de R$ 10,00 a R$ 500,00. Reembolso pelo CDC só pela
+equipe, em `POST /admin/refunds` (primeira cobrança da assinatura ou recarga, em
+até 7 dias corridos); a política completa está no bloco 5 de
+`docs/regras-de-negocio-chat-ia.md`. Reembolso feito no painel da Stripe chega
+pelo `charge.refunded` e tem o mesmo efeito.
 
 ### Modelos por plano e marcas (#92, #102)
 
@@ -366,7 +428,9 @@ de uma etapa barra as seguintes):
   os TTLs `ACTIVE`. Falha com a lista do que faltou após 20 min, ou na hora em
   `NEEDS_REPAIR`. O token vem do `gcloud` e não é impresso;
 - `functions:ai-chat` (região `us-central1`, pelo `setGlobalOptions` do
-  `functions/src/index.ts`);
+  `functions/src/index.ts`), com o `functions/.env.aichat-a7bbe` gerado logo
+  antes a partir da variável `BILLING_ENABLE` (ver
+  [Cobrança pela Stripe](#cobrança-pela-stripe-10));
 - checkpoint da API: `GET /catalog` sem token precisa responder
   `401 UNAUTHENTICATED` (até 6 tentativas, a cada 20 s). Se falhar, o Hosting
   não é publicado;
@@ -388,10 +452,15 @@ teste `functions/src/ops/cicd-workflow.spec.ts`.
   `google-github-actions/auth`, que grava a chave num arquivo temporário do
   runner, exporta `GOOGLE_APPLICATION_CREDENTIALS` e apaga o arquivo no fim; um
   passo final (`if: always()`) confere a remoção. A chave nunca é impressa.
+- **Variável do repositório `BILLING_ENABLE`** (opcional, não é segredo): só
+  `true` liga a cobrança no deploy; ausente, desliga (ver
+  [Cobrança pela Stripe](#cobrança-pela-stripe-10)).
 - **Segredos das Functions no Secret Manager** do `aichat-a7bbe`, declarados com
   `defineSecret`: `OPENROUTER_API_KEY`, `OPENROUTER_SAFETY_API_KEY` (chave
-  dedicada do classificador, com limite de US$ 10/dia na OpenRouter) e
-  `IP_HASH_SECRET`. Sem eles o deploy das Functions falha.
+  dedicada do classificador, com limite de US$ 10/dia na OpenRouter),
+  `IP_HASH_SECRET`, `STRIPE_SECRET_KEY` e `STRIPE_WEBHOOK_SECRET` (#10; ver
+  [Cobrança pela Stripe](#cobrança-pela-stripe-10)). Sem eles o deploy das
+  Functions falha.
 - **Preparação única**, feita por um owner do projeto, fora do workflow (a
   service account de deploy não tem permissão para isso):
   - ativar as APIs usadas (Cloud Functions, Cloud Run, Cloud Build, Artifact
@@ -424,8 +493,8 @@ teste `functions/src/ops/cicd-workflow.spec.ts`.
   | `roles/artifactregistry.reader`           | só no repositório `gcf-artifacts` em `us-central1`: a CLI lê a política de limpeza                                      |
   | `roles/serviceusage.serviceUsageConsumer` | a CLI confere se as APIs estão ativas (não ativa nada)                                                                  |
 
-  **Só no primeiro deploy das Functions**, enquanto a `chatApi` não existe: a
-  CLI recusa publicar função HTTPS nova sem
+  **Só no primeiro deploy de cada função HTTPS nova** (a `chatApi` e, na #10,
+  a `stripeWebhook`): a CLI recusa publicar função HTTPS nova sem
   `cloudfunctions.functions.setIamPolicy` e precisa de
   `run.services.setIamPolicy` para deixá-la pública. Nesse deploy, use
   `roles/cloudfunctions.admin` no lugar de `cloudfunctions.developer` e

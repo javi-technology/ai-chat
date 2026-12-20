@@ -22,6 +22,8 @@ pubsub-debug.log
 .env
 .env.*
 !.env.example
+# Gerado no deploy a partir da variável de repositório BILLING_ENABLE (#10)
+functions/.env.aichat-a7bbe
 functions/.secret.local
 functions/.runtimeconfig.json
 *.pem

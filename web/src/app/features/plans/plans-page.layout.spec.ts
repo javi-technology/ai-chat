@@ -1,0 +1,95 @@
+import { TestBed } from '@angular/core/testing';
+import { ActivatedRoute, convertToParamMap, provideRouter } from '@angular/router';
+import type { BillingStatus } from '@ai-chat/shared';
+import { BillingApi } from '../../core/billing/billing-api';
+import { buttonByText, query } from '../../../testing/dom';
+import { settle } from '../../../testing/fake-auth-gateway';
+import {
+  THEMES,
+  VIEWPORTS,
+  expectInsideViewport,
+  expectNoHorizontalOverflow,
+  expectReadableTitle,
+  useTheme,
+  useViewport,
+} from '../../../testing/layout';
+import { PlansPage } from './plans-page';
+
+const STATUS: BillingStatus = {
+  enabled: true,
+  planId: 'plus',
+  planSource: 'stripe',
+  plans: [
+    {
+      planId: 'plus',
+      label: 'Plus',
+      priceBrlCents: 3000,
+      annualPriceBrlCents: 33_000,
+      allowancePoints: 5000,
+    },
+    {
+      planId: 'pro',
+      label: 'Pro',
+      priceBrlCents: 9000,
+      annualPriceBrlCents: 99_000,
+      allowancePoints: 16_000,
+    },
+  ],
+  subscription: {
+    planId: 'plus',
+    interval: 'month',
+    status: 'past_due',
+    cancelAtPeriodEnd: false,
+    currentPeriodEnd: '2027-02-10T15:00:00.000Z',
+    graceEndsAt: '2027-01-17T15:00:00.000Z',
+    scheduledChange: { planId: 'pro', interval: 'year' },
+  },
+};
+
+async function render(status: BillingStatus) {
+  TestBed.configureTestingModule({
+    providers: [
+      provideRouter([]),
+      { provide: BillingApi, useValue: { status: () => Promise.resolve(status) } },
+      {
+        provide: ActivatedRoute,
+        useValue: { snapshot: { queryParamMap: convertToParamMap({ checkout: 'sucesso' }) } },
+      },
+    ],
+  });
+  const fixture = TestBed.createComponent(PlansPage);
+  await settle(fixture);
+  return { fixture, root: fixture.nativeElement as HTMLElement };
+}
+
+describe.each(VIEWPORTS)('planos em $width px (#10)', (viewport) => {
+  beforeEach(() => useViewport(viewport));
+  afterEach(() => useTheme('light'));
+
+  it('assinante em carência: tudo cabe na largura', async () => {
+    const { root } = await render(STATUS);
+    expectNoHorizontalOverflow({ tela: query(root, 'main') });
+    expectInsideViewport({
+      'botão Atualizar cartão': buttonByText(root, 'Atualizar cartão'),
+      'botão Cancelar': buttonByText(root, 'Cancelar assinatura'),
+      'campo da recarga': query(root, '#top-up-amount'),
+    });
+  });
+
+  it('Free no anual: os cartões e os botões de assinar cabem na largura', async () => {
+    const { fixture, root } = await render({ ...STATUS, planId: 'free', subscription: null });
+    buttonByText(root, 'Anual').click();
+    await settle(fixture);
+    expectNoHorizontalOverflow({ tela: query(root, 'main') });
+    expectInsideViewport({
+      'Assinar Plus': buttonByText(root, 'Assinar Plus'),
+      'Assinar Pro': buttonByText(root, 'Assinar Pro'),
+    });
+  });
+
+  it.each(THEMES)('título legível no tema %s', async (theme) => {
+    await useTheme(theme);
+    const { root } = await render(STATUS);
+    expectReadableTitle(query(root, 'h1'));
+  });
+});

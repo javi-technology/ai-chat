@@ -50,30 +50,39 @@ describe('userProfileSchema.planId', () => {
 });
 
 describe('PLAN_DEFINITIONS (#91)', () => {
+  it('anual: 12 meses pelo preço de 11 (#10)', () => {
+    for (const plan of Object.values(PLAN_DEFINITIONS)) {
+      expect(plan.annualPriceBrlCents).toBe(plan.priceBrlCents * 11);
+    }
+  });
+
   it('Free: 30 pontos por dia, sem acúmulo', () => {
     expect(PLAN_DEFINITIONS.free).toEqual({
       label: 'Free',
       priceBrlCents: 0,
+      annualPriceBrlCents: 0,
       allowancePoints: 30,
       allowancePeriod: 'day',
       accumulation: null,
     });
   });
 
-  it('Plus: 5.000 pontos por mês, R$ 20, validade de 3 meses e teto de 2×', () => {
+  it('Plus: 5.000 pontos por mês, R$ 30 (anual R$ 330), validade de 3 meses e teto de 2×', () => {
     expect(PLAN_DEFINITIONS.plus).toEqual({
       label: 'Plus',
-      priceBrlCents: 2000,
+      priceBrlCents: 3000,
+      annualPriceBrlCents: 33_000,
       allowancePoints: 5000,
       allowancePeriod: 'month',
       accumulation: { validityMonths: 3, capMultiplier: 2 },
     });
   });
 
-  it('Pro: 16.000 pontos por mês, R$ 80, validade de 3 meses e teto de 2×', () => {
+  it('Pro: 16.000 pontos por mês, R$ 90 (anual R$ 990), validade de 3 meses e teto de 2×', () => {
     expect(PLAN_DEFINITIONS.pro).toEqual({
       label: 'Pro',
-      priceBrlCents: 8000,
+      priceBrlCents: 9000,
+      annualPriceBrlCents: 99_000,
       allowancePoints: 16_000,
       allowancePeriod: 'month',
       accumulation: { validityMonths: 3, capMultiplier: 2 },

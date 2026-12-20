@@ -9,7 +9,7 @@ import {
 } from '../auth/authenticate';
 import { profileNotFoundError, recentLoginRequiredError, termsNotAcceptedError } from '../errors';
 import { detectAutomation, rateLimitProfileCreation } from '../abuse/rate-limit';
-import { deleteAccount } from './deletion';
+import { deleteAccount, type CancelSubscription } from './deletion';
 import { createProfile, readProfile } from './profile';
 
 export interface AccountRoutesDeps {
@@ -17,13 +17,21 @@ export interface AccountRoutesDeps {
   verifyIdToken: VerifyIdToken;
   ipHashSecret: () => string;
   now: () => Date;
+  /** Cancela a assinatura da Stripe na exclusão da conta (#10). */
+  cancelSubscription: CancelSubscription;
 }
 
 /** Idade máxima do login para excluir a conta (claim `auth_time`). */
 const RECENT_LOGIN_SECONDS = 5 * 60;
 
 /** Rotas da conta do próprio usuário (`/me`). */
-export function accountRoutes({ db, verifyIdToken, ipHashSecret, now }: AccountRoutesDeps): Router {
+export function accountRoutes({
+  db,
+  verifyIdToken,
+  ipHashSecret,
+  now,
+  cancelSubscription,
+}: AccountRoutesDeps): Router {
   const router = Router();
   const automation = detectAutomation({ db, now });
   const signedIn = [authenticate(verifyIdToken), requireVerifiedEmail, automation];
@@ -52,7 +60,7 @@ export function accountRoutes({ db, verifyIdToken, ipHashSecret, now }: AccountR
     const { uid, authTime } = currentUser(res);
     const loginAge = Math.floor(now().getTime() / 1000) - authTime;
     if (loginAge > RECENT_LOGIN_SECONDS) throw recentLoginRequiredError();
-    await deleteAccount(db, uid);
+    await deleteAccount(db, uid, cancelSubscription);
     res.status(204).end();
   });
 

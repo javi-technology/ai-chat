@@ -5,7 +5,9 @@ import {
   chatApi,
   completeAccountDeletions,
   reconcileReservations,
+  revisarAssinaturas,
   sincronizarModelos,
+  stripeWebhook,
 } from './index';
 
 // O app continua o real; o espião só mostra com que dependências ele nasce.
@@ -32,12 +34,18 @@ describe('chatApi', () => {
     expect(chatApi.__endpoint.region).toEqual(['us-central1']);
   });
 
-  it('recebe o segredo do HMAC do IP, a chave da OpenRouter e a chave dedicada do classificador', () => {
+  it('recebe o segredo do HMAC do IP, as chaves da OpenRouter e a chave da Stripe', () => {
     expect(chatApi.__endpoint.secretEnvironmentVariables).toEqual([
       expect.objectContaining({ key: 'IP_HASH_SECRET' }),
       expect.objectContaining({ key: 'OPENROUTER_API_KEY' }),
       expect.objectContaining({ key: 'OPENROUTER_SAFETY_API_KEY' }),
+      expect.objectContaining({ key: 'STRIPE_SECRET_KEY' }),
     ]);
+  });
+
+  it('nasce com a cobrança desligada sem BILLING_ENABLED e volta do checkout ao site javi-chat (#10)', () => {
+    expect(chatApiDeps?.billing?.enabled()).toBe(false);
+    expect(chatApiDeps?.billing?.appBaseUrl).toBe('https://javi-chat.web.app');
   });
 
   it('usa a configuração do ADR 0001: 900 s, concorrência 80, 1 vCPU e 512 MiB', () => {
@@ -100,6 +108,12 @@ describe('completeAccountDeletions', () => {
     });
     expect(completeAccountDeletions.__endpoint.region).toEqual(['us-central1']);
   });
+
+  it('recebe a chave da Stripe, para cancelar a assinatura de quem excluiu a conta (#10)', () => {
+    expect(completeAccountDeletions.__endpoint.secretEnvironmentVariables).toEqual([
+      { key: 'STRIPE_SECRET_KEY' },
+    ]);
+  });
 });
 
 describe('sincronizarModelos', () => {
@@ -118,5 +132,33 @@ describe('sincronizarModelos', () => {
       retryCount: 3,
       minBackoffSeconds: 600,
     });
+  });
+});
+
+describe('stripeWebhook (#10)', () => {
+  it('é uma função HTTPS em us-central1 com a chave e o segredo do webhook da Stripe', () => {
+    expect(stripeWebhook.__endpoint.httpsTrigger).toBeDefined();
+    expect(stripeWebhook.__endpoint.region).toEqual(['us-central1']);
+    expect(stripeWebhook.__endpoint.secretEnvironmentVariables).toEqual([
+      expect.objectContaining({ key: 'STRIPE_SECRET_KEY' }),
+      expect.objectContaining({ key: 'STRIPE_WEBHOOK_SECRET' }),
+    ]);
+  });
+});
+
+describe('revisarAssinaturas (#10)', () => {
+  it('revisa de hora em hora, em uma instância, o fim da carência, do cancelamento e da concessão', () => {
+    expect(revisarAssinaturas.__endpoint.scheduleTrigger).toMatchObject({
+      schedule: '15 * * * *',
+      timeZone: 'America/Sao_Paulo',
+    });
+    expect(revisarAssinaturas.__endpoint.region).toEqual(['us-central1']);
+    expect(revisarAssinaturas.__endpoint).toMatchObject({ maxInstances: 1, concurrency: 1 });
+  });
+
+  it('recebe a chave da Stripe, para cancelar a assinatura no fim da carência', () => {
+    expect(revisarAssinaturas.__endpoint.secretEnvironmentVariables).toEqual([
+      { key: 'STRIPE_SECRET_KEY' },
+    ]);
   });
 });

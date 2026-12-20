@@ -1,4 +1,5 @@
 import {
+  brlCentsToMicropoints,
   decimalUsdToNanoUsd,
   MICROPOINTS_PER_POINT,
   nanoUsdToMicropoints,
@@ -115,4 +116,22 @@ describe('decimalUsdToNanoUsd: unidades', () => {
       expect(() => decimalUsdToNanoUsd('0.000001', units)).toThrow(RangeError);
     },
   );
+});
+
+describe('brlCentsToMicropoints (#10)', () => {
+  it('converte centavos de real com o fator inteiro de pontos por real, sem arredondar', () => {
+    // R$ 25,50 × 40 pontos/R$ = 1.020 pontos
+    expect(brlCentsToMicropoints(2550, 40)).toBe(1_020_000_000);
+    expect(brlCentsToMicropoints(1000, 1)).toBe(10_000_000);
+  });
+
+  it.each([
+    [0, 40],
+    [-1, 40],
+    [10.5, 40],
+    [1000, 0],
+    [1000, 1.5],
+  ])('recusa valor (%s) ou fator (%s) fora do formato', (cents, rate) => {
+    expect(() => brlCentsToMicropoints(cents, rate)).toThrow(RangeError);
+  });
 });

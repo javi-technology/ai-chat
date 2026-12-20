@@ -8,6 +8,10 @@ import type { SendOobEmail } from './auth/oob-email';
 import { chatRoutes } from './chat/routes';
 import { corsFor } from './cors';
 import { errorHandler } from './errors';
+import { adminRoutes } from './payments/admin-routes';
+import type { StripeGateway } from './payments/gateway';
+import { cancelSubscriptionOnDeletion } from './payments/accounts';
+import { billingRoutes } from './payments/routes';
 
 /** Dependências externas do app, injetadas para os testes. */
 export interface AppDeps {
@@ -30,6 +34,35 @@ export interface AppDeps {
   now?: () => Date;
   /** Origens liberadas no CORS (site `javi-chat` do Hosting). */
   allowedOrigins?: readonly string[];
+  /**
+   * Cobrança pela Stripe (#10). Ausente, fica desligada e nada chega à Stripe;
+   * a concessão manual funciona sempre.
+   */
+  billing?: {
+    gateway: StripeGateway;
+    /** `BILLING_ENABLED`. */
+    enabled: () => boolean;
+    /** Origem do site, para os retornos do checkout e do portal. */
+    appBaseUrl: string;
+  };
+}
+
+/** Sem cobrança configurada, toda chamada à Stripe falha fechado. */
+function disabledGateway(): StripeGateway {
+  const fail = () => Promise.reject(new Error('Cobrança não configurada.'));
+  return {
+    retrieveSubscription: fail,
+    createCustomer: fail,
+    createCheckoutSession: fail,
+    scheduleChangeAtRenewal: fail,
+    clearScheduledChange: fail,
+    setCancelAtPeriodEnd: fail,
+    cancelSubscriptionNow: fail,
+    createPortalSession: fail,
+    invoicePaymentIntent: fail,
+    refundPayment: fail,
+    paymentIntentOwner: fail,
+  };
 }
 
 /** App Express servido pela função `chatApi`. */
@@ -45,6 +78,7 @@ export function createApp({
   protectedValues = () => [],
   now = () => new Date(),
   allowedOrigins = [],
+  billing = { gateway: disabledGateway(), enabled: () => false, appBaseUrl: '' },
 }: AppDeps): Express {
   const app = express();
   app.disable('x-powered-by');
@@ -60,7 +94,16 @@ export function createApp({
     res.json(body);
   });
 
-  app.use(accountRoutes({ db, verifyIdToken, ipHashSecret, now }));
+  app.use(
+    accountRoutes({
+      db,
+      verifyIdToken,
+      ipHashSecret,
+      now,
+      cancelSubscription: (uid) =>
+        cancelSubscriptionOnDeletion({ db, gateway: billing.gateway }, uid, now()),
+    }),
+  );
   app.use(authEmailRoutes({ db, verifyIdToken, ipHashSecret, now, sendOobEmail }));
   app.use(
     chatRoutes({
@@ -73,8 +116,21 @@ export function createApp({
       safetyApiKey,
       ...(safetyFetch ? { safetyFetch } : {}),
       protectedValues,
+      billingEnabled: billing.enabled,
     }),
   );
+
+  app.use(
+    billingRoutes({
+      db,
+      verifyIdToken,
+      now,
+      gateway: billing.gateway,
+      billingEnabled: billing.enabled,
+      appBaseUrl: billing.appBaseUrl,
+    }),
+  );
+  app.use(adminRoutes({ db, verifyIdToken, now, gateway: billing.gateway }));
 
   app.use((_req, res) => {
     res.status(404).json({ code: 'ROUTE_NOT_FOUND', message: 'Rota não encontrada.' });

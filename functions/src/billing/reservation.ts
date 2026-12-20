@@ -94,6 +94,8 @@ export interface ReservationInput {
      */
     eligibilityUnknown?: boolean;
   };
+  /** Recarga à venda (`BILLING_ENABLED`, #10): o `402` avisa que ela existe. */
+  topupAvailable?: boolean;
   now: Date;
 }
 
@@ -147,8 +149,10 @@ export async function reserve(db: Firestore, input: ReservationInput): Promise<R
     if (!(error instanceof Shortfall)) throw error;
     if (input.freeQuota?.eligibilityUnknown === true) throw planUnavailableError();
     const alternativeModels = await alternativesThatFit(input, error);
-    // Recarga só existe depois do gateway (#10).
-    throw insufficientBalanceError({ alternativeModels, topupAvailable: false });
+    throw insufficientBalanceError({
+      alternativeModels,
+      topupAvailable: input.topupAvailable ?? false,
+    });
   }
 }
 

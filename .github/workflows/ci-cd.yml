@@ -361,6 +361,19 @@ jobs:
           INDEX_WAIT_INTERVAL_SECONDS: '15'
         run: node functions/scripts/wait-firestore-indexes.ts firestore.indexes.json
 
+      # Cobrança (#10): liga só quando a variável de repositório BILLING_ENABLE
+      # é exatamente `true`; qualquer outro valor, vazio ou ausente, desliga. O
+      # arquivo é gerado aqui (não é versionado) e o valor não vai para o log.
+      - name: Gravar BILLING_ENABLED das Functions
+        env:
+          BILLING_ENABLE: ${{ vars.BILLING_ENABLE }}
+        run: |
+          billing=false
+          if [ "${BILLING_ENABLE-}" = "true" ]; then
+            billing=true
+          fi
+          printf 'BILLING_ENABLED=%s\n' "$billing" > "functions/.env.${FIREBASE_PROJECT}"
+
       - name: Deploy das Functions
         run: >-
           npx --no-install firebase deploy

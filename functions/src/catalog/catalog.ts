@@ -18,8 +18,8 @@ const nonNegativeInt = z.number().int().nonnegative();
 /**
  * `plans/{planId}` (bloco 3), criado na operação: os valores (`max_tokens`,
  * contexto, franquia) e os modelos do plano ficam no documento, não no código.
- * O campo antigo `tiers` é ignorado (#92). Rótulo, preço de exibição e acúmulo
- * (#91) vêm de `PLAN_DEFINITIONS` quando o documento não os traz.
+ * O campo antigo `tiers` é ignorado (#92). Rótulo, preços de exibição e acúmulo
+ * (#91, #10) vêm de `PLAN_DEFINITIONS` quando o documento não os traz.
  */
 const planSchema = z.object({
   maxTokens: positiveInt,
@@ -35,13 +35,26 @@ const planSchema = z.object({
     .refine((models) => Object.keys(models).length > 0),
   label: z.string().min(1).optional(),
   priceBrlCents: nonNegativeInt.optional(),
+  annualPriceBrlCents: nonNegativeInt.optional(),
   accumulation: planAccumulationSchema.nullable().optional(),
+  /**
+   * Preços cadastrados na Stripe por intervalo (#10), criados na operação.
+   * Sem o do intervalo pedido, o checkout falha fechado.
+   */
+  stripePriceIds: z
+    .object({ month: z.string().min(1).optional(), year: z.string().min(1).optional() })
+    .optional(),
 });
 
-export type Plan = Omit<z.infer<typeof planSchema>, 'label' | 'priceBrlCents' | 'accumulation'> & {
+export type Plan = Omit<
+  z.infer<typeof planSchema>,
+  'label' | 'priceBrlCents' | 'annualPriceBrlCents' | 'accumulation'
+> & {
   label: string;
-  /** Só exibição; sem cobrança antes do gateway (#10). */
+  /** Preço mensal de exibição; a cobrança usa o preço cadastrado na Stripe (#10). */
   priceBrlCents: number;
+  /** Preço anual de exibição (12 meses pelo preço de 11). */
+  annualPriceBrlCents: number;
   /** Validade e teto dos pacotes mensais; `null` sem acúmulo (Free). */
   accumulation: PlanAccumulation | null;
 };
@@ -82,11 +95,12 @@ export async function readPlan(db: Firestore, planId: PlanId): Promise<Plan> {
     throw planUnavailableError();
   }
   const defaults = PLAN_DEFINITIONS[planId];
-  const { label, priceBrlCents, accumulation, ...rest } = parsed.data;
+  const { label, priceBrlCents, annualPriceBrlCents, accumulation, ...rest } = parsed.data;
   return {
     ...rest,
     label: label ?? defaults.label,
     priceBrlCents: priceBrlCents ?? defaults.priceBrlCents,
+    annualPriceBrlCents: annualPriceBrlCents ?? defaults.annualPriceBrlCents,
     accumulation: accumulation === undefined ? defaults.accumulation : accumulation,
   };
 }

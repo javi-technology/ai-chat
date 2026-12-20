@@ -63,4 +63,22 @@ describe('authenticate', () => {
     expect(response.status).toBe(200);
     expect(response.body).toEqual({ uid: 'ana' });
   });
+
+  it('lê o papel do javi-chat (claim javiChatRole) e ignora valores fora da lista (#10)', async () => {
+    const app = express();
+    app.get('/role', authenticate(fakeVerifyIdToken), (_req, res) => {
+      res.json({ role: currentUser(res).role });
+    });
+    const roleOf = async (role?: string) =>
+      (
+        await request(app)
+          .get('/role')
+          .set('Authorization', `Bearer ${fakeIdToken({ uid: 'ana', ...(role ? { role } : {}) })}`)
+      ).body as unknown;
+
+    expect(await roleOf('admin')).toEqual({ role: 'admin' });
+    expect(await roleOf('support')).toEqual({ role: 'support' });
+    expect(await roleOf('owner')).toEqual({ role: null });
+    expect(await roleOf()).toEqual({ role: null });
+  });
 });

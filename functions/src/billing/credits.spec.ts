@@ -1,7 +1,7 @@
 import { testDb, seedConversionRate, ledgerSum, testUid } from '../testing/firestore';
 import { HttpError } from '../errors';
 import { Timestamp } from 'firebase-admin/firestore';
-import { creditAllowance, creditTopUp, readWallet } from './credits';
+import { creditAllowance, creditStripeTopUp, creditTopUp, readWallet } from './credits';
 import { reserve } from './reservation';
 import { settle } from './settlement';
 
@@ -91,6 +91,50 @@ describe('creditTopUp', () => {
       topupMicropoints: 5_000_000,
       heldMicropoints: 0,
     });
+  });
+});
+
+describe('rastreio do gateway (#10)', () => {
+  it('a franquia paga guarda a fatura e o evento da Stripe que a concederam', async () => {
+    const uid = testUid();
+    await creditAllowance(db, {
+      uid,
+      periodId: 'sub_1-2027-01-05',
+      allowanceNanoUsd: 10_000_000,
+      accumulation: { validityMonths: 3, capMultiplier: 2 },
+      reference: { gatewayEventId: 'evt_1', gatewayObjectId: 'in_1' },
+    });
+    const entry = await db.doc(`users/${uid}/ledger/allowance-sub_1-2027-01-05_allowance`).get();
+    expect(entry.data()).toMatchObject({
+      source: 'plan',
+      gatewayEventId: 'evt_1',
+      gatewayObjectId: 'in_1',
+    });
+  });
+
+  it('a recarga guarda a origem e a referência do pagamento', async () => {
+    const uid = testUid();
+    await creditTopUp(db, {
+      uid,
+      eventId: 'topup-cs_1',
+      micropoints: 1_000_000,
+      source: 'stripe',
+      reference: { gatewayEventId: 'evt_2', gatewayObjectId: 'cs_1' },
+    });
+    const entry = await db.doc(`users/${uid}/ledger/topup-cs_1_top_up`).get();
+    expect(entry.data()).toMatchObject({
+      source: 'stripe',
+      gatewayEventId: 'evt_2',
+      gatewayObjectId: 'cs_1',
+    });
+  });
+
+  it('a recarga sem referência não grava campos do gateway', async () => {
+    const uid = testUid();
+    await creditTopUp(db, { uid, eventId: 'evt-x', micropoints: 1_000_000 });
+    const entry = (await db.doc(`users/${uid}/ledger/evt-x_top_up`).get()).data();
+    expect(entry).not.toHaveProperty('gatewayEventId');
+    expect(entry).not.toHaveProperty('source');
   });
 });
 
@@ -444,5 +488,100 @@ describe('creditAllowance com pacotes (#91)', () => {
         ['2026-12', 'monthly', MONTHLY, Timestamp.fromDate(new Date('2027-03-05T15:00:00Z'))],
       ]);
     });
+  });
+});
+
+describe('creditStripeTopUp (#10)', () => {
+  const REF = { gatewayEventId: 'evt_t', gatewayObjectId: 'cs_t' };
+
+  it('converte o valor pago pelo pointsPerBrl da versão do checkout e lança a recarga rastreável, uma vez', async () => {
+    const uid = testUid();
+    await db.doc('conversionRates/brl-v1').set({ pointsPerUsd: RATE, pointsPerBrl: 40 });
+    const input = {
+      uid,
+      sessionId: 'cs_t',
+      amountBrlCents: 2550,
+      conversionRateId: 'brl-v1',
+      reference: REF,
+    };
+
+    await creditStripeTopUp(db, input);
+    await creditStripeTopUp(db, input);
+
+    expect(await readWallet(db, uid)).toMatchObject({ topupMicropoints: 1_020_000_000 });
+    expect(await ledgerSum(db, uid)).toBe(1_020_000_000);
+    const entry = await db.doc(`users/${uid}/ledger/topup-cs_t_top_up`).get();
+    expect(entry.data()).toMatchObject({
+      type: 'top_up',
+      source: 'stripe',
+      amountMicropoints: 1_020_000_000,
+      topupMicropoints: 1_020_000_000,
+      amountBrlCents: 2550,
+      conversionRateId: 'brl-v1',
+      pointsPerUsd: RATE,
+      pointsPerBrl: 40,
+      gatewayEventId: 'evt_t',
+      gatewayObjectId: 'cs_t',
+    });
+  });
+
+  it.each([
+    ['sem o documento', null],
+    ['sem pointsPerBrl', { pointsPerUsd: RATE }],
+    ['com pointsPerBrl fracionário', { pointsPerUsd: RATE, pointsPerBrl: 2.5 }],
+  ])('%s, falha fechado (503 TOP_UP_RATE_UNAVAILABLE) sem lançar nada', async (_, rate) => {
+    const uid = testUid();
+    const id = `brl-${uid}`;
+    if (rate) await db.doc(`conversionRates/${id}`).set(rate);
+
+    const credit = creditStripeTopUp(db, {
+      uid,
+      sessionId: 'cs_x',
+      amountBrlCents: 1000,
+      conversionRateId: id,
+      reference: REF,
+    });
+
+    await expect(credit).rejects.toMatchObject({ status: 503, code: 'TOP_UP_RATE_UNAVAILABLE' });
+    expect(await ledgerSum(db, uid)).toBe(0);
+  });
+});
+
+describe('recarga tira a marca da cota do Free (bloco 2, #10)', () => {
+  async function walletInFreeQuota(uid: string) {
+    await db.doc(`wallets/${uid}`).set({
+      franchiseMicropoints: 0,
+      topupMicropoints: 0,
+      heldMicropoints: 0,
+      freeQuotaMicropoints: 100,
+      freeQuotaPeriodId: '2027-01-10',
+    });
+  }
+
+  it('creditTopUp remove o freeQuotaPeriodId e mantém o saldo da cota', async () => {
+    const uid = testUid();
+    await walletInFreeQuota(uid);
+
+    await creditTopUp(db, { uid, eventId: 'evt-q', micropoints: 1_000_000 });
+
+    const wallet = await readWallet(db, uid);
+    expect(wallet.freeQuotaPeriodId).toBeUndefined();
+    expect(wallet.freeQuotaMicropoints).toBe(100);
+  });
+
+  it('creditStripeTopUp remove o freeQuotaPeriodId', async () => {
+    const uid = testUid();
+    await walletInFreeQuota(uid);
+    await db.doc('conversionRates/brl-q').set({ pointsPerUsd: RATE, pointsPerBrl: 40 });
+
+    await creditStripeTopUp(db, {
+      uid,
+      sessionId: 'cs_q',
+      amountBrlCents: 1000,
+      conversionRateId: 'brl-q',
+      reference: { gatewayEventId: 'evt_q', gatewayObjectId: 'cs_q' },
+    });
+
+    expect((await readWallet(db, uid)).freeQuotaPeriodId).toBeUndefined();
   });
 });

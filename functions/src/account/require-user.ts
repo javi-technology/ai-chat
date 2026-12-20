@@ -18,6 +18,11 @@ import { profileRef } from './profile';
 export interface RequireAiChatUserDeps {
   db: Firestore;
   verifyIdToken: VerifyIdToken;
+  /**
+   * Exige o telefone do Free (padrão). Os pagamentos (#10) dispensam: quem
+   * paga não é a conta Free falsa que o telefone barra.
+   */
+  requirePhone?: boolean;
 }
 
 /**
@@ -26,7 +31,11 @@ export interface RequireAiChatUserDeps {
  * plano Free, telefone vinculado ao login (bloco 6: o Firebase só deixa um
  * telefone num usuário).
  */
-export function requireAiChatUser({ db, verifyIdToken }: RequireAiChatUserDeps): RequestHandler[] {
+export function requireAiChatUser({
+  db,
+  verifyIdToken,
+  requirePhone = true,
+}: RequireAiChatUserDeps): RequestHandler[] {
   const requireProfile: RequestHandler = async (_req, res, next) => {
     const user = currentUser(res);
     const [profile, deletion] = await Promise.all([
@@ -41,7 +50,8 @@ export function requireAiChatUser({ db, verifyIdToken }: RequireAiChatUserDeps):
       next(profileRequiredError());
       return;
     }
-    const needsPhone = planIdOf(profile, user.uid) === 'free' && !user.phoneVerified;
+    const needsPhone =
+      requirePhone && planIdOf(profile, user.uid) === 'free' && !user.phoneVerified;
     next(needsPhone ? phoneNotVerifiedError() : undefined);
   };
   return [authenticate(verifyIdToken), requireVerifiedEmail, requireProfile];

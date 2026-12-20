@@ -4,6 +4,9 @@
   <p class="text-sm [overflow-wrap:anywhere]">
     E-mail: <strong>{{ user()?.email }}</strong>
   </p>
+  @if (billingEnabled()) {
+    <a routerLink="/planos" class="text-sm text-primary underline">Planos e pagamento</a>
+  }
   <button
     type="button"
     class="self-start rounded-md border border-border px-4 py-2 text-sm"

@@ -71,3 +71,22 @@ export function planIdOf(profile: DocumentSnapshot, uid: string): PlanId {
 export async function readPlanId(db: Firestore, uid: string): Promise<PlanId> {
   return planIdOf(await db.doc(`users/${uid}`).get(), uid);
 }
+
+/** De onde vem o plano (#10): assinatura Stripe, concessão manual ou Free. */
+export type PlanSource = 'stripe' | 'manual' | 'free';
+
+/**
+ * Plano e origem (`users/{uid}.planSource`, gravado pelo billing da #10).
+ * Plano pago sem origem (dado na operação antes do gateway) conta como
+ * concessão manual, que segue a franquia por mês civil.
+ */
+export async function readPlanAssignment(
+  db: Firestore,
+  uid: string,
+): Promise<{ planId: PlanId; source: PlanSource }> {
+  const profile = await db.doc(`users/${uid}`).get();
+  const planId = planIdOf(profile, uid);
+  const stored: unknown = profile.get('planSource');
+  if (planId === 'free') return { planId, source: 'free' };
+  return { planId, source: stored === 'stripe' ? 'stripe' : 'manual' };
+}
