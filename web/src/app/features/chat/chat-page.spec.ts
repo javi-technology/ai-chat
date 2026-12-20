@@ -1,9 +1,15 @@
 import { TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
-import type { CatalogResponse, SendMessageRequest, StreamEvent } from '@ai-chat/shared';
+import type {
+  BillingStatus,
+  CatalogResponse,
+  SendMessageRequest,
+  StreamEvent,
+} from '@ai-chat/shared';
 import { ApiRequestError } from '../../core/api/account-api';
 import { APP_VERSION } from '../../core/app-version';
 import { AuthGateway } from '../../core/auth/auth-gateway';
+import { BillingApi } from '../../core/billing/billing-api';
 import { ChatApi } from '../../core/chat/chat-api';
 import {
   ChatData,
@@ -71,22 +77,39 @@ function fakeApi() {
   };
 }
 
-async function render(setup: (api: ReturnType<typeof fakeApi>) => void = () => undefined) {
+/** Status da cobrança (#10) com a cobrança desligada e o plano Free. */
+function billingStatus(overrides: Partial<BillingStatus> = {}): BillingStatus {
+  return {
+    enabled: false,
+    planId: 'free',
+    planSource: 'free',
+    plans: [],
+    subscription: null,
+    ...overrides,
+  };
+}
+
+async function render(
+  setup: (api: ReturnType<typeof fakeApi>) => void = () => undefined,
+  billing: () => Promise<BillingStatus> = () => Promise.resolve(billingStatus()),
+) {
   const data = new FakeChatData();
   const api = fakeApi();
   setup(api);
+  const billingApi = { status: vi.fn(billing) };
   TestBed.configureTestingModule({
     providers: [
       provideRouter([]),
       { provide: AuthGateway, useValue: new FakeAuthGateway() },
       { provide: ChatData, useValue: data },
       { provide: ChatApi, useValue: api },
+      { provide: BillingApi, useValue: billingApi },
     ],
   });
   const fixture = TestBed.createComponent(ChatPage);
   await settle(fixture);
   const root = fixture.nativeElement as HTMLElement;
-  return { data, api, fixture, root, update: () => settle(fixture) };
+  return { data, api, billingApi, fixture, root, update: () => settle(fixture) };
 }
 
 function typeDraft(root: HTMLElement, text: string): void {
@@ -120,6 +143,173 @@ function pressKey(root: HTMLElement, init: KeyboardEventInit): boolean {
 }
 
 describe('ChatPage', () => {
+  describe('marca e plano no painel (#113)', () => {
+    /** Link do plano no topo do painel de conversas, se houver. */
+    function planLink(root: HTMLElement): HTMLAnchorElement | null {
+      return query(root, 'aside').querySelector<HTMLAnchorElement>('[data-testid="plan-link"]');
+    }
+
+    it('mostra a logo decorativa ao lado de javi-chat, sem novo título', async () => {
+      const { root } = await render();
+      const aside = query(root, 'aside');
+      const name = query(aside, '[data-testid="app-name"]');
+      expect(name.textContent.trim()).toBe('javi-chat');
+
+      const logo = query(aside, 'img[src="favicon.svg"]');
+      expect(logo.getAttribute('alt')).toBe('');
+      expect(logo.getAttribute('aria-hidden')).toBe('true');
+      // Logo e nome lado a lado, no mesmo grupo da marca.
+      expect(logo.parentElement).toBe(name.parentElement);
+      expect(aside.querySelector('h1')).toBeNull();
+    });
+
+    it('no Free com a cobrança ligada, leva a /planos para assinar', async () => {
+      const { root } = await render(undefined, () =>
+        Promise.resolve(billingStatus({ enabled: true })),
+      );
+      const link = required(planLink(root), 'link do plano');
+      expect(link.textContent.replace(/\s+/g, ' ').trim()).toBe('Ver planos');
+      // Sem chevron: o destaque do Free vem da cor, não de parecer o plano.
+      expect(link.querySelector('svg')).toBeNull();
+      expect(link.getAttribute('href')).toBe('/planos?de=chat');
+    });
+
+    it('no Free com a cobrança desligada, não mostra o botão', async () => {
+      const { root } = await render();
+      expect(planLink(root)).toBeNull();
+    });
+
+    it.each([
+      ['plus', 'Plano Plus'],
+      ['pro', 'Plano Pro'],
+    ] as const)('assinante %s vê o nome do plano e vai ao gerenciamento', async (planId, label) => {
+      const { root } = await render(undefined, () =>
+        Promise.resolve(billingStatus({ enabled: true, planId, planSource: 'stripe' })),
+      );
+      const link = required(planLink(root), 'link do plano');
+      expect(query(link, '[data-testid="plan-label"]').textContent.trim()).toBe(label);
+      expect(link.textContent.replace(/\s+/g, ' ').trim()).toBe(`${label}, gerenciar assinatura`);
+      expect(link.getAttribute('href')).toBe('/planos?de=chat');
+      // Chevron decorativo: o nome do plano parece clicável, sem entrar no nome acessível.
+      expect(query(link, 'svg').getAttribute('aria-hidden')).toBe('true');
+    });
+
+    it('plano pago por concessão aparece mesmo com a cobrança desligada', async () => {
+      const { root } = await render(undefined, () =>
+        Promise.resolve(billingStatus({ planId: 'plus', planSource: 'manual' })),
+      );
+      expect(query(required(planLink(root)), '[data-testid="plan-label"]').textContent.trim()).toBe(
+        'Plano Plus',
+      );
+    });
+
+    it('sem o status da cobrança, usa o plano do catálogo', async () => {
+      const { root } = await render(
+        (api) => api.catalog.mockResolvedValue({ ...CATALOG, planId: 'pro' }),
+        () => Promise.reject(new Error('offline')),
+      );
+      expect(query(required(planLink(root)), '[data-testid="plan-label"]').textContent.trim()).toBe(
+        'Plano Pro',
+      );
+    });
+
+    it('sem o status da cobrança e no Free, esconde o botão', async () => {
+      const { root } = await render(undefined, () => Promise.reject(new Error('offline')));
+      expect(planLink(root)).toBeNull();
+    });
+
+    it('consulta o status da cobrança uma vez só', async () => {
+      const { billingApi } = await render();
+      expect(billingApi.status).toHaveBeenCalledTimes(1);
+    });
+
+    describe('sem salto enquanto a cobrança carrega', () => {
+      beforeEach(() => {
+        localStorage.clear();
+      });
+      afterEach(() => {
+        localStorage.clear();
+      });
+
+      /** Status que só responde quando o teste manda. */
+      function deferredBilling() {
+        let resolve: (status: BillingStatus) => void = () => undefined;
+        const promise = new Promise<BillingStatus>((r) => (resolve = r));
+        return { load: () => promise, resolve };
+      }
+
+      function placeholder(root: HTMLElement): HTMLElement | null {
+        return query(root, 'aside').querySelector<HTMLElement>(
+          '[data-testid="plan-link-placeholder"]',
+        );
+      }
+
+      it('reserva a altura do botão, sem nada interativo, até o status chegar', async () => {
+        const billing = deferredBilling();
+        const { root, update } = await render(undefined, billing.load);
+
+        const reserved = required(placeholder(root), 'reserva do botão');
+        expect(reserved.getAttribute('aria-hidden')).toBe('true');
+        expect(reserved.classList).toContain('min-h-11');
+        expect(reserved.querySelector('a, button, [tabindex]')).toBeNull();
+        expect(reserved.textContent.trim()).toBe('');
+        expect(planLink(root)).toBeNull();
+
+        billing.resolve(billingStatus({ enabled: true }));
+        await update();
+        expect(placeholder(root)).toBeNull();
+        expect(planLink(root)).not.toBeNull();
+      });
+
+      it('sem botão (Free com a cobrança desligada), a reserva some e não volta', async () => {
+        const first = deferredBilling();
+        const { root, update } = await render(undefined, first.load);
+        first.resolve(billingStatus());
+        await update();
+        expect(placeholder(root)).toBeNull();
+        expect(planLink(root)).toBeNull();
+
+        // Na próxima visita neste aparelho, nada é reservado: o painel já nasce certo.
+        TestBed.resetTestingModule();
+        const second = deferredBilling();
+        const next = await render(undefined, second.load);
+        expect(placeholder(next.root)).toBeNull();
+      });
+
+      it('com o botão na última visita, reserva de novo na próxima', async () => {
+        const { update } = await render(undefined, () =>
+          Promise.resolve(billingStatus({ enabled: true })),
+        );
+        await update();
+
+        TestBed.resetTestingModule();
+        const { root } = await render(undefined, deferredBilling().load);
+        expect(placeholder(root)).not.toBeNull();
+      });
+
+      it('se o status falha, a reserva sai e vale o plano do catálogo', async () => {
+        const { root } = await render(undefined, () => Promise.reject(new Error('offline')));
+        expect(placeholder(root)).toBeNull();
+        expect(planLink(root)).toBeNull();
+      });
+    });
+
+    it('fica abaixo de javi-chat e acima de Novo chat, com alvo de 44 px', async () => {
+      const { root } = await render(undefined, () =>
+        Promise.resolve(billingStatus({ enabled: true })),
+      );
+      const aside = query(root, 'aside');
+      const link = required(planLink(root));
+      const name = query(aside, '[data-testid="app-name"]');
+      const newChat = buttonByText(aside, 'Novo chat');
+      expect(name.compareDocumentPosition(link) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      expect(link.compareDocumentPosition(newChat) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      // O jsdom não mede: as classes fixam o alvo, e o layout.spec mede no Chromium.
+      expect(link.classList).toContain('min-h-11');
+      expect(link.className).toMatch(/focus-visible:outline/);
+    });
+  });
+
   describe('versão (#66)', () => {
     it('mostra a versão publicada no rodapé do painel de conversas', async () => {
       TestBed.configureTestingModule({ providers: [{ provide: APP_VERSION, useValue: '1.2.3' }] });

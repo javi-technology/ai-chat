@@ -64,6 +64,15 @@ export class PlansPage {
   protected readonly error = signal<string | null>(null);
   protected readonly topUpRange = TOP_UP_RANGE;
   protected readonly amount = new FormControl('', { nonNullable: true });
+  /**
+   * Voltar (#113): origem explícita na URL, não o histórico. Quem chegou pelo
+   * menu do chat (`?de=chat`, que o checkout da Stripe devolve no retorno) volta
+   * ao chat; link direto ou valor desconhecido, a Minha conta.
+   */
+  private readonly fromChat = this.query.get('de') === 'chat';
+  protected readonly back = this.fromChat
+    ? { link: '/', label: 'Voltar ao chat' }
+    : { link: '/account', label: 'Voltar para Minha conta' };
   protected readonly notice = Object.entries(RETURN_MESSAGES).find(([key]) => {
     const [name, value] = key.split('=') as [string, string];
     return this.query.get(name) === value;
@@ -164,13 +173,16 @@ export class PlansPage {
 
   protected updateCard(): Promise<void> {
     return this.run(async () => {
-      this.redirect(await this.api.portal());
+      // Origem do chat no retorno do portal também (#113).
+      this.redirect(await this.api.portal(this.fromChat ? { origin: 'chat' } : {}));
     });
   }
 
+  /** Leva a origem do chat ao checkout (#113), para o retorno da Stripe manter o Voltar. */
   private checkout(request: CheckoutRequest): Promise<void> {
+    const withOrigin: CheckoutRequest = this.fromChat ? { ...request, origin: 'chat' } : request;
     return this.run(async () => {
-      this.redirect(await this.api.checkout(request));
+      this.redirect(await this.api.checkout(withOrigin));
     });
   }
 

@@ -20,23 +20,40 @@ export const TOP_UP_MAX_BRL_CENTS = 50_000;
  * (`TOP_UP_MIN_BRL_CENTS` a `TOP_UP_MAX_BRL_CENTS`) é conferida na API, que
  * responde `400 TOP_UP_AMOUNT_OUT_OF_RANGE` fora dela.
  */
+/**
+ * Origem de quem abriu o checkout (#113), devolvida no retorno da Stripe como
+ * `?de=` para o Voltar de /planos. Só valores da lista; o resto é ignorado
+ * (nunca vira URL), sem recusar o pagamento.
+ */
+export const CHECKOUT_ORIGINS = ['chat'] as const;
+const checkoutOriginSchema = z.enum(CHECKOUT_ORIGINS).optional().catch(undefined);
+
 export const checkoutRequestSchema = z.discriminatedUnion('kind', [
   z.object({
     kind: z.literal('subscription'),
     planId: paidPlanIdSchema,
     interval: billingIntervalSchema,
     requestId: z.uuid(),
+    origin: checkoutOriginSchema,
   }),
   z.object({
     kind: z.literal('top_up'),
     amountBrlCents: z.number().int().positive(),
     requestId: z.uuid(),
+    origin: checkoutOriginSchema,
   }),
 ]);
 export type CheckoutRequest = z.infer<typeof checkoutRequestSchema>;
 
 export const checkoutResponseSchema = z.object({ url: z.url() });
 export type CheckoutResponse = z.infer<typeof checkoutResponseSchema>;
+
+/**
+ * `POST /billing/portal` (#113): a mesma origem fechada do checkout, devolvida
+ * como `?de=` no retorno do portal da Stripe.
+ */
+export const portalRequestSchema = z.object({ origin: checkoutOriginSchema });
+export type PortalRequest = z.infer<typeof portalRequestSchema>;
 
 /** `POST /billing/subscription/change`: troca agendada para a renovação. */
 export const changePlanRequestSchema = z.object({

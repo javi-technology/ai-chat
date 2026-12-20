@@ -90,6 +90,33 @@ async function render(status: BillingStatus, query: Record<string, string> = {})
 }
 
 describe('PlansPage (#10)', () => {
+  describe('Voltar (#113)', () => {
+    function back(root: HTMLElement): HTMLAnchorElement {
+      return root.querySelector<HTMLAnchorElement>('[data-testid="back-link"]') ?? fail();
+    }
+    function fail(): never {
+      throw new Error('link de voltar não encontrado');
+    }
+
+    it('sem origem (link direto ou volta do checkout), volta a Minha conta', async () => {
+      const { root } = await render(FREE);
+      expect(back(root).getAttribute('href')).toBe('/account');
+      expect(back(root).textContent.trim()).toBe('Voltar para Minha conta');
+    });
+
+    it('quem chegou pelo menu do chat volta ao chat', async () => {
+      const { root } = await render(FREE, { de: 'chat' });
+      expect(back(root).getAttribute('href')).toBe('/');
+      expect(back(root).textContent.trim()).toBe('Voltar ao chat');
+    });
+
+    it('origem desconhecida volta a Minha conta', async () => {
+      const { root } = await render(FREE, { de: 'https://exemplo.com' });
+      expect(back(root).getAttribute('href')).toBe('/account');
+      expect(back(root).textContent.trim()).toBe('Voltar para Minha conta');
+    });
+  });
+
   it('mostra os planos com os preços mensais e, no anual, 12 meses pelo preço de 11', async () => {
     const { fixture, root } = await render(FREE);
 
@@ -165,6 +192,27 @@ describe('PlansPage (#10)', () => {
     expect(redirect).toHaveBeenCalledWith('https://checkout.stripe.com/c/x');
   });
 
+  it('quem veio do chat (#113) leva a origem ao checkout, para voltar ao chat', async () => {
+    const { api, fixture, root } = await render(FREE, { de: 'chat' });
+
+    buttonByText(root, 'Assinar Pro').click();
+    await settle(fixture);
+    expect(lastCheckout(api)).toMatchObject({ kind: 'subscription', origin: 'chat' });
+
+    type(root, '#top-up-amount', '25');
+    buttonByText(root, 'Recarregar').click();
+    await settle(fixture);
+    expect(lastCheckout(api)).toMatchObject({ kind: 'top_up', origin: 'chat' });
+  });
+
+  it('sem origem do chat (#113), o checkout não leva origem', async () => {
+    const { api, fixture, root } = await render(FREE, { de: 'https://exemplo.com' });
+
+    buttonByText(root, 'Assinar Pro').click();
+    await settle(fixture);
+    expect(lastCheckout(api)).not.toHaveProperty('origin');
+  });
+
   it('assinante vê o plano e a renovação, agenda troca e cancela para a renovação', async () => {
     const { api, fixture, root } = await render(SUBSCRIBED);
 
@@ -192,6 +240,27 @@ describe('PlansPage (#10)', () => {
     await settle(fixture);
     expect(text(root)).toContain('Cancelada: o acesso continua até 10/02/2027');
     expect(buttonByText(root, 'Retomar assinatura')).toBeTruthy();
+  });
+
+  it('quem veio do chat (#113) leva a origem ao portal; sem origem, corpo vazio', async () => {
+    const past = {
+      ...SUBSCRIBED,
+      subscription: {
+        ...SUBSCRIPTION,
+        status: 'past_due' as const,
+        graceEndsAt: '2027-01-17T15:00:00.000Z',
+      },
+    };
+    const fromChat = await render(past, { de: 'chat' });
+    buttonByText(fromChat.root, 'Atualizar cartão').click();
+    await settle(fromChat.fixture);
+    expect(fromChat.api.portal).toHaveBeenLastCalledWith({ origin: 'chat' });
+
+    TestBed.resetTestingModule();
+    const direct = await render(past);
+    buttonByText(direct.root, 'Atualizar cartão').click();
+    await settle(direct.fixture);
+    expect(direct.api.portal).toHaveBeenLastCalledWith({});
   });
 
   it('em carência, avisa o prazo e abre o portal para trocar o cartão', async () => {

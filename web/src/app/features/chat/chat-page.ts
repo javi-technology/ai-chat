@@ -18,11 +18,13 @@ import { of, switchMap } from 'rxjs';
 import {
   BRAND_LABELS,
   ACCEPTED_IMAGE_TYPES,
+  PLAN_DEFINITIONS,
   estimateContextTokens,
   estimateImageTokens,
   isLongConversation,
   withImageMarkers,
   type CatalogModel,
+  type BillingStatus,
   type CatalogResponse,
   type ImageInput,
   type StreamEvent,
@@ -30,6 +32,7 @@ import {
 import { APP_VERSION, versionLabel } from '../../core/app-version';
 import { ApiRequestError } from '../../core/api/account-api';
 import { AuthGateway } from '../../core/auth/auth-gateway';
+import { BillingApi } from '../../core/billing/billing-api';
 import { ChatApi } from '../../core/chat/chat-api';
 import {
   ChatData,
@@ -51,6 +54,28 @@ import {
   saoPauloDay,
   streamErrorMessage,
 } from './chat-format';
+
+/** Chave, por usuário, de se o botão do plano apareceu na última visita (#113). */
+const PLAN_LINK_HINT_PREFIX = 'javi-chat.plan-link.';
+
+/** Armazenamento indisponível conta como "sem dado": a altura fica reservada. */
+function readPlanLinkHint(uid: string | null): string | null {
+  if (!uid) return null;
+  try {
+    return localStorage.getItem(PLAN_LINK_HINT_PREFIX + uid);
+  } catch {
+    return null;
+  }
+}
+
+function writePlanLinkHint(uid: string | null, value: 'shown' | 'hidden'): void {
+  if (!uid) return;
+  try {
+    localStorage.setItem(PLAN_LINK_HINT_PREFIX + uid, value);
+  } catch {
+    // Sem armazenamento: a próxima visita reserva a altura de novo.
+  }
+}
 
 /** Gera o ID do painel Conversas, único entre as instâncias da página. */
 let nextPanelId = 0;
@@ -102,6 +127,36 @@ export class ChatPage {
   protected readonly formatDate = formatDate;
 
   protected readonly catalog = signal<CatalogResponse | null>(null);
+  /** Status da cobrança (#10), o mesmo de Minha conta; `null` carregando ou sem resposta. */
+  private readonly billing = signal<BillingStatus | null>(null);
+  /** O status da cobrança ainda não respondeu (nem com erro). */
+  protected readonly billingPending = signal(true);
+  /**
+   * O plano efetivo ainda é desconhecido: o status não respondeu, ou falhou e o
+   * catálogo (o plano de reserva) ainda não chegou nem falhou (#113).
+   */
+  protected readonly planUnknown = computed(
+    () =>
+      this.billingPending() ||
+      (this.billing() === null && this.catalog() === null && !this.catalogFailed()),
+  );
+  /**
+   * Reserva a altura do botão enquanto o plano é desconhecido, para Novo chat não
+   * pular (#113). Não reserva quando, na última visita neste aparelho, o botão
+   * não apareceu: assim o Free com a cobrança desligada não fica com buraco.
+   */
+  protected readonly reservePlanLink = readPlanLinkHint(this.uid) !== 'hidden';
+  /**
+   * Botão de assinatura no painel (#113): com a cobrança ligada, ou para quem
+   * já tem plano pago (Stripe ou concessão). Sem o status, vale o plano do catálogo.
+   */
+  protected readonly planLink = computed(() => {
+    const planId = this.billing()?.planId ?? this.catalog()?.planId;
+    if (planId === 'plus' || planId === 'pro') {
+      return { paid: true, label: `Plano ${PLAN_DEFINITIONS[planId].label}` };
+    }
+    return this.billing()?.enabled ? { paid: false, label: 'Ver planos' } : null;
+  });
   protected readonly catalogFailed = signal(false);
   protected readonly modelId = new FormControl('', { nonNullable: true });
   private readonly selectedModelId = signal('');
@@ -246,6 +301,18 @@ export class ChatPage {
   }
 
   constructor() {
+    inject(BillingApi)
+      .status()
+      .then((status) => {
+        this.billing.set(status);
+        writePlanLinkHint(this.uid, this.planLink() ? 'shown' : 'hidden');
+      })
+      .catch(() => {
+        // Sem o status, o botão segue o plano do catálogo; o chat continua.
+      })
+      .finally(() => {
+        this.billingPending.set(false);
+      });
     // Um erro novo fecha a lista no celular (o painel não pode cobrir o
     // alerta) e leva o log ao fim, onde o alerta aparece inteiro.
     effect(() => {

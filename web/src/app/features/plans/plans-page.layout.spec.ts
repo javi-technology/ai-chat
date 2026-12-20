@@ -73,6 +73,7 @@ describe.each(VIEWPORTS)('planos em $width px (#10)', (viewport) => {
       'botão Atualizar cartão': buttonByText(root, 'Atualizar cartão'),
       'botão Cancelar': buttonByText(root, 'Cancelar assinatura'),
       'campo da recarga': query(root, '#top-up-amount'),
+      'link de voltar': query(root, '[data-testid="back-link"]'),
     });
   });
 
