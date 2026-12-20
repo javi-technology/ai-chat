@@ -53,6 +53,7 @@ import {
   appendUserMessage,
   listMessages,
   requireOwnConversation,
+  requireUnsentMessage,
   saveAssistantMessage,
   type MessageSlots,
   type NewAttachment,
@@ -289,6 +290,9 @@ export function sendMessage({
     const conversationId = typeof param === 'string' ? param : null;
     const body = parseBody(req.body);
     if (conversationId !== null) await requireOwnConversation(db, uid, conversationId);
+    // Reenvio de mensagem já gravada (#123): antes de franquia, saldo,
+    // verificação e reserva, para não cobrar nem chamar nada de novo.
+    await requireUnsentMessage(db, uid, conversationId, body.idempotencyKey);
 
     const { planId, source } = await readPlanAssignment(db, uid);
     const plan = await readPlan(db, planId);
@@ -397,6 +401,7 @@ export function sendMessage({
           requestId: body.requestId,
           modelId: model.id,
           images: body.attachments,
+          ...(body.idempotencyKey === undefined ? {} : { idempotencyKey: body.idempotencyKey }),
         },
         now(),
       );
