@@ -9,6 +9,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parse } from 'yaml';
+import * as publishedFunctions from '../index';
 
 const WORKFLOWS = fileURLToPath(new URL('../../../.github/workflows/', import.meta.url));
 
@@ -48,6 +49,19 @@ interface Workflow {
 const workflow = parse(readFileSync(`${WORKFLOWS}ci-cd.yml`, 'utf8')) as Workflow;
 const ON_MAIN_PUSH = "github.event_name == 'push' && github.ref == 'refs/heads/main'";
 const CI_JOBS = ['versao', 'auditoria', 'lint', 'api', 'web'];
+/**
+ * Deploy filtrado por função (#111): o CLI aborta o deploy não interativo do
+ * codebase inteiro enquanto existirem as funções antigas removidas do código.
+ */
+const FUNCTIONS_PREFIX = 'functions:ai-chat:';
+const FUNCTIONS_ONLY = [
+  'api',
+  'reconcileReservations',
+  'completeAccountDeletions',
+  'sincronizarModelos',
+]
+  .map((name) => `${FUNCTIONS_PREFIX}${name}`)
+  .join(',');
 
 function required<T>(value: T | undefined, what: string): T {
   if (value === undefined) throw new Error(`${what} não encontrado no ci-cd.yml`);
@@ -272,10 +286,39 @@ describe('pipeline de CI/CD', () => {
       expect(run).not.toContain('chatApi');
     });
 
+    it('publica as Functions filtradas por função, sem --force (#111)', () => {
+      const run = runOf(deploy, 'Deploy das Functions');
+      expect(run).toContain('--non-interactive');
+      expect(run).not.toContain('--force');
+      expect(run).toContain(`--only ${FUNCTIONS_ONLY}`);
+    });
+
+    it('lista no --only exatamente as funções exportadas pelo index.ts (#111)', () => {
+      const run = runOf(deploy, 'Deploy das Functions');
+      const only = required(/--only (\S+)/.exec(run)?.[1], '--only das Functions');
+      const listed = only.split(',').map((target) => {
+        expect(target.startsWith(FUNCTIONS_PREFIX), target).toBe(true);
+        return target.slice(FUNCTIONS_PREFIX.length);
+      });
+      const exported = Object.entries(publishedFunctions)
+        .filter(([, value]) => typeof value === 'function' && '__endpoint' in value)
+        .map(([name]) => name);
+      expect(exported.length).toBeGreaterThan(0);
+      expect(
+        listed.filter((name) => !exported.includes(name)),
+        'na lista e não exportada',
+      ).toEqual([]);
+      expect(
+        exported.filter((name) => !listed.includes(name)),
+        'exportada e fora da lista',
+      ).toEqual([]);
+      expect(new Set(listed).size, 'nome repetido na lista').toBe(listed.length);
+    });
+
     it('não muda projeto nem alvos', () => {
       const runs = deploy.steps.map((s) => s.run ?? '').join('\n');
       expect(runs).toContain('--only firestore:rules,firestore:indexes');
-      expect(runs).toContain('--only functions:ai-chat');
+      expect(runs).toContain(`--only ${FUNCTIONS_ONLY}`);
       expect(runs).toContain('--only hosting:javi-chat');
       expect(JSON.stringify(deploy)).toContain('aichat-a7bbe');
       expect(runs.match(/--project "\$FIREBASE_PROJECT"/g)).toHaveLength(3);
