@@ -41,6 +41,28 @@ describe('checkoutRequestSchema (#10)', () => {
     }
   });
 
+  it('origem do checkout (#113): só chat; valor desconhecido é ignorado, sem recusar', () => {
+    const subscription = {
+      kind: 'subscription',
+      planId: 'plus',
+      interval: 'month',
+      requestId: REQUEST_ID,
+    } as const;
+    expect(checkoutRequestSchema.parse({ ...subscription, origin: 'chat' })).toEqual({
+      ...subscription,
+      origin: 'chat',
+    });
+    const topUp = { kind: 'top_up', amountBrlCents: 2500, requestId: REQUEST_ID } as const;
+    expect(checkoutRequestSchema.parse({ ...topUp, origin: 'chat' })).toEqual({
+      ...topUp,
+      origin: 'chat',
+    });
+    for (const origin of ['https://exemplo.com', '//exemplo.com', 'account', 1, null]) {
+      expect(checkoutRequestSchema.parse({ ...subscription, origin })).toEqual(subscription);
+    }
+    expect(checkoutRequestSchema.parse(subscription)).toEqual(subscription);
+  });
+
   it('resposta do checkout traz a URL da Stripe', () => {
     expect(checkoutResponseSchema.parse({ url: 'https://checkout.stripe.com/c/x' })).toEqual({
       url: 'https://checkout.stripe.com/c/x',

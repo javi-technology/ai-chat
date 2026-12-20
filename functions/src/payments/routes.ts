@@ -145,6 +145,8 @@ export function billingRoutes({
     if (!parsed.success) throw invalidRequestError();
     const body = parsed.data;
     const { uid } = currentUser(res);
+    // Origem só da lista do schema (#113): o Voltar de /planos volta para ela.
+    const from = body.origin ? `&de=${body.origin}` : '';
     let params: Stripe.Checkout.SessionCreateParams;
     if (body.kind === 'subscription') {
       const account = ((await billingAccountRef(db, uid).get()).data() ?? {}) as BillingAccount;
@@ -159,8 +161,8 @@ export function billingRoutes({
         allowed_payment_method_types: ['card'],
         subscription_data: { metadata: { uid } },
         metadata: { uid, kind: 'subscription' },
-        success_url: `${appBaseUrl}/planos?checkout=sucesso`,
-        cancel_url: `${appBaseUrl}/planos?checkout=cancelado`,
+        success_url: `${appBaseUrl}/planos?checkout=sucesso${from}`,
+        cancel_url: `${appBaseUrl}/planos?checkout=cancelado${from}`,
         locale: 'pt-BR',
       };
     } else {
@@ -190,8 +192,8 @@ export function billingRoutes({
         allowed_payment_method_types: ['card', 'pix'],
         payment_intent_data: { metadata },
         metadata,
-        success_url: `${appBaseUrl}/planos?recarga=sucesso`,
-        cancel_url: `${appBaseUrl}/planos?recarga=cancelada`,
+        success_url: `${appBaseUrl}/planos?recarga=sucesso${from}`,
+        cancel_url: `${appBaseUrl}/planos?recarga=cancelada${from}`,
         locale: 'pt-BR',
       };
     }

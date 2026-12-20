@@ -179,6 +179,58 @@ describe('POST /billing/checkout', () => {
     expect(sessions[1]?.[2]).toBe(`checkout:${uid}:${REQUEST_ID}`);
   });
 
+  it('origem chat (#113): o retorno da Stripe leva de=chat, para o Voltar ir ao chat', async () => {
+    const uid = testUid();
+    await seedProfile(db, uid);
+    const { app, gateway } = setup();
+
+    for (const body of [
+      { kind: 'subscription', planId: 'plus', interval: 'month', origin: 'chat' },
+      { kind: 'top_up', amountBrlCents: 2500, origin: 'chat' },
+    ]) {
+      const response = await request(app)
+        .post('/billing/checkout')
+        .set('Authorization', auth(uid))
+        .send({ ...body, requestId: crypto.randomUUID() });
+      expect(response.status).toBe(200);
+    }
+
+    const urls = gateway.calls
+      .filter(([name]) => name === 'createCheckoutSession')
+      .map(([, params]) => {
+        const { success_url, cancel_url } = params as Record<string, string>;
+        return [success_url, cancel_url];
+      });
+    expect(urls).toEqual([
+      [`${BASE}/planos?checkout=sucesso&de=chat`, `${BASE}/planos?checkout=cancelado&de=chat`],
+      [`${BASE}/planos?recarga=sucesso&de=chat`, `${BASE}/planos?recarga=cancelada&de=chat`],
+    ]);
+  });
+
+  it('origem fora da lista (#113) é ignorada: sem de= e sem redirecionamento externo', async () => {
+    const uid = testUid();
+    await seedProfile(db, uid);
+    const { app, gateway } = setup();
+
+    const response = await request(app)
+      .post('/billing/checkout')
+      .set('Authorization', auth(uid))
+      .send({
+        kind: 'subscription',
+        planId: 'plus',
+        interval: 'month',
+        requestId: REQUEST_ID,
+        origin: 'https://exemplo.com',
+      });
+
+    expect(response.status).toBe(200);
+    const session = gateway.calls.find(([name]) => name === 'createCheckoutSession');
+    expect(session?.[1]).toMatchObject({
+      success_url: `${BASE}/planos?checkout=sucesso`,
+      cancel_url: `${BASE}/planos?checkout=cancelado`,
+    });
+  });
+
   it('o Free sem telefone verificado pode assinar', async () => {
     const uid = testUid();
     await seedProfile(db, uid);

@@ -192,6 +192,27 @@ describe('PlansPage (#10)', () => {
     expect(redirect).toHaveBeenCalledWith('https://checkout.stripe.com/c/x');
   });
 
+  it('quem veio do chat (#113) leva a origem ao checkout, para voltar ao chat', async () => {
+    const { api, fixture, root } = await render(FREE, { de: 'chat' });
+
+    buttonByText(root, 'Assinar Pro').click();
+    await settle(fixture);
+    expect(lastCheckout(api)).toMatchObject({ kind: 'subscription', origin: 'chat' });
+
+    type(root, '#top-up-amount', '25');
+    buttonByText(root, 'Recarregar').click();
+    await settle(fixture);
+    expect(lastCheckout(api)).toMatchObject({ kind: 'top_up', origin: 'chat' });
+  });
+
+  it('sem origem do chat (#113), o checkout não leva origem', async () => {
+    const { api, fixture, root } = await render(FREE, { de: 'https://exemplo.com' });
+
+    buttonByText(root, 'Assinar Pro').click();
+    await settle(fixture);
+    expect(lastCheckout(api)).not.toHaveProperty('origin');
+  });
+
   it('assinante vê o plano e a renovação, agenda troca e cancela para a renovação', async () => {
     const { api, fixture, root } = await render(SUBSCRIBED);
 
