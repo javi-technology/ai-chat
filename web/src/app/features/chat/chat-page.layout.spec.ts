@@ -77,6 +77,11 @@ const BILLING: BillingStatus = {
 /** No Free com a cobrança ligada, o botão vira "Ver planos". */
 const FREE_BILLING: BillingStatus = { ...BILLING, planId: 'free', planSource: 'free' };
 
+/** Conteúdo do log, que recebe a folga do compositor (`logPadding`). */
+function logContent(log: HTMLElement): HTMLElement {
+  return required(log.firstElementChild as HTMLElement | null, 'conteúdo do log');
+}
+
 /** Envio que o teste conduz (#121): eventos e falha quando o teste quiser. */
 function controlledSend() {
   const ctl: {
@@ -539,12 +544,21 @@ describe.each(VIEWPORTS)('chat em $width px', (viewport) => {
         await update();
         const draftHeight = box.offsetHeight;
         expect(draftHeight, 'rascunho mais alto que o campo vazio').toBeGreaterThan(minHeight);
+        // Folga do log com o compositor alto (rascunho e prévia), já medida pelo ResizeObserver.
+        const log = query(root, '[role="log"]');
+        await expect
+          .poll(async () => {
+            await update();
+            return parseFloat(getComputedStyle(logContent(log)).paddingBottom);
+          })
+          .toBe(query(root, 'main > form').offsetHeight + 24);
+        const tallPadding = parseFloat(getComputedStyle(logContent(log)).paddingBottom);
 
         buttonByText(root, 'Enviar').click();
         // Antes do próximo quadro: o campo vazio já está na altura mínima.
         expect(box.offsetHeight, 'altura no envio').toBe(minHeight);
         await update();
-        return { ...rendered, ctl, box, minHeight, draftHeight };
+        return { ...rendered, ctl, box, log, minHeight, draftHeight, tallPadding };
       }
 
       it('(f) mínimo no envio, a nova bolha à vista acima do compositor', async () => {
@@ -568,6 +582,42 @@ describe.each(VIEWPORTS)('chat em $width px', (viewport) => {
           .toBeLessThanOrEqual(composerBox.getBoundingClientRect().top);
         expect(document.activeElement).toBe(box);
         expectNoHorizontalOverflow(containers(root));
+      });
+
+      it('(f) a última bolha segue visível depois que o compositor encolhe', async () => {
+        const { root, update, log, tallPadding } = await composeAndSend();
+        const form = query(root, 'main > form');
+        const composerBox = required(query(root, 'textarea').parentElement);
+
+        // A folga acompanha o encolhimento (ResizeObserver) e fica menor que antes.
+        await expect
+          .poll(async () => {
+            await update();
+            return parseFloat(getComputedStyle(logContent(log)).paddingBottom);
+          })
+          .toBe(form.offsetHeight + 24);
+        expect(parseFloat(getComputedStyle(logContent(log)).paddingBottom)).toBeLessThan(
+          tallPadding,
+        );
+
+        // Há rolagem de verdade e o log acompanha o fim (following).
+        expect(log.scrollHeight, 'log rolável').toBeGreaterThan(log.clientHeight);
+        expect(log.scrollTop + log.clientHeight).toBeGreaterThanOrEqual(log.scrollHeight - 1);
+
+        // A última bolha (a espera) fica logo acima do compositor, à vista: nem
+        // atrás dele, nem rolada para cima do log.
+        const articles = Array.from(log.querySelectorAll('article'));
+        const last = required(articles.at(-1));
+        expect(last.textContent).toContain('Gerando e verificando a resposta');
+        const lastBox = last.getBoundingClientRect();
+        const composerTop = composerBox.getBoundingClientRect().top;
+        expect(lastBox.bottom, 'atrás do compositor').toBeLessThanOrEqual(composerTop);
+        expect(lastBox.bottom, 'longe do compositor').toBeGreaterThanOrEqual(composerTop - 48);
+        expect(lastBox.top, 'acima do log').toBeGreaterThanOrEqual(log.getBoundingClientRect().top);
+        // A bolha do envio, logo antes da espera, também aparece inteira.
+        const sent = required(articles.at(-2));
+        expect(sent.textContent).toContain('Linha 6 do rascunho');
+        expect(sent.getBoundingClientRect().bottom).toBeLessThanOrEqual(composerTop);
       });
 
       it('(f, h) restauração volta à altura do texto, com a prévia e tudo na tela', async () => {
