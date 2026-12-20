@@ -55,17 +55,23 @@ export class AccountPage {
   });
 
   constructor() {
+    // Usuário que pediu o status: a resposta só vale para ele (#115). Com o
+    // Auth ainda carregando, vale para o primeiro usuário que aparecer.
+    const requestedBy = this.user()?.uid;
+    const isStale = () => requestedBy !== undefined && this.user()?.uid !== requestedBy;
     inject(BillingApi)
       .status()
       .then((status) => {
+        if (isStale()) return;
         this.billing.set(status.enabled ? 'enabled' : 'disabled');
         writeVisibilityHint(
           BILLING_CARD_HINT_PREFIX,
-          this.user()?.uid,
+          requestedBy ?? this.user()?.uid,
           status.enabled ? 'shown' : 'hidden',
         );
       })
       .catch(() => {
+        if (isStale()) return;
         // Sem o status, o cartão fica escondido; a conta continua funcionando.
         // Não grava dica: o erro não diz se a cobrança está ligada.
         this.billing.set('disabled');

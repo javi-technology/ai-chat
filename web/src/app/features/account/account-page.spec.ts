@@ -15,7 +15,7 @@ import { AccountPage } from './account-page';
 interface RenderOptions {
   provider?: 'password' | 'google.com';
   /** `pending` deixa o status da cobrança sem resposta; `error` o recusa. */
-  billing?: boolean | 'pending' | 'error';
+  billing?: boolean | 'pending' | 'error' | Promise<{ enabled: boolean }>;
   /** Estado do Auth: `undefined` carregando, `null` indisponível. */
   user?: SessionUser | null | undefined;
 }
@@ -30,6 +30,7 @@ async function render(
   const api = { deleteAccount: vi.fn(() => Promise.resolve()) };
   const confirm = vi.spyOn(window, 'confirm');
   const status = vi.fn(() => {
+    if (billingEnabled instanceof Promise) return billingEnabled;
     if (billingEnabled === 'pending') return new Promise<never>(() => undefined);
     if (billingEnabled === 'error') return Promise.reject(new Error('falhou'));
     return Promise.resolve({ enabled: billingEnabled });
@@ -254,6 +255,81 @@ describe('AccountPage', () => {
 
     await render('password', 'error');
     expect(localStorage.getItem(HINT_KEY)).toBeNull();
+  });
+
+  describe('sessão que muda com o status da cobrança pendente', () => {
+    const USER_B: SessionUser = { ...VERIFIED_USER, uid: 'bruno', email: 'bruno@example.com' };
+    const KEY_B = `javi-chat.billing-card.${USER_B.uid}`;
+
+    function deferredStatus() {
+      let resolve: (status: { enabled: boolean }) => void = () => undefined;
+      let reject: (error: Error) => void = () => undefined;
+      const promise = new Promise<{ enabled: boolean }>((ok, fail) => {
+        resolve = ok;
+        reject = fail;
+      });
+      return { promise, resolve, reject };
+    }
+
+    it.each([
+      ['ligada', true],
+      ['desligada', false],
+    ] as const)(
+      'troca de usuário: a resposta %s de A não grava dica nem cobrança para B',
+      async (_label, enabled) => {
+        localStorage.setItem(KEY_B, enabled ? 'hidden' : 'shown');
+        const status = deferredStatus();
+        const { auth, fixture, root } = await render('password', status.promise);
+
+        auth.state.set(USER_B);
+        status.resolve({ enabled });
+        await settle(fixture);
+
+        expect(localStorage.getItem(KEY_B)).toBe(enabled ? 'hidden' : 'shown');
+        expect(localStorage.getItem(HINT_KEY)).toBeNull();
+        expect(root.querySelector('a[href="/planos"]')).toBeNull();
+        expect(root.querySelector('section[aria-labelledby="account-billing-title"]')).toBeNull();
+      },
+    );
+
+    it('troca de usuário: o erro do status de A não esconde a cobrança de B', async () => {
+      const status = deferredStatus();
+      const { auth, fixture, root } = await render('password', status.promise);
+
+      auth.state.set(USER_B);
+      status.reject(new Error('falhou'));
+      await settle(fixture);
+
+      // A resposta de A é ignorada: B continua com o cartão reservado.
+      expect(root.querySelector('[data-testid="billing-placeholder"]')).not.toBeNull();
+      expect(localStorage.getItem(KEY_B)).toBeNull();
+    });
+
+    it('logout: a resposta de A não grava dica nem mostra o cartão', async () => {
+      const status = deferredStatus();
+      const { auth, fixture, root } = await render('password', status.promise);
+
+      auth.state.set(null);
+      status.resolve({ enabled: true });
+      await settle(fixture);
+
+      expect(localStorage.length).toBe(0);
+      expect(root.querySelector('a[href="/planos"]')).toBeNull();
+    });
+
+    it('Auth que termina de carregar no mesmo usuário aplica a resposta e grava a dica', async () => {
+      const status = deferredStatus();
+      const { auth, fixture, root } = await render('password', status.promise, {
+        user: undefined,
+      });
+
+      auth.state.set(VERIFIED_USER);
+      status.resolve({ enabled: true });
+      await settle(fixture);
+
+      expect(card(root, 'Assinatura').querySelector('a[href="/planos"]')).not.toBeNull();
+      expect(localStorage.getItem(HINT_KEY)).toBe('shown');
+    });
   });
 
   it('localStorage indisponível: reserva a altura e a tela segue funcionando', async () => {
