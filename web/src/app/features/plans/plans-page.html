@@ -1,5 +1,5 @@
 <main class="mx-auto flex min-h-dvh max-w-2xl flex-col gap-6 p-6">
-  <a routerLink="/account" class="text-sm text-primary underline">Voltar</a>
+  <a [routerLink]="backLink" class="text-sm text-primary underline">Voltar</a>
   <h1 class="text-2xl font-semibold">Planos e pagamento</h1>
 
   @if (notice) {

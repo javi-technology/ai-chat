@@ -18,11 +18,13 @@ import { of, switchMap } from 'rxjs';
 import {
   BRAND_LABELS,
   ACCEPTED_IMAGE_TYPES,
+  PLAN_DEFINITIONS,
   estimateContextTokens,
   estimateImageTokens,
   isLongConversation,
   withImageMarkers,
   type CatalogModel,
+  type BillingStatus,
   type CatalogResponse,
   type ImageInput,
   type StreamEvent,
@@ -30,6 +32,7 @@ import {
 import { APP_VERSION, versionLabel } from '../../core/app-version';
 import { ApiRequestError } from '../../core/api/account-api';
 import { AuthGateway } from '../../core/auth/auth-gateway';
+import { BillingApi } from '../../core/billing/billing-api';
 import { ChatApi } from '../../core/chat/chat-api';
 import {
   ChatData,
@@ -102,6 +105,19 @@ export class ChatPage {
   protected readonly formatDate = formatDate;
 
   protected readonly catalog = signal<CatalogResponse | null>(null);
+  /** Status da cobrança (#10), o mesmo de Minha conta; `null` carregando ou sem resposta. */
+  private readonly billing = signal<BillingStatus | null>(null);
+  /**
+   * Botão de assinatura no painel (#113): com a cobrança ligada, ou para quem
+   * já tem plano pago (Stripe ou concessão). Sem o status, vale o plano do catálogo.
+   */
+  protected readonly planLink = computed(() => {
+    const planId = this.billing()?.planId ?? this.catalog()?.planId;
+    if (planId === 'plus' || planId === 'pro') {
+      return { paid: true, label: `Plano ${PLAN_DEFINITIONS[planId].label}` };
+    }
+    return this.billing()?.enabled ? { paid: false, label: 'Assinar plano' } : null;
+  });
   protected readonly catalogFailed = signal(false);
   protected readonly modelId = new FormControl('', { nonNullable: true });
   private readonly selectedModelId = signal('');
@@ -246,6 +262,14 @@ export class ChatPage {
   }
 
   constructor() {
+    inject(BillingApi)
+      .status()
+      .then((status) => {
+        this.billing.set(status);
+      })
+      .catch(() => {
+        // Sem o status, o botão segue o plano do catálogo; o chat continua.
+      });
     // Um erro novo fecha a lista no celular (o painel não pode cobrir o
     // alerta) e leva o log ao fim, onde o alerta aparece inteiro.
     effect(() => {

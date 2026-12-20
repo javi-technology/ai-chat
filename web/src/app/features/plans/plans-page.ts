@@ -64,6 +64,11 @@ export class PlansPage {
   protected readonly error = signal<string | null>(null);
   protected readonly topUpRange = TOP_UP_RANGE;
   protected readonly amount = new FormControl('', { nonNullable: true });
+  /**
+   * Voltar (#113): quem chegou pelo menu do chat (`?de=chat`) volta ao chat; o
+   * resto, inclusive a volta do checkout, a Minha conta. Só valores conhecidos.
+   */
+  protected readonly backLink = this.query.get('de') === 'chat' ? '/' : '/account';
   protected readonly notice = Object.entries(RETURN_MESSAGES).find(([key]) => {
     const [name, value] = key.split('=') as [string, string];
     return this.query.get(name) === value;

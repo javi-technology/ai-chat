@@ -8,14 +8,41 @@
   >
     <div class="flex items-center justify-between gap-2">
       <!-- Marca, não título: o h1 é o do cabeçalho, que segue visível com o painel oculto (#73). -->
-      <p data-testid="app-name" class="text-lg font-semibold tracking-tight">javi-chat</p>
+      <div class="flex min-w-0 items-center gap-2">
+        <!-- Logo decorativa (#113): o nome ao lado já diz o que é. -->
+        <img
+          src="favicon.svg"
+          alt=""
+          aria-hidden="true"
+          width="24"
+          height="24"
+          class="size-6 shrink-0"
+        />
+        <p data-testid="app-name" class="text-lg font-semibold tracking-tight">javi-chat</p>
+      </div>
       <a
         routerLink="/account"
-        class="rounded-md px-2 py-1 text-sm text-text-muted hover:bg-surface-raised hover:text-text"
+        class="shrink-0 rounded-md px-2 py-1 text-sm text-text-muted hover:bg-surface-raised hover:text-text"
       >
         Minha conta
       </a>
     </div>
+    @if (planLink(); as plan) {
+      <!-- Assinatura (#113): assinar no Free, gerenciar no plano pago; Voltar de /planos traz ao chat. -->
+      <a
+        data-testid="plan-link"
+        routerLink="/planos"
+        [queryParams]="{ de: 'chat' }"
+        class="flex min-h-11 items-center rounded-lg border border-border px-3 text-sm font-medium hover:bg-surface-raised focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+        [class.border-primary]="!plan.paid"
+        [class.text-primary]="!plan.paid"
+      >
+        <span data-testid="plan-label" class="truncate">{{ plan.label }}</span>
+        @if (plan.paid) {
+          <span class="sr-only">, gerenciar assinatura</span>
+        }
+      </a>
+    }
     <div class="flex">
       <button
         #newChatButton

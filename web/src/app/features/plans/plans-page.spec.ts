@@ -90,6 +90,31 @@ async function render(status: BillingStatus, query: Record<string, string> = {})
 }
 
 describe('PlansPage (#10)', () => {
+  describe('Voltar (#113)', () => {
+    function back(root: HTMLElement): HTMLAnchorElement {
+      const link = Array.from(root.querySelectorAll('a')).find(
+        (a) => a.textContent.trim() === 'Voltar',
+      );
+      if (!link) throw new Error('link Voltar não encontrado');
+      return link;
+    }
+
+    it('volta a Minha conta por padrão', async () => {
+      const { root } = await render(FREE);
+      expect(back(root).getAttribute('href')).toBe('/account');
+    });
+
+    it('quem chegou pelo menu do chat volta ao chat', async () => {
+      const { root } = await render(FREE, { de: 'chat' });
+      expect(back(root).getAttribute('href')).toBe('/');
+    });
+
+    it('origem desconhecida volta a Minha conta', async () => {
+      const { root } = await render(FREE, { de: 'https://exemplo.com' });
+      expect(back(root).getAttribute('href')).toBe('/account');
+    });
+  });
+
   it('mostra os planos com os preços mensais e, no anual, 12 meses pelo preço de 11', async () => {
     const { fixture, root } = await render(FREE);
 
