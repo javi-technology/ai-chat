@@ -116,7 +116,7 @@ export class ChatPage {
     if (planId === 'plus' || planId === 'pro') {
       return { paid: true, label: `Plano ${PLAN_DEFINITIONS[planId].label}` };
     }
-    return this.billing()?.enabled ? { paid: false, label: 'Assinar plano' } : null;
+    return this.billing()?.enabled ? { paid: false, label: 'Ver planos' } : null;
   });
   protected readonly catalogFailed = signal(false);
   protected readonly modelId = new FormControl('', { nonNullable: true });

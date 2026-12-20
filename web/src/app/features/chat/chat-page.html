@@ -28,18 +28,35 @@
       </a>
     </div>
     @if (planLink(); as plan) {
-      <!-- Assinatura (#113): assinar no Free, gerenciar no plano pago; Voltar de /planos traz ao chat. -->
+      <!--
+        Assinatura (#113), abaixo da marca e separada dela: no Free, "Ver planos"
+        em destaque leve (cor primária); no plano pago, o nome com chevron, para
+        parecer clicável. Os dois vão a /planos, cujo Voltar traz de volta ao chat.
+      -->
       <a
         data-testid="plan-link"
         routerLink="/planos"
         [queryParams]="{ de: 'chat' }"
-        class="flex min-h-11 items-center rounded-lg border border-border px-3 text-sm font-medium hover:bg-surface-raised focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+        class="flex min-h-11 items-center justify-between gap-2 rounded-lg border px-3 text-sm font-medium hover:bg-surface-raised focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+        [class.border-border]="plan.paid"
         [class.border-primary]="!plan.paid"
         [class.text-primary]="!plan.paid"
       >
         <span data-testid="plan-label" class="truncate">{{ plan.label }}</span>
         @if (plan.paid) {
           <span class="sr-only">, gerenciar assinatura</span>
+          <svg
+            aria-hidden="true"
+            viewBox="0 0 16 16"
+            class="size-4 shrink-0 text-text-muted"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.5"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          >
+            <path d="m6 3.5 4.5 4.5L6 12.5" />
+          </svg>
         }
       </a>
     }

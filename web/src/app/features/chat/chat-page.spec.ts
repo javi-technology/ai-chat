@@ -168,7 +168,9 @@ describe('ChatPage', () => {
         Promise.resolve(billingStatus({ enabled: true })),
       );
       const link = required(planLink(root), 'link do plano');
-      expect(link.textContent.replace(/\s+/g, ' ').trim()).toBe('Assinar plano');
+      expect(link.textContent.replace(/\s+/g, ' ').trim()).toBe('Ver planos');
+      // Sem chevron: o destaque do Free vem da cor, não de parecer o plano.
+      expect(link.querySelector('svg')).toBeNull();
       expect(link.getAttribute('href')).toBe('/planos?de=chat');
     });
 
@@ -188,6 +190,8 @@ describe('ChatPage', () => {
       expect(query(link, '[data-testid="plan-label"]').textContent.trim()).toBe(label);
       expect(link.textContent.replace(/\s+/g, ' ').trim()).toBe(`${label}, gerenciar assinatura`);
       expect(link.getAttribute('href')).toBe('/planos?de=chat');
+      // Chevron decorativo: o nome do plano parece clicável, sem entrar no nome acessível.
+      expect(query(link, 'svg').getAttribute('aria-hidden')).toBe('true');
     });
 
     it('plano pago por concessão aparece mesmo com a cobrança desligada', async () => {

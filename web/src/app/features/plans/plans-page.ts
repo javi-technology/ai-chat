@@ -65,10 +65,14 @@ export class PlansPage {
   protected readonly topUpRange = TOP_UP_RANGE;
   protected readonly amount = new FormControl('', { nonNullable: true });
   /**
-   * Voltar (#113): quem chegou pelo menu do chat (`?de=chat`) volta ao chat; o
-   * resto, inclusive a volta do checkout, a Minha conta. Só valores conhecidos.
+   * Voltar (#113): origem explícita na URL, não o histórico. Quem chegou pelo
+   * menu do chat (`?de=chat`) volta ao chat; link direto, volta do checkout ou
+   * valor desconhecido, a Minha conta.
    */
-  protected readonly backLink = this.query.get('de') === 'chat' ? '/' : '/account';
+  protected readonly back =
+    this.query.get('de') === 'chat'
+      ? { link: '/', label: 'Voltar ao chat' }
+      : { link: '/account', label: 'Voltar para Minha conta' };
   protected readonly notice = Object.entries(RETURN_MESSAGES).find(([key]) => {
     const [name, value] = key.split('=') as [string, string];
     return this.query.get(name) === value;

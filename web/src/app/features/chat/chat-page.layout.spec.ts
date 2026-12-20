@@ -71,7 +71,10 @@ const BILLING: BillingStatus = {
   subscription: null,
 };
 
-async function render() {
+/** No Free com a cobrança ligada, o botão vira "Ver planos". */
+const FREE_BILLING: BillingStatus = { ...BILLING, planId: 'free', planSource: 'free' };
+
+async function render(billing: BillingStatus = BILLING) {
   const data = new FakeChatData();
   TestBed.configureTestingModule({
     providers: [
@@ -79,7 +82,7 @@ async function render() {
       { provide: AuthGateway, useValue: new FakeAuthGateway() },
       { provide: ChatData, useValue: data },
       { provide: ChatApi, useValue: { catalog: () => Promise.resolve(CATALOG) } },
-      { provide: BillingApi, useValue: { status: () => Promise.resolve(BILLING) } },
+      { provide: BillingApi, useValue: { status: () => Promise.resolve(billing) } },
     ],
   });
   const fixture = TestBed.createComponent(ChatPage);
@@ -177,54 +180,72 @@ describe.each(VIEWPORTS)('chat em $width px', (viewport) => {
     expectInsideViewport({ expiração: query(root, '[data-testid="balance-expiration"]') });
   });
 
-  it.each(THEMES)(
-    'topo do painel: logo, nome e Minha conta numa linha e o plano logo abaixo, no tema %s',
-    async (theme) => {
-      await useTheme(theme);
-      const { root, update } = await render();
-      const toggle = buttonByText(root, 'Conversas');
-      if (toggle.offsetWidth > 0) toggle.click();
-      await update();
+  const planCases = (
+    [
+      ['Plano Pro', BILLING],
+      ['Ver planos', FREE_BILLING],
+    ] as const
+  ).flatMap(([label, billing]) => THEMES.map((theme) => ({ label, billing, theme })));
 
-      const panel = query(root, 'aside');
-      const logo = query(panel, 'img[src="favicon.svg"]');
-      const name = query(panel, '[data-testid="app-name"]');
-      const account = query(panel, 'a[href="/account"]');
-      const plan = query(panel, '[data-testid="plan-link"]');
-      const newChat = buttonByText(panel, 'Novo chat');
-      expect(plan.textContent).toContain('Plano Pro');
+  describe.each(planCases)(
+    'topo do painel com "$label", no tema $theme',
+    ({ label, billing, theme }) => {
+      it('logo, nome e Minha conta numa linha e o botão do plano legível logo abaixo', async () => {
+        await useTheme(theme);
+        const { root, update } = await render(billing);
+        const toggle = buttonByText(root, 'Conversas');
+        if (toggle.offsetWidth > 0) toggle.click();
+        await update();
 
-      expectNoHorizontalOverflow({ ...containers(root), 'painel de conversas': panel });
-      expectInsideViewport({
-        logo,
-        'nome javi-chat': name,
-        'Minha conta': account,
-        'botão do plano': plan,
-        'Novo chat': newChat,
+        const panel = query(root, 'aside');
+        const logo = query(panel, 'img[src="favicon.svg"]');
+        const name = query(panel, '[data-testid="app-name"]');
+        const account = query(panel, 'a[href="/account"]');
+        const plan = query(panel, '[data-testid="plan-link"]');
+        const newChat = buttonByText(panel, 'Novo chat');
+        const planLabel = query(plan, '[data-testid="plan-label"]');
+        expect(planLabel.textContent.trim()).toBe(label);
+        // Rótulo inteiro, opaco e com contraste AA nos dois temas.
+        expectReadableTitle(planLabel);
+
+        expectNoHorizontalOverflow({ ...containers(root), 'painel de conversas': panel });
+        expectInsideViewport({
+          logo,
+          'nome javi-chat': name,
+          'Minha conta': account,
+          'botão do plano': plan,
+          'Novo chat': newChat,
+        });
+        // Tamanho fixo pelo CSS: a logo não cresce nem some, carregada ou não (o
+        // servidor do teste não serve o `public/`).
+        expect(logo.getBoundingClientRect().width).toBe(24);
+        expect(logo.getBoundingClientRect().height).toBe(24);
+
+        // Logo, nome e Minha conta na mesma linha, sem quebrar o nome.
+        const row = required(name.parentElement?.parentElement).getBoundingClientRect();
+        for (const [label, element] of Object.entries({ logo, 'Minha conta': account })) {
+          const box = element.getBoundingClientRect();
+          expect.soft(box.top, `${label} na linha do nome`).toBeGreaterThanOrEqual(row.top - 0.5);
+          expect
+            .soft(box.bottom, `${label} na linha do nome`)
+            .toBeLessThanOrEqual(row.bottom + 0.5);
+        }
+        expect(name.scrollWidth, 'nome inteiro').toBeLessThanOrEqual(name.clientWidth);
+        expect(logo.getBoundingClientRect().right).toBeLessThanOrEqual(
+          name.getBoundingClientRect().left,
+        );
+
+        // O botão do plano fica entre a marca e Novo chat, com alvo de 44 px.
+        const planBox = plan.getBoundingClientRect();
+        expect(planBox.top).toBeGreaterThanOrEqual(row.bottom);
+        expect(planBox.bottom).toBeLessThanOrEqual(newChat.getBoundingClientRect().top);
+        expect(planBox.height, 'altura do alvo').toBeGreaterThanOrEqual(44);
+        expect(planBox.width, 'largura do alvo').toBeGreaterThanOrEqual(44);
+        // Separado da marca: o botão não parece parte do nome.
+        expect(planBox.top - row.bottom, 'respiro abaixo da marca').toBeGreaterThanOrEqual(8);
+        // Alinhado ao conteúdo do menu: mesma margem esquerda de Novo chat.
+        expect(planBox.left).toBeCloseTo(newChat.getBoundingClientRect().left, 0);
       });
-      // Tamanho fixo pelo CSS: a logo não cresce nem some, carregada ou não (o
-      // servidor do teste não serve o `public/`).
-      expect(logo.getBoundingClientRect().width).toBe(24);
-      expect(logo.getBoundingClientRect().height).toBe(24);
-
-      // Logo, nome e Minha conta na mesma linha, sem quebrar o nome.
-      const row = required(name.parentElement?.parentElement).getBoundingClientRect();
-      for (const [label, element] of Object.entries({ logo, 'Minha conta': account })) {
-        const box = element.getBoundingClientRect();
-        expect.soft(box.top, `${label} na linha do nome`).toBeGreaterThanOrEqual(row.top - 0.5);
-        expect.soft(box.bottom, `${label} na linha do nome`).toBeLessThanOrEqual(row.bottom + 0.5);
-      }
-      expect(name.scrollWidth, 'nome inteiro').toBeLessThanOrEqual(name.clientWidth);
-      expect(logo.getBoundingClientRect().right).toBeLessThanOrEqual(
-        name.getBoundingClientRect().left,
-      );
-
-      // O botão do plano fica entre a marca e Novo chat, com alvo de 44 px.
-      const planBox = plan.getBoundingClientRect();
-      expect(planBox.top).toBeGreaterThanOrEqual(row.bottom);
-      expect(planBox.bottom).toBeLessThanOrEqual(newChat.getBoundingClientRect().top);
-      expect(planBox.height, 'altura do alvo').toBeGreaterThanOrEqual(44);
-      expect(planBox.width, 'largura do alvo').toBeGreaterThanOrEqual(44);
     },
   );
 
