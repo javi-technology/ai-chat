@@ -12,6 +12,7 @@ import { adminRoutes } from './payments/admin-routes';
 import type { StripeGateway } from './payments/gateway';
 import { cancelSubscriptionOnDeletion } from './payments/accounts';
 import { billingRoutes } from './payments/routes';
+import { stripeWebhookRoutes, type VerifyStripeEvent } from './payments/webhook-app';
 
 /** Dependências externas do app, injetadas para os testes. */
 export interface AppDeps {
@@ -44,6 +45,11 @@ export interface AppDeps {
     enabled: () => boolean;
     /** Origem do site, para os retornos do checkout e do portal. */
     appBaseUrl: string;
+    /**
+     * Confere a assinatura do evento do webhook (`STRIPE_WEBHOOK_SECRET`).
+     * Ausente, nenhum evento é aceito.
+     */
+    verifyEvent?: VerifyStripeEvent;
   };
 }
 
@@ -65,7 +71,12 @@ function disabledGateway(): StripeGateway {
   };
 }
 
-/** App Express servido pela função `chatApi`. */
+/** Sem cobrança configurada, nenhum evento do webhook é aceito. */
+const rejectEvent: VerifyStripeEvent = () => {
+  throw new Error('Cobrança não configurada.');
+};
+
+/** App Express servido pela função `api`. */
 export function createApp({
   db,
   verifyIdToken,
@@ -78,10 +89,25 @@ export function createApp({
   protectedValues = () => [],
   now = () => new Date(),
   allowedOrigins = [],
-  billing = { gateway: disabledGateway(), enabled: () => false, appBaseUrl: '' },
+  billing = {
+    gateway: disabledGateway(),
+    enabled: () => false,
+    appBaseUrl: '',
+  },
 }: AppDeps): Express {
   const app = express();
   app.disable('x-powered-by');
+  // Webhook da Stripe (#111): antes do CORS (só a Stripe chama) e do
+  // `express.json()` (a assinatura confere o corpo cru).
+  app.use(
+    stripeWebhookRoutes({
+      db,
+      gateway: billing.gateway,
+      now,
+      verifyEvent: billing.verifyEvent ?? rejectEvent,
+      billingEnabled: billing.enabled,
+    }),
+  );
   app.use(corsFor(allowedOrigins));
   // Folga para `MAX_MESSAGE_CHARS` em UTF-8; acima disso, 413 MESSAGE_TOO_LONG.
   // No envio de mensagem, 2 MB: cabe também a imagem de até 700 KB em base64 (#83).

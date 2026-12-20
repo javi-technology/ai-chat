@@ -3,7 +3,9 @@ import request from 'supertest';
 import { logger } from 'firebase-functions';
 import { seedConversionRate, testDb, testUid } from '../testing/firestore';
 import { fakeGateway, fakeSubscription, seedPaidPlans, seedProfile } from '../testing/stripe';
-import { createWebhookApp, stripeEventVerifier } from './webhook-app';
+import { createApp } from '../app';
+import { fakeVerifyIdToken } from '../testing/auth';
+import { stripeEventVerifier } from './webhook-app';
 
 const db = testDb();
 const SECRET = 'whsec_test_placeholder';
@@ -18,13 +20,23 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+/** Webhook servido pela função `api` (#111), na rota `POST /webhooks/stripe`. */
 function app(enabled = true) {
-  return createWebhookApp({
+  return createApp({
     db,
-    gateway: fakeGateway(),
+    verifyIdToken: fakeVerifyIdToken,
+    ipHashSecret: () => 'segredo-de-teste',
+    sendOobEmail: () => Promise.resolve(),
+    openrouterApiKey: () => 'sk-test',
+    safetyApiKey: () => 'sk-safety-test',
     now: () => new Date(T0 * 1000),
-    verifyEvent: stripeEventVerifier(() => SECRET),
-    billingEnabled: () => enabled,
+    allowedOrigins: ['https://javi-chat.web.app'],
+    billing: {
+      gateway: fakeGateway(),
+      enabled: () => enabled,
+      appBaseUrl: 'https://javi-chat.web.app',
+      verifyEvent: stripeEventVerifier(() => SECRET),
+    },
   });
 }
 
@@ -32,7 +44,7 @@ function signed(payload: string, secret = SECRET) {
   return Stripe.webhooks.generateTestHeaderString({ payload, secret });
 }
 
-describe('webhook da Stripe', () => {
+describe('webhook da Stripe na API (POST /webhooks/stripe, #111)', () => {
   it('aceita evento assinado e aplica a assinatura', async () => {
     const uid = testUid();
     await seedProfile(db, uid);
@@ -45,7 +57,7 @@ describe('webhook da Stripe', () => {
     });
 
     const response = await request(app())
-      .post('/')
+      .post('/webhooks/stripe')
       .set('Content-Type', 'application/json')
       .set('Stripe-Signature', signed(payload))
       .send(payload);
@@ -67,7 +79,7 @@ describe('webhook da Stripe', () => {
     });
     const send = () =>
       request(app())
-        .post('/')
+        .post('/webhooks/stripe')
         .set('Content-Type', 'application/json')
         .set('Stripe-Signature', signed(payload))
         .send(payload);
@@ -83,12 +95,12 @@ describe('webhook da Stripe', () => {
     const payload = JSON.stringify({ id: 'evt_forged', object: 'event', type: 'x', created: T0 });
 
     const forged = await request(app())
-      .post('/')
+      .post('/webhooks/stripe')
       .set('Content-Type', 'application/json')
       .set('Stripe-Signature', signed(payload, 'whsec_outra'))
       .send(payload);
     const missing = await request(app())
-      .post('/')
+      .post('/webhooks/stripe')
       .set('Content-Type', 'application/json')
       .send(payload);
 
@@ -102,12 +114,35 @@ describe('webhook da Stripe', () => {
   it('com BILLING_ENABLED desligada, responde 503 sem processar', async () => {
     const payload = JSON.stringify({ id: 'evt_off', object: 'event', type: 'x', created: T0 });
     const response = await request(app(false))
-      .post('/')
+      .post('/webhooks/stripe')
       .set('Content-Type', 'application/json')
       .set('Stripe-Signature', signed(payload))
       .send(payload);
     expect(response.status).toBe(503);
     expect(response.body).toMatchObject({ code: 'BILLING_DISABLED' });
     expect((await db.doc('stripeEvents/evt_off').get()).exists).toBe(false);
+  });
+
+  it('não depende do CORS do site: a Stripe chama sem origem liberada', async () => {
+    const uid = testUid();
+    await seedProfile(db, uid);
+    const payload = JSON.stringify({
+      id: `evt_${uid}`,
+      object: 'event',
+      type: 'customer.subscription.updated',
+      created: T0,
+      data: { object: fakeSubscription({ uid, start: T0 }) },
+    });
+
+    const response = await request(app())
+      .post('/webhooks/stripe')
+      .set('Origin', 'https://stripe.com')
+      .set('Content-Type', 'application/json')
+      .set('Stripe-Signature', signed(payload))
+      .send(payload);
+
+    expect(response.status).toBe(200);
+    expect(response.headers['access-control-allow-origin']).toBeUndefined();
+    expect((await db.doc(`stripeEvents/evt_${uid}`).get()).exists).toBe(true);
   });
 });

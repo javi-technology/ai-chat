@@ -13,7 +13,7 @@ import { fetchGenerationCost } from './openrouter/generation';
 import { cancelSubscriptionOnDeletion, reviewDueAccounts } from './payments/accounts';
 import { isBillingEnabled } from './payments/flag';
 import { lazyStripeGateway } from './payments/gateway';
-import { createWebhookApp, stripeEventVerifier } from './payments/webhook-app';
+import { stripeEventVerifier } from './payments/webhook-app';
 import { deploymentProtectedValues } from './safety/deployment-values';
 
 setGlobalOptions({ region: 'us-central1' });
@@ -28,7 +28,7 @@ const ipHashSecret = defineSecret('IP_HASH_SECRET');
 const safetyApiKey = defineSecret('OPENROUTER_SAFETY_API_KEY');
 /**
  * Cobrança (#10): chave secreta da Stripe e segredo de assinatura do endpoint
- * do webhook. Precisam existir no Secret Manager antes do deploy, mesmo com
+ * do webhook (rota `POST /webhooks/stripe` da API desde a #111). Precisam existir no Secret Manager antes do deploy, mesmo com
  * a cobrança desligada (`BILLING_ENABLED`, variável de ambiente das Functions).
  */
 const stripeSecretKey = defineSecret('STRIPE_SECRET_KEY');
@@ -79,7 +79,7 @@ const ALLOWED_ORIGINS = [
  */
 export const chatApi = onRequest(
   {
-    secrets: [ipHashSecret, openrouterApiKey, safetyApiKey, stripeSecretKey],
+    secrets: [ipHashSecret, openrouterApiKey, safetyApiKey, stripeSecretKey, stripeWebhookSecret],
     timeoutSeconds: 900,
     concurrency: 80,
     cpu: 1,
@@ -102,23 +102,12 @@ export const chatApi = onRequest(
       }),
     sendOobEmail: adminOobSender(() => projectID.value()),
     allowedOrigins: ALLOWED_ORIGINS,
-    billing: { gateway: stripe, enabled: billingEnabled, appBaseUrl: APP_BASE_URL },
-  }),
-);
-
-/**
- * Webhook da Stripe (#10): URL cadastrada no painel da Stripe. Só a Stripe
- * chama, sem CORS; a assinatura do evento é conferida com o segredo do
- * endpoint.
- */
-export const stripeWebhook = onRequest(
-  { secrets: [stripeSecretKey, stripeWebhookSecret], concurrency: 80, memory: '256MiB' },
-  createWebhookApp({
-    db: getDb(),
-    gateway: stripe,
-    now: () => new Date(),
-    verifyEvent: stripeEventVerifier(() => stripeWebhookSecret.value()),
-    billingEnabled,
+    billing: {
+      gateway: stripe,
+      enabled: billingEnabled,
+      appBaseUrl: APP_BASE_URL,
+      verifyEvent: stripeEventVerifier(() => stripeWebhookSecret.value()),
+    },
   }),
 );
 

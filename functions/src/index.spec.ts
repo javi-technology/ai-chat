@@ -7,8 +7,8 @@ import {
   reconcileReservations,
   revisarAssinaturas,
   sincronizarModelos,
-  stripeWebhook,
 } from './index';
+import * as functions from './index';
 
 // O app continua o real; o espião só mostra com que dependências ele nasce.
 vi.mock('./app', async (importOriginal) => {
@@ -34,13 +34,24 @@ describe('chatApi', () => {
     expect(chatApi.__endpoint.region).toEqual(['us-central1']);
   });
 
-  it('recebe o segredo do HMAC do IP, as chaves da OpenRouter e a chave da Stripe', () => {
+  it('recebe o segredo do HMAC do IP, as chaves da OpenRouter, a chave e o segredo do webhook da Stripe', () => {
     expect(chatApi.__endpoint.secretEnvironmentVariables).toEqual([
       expect.objectContaining({ key: 'IP_HASH_SECRET' }),
       expect.objectContaining({ key: 'OPENROUTER_API_KEY' }),
       expect.objectContaining({ key: 'OPENROUTER_SAFETY_API_KEY' }),
       expect.objectContaining({ key: 'STRIPE_SECRET_KEY' }),
+      expect.objectContaining({ key: 'STRIPE_WEBHOOK_SECRET' }),
     ]);
+  });
+
+  it('confere a assinatura do webhook da Stripe na rota POST /webhooks/stripe (#111)', async () => {
+    expect(chatApiDeps?.billing?.verifyEvent).toBeTypeOf('function');
+    const response = await request(chatApiServer)
+      .post('/webhooks/stripe')
+      .set('Content-Type', 'application/json')
+      .send('{}');
+    // Cobrança desligada sem BILLING_ENABLED: a rota existe e recusa sem processar.
+    expect(response.status).toBe(503);
   });
 
   it('nasce com a cobrança desligada sem BILLING_ENABLED e volta do checkout ao site javi-chat (#10)', () => {
@@ -135,14 +146,9 @@ describe('sincronizarModelos', () => {
   });
 });
 
-describe('stripeWebhook (#10)', () => {
-  it('é uma função HTTPS em us-central1 com a chave e o segredo do webhook da Stripe', () => {
-    expect(stripeWebhook.__endpoint.httpsTrigger).toBeDefined();
-    expect(stripeWebhook.__endpoint.region).toEqual(['us-central1']);
-    expect(stripeWebhook.__endpoint.secretEnvironmentVariables).toEqual([
-      expect.objectContaining({ key: 'STRIPE_SECRET_KEY' }),
-      expect.objectContaining({ key: 'STRIPE_WEBHOOK_SECRET' }),
-    ]);
+describe('stripeWebhook (#111)', () => {
+  it('não é mais uma função separada: o webhook vive na API', () => {
+    expect(functions).not.toHaveProperty('stripeWebhook');
   });
 });
 
