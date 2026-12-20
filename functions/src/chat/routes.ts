@@ -4,7 +4,7 @@ import { conversationTitleRequestSchema, summarizeBalance } from '@ai-chat/share
 import { MemoryRateLimiter } from '../abuse/memory-limiter';
 import { detectAutomation, rateLimitMessages } from '../abuse/rate-limit';
 import { readPlanAssignment } from '../abuse/rate-limit-config';
-import { requireAiChatUser } from '../account/require-user';
+import { requireAiChatUser, type ReviewAccount } from '../account/require-user';
 import { currentUser, type VerifyIdToken } from '../auth/authenticate';
 import { readCurrentConversionRate } from '../billing/conversion-rate';
 import { readWallet } from '../billing/credits';
@@ -21,6 +21,8 @@ export interface ChatRoutesDeps extends Omit<SendMessageDeps, 'db' | 'now'> {
   verifyIdToken: VerifyIdToken;
   now: () => Date;
   ipHashSecret: () => string;
+  /** Revisão sob demanda da conta (#111) no catálogo e no envio. */
+  reviewAccount: ReviewAccount;
 }
 
 function titleOf(body: unknown): string {
@@ -40,14 +42,18 @@ export function chatRoutes({
   verifyIdToken,
   now,
   ipHashSecret,
+  reviewAccount,
   ...openrouter
 }: ChatRoutesDeps): Router {
   const router = Router();
   // Contador por IP em memória, por instância (bloco 6).
   const memory = new MemoryRateLimiter();
-  const chatUser = [...requireAiChatUser({ db, verifyIdToken }), detectAutomation({ db, now })];
+  const automation = detectAutomation({ db, now });
+  const chatUser = [...requireAiChatUser({ db, verifyIdToken }), automation];
+  // Catálogo e envio leem plano e saldo: revisam a conta antes (#111).
+  const reviewedUser = [...requireAiChatUser({ db, verifyIdToken, reviewAccount }), automation];
 
-  router.get('/catalog', ...chatUser, async (_req, res) => {
+  router.get('/catalog', ...reviewedUser, async (_req, res) => {
     const { uid } = currentUser(res);
     const { planId, source } = await readPlanAssignment(db, uid);
     const plan = await readPlan(db, planId);
@@ -84,7 +90,7 @@ export function chatRoutes({
   });
 
   const send = [
-    ...chatUser,
+    ...reviewedUser,
     rateLimitMessages({ db, ipHashSecret, now, memory }),
     sendMessage({ db, now, ...openrouter }),
   ];

@@ -868,3 +868,41 @@ As seções anteriores ficam como registro histórico.
 - **Em aberto:** redirecionar ou desativar o site antigo, decisão do dono. Os
   passos manuais estão em
   [operacao-renomeacao-javi-chat.md](../operacao-renomeacao-javi-chat.md).
+
+## Atualização: função `api`, webhook na API e revisão sob demanda (#111)
+
+Em 2026-12-19, para simplificar o backend (decisão do dono), a função HTTP
+`chatApi` passou a se chamar **`api`**, por ser o backend geral do sistema, e a
+cobrança da #10 deixou de ter funções próprias. As seções anteriores ficam como
+registro histórico; onde falam da `chatApi`, leia `api`.
+
+- **URL:** `https://us-central1-aichat-a7bbe.cloudfunctions.net/api` (emulador:
+  `http://127.0.0.1:5001/aichat-a7bbe/us-central1/api`). Configuração igual à
+  da `chatApi` (900 s, concorrência 80, 1 vCPU, 512 MiB), com o
+  `STRIPE_WEBHOOK_SECRET` somado aos segredos.
+- **Webhook da Stripe:** a função `stripeWebhook` virou a rota
+  `POST /webhooks/stripe` da `api`, montada antes do CORS e do
+  `express.json()`: só a Stripe chama, e a assinatura `Stripe-Signature`
+  confere o corpo cru (`req.rawBody`). A idempotência por `stripeEvents/{id}`
+  não muda.
+- **Sem `revisarAssinaturas`:** a revisão de hora em hora saiu. O fim do período
+  cancelado, o da concessão manual e o da carência de 7 dias (que cancela na
+  Stripe) e os meses 2 a 12 do anual são aplicados sob demanda, quando o
+  `billingAccounts/{uid}.reviewAt` venceu, nas rotas que leem plano ou saldo
+  (`GET /catalog`, envio de mensagem, `GET /me` e `/billing`), e pelos eventos
+  da Stripe. Cada mês do anual vale 3 meses contados do início dele. Quem não
+  abre o app depois da carência tem a assinatura cancelada pela própria Stripe
+  (política de inadimplência de 7 dias no painel).
+- **Custo:** uma leitura de `billingAccounts/{uid}` a mais por requisição
+  dessas rotas, e nenhum job do Cloud Scheduler para a cobrança.
+- **Transição:** a Firebase CLI 15.38.0 aborta o deploy não interativo do
+  codebase (`--only functions:ai-chat`) quando o projeto tem funções removidas
+  do código, porque pediria confirmação para apagá-las. O workflow passa a
+  publicar filtrado por função (`--only functions:ai-chat:api,…`, sem
+  `--force`), o que não toca nas antigas. A lista acompanha as exportações do
+  `functions/src/index.ts`, e o `cicd-workflow.spec.ts` falha se divergirem.
+  Ordem em produção, aprovada pelo Vinicius: IAM; deploy da `main`; apagar a
+  `revisarAssinaturas`; trocar o endpoint na Stripe e configurar o
+  cancelamento em 7 dias; apagar a `stripeWebhook`; apagar a `chatApi`
+  (README, "Cobrança pela Stripe"). Apagadas as antigas, um PR futuro pode
+  voltar ao `--only functions:ai-chat` do codebase inteiro.

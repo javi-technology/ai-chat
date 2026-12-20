@@ -42,7 +42,7 @@ export interface Reservation {
   expiresAt: Timestamp;
 }
 
-/** Timeout da `chatApi` (ADR 0001). */
+/** Timeout da `api` (ADR 0001). */
 const CHAT_TIMEOUT_MS = 900_000;
 /** Margem depois do timeout antes de a reconciliação assumir a reserva. */
 const EXPIRATION_MARGIN_MS = 120_000;

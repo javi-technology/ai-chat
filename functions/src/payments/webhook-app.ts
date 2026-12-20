@@ -1,7 +1,7 @@
-import express, { type Express } from 'express';
+import express, { Router } from 'express';
 import { logger } from 'firebase-functions';
 import Stripe from 'stripe';
-import { billingDisabledError, errorHandler, invalidSignatureError } from '../errors';
+import { billingDisabledError, invalidSignatureError } from '../errors';
 import { processStripeEvent, type WebhookDeps } from './webhook';
 
 /** Confere a assinatura do evento e o devolve; lança se for inválida. */
@@ -20,18 +20,19 @@ export function stripeEventVerifier(secret: () => string): VerifyStripeEvent {
   return (rawBody, signature) => Stripe.webhooks.constructEvent(rawBody, signature, secret());
 }
 
-/**
- * App da função `stripeWebhook` (#10). A Stripe exige o corpo cru para a
- * assinatura: nas Functions ele vem em `req.rawBody`; fora delas, o
- * `express.raw` o lê. Erro no processamento responde 5xx e a Stripe entrega
- * o evento de novo; nada do payload vai para o log.
- */
-export function createWebhookApp(deps: WebhookAppDeps): Express {
-  const app = express();
-  app.disable('x-powered-by');
-  app.use(express.raw({ type: '*/*', limit: '1mb' }));
+/** Rota do webhook da Stripe dentro da função `api` (#111). */
+export const STRIPE_WEBHOOK_PATH = '/webhooks/stripe';
 
-  app.post('/', async (req, res) => {
+/**
+ * Webhook da Stripe (#10), servido pela função `api` desde a #111. Montado
+ * antes do CORS e do `express.json()` do app: só a Stripe chama, e a
+ * assinatura exige o corpo cru. Nas Functions ele vem em `req.rawBody`; fora
+ * delas, o `express.raw` o lê. Erro no processamento responde 5xx e a Stripe
+ * entrega o evento de novo; nada do payload vai para o log.
+ */
+export function stripeWebhookRoutes(deps: WebhookAppDeps): Router {
+  const router = Router();
+  router.post(STRIPE_WEBHOOK_PATH, express.raw({ type: '*/*', limit: '1mb' }), async (req, res) => {
     if (!deps.billingEnabled()) throw billingDisabledError();
     const signature = req.get('Stripe-Signature');
     const fromFunctions = (req as { rawBody?: unknown }).rawBody;
@@ -51,7 +52,5 @@ export function createWebhookApp(deps: WebhookAppDeps): Express {
     const outcome = await processStripeEvent(deps, event);
     res.json({ received: true, outcome });
   });
-
-  app.use(errorHandler);
-  return app;
+  return router;
 }

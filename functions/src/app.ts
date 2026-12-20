@@ -10,8 +10,9 @@ import { corsFor } from './cors';
 import { errorHandler } from './errors';
 import { adminRoutes } from './payments/admin-routes';
 import type { StripeGateway } from './payments/gateway';
-import { cancelSubscriptionOnDeletion } from './payments/accounts';
+import { cancelSubscriptionOnDeletion, reviewAccount } from './payments/accounts';
 import { billingRoutes } from './payments/routes';
+import { stripeWebhookRoutes, type VerifyStripeEvent } from './payments/webhook-app';
 
 /** Dependências externas do app, injetadas para os testes. */
 export interface AppDeps {
@@ -44,6 +45,11 @@ export interface AppDeps {
     enabled: () => boolean;
     /** Origem do site, para os retornos do checkout e do portal. */
     appBaseUrl: string;
+    /**
+     * Confere a assinatura do evento do webhook (`STRIPE_WEBHOOK_SECRET`).
+     * Ausente, nenhum evento é aceito.
+     */
+    verifyEvent?: VerifyStripeEvent;
   };
 }
 
@@ -65,7 +71,12 @@ function disabledGateway(): StripeGateway {
   };
 }
 
-/** App Express servido pela função `chatApi`. */
+/** Sem cobrança configurada, nenhum evento do webhook é aceito. */
+const rejectEvent: VerifyStripeEvent = () => {
+  throw new Error('Cobrança não configurada.');
+};
+
+/** App Express servido pela função `api`. */
 export function createApp({
   db,
   verifyIdToken,
@@ -78,11 +89,28 @@ export function createApp({
   protectedValues = () => [],
   now = () => new Date(),
   allowedOrigins = [],
-  billing = { gateway: disabledGateway(), enabled: () => false, appBaseUrl: '' },
+  billing = {
+    gateway: disabledGateway(),
+    enabled: () => false,
+    appBaseUrl: '',
+  },
 }: AppDeps): Express {
   const app = express();
   app.disable('x-powered-by');
+  // Webhook da Stripe (#111): antes do CORS (só a Stripe chama) e do
+  // `express.json()` (a assinatura confere o corpo cru).
+  app.use(
+    stripeWebhookRoutes({
+      db,
+      gateway: billing.gateway,
+      now,
+      verifyEvent: billing.verifyEvent ?? rejectEvent,
+      billingEnabled: billing.enabled,
+    }),
+  );
   app.use(corsFor(allowedOrigins));
+  // Revisão sob demanda da conta (#111), no lugar da antiga função agendada.
+  const review = (uid: string) => reviewAccount({ db, gateway: billing.gateway }, uid, now);
   // Folga para `MAX_MESSAGE_CHARS` em UTF-8; acima disso, 413 MESSAGE_TOO_LONG.
   // No envio de mensagem, 2 MB: cabe também a imagem de até 700 KB em base64 (#83).
   // O parser geral pula o corpo já lido pelo da rota.
@@ -102,6 +130,7 @@ export function createApp({
       now,
       cancelSubscription: (uid) =>
         cancelSubscriptionOnDeletion({ db, gateway: billing.gateway }, uid, now()),
+      reviewAccount: review,
     }),
   );
   app.use(authEmailRoutes({ db, verifyIdToken, ipHashSecret, now, sendOobEmail }));
@@ -117,6 +146,7 @@ export function createApp({
       ...(safetyFetch ? { safetyFetch } : {}),
       protectedValues,
       billingEnabled: billing.enabled,
+      reviewAccount: review,
     }),
   );
 
@@ -128,6 +158,7 @@ export function createApp({
       gateway: billing.gateway,
       billingEnabled: billing.enabled,
       appBaseUrl: billing.appBaseUrl,
+      reviewAccount: review,
     }),
   );
   app.use(adminRoutes({ db, verifyIdToken, now, gateway: billing.gateway }));

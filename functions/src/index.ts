@@ -10,10 +10,10 @@ import { reconcileReservations as reconcile } from './billing/reconciliation';
 import { runModelSync } from './catalog/sync';
 import { getDb } from './firestore/db';
 import { fetchGenerationCost } from './openrouter/generation';
-import { cancelSubscriptionOnDeletion, reviewDueAccounts } from './payments/accounts';
+import { cancelSubscriptionOnDeletion } from './payments/accounts';
 import { isBillingEnabled } from './payments/flag';
 import { lazyStripeGateway } from './payments/gateway';
-import { createWebhookApp, stripeEventVerifier } from './payments/webhook-app';
+import { stripeEventVerifier } from './payments/webhook-app';
 import { deploymentProtectedValues } from './safety/deployment-values';
 
 setGlobalOptions({ region: 'us-central1' });
@@ -28,7 +28,7 @@ const ipHashSecret = defineSecret('IP_HASH_SECRET');
 const safetyApiKey = defineSecret('OPENROUTER_SAFETY_API_KEY');
 /**
  * Cobrança (#10): chave secreta da Stripe e segredo de assinatura do endpoint
- * do webhook. Precisam existir no Secret Manager antes do deploy, mesmo com
+ * do webhook (rota `POST /webhooks/stripe` da API desde a #111). Precisam existir no Secret Manager antes do deploy, mesmo com
  * a cobrança desligada (`BILLING_ENABLED`, variável de ambiente das Functions).
  */
 const stripeSecretKey = defineSecret('STRIPE_SECRET_KEY');
@@ -77,9 +77,9 @@ const ALLOWED_ORIGINS = [
  * Configuração do ADR 0001: 15 min de timeout (raciocínio longo), stream é
  * espera de rede (dezenas de conversas por instância).
  */
-export const chatApi = onRequest(
+export const api = onRequest(
   {
-    secrets: [ipHashSecret, openrouterApiKey, safetyApiKey, stripeSecretKey],
+    secrets: [ipHashSecret, openrouterApiKey, safetyApiKey, stripeSecretKey, stripeWebhookSecret],
     timeoutSeconds: 900,
     concurrency: 80,
     cpu: 1,
@@ -97,47 +97,19 @@ export const chatApi = onRequest(
         safetyApiKey: safetyApiKey.value(),
         ipHashSecret: ipHashSecret.value(),
         stripeSecretKey: stripeSecretKey.value(),
+        stripeWebhookSecret: stripeWebhookSecret.value(),
         projectId: projectID.value(),
         hosts: HOSTING_ORIGINS.map((origin) => new URL(origin).host),
       }),
     sendOobEmail: adminOobSender(() => projectID.value()),
     allowedOrigins: ALLOWED_ORIGINS,
-    billing: { gateway: stripe, enabled: billingEnabled, appBaseUrl: APP_BASE_URL },
+    billing: {
+      gateway: stripe,
+      enabled: billingEnabled,
+      appBaseUrl: APP_BASE_URL,
+      verifyEvent: stripeEventVerifier(() => stripeWebhookSecret.value()),
+    },
   }),
-);
-
-/**
- * Webhook da Stripe (#10): URL cadastrada no painel da Stripe. Só a Stripe
- * chama, sem CORS; a assinatura do evento é conferida com o segredo do
- * endpoint.
- */
-export const stripeWebhook = onRequest(
-  { secrets: [stripeSecretKey, stripeWebhookSecret], concurrency: 80, memory: '256MiB' },
-  createWebhookApp({
-    db: getDb(),
-    gateway: stripe,
-    now: () => new Date(),
-    verifyEvent: stripeEventVerifier(() => stripeWebhookSecret.value()),
-    billingEnabled,
-  }),
-);
-
-/**
- * De hora em hora (#10): rebaixa ao fim da carência de 7 dias, do período
- * cancelado ou da concessão manual, mesmo sem evento da Stripe. Uma rodada
- * por vez; o que falhar fica para a próxima hora.
- */
-export const revisarAssinaturas = onSchedule(
-  {
-    schedule: '15 * * * *',
-    timeZone: SCHEDULE_TIME_ZONE,
-    secrets: [stripeSecretKey],
-    maxInstances: 1,
-    concurrency: 1,
-  },
-  async () => {
-    await reviewDueAccounts({ db: getDb(), gateway: stripe }, new Date());
-  },
 );
 
 /**

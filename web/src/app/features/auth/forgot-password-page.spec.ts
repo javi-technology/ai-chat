@@ -23,7 +23,7 @@ async function render() {
 }
 
 describe('ForgotPasswordPage', () => {
-  it('pede o link de nova senha à chatApi', async () => {
+  it('pede o link de nova senha à api', async () => {
     const { api, fixture, root } = await render();
 
     buttonByText(root, 'Enviar link').click();

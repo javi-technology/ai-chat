@@ -3,7 +3,7 @@ import type { FirebaseOptions } from 'firebase/app';
 
 /** Configuração do app por ambiente (`src/environments`). */
 export interface AppEnvironment {
-  /** URL base da função `chatApi`, chamada direto (não pelo Hosting). */
+  /** URL base da função `api`, chamada direto (não pelo Hosting). */
   apiBaseUrl: string;
   /** Configuração pública do app web no Firebase (não é segredo). */
   firebase: FirebaseOptions;

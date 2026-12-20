@@ -178,7 +178,7 @@ PLAN_UNAVAILABLE`/`MODEL_UNAVAILABLE`. No emulador, `npm run seed:emulator
 - **Web do chat**: conversas, mensagens e saldo vêm do Firestore em tempo real
   (`ChatData`, rules só de leitura do dono); catálogo e envio pela API
   (`ChatApi`, `fetch` com `AbortController` no envio).
-- Configuração da `chatApi` (timeout 900 s, concorrência 80, 1 vCPU, 512 MiB)
+- Configuração da `api` (a antiga `chatApi`, renomeada na #111; timeout 900 s, concorrência 80, 1 vCPU, 512 MiB)
   está no `index.ts`, conforme o ADR. O CORS das origens do Hosting fica em
   `functions/src/cors.ts`.
 - **Autenticação (desde a #8)**: rota do chat usa `requireAiChatUser`
@@ -209,7 +209,10 @@ PLAN_UNAVAILABLE`/`MODEL_UNAVAILABLE`. No emulador, `npm run seed:emulator
   atualizar a proteção. As invariantes ficam em
   `functions/src/ops/cicd-workflow.spec.ts`; ao mexer no workflow, rode também
   o `actionlint`. A versão segue o tipo do commit (`feat` → minor, `!` ou
-  `BREAKING CHANGE:` → major, o resto → patch).
+  `BREAKING CHANGE:` → major, o resto → patch). Desde a #111 o deploy das
+  Functions é filtrado por função (`--only functions:ai-chat:<nome>,…`): função
+  nova exportada no `index.ts` entra também nessa lista, senão o teste falha
+  (motivo e volta ao codebase inteiro no README, "Troca para a `api`").
 - **Rate limit e abuso (bloco 6, desde a #8)**: a rota de mensagem do chat
   usa `requireAiChatUser` seguido de `rateLimitMessages`
   (`functions/src/abuse/rate-limit.ts`), com um `MemoryRateLimiter` criado no
@@ -250,7 +253,8 @@ PLAN_UNAVAILABLE`/`MODEL_UNAVAILABLE`. No emulador, `npm run seed:emulator
   Stripe"). O deploy gera `functions/.env.aichat-a7bbe` (não versionado) a
   partir da variável de repositório `BILLING_ENABLE`: só `true` liga. O cliente Stripe é o `StripeGateway` injetado (`gateway.ts`); nos
   testes, sempre o `fakeGateway` de `functions/src/testing/stripe.ts`, nunca a
-  API real. O webhook (`stripeWebhook`, `webhook-app.ts` e `webhook.ts`) confere
+  API real. O webhook (rota `POST /webhooks/stripe` da `api` desde a #111, antes do CORS e
+  do `express.json()`; `webhook-app.ts` e `webhook.ts`) confere
   a assinatura, registra cada evento em `stripeEvents/{id}` (replay) e só aplica
   estado de assinatura com `created` igual ou mais novo (`syncSubscription`).
   O plano efetivo sai de `resolveEntitlement` (`entitlement.ts`): concessão
@@ -259,9 +263,13 @@ PLAN_UNAVAILABLE`/`MODEL_UNAVAILABLE`. No emulador, `npm run seed:emulator
   em `users/{uid}.planId` com `planSource`. Assinante `stripe` recebe a
   franquia no `invoice.paid` de cada ciclo (`allowance-<assinatura>-<dia>`),
   não por mês civil (`ensureAllowance` pula); no anual, um mês por vez
-  (`annual.ts`, `annualCycle` na conta). A `revisarAssinaturas` (de hora em
-  hora) rebaixa sem evento, concede o mês do anual e cancela na Stripe no fim
-  da carência. Recarga de R$ 10 a R$ 500 convertida pelo `pointsPerBrl` da
+  (`annual.ts`, `annualCycle` na conta). Sem função agendada (#111): o
+  `reviewAccount` (`accounts.ts`), chamado no `GET /catalog`, no envio, no
+  `GET /me` e nas rotas de `/billing` quando o `reviewAt` venceu, rebaixa no
+  fim do período cancelado e da concessão, cancela na Stripe no fim da carência
+  e concede os meses do anual já iniciados (`creditDueAnnualMonths`, validade
+  contada do início do mês); o evento da assinatura concede esses meses antes
+  de mudar o estado. Recarga de R$ 10 a R$ 500 convertida pelo `pointsPerBrl` da
   versão gravada no checkout (`creditStripeTopUp`). Cada pagamento fica em
   `stripePayments/{paymentIntentId}` (`charges.ts`); reembolso (só a equipe,
   `POST /admin/refunds`, CDC) e contestação passam por `reversePayment`, que

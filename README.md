@@ -48,8 +48,9 @@ npm run emulators        # builda as Functions e sobe os emuladores
 ```
 
 A API responde em
-`http://localhost:5001/aichat-a7bbe/us-central1/chatApi/health`. Em produção a
-`chatApi` fica em `https://us-central1-aichat-a7bbe.cloudfunctions.net/chatApi`:
+`http://localhost:5001/aichat-a7bbe/us-central1/api/health`. Em produção a
+`api` fica em `https://us-central1-aichat-a7bbe.cloudfunctions.net/api` (até a
+#111 se chamava `chatApi`):
 as Functions rodam em `us-central1`, perto do banco `(default)`, que fica na
 multirregião `nam5` (local do banco, não região das Functions).
 
@@ -124,9 +125,9 @@ ligar, nesta ordem:
    Pix habilitado (só a recarga usa) e o Customer Portal configurado só para
    trocar o cartão (sem cancelar nem trocar plano: isso passa pela API, para
    valer na renovação).
-2. **Endpoint do webhook** apontando para a função `stripeWebhook`
-   (`https://us-central1-aichat-a7bbe.cloudfunctions.net/stripeWebhook`), com
-   os eventos `checkout.session.completed`,
+2. **Endpoint do webhook** apontando para a rota `POST /webhooks/stripe` da
+   `api` (`https://us-central1-aichat-a7bbe.cloudfunctions.net/api/webhooks/stripe`,
+   desde a #111), com os 9 eventos `checkout.session.completed`,
    `checkout.session.async_payment_succeeded` (Pix da recarga),
    `customer.subscription.created`, `customer.subscription.updated`,
    `customer.subscription.deleted`, `invoice.paid`, `invoice.payment_failed`,
@@ -136,9 +137,9 @@ ligar, nesta ordem:
    Secret Manager, com `secretAccessor` para a conta de runtime. Eles precisam
    existir **antes do deploy da #10**, mesmo com a cobrança desligada (pode ser
    um valor provisório, como `desligado`), senão o deploy das Functions falha.
-   A `STRIPE_SECRET_KEY` também vai para a `revisarAssinaturas` (cancela a
-   assinatura no fim da carência) e a `completeAccountDeletions` (cancela a de
-   quem excluiu a conta).
+   Os dois vão para a `api` (o webhook vive nela desde a #111); a
+   `STRIPE_SECRET_KEY` também vai para a `completeAccountDeletions` (cancela a
+   assinatura de quem excluiu a conta).
 4. **Preços nos planos**: `functions/scripts/update-plan-prices.ts` grava os
    preços da #10 e os ids dos preços da Stripe em `plans/{plus,pro}`. Sem
    `--apply` só mostra o que mudaria; com `--apply --project aichat-a7bbe`
@@ -148,9 +149,57 @@ ligar, nesta ordem:
    a recarga responde `503 TOP_UP_RATE_UNAVAILABLE`. Para mudar o fator, crie
    uma versão nova do documento e aponte o `config/billing` para ela: o checkout
    em andamento credita pela versão em que foi aberto.
-6. Variável de repositório `BILLING_ENABLE=true` e um novo deploy (o passo do
+6. **Cancelamento automático por inadimplência**: em Billing → Revenue
+   recovery (Smart Retries / assinaturas inadimplentes), cancelar a assinatura
+   ao fim de **7 dias** sem pagamento. Cobre quem não abre o app depois da
+   carência; quem abre já é rebaixado e tem a assinatura cancelada pela
+   revisão sob demanda (abaixo).
+7. Variável de repositório `BILLING_ENABLE=true` e um novo deploy (o passo do
    deploy grava `BILLING_ENABLED=true` no `functions/.env.aichat-a7bbe`). Para
    desligar, mude a variável para outro valor (ou apague-a) e faça outro deploy.
+
+**Revisão sob demanda (#111).** Não há função agendada para a assinatura: o
+`GET /catalog`, o envio de mensagem (`POST /messages` e
+`POST /conversations/:id/messages`), o `GET /me` e as rotas de `/billing`
+revisam a conta quando o `billingAccounts/{uid}.reviewAt` venceu. Rebaixam para
+o Free no fim do período cancelado e da concessão manual, cancelam na Stripe e
+rebaixam no fim da carência de 7 dias e concedem, em ordem, os meses do plano
+anual já iniciados (`allowance-<assinatura>-<mês>`, validade de 3 meses contada
+do início de cada mês, teto de 2×). Os eventos da Stripe seguem aplicando o
+estado da assinatura; antes de mudá-lo, concedem os meses do anual já iniciados.
+
+**Troca para a `api` (#111), no painel da Stripe e no Firebase.** A Firebase
+CLI 15.38.0 aborta o deploy não interativo de um codebase (`--only
+functions:ai-chat`) quando o projeto tem funções que saíram do código: ela
+pede confirmação para apagá-las e, com `--non-interactive` e sem `--force`,
+recusa. Por isso o workflow publica as Functions filtradas por função
+(`--only functions:ai-chat:api,functions:ai-chat:reconcileReservations,…`), o
+que publica a `api`, atualiza as demais e não toca nas antigas (`chatApi`,
+`stripeWebhook` e `revisarAssinaturas`), que ficam no ar até serem apagadas à
+mão. A lista do workflow precisa acompanhar as exportações de
+`functions/src/index.ts`: o `functions/src/ops/cicd-workflow.spec.ts` falha se
+houver função exportada fora dela ou nome nela que não é exportado. Ordem em
+produção:
+
+1. IAM: antes do deploy, as permissões de que ele precisa (a `api` é função
+   HTTPS nova; ver "Antes do primeiro deploy").
+2. Deploy da `main` pelo workflow (aprovação no environment `production`).
+3. Apagar a `revisarAssinaturas` (e o job dela no Cloud Scheduler, se ficar).
+4. Na Stripe, em Developers → Webhooks, trocar a URL do endpoint de
+   `…/stripeWebhook` para
+   `https://us-central1-aichat-a7bbe.cloudfunctions.net/api/webhooks/stripe`,
+   mantendo os 9 eventos acima, e conferir uma entrega com `200`. Se criar um
+   endpoint novo em vez de editar o atual, grave o `whsec_…` novo em
+   `STRIPE_WEBHOOK_SECRET` no Secret Manager. Configurar também o cancelamento
+   automático em 7 dias (passo 6 acima).
+5. Apagar a `stripeWebhook`, com o endpoint novo ativo na Stripe.
+6. Apagar a `chatApi`, por último, com o Hosting novo no ar e estável (abas
+   abertas na versão antiga ainda chamam a `chatApi`).
+
+Cada função sai com
+`npx firebase functions:delete <nome> --region us-central1 --project aichat-a7bbe`.
+Apagadas as três, um PR futuro pode voltar ao `--only functions:ai-chat` do
+codebase inteiro (e retirar o teste da lista).
 
 Coleções novas, só das Functions (as rules negam tudo ao cliente):
 `billingAccounts/{uid}` (assinatura, concessão manual e plano efetivo),
@@ -427,8 +476,10 @@ de uma etapa barra as seguintes):
   Firestore Admin a cada 15 s até todos os índices do arquivo ficarem `READY` e
   os TTLs `ACTIVE`. Falha com a lista do que faltou após 20 min, ou na hora em
   `NEEDS_REPAIR`. O token vem do `gcloud` e não é impresso;
-- `functions:ai-chat` (região `us-central1`, pelo `setGlobalOptions` do
-  `functions/src/index.ts`), com o `functions/.env.aichat-a7bbe` gerado logo
+- as Functions do codebase `ai-chat`, filtradas por função desde a #111
+  (`--only functions:ai-chat:<função>,…`, uma por exportação do
+  `functions/src/index.ts`; ver [Cobrança pela Stripe](#cobrança-pela-stripe-10),
+  "Troca para a `api`"), na região `us-central1` (pelo `setGlobalOptions`), com o `functions/.env.aichat-a7bbe` gerado logo
   antes a partir da variável `BILLING_ENABLE` (ver
   [Cobrança pela Stripe](#cobrança-pela-stripe-10));
 - checkpoint da API: `GET /catalog` sem token precisa responder
@@ -494,7 +545,7 @@ teste `functions/src/ops/cicd-workflow.spec.ts`.
   | `roles/serviceusage.serviceUsageConsumer` | a CLI confere se as APIs estão ativas (não ativa nada)                                                                  |
 
   **Só no primeiro deploy de cada função HTTPS nova** (a `chatApi` e, na #10,
-  a `stripeWebhook`): a CLI recusa publicar função HTTPS nova sem
+  a `stripeWebhook`; na #111, a `api`): a CLI recusa publicar função HTTPS nova sem
   `cloudfunctions.functions.setIamPolicy` e precisa de
   `run.services.setIamPolicy` para deixá-la pública. Nesse deploy, use
   `roles/cloudfunctions.admin` no lugar de `cloudfunctions.developer` e

@@ -374,18 +374,22 @@ jobs:
           fi
           printf 'BILLING_ENABLED=%s\n' "$billing" > "functions/.env.${FIREBASE_PROJECT}"
 
+      # Filtrado por função (#111): o CLI aborta o deploy não interativo do
+      # codebase inteiro enquanto existirem no projeto as funções removidas do
+      # código. A lista acompanha as exportações de functions/src/index.ts
+      # (cicd-workflow.spec.ts confere); sem --force, nada é apagado.
       - name: Deploy das Functions
         run: >-
           npx --no-install firebase deploy
           --project "$FIREBASE_PROJECT" --non-interactive
-          --only functions:ai-chat
+          --only functions:ai-chat:api,functions:ai-chat:reconcileReservations,functions:ai-chat:completeAccountDeletions,functions:ai-chat:sincronizarModelos
 
       # Checkpoint antes do site: a API responde e rejeita quem não está
       # autenticado (401 UNAUTHENTICATED). Não envia nem imprime credencial.
       - name: Validar a API publicada
         timeout-minutes: 5
         run: |
-          url="https://us-central1-${FIREBASE_PROJECT}.cloudfunctions.net/chatApi/catalog"
+          url="https://us-central1-${FIREBASE_PROJECT}.cloudfunctions.net/api/catalog"
           for attempt in 1 2 3 4 5 6; do
             status=$(curl -sS -o response.json -w '%{http_code}' "$url" || true)
             if [ "$status" = "401" ] && grep -q '"UNAUTHENTICATED"' response.json; then

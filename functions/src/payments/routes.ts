@@ -11,7 +11,7 @@ import {
   type CheckoutResponse,
 } from '@ai-chat/shared';
 import { detectAutomation } from '../abuse/rate-limit';
-import { requireAiChatUser } from '../account/require-user';
+import { requireAiChatUser, type ReviewAccount } from '../account/require-user';
 import { currentUser, type VerifyIdToken } from '../auth/authenticate';
 import { readCurrentTopUpRate } from '../billing/conversion-rate';
 import { readPlan } from '../catalog/catalog';
@@ -43,6 +43,8 @@ export interface BillingRoutesDeps {
   billingEnabled: () => boolean;
   /** Origem do site, para os retornos do checkout e do portal. */
   appBaseUrl: string;
+  /** Revisão sob demanda da conta (#111), antes de cada rota de cobrança. */
+  reviewAccount: ReviewAccount;
 }
 
 function iso(ms: number | null): string | null {
@@ -85,10 +87,11 @@ export function billingRoutes({
   gateway,
   billingEnabled,
   appBaseUrl,
+  reviewAccount,
 }: BillingRoutesDeps): Router {
   const router = Router();
   const user = [
-    ...requireAiChatUser({ db, verifyIdToken, requirePhone: false }),
+    ...requireAiChatUser({ db, verifyIdToken, requirePhone: false, reviewAccount }),
     detectAutomation({ db, now }),
   ];
   const enabled = () => {

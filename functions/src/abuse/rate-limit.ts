@@ -110,7 +110,7 @@ function emailKey(email: string, secret: string): string {
 }
 
 /**
- * Limite dos e-mails do Auth pedidos à `chatApi` (nova senha e reenvio da
+ * Limite dos e-mails do Auth pedidos à `api` (nova senha e reenvio da
  * verificação): por IP e por e-mail, por hora, em `config/rateLimits.authEmail`.
  * Recusa com `429 RATE_LIMITED` e `Retry-After`.
  */

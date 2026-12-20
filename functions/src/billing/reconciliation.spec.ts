@@ -1,7 +1,13 @@
 import { Timestamp } from 'firebase-admin/firestore';
 import { logger } from 'firebase-functions';
 import type { GenerationResult } from '../openrouter/generation';
-import { clearReservations, testDb, seedConversionRate, testUid } from '../testing/firestore';
+import {
+  CONTENTION_TIMEOUT_MS,
+  clearReservations,
+  testDb,
+  seedConversionRate,
+  testUid,
+} from '../testing/firestore';
 import { creditTopUp, readWallet } from './credits';
 import {
   LOOKUP_CONCURRENCY,
@@ -191,24 +197,29 @@ describe('reconcileReservations', () => {
     expect(await readWallet(db, uid)).toMatchObject({ heldMicropoints: 600 });
   });
 
-  it('rodadas simultâneas sem custo contam cada tentativa e alertam no limite', async () => {
-    const { uid, requestId } = await openReservation();
-    const generationId = `gen-concorrente-${uid}`;
-    await markPendingCost(db, { uid, requestId, generationId, deliveredText: true });
-    const lookup = lookupReturning({});
-    const errorLog = vi.spyOn(logger, 'error');
+  // Duas rodadas no mesmo instante disputam a reserva de propósito.
+  it(
+    'rodadas simultâneas sem custo contam cada tentativa e alertam no limite',
+    { timeout: CONTENTION_TIMEOUT_MS },
+    async () => {
+      const { uid, requestId } = await openReservation();
+      const generationId = `gen-concorrente-${uid}`;
+      await markPendingCost(db, { uid, requestId, generationId, deliveredText: true });
+      const lookup = lookupReturning({});
+      const errorLog = vi.spyOn(logger, 'error');
 
-    await Promise.all([
-      reconcileReservations(db, { now: NOW, lookup, maxAttempts: 2 }),
-      reconcileReservations(db, { now: NOW, lookup, maxAttempts: 2 }),
-    ]);
+      await Promise.all([
+        reconcileReservations(db, { now: NOW, lookup, maxAttempts: 2 }),
+        reconcileReservations(db, { now: NOW, lookup, maxAttempts: 2 }),
+      ]);
 
-    expect(await reservation(uid, requestId)).toMatchObject({ attempts: 2 });
-    expect(errorLog).toHaveBeenCalledWith(
-      'billing.reconciliation_without_cost',
-      expect.objectContaining({ generationId, attempts: 2 }),
-    );
-  });
+      expect(await reservation(uid, requestId)).toMatchObject({ attempts: 2 });
+      expect(errorLog).toHaveBeenCalledWith(
+        'billing.reconciliation_without_cost',
+        expect.objectContaining({ generationId, attempts: 2 }),
+      );
+    },
+  );
 
   it('não conta tentativa em reserva que outra rodada acertou no meio', async () => {
     const { uid, requestId } = await openReservation();

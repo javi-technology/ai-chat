@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { Firestore } from 'firebase-admin/firestore';
 import { estimateContextTokens, type PlanId } from '@ai-chat/shared';
-import { fakeGateway } from './stripe';
+import { fakeGateway, type FakeGateway } from './stripe';
 import { createApp } from '../app';
 import { GENERATOR_POLICY } from '../safety/policy';
 import { fakeIdToken, fakeVerifyIdToken } from './auth';
@@ -76,14 +76,17 @@ export function chatApp(
     protectedValues = [],
     now = () => new Date(),
     billingEnabled = false,
+    gateway = fakeGateway(),
   }: {
     fetch?: typeof globalThis.fetch;
     safetyFetch?: typeof globalThis.fetch;
     safetyApiKey?: string;
     protectedValues?: readonly string[];
     now?: () => Date;
-    /** `BILLING_ENABLED` (#10); o gateway é sempre o falso. */
+    /** `BILLING_ENABLED` (#10); o gateway é sempre um falso. */
     billingEnabled?: boolean;
+    /** Stripe falsa, para conferir as chamadas (#111). */
+    gateway?: FakeGateway;
   } = {},
 ) {
   return createApp({
@@ -101,6 +104,6 @@ export function chatApp(
       (() => Promise.reject(new Error('O classificador real nunca é chamado nos testes.'))),
     protectedValues: () => protectedValues,
     now,
-    billing: { gateway: fakeGateway(), enabled: () => billingEnabled, appBaseUrl: 'https://x' },
+    billing: { gateway, enabled: () => billingEnabled, appBaseUrl: 'https://x' },
   });
 }

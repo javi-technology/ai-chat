@@ -7,9 +7,9 @@ import { readFileSync } from 'node:fs';
 const production = readFileSync('src/environments/environment.ts', 'utf8');
 
 describe('environment de produção', () => {
-  it('aponta para a chatApi em us-central1 no projeto aichat-a7bbe sem emulador', () => {
+  it('aponta para a api em us-central1 no projeto aichat-a7bbe sem emulador', () => {
     expect(production).toContain(
-      "apiBaseUrl: 'https://us-central1-aichat-a7bbe.cloudfunctions.net/chatApi'",
+      "apiBaseUrl: 'https://us-central1-aichat-a7bbe.cloudfunctions.net/api'",
     );
     expect(production).toContain("projectId: 'aichat-a7bbe'");
     expect(production).toContain('useEmulators: false');

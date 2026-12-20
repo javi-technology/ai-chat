@@ -84,3 +84,13 @@ export function contendedTransactionTimeoutMs(): number {
   }
   return Math.ceil(total);
 }
+
+/**
+ * Tempo-limite dos testes que disputam o mesmo documento de propósito
+ * (transações simultâneas). No emulador, cada rodada de disputa custa a
+ * espera da trava (~2 s) mais o recuo do SDK antes da nova tentativa (1 s no
+ * mínimo): medido em ~3 s isolado e perto dos 5 s padrão do Vitest com a
+ * suíte inteira (#111). Cobre a disputa esperada; não é laço sem fim, porque
+ * o SDK desiste depois de 5 tentativas.
+ */
+export const CONTENTION_TIMEOUT_MS = 15_000;

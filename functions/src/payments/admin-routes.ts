@@ -23,7 +23,7 @@ import {
   refundNotEligibleError,
   refundWindowExpiredError,
 } from '../errors';
-import { billingAccountRef, updateAccount } from './accounts';
+import { billingAccountRef, creditDueAnnualMonths, updateAccount } from './accounts';
 import { resolveEntitlement } from './entitlement';
 import { REFUND_WINDOW_MS, readStripePayment, reversePayment } from './charges';
 import type { StripeGateway } from './gateway';
@@ -74,6 +74,9 @@ export function adminRoutes({ db, verifyIdToken, now, gateway }: AdminRoutesDeps
     }
     const actor = currentUser(res);
     const action = planId === null ? 'revoke_plan' : 'grant_plan';
+    // Os meses do anual já iniciados fecham sob a concessão anterior (#111):
+    // conceder, trocar ou revogar não muda o que já começou.
+    await creditDueAnnualMonths(db, uid, at);
     const entitlement = await updateAccount(
       db,
       uid,
