@@ -13,6 +13,16 @@ export interface Version {
 /** Versão inicial quando o repositório ainda não tem tag de versão. */
 const FIRST_VERSION = '1.0.0';
 
+/**
+ * Tipos de commit do padrão `tipo(#N): descrição` (AGENTS.md). O cálculo de
+ * versão só distingue `feat`; a validação do título do PR (`pr-title.ts`)
+ * aceita só estes.
+ */
+export const COMMIT_TYPES = ['feat', 'fix', 'test', 'refactor', 'chore', 'docs', 'style'] as const;
+
+/** Marca de breaking change logo antes dos dois-pontos do cabeçalho. */
+export const BREAKING_MARK = '!';
+
 const TAG = /^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
 const HEADER = /^(\w+)(\([^)]*\))?(!)?:/;
 const BREAKING_FOOTER = /^BREAKING[ -]CHANGE:/m;
@@ -21,7 +31,7 @@ const BREAKING_FOOTER = /^BREAKING[ -]CHANGE:/m;
 export function bumpFor(message: string): Bump {
   const [header = '', ...body] = message.split('\n');
   const match = HEADER.exec(header);
-  if (match?.[3] === '!' || BREAKING_FOOTER.test(body.join('\n'))) return 'major';
+  if (match?.[3] === BREAKING_MARK || BREAKING_FOOTER.test(body.join('\n'))) return 'major';
   return match?.[1] === 'feat' ? 'minor' : 'patch';
 }
 
