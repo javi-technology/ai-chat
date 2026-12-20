@@ -49,6 +49,14 @@ export function applyExpirations(
  * (#111): pacote que venceu antes da volta do usuário não fica na carteira.
  */
 export async function expireDueLots(db: Firestore, uid: string, now: Date): Promise<void> {
+  // Leitura sem trava antes: sem pacote vencido, não abre transação na
+  // carteira (requisições concorrentes da revisão não disputam à toa).
+  const peek = await db.runTransaction((tx) => readWalletInTransaction(tx, db, uid), {
+    readOnly: true,
+  });
+  const lots = walletLots(peek);
+  const { lots: after, writeOffs } = expireLots(lots, peek.heldMicropoints, now.getTime());
+  if (writeOffs.length === 0 && after.length === lots.length) return;
   await db.runTransaction(async (tx) => {
     const wallet = await readWalletInTransaction(tx, db, uid);
     const expired = applyExpirations(tx, db, uid, wallet, now);

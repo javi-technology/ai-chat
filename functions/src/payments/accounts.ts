@@ -1,11 +1,12 @@
 import { Timestamp, type Firestore, type Transaction } from 'firebase-admin/firestore';
 import { logger } from 'firebase-functions';
 import { expireDueLots } from '../billing/expiration';
+import { ledgerEntryRef } from '../billing/ledger';
 import { errorLogFields } from '../error-log';
 import { planIdSchema, type PlanId } from '@ai-chat/shared';
 import { annualMonthStarts, nextAnnualMonth, reviewedThrough, type AnnualCycle } from './annual';
 import type { StripeGateway } from './gateway';
-import { creditPlanMonth } from './plan-allowance';
+import { creditPlanMonth, planMonthLotId } from './plan-allowance';
 import {
   GRACE_PERIOD_MS,
   resolveEntitlement,
@@ -89,6 +90,22 @@ function annualMonthEligible(account: BillingAccount, cycle: AnnualCycle, startM
   return resolveEntitlement(atStart, startMs).source === 'stripe';
 }
 
+/** Próxima revisão sob demanda da conta; `null` sem revisão. */
+function nextReviewAt(account: BillingAccount, entitlement: Entitlement): number | null {
+  return earliest(
+    earliest(
+      entitlement.reviewAtMs,
+      // Próximo mês do anual ainda não revisado, mesmo que já tenha começado.
+      annualCycleOpen(account)
+        ? nextAnnualMonth(account.annualCycle, reviewedThrough(account.annualCycle))
+        : null,
+    ),
+    // Mesmo com concessão manual vigente, a assinatura em falha precisa ser
+    // cancelada na Stripe no fim da carência.
+    graceEndOf(account.stripe),
+  );
+}
+
 /**
  * Recalcula o plano efetivo e grava a conta e o perfil na transação. Todas as
  * leituras precisam vir antes: lê o perfil aqui e só depois escreve. Sem
@@ -104,18 +121,7 @@ export async function writeAccount(
   const profileRef = db.doc(`users/${uid}`);
   const profile = await tx.get(profileRef);
   const entitlement = resolveEntitlement(account, nowMs);
-  const reviewAtMs = earliest(
-    earliest(
-      entitlement.reviewAtMs,
-      // Próximo mês do anual ainda não revisado, mesmo que já tenha começado.
-      annualCycleOpen(account)
-        ? nextAnnualMonth(account.annualCycle, reviewedThrough(account.annualCycle))
-        : null,
-    ),
-    // Mesmo com concessão manual vigente, a assinatura em falha precisa ser
-    // cancelada na Stripe no fim da carência.
-    graceEndOf(account.stripe),
-  );
+  const reviewAtMs = nextReviewAt(account, entitlement);
   tx.set(billingAccountRef(db, uid), {
     ...account,
     planId: entitlement.planId,
@@ -303,6 +309,9 @@ export async function creditDueAnnualMonths(db: Firestore, uid: string, now: Dat
   if (last === undefined) return;
   for (const start of due) {
     if (!annualMonthEligible(account, cycle, start)) continue;
+    // Mês já lançado por outra requisição: não abre a transação da carteira.
+    const lotId = planMonthLotId(cycle.subscriptionId, start);
+    if ((await ledgerEntryRef(db, uid, `allowance-${lotId}`, 'allowance').get()).exists) continue;
     await creditPlanMonth(db, {
       uid,
       subscriptionId: cycle.subscriptionId,
@@ -316,6 +325,8 @@ export async function creditDueAnnualMonths(db: Firestore, uid: string, now: Dat
   }
   // O que venceu entre o último mês concedido e a volta do usuário sai agora.
   await expireDueLots(db, uid, now);
+  const fresh = ((await billingAccountRef(db, uid).get()).data() ?? {}) as BillingAccount;
+  if (fresh.annualCycle && reviewedThrough(fresh.annualCycle) >= last) return;
   await db.runTransaction(async (tx) => {
     const current = await readBillingAccountInTransaction(tx, db, uid);
     const stored = current.annualCycle;
@@ -366,7 +377,43 @@ export async function reviewAccount(
       logger.error('billing.review_failed', { uid, ...errorLogFields(error) });
     }
   }
-  const entitlement = await db.runTransaction(async (tx) => {
+  const entitlement = await writePlanIfChanged(db, uid, before, canceledId, nowMs);
+  try {
+    await creditDueAnnualMonths(db, uid, now);
+  } catch (error) {
+    logger.error('billing.review_failed', { uid, ...errorLogFields(error) });
+  }
+  return entitlement;
+}
+
+/**
+ * Regrava plano e revisão da conta, salvo quando já estão certos: só o mês
+ * do anual venceu, e `creditDueAnnualMonths` grava a conta. Sem a transação à
+ * toa, requisições concorrentes do mesmo usuário não disputam a conta.
+ */
+async function writePlanIfChanged(
+  db: Firestore,
+  uid: string,
+  before: BillingAccount & { reviewAt?: unknown; planId?: unknown; planSource?: unknown },
+  canceledId: string | null,
+  nowMs: number,
+): Promise<Entitlement> {
+  const expected = resolveEntitlement(before, nowMs);
+  if (canceledId === null && !graceExpired(before.stripe, nowMs)) {
+    const profile = await db.doc(`users/${uid}`).get();
+    const profileSynced =
+      !profile.exists ||
+      (profile.get('planId') === expected.planId && profile.get('planSource') === expected.source);
+    if (
+      before.planId === expected.planId &&
+      before.planSource === expected.source &&
+      reviewAtOf(before) === nextReviewAt(before, expected) &&
+      profileSynced
+    ) {
+      return expected;
+    }
+  }
+  return db.runTransaction(async (tx) => {
     const current = await readBillingAccountInTransaction(tx, db, uid);
     const next =
       canceledId !== null && current.stripe?.subscriptionId === canceledId
@@ -375,12 +422,6 @@ export async function reviewAccount(
     await writeAccount(tx, db, uid, next, nowMs);
     return resolveEntitlement(next, nowMs);
   });
-  try {
-    await creditDueAnnualMonths(db, uid, now);
-  } catch (error) {
-    logger.error('billing.review_failed', { uid, ...errorLogFields(error) });
-  }
-  return entitlement;
 }
 
 /**

@@ -6,7 +6,7 @@ import { readWallet } from '../billing/credits';
 import { addMonths } from '../billing/lots';
 import { walletLots } from '../billing/wallet';
 import { saoPauloDate } from '../billing/period';
-import { seedConversionRate, testDb, testUid } from '../testing/firestore';
+import { CONTENTION_TIMEOUT_MS, seedConversionRate, testDb, testUid } from '../testing/firestore';
 import {
   TEST_PRICES,
   fakeEvent,
@@ -141,21 +141,26 @@ describe('franquia do plano anual, mês a mês, sob demanda (#10, #111)', () => 
     expect(expirations.size).toBeGreaterThan(0);
   });
 
-  it('requisições concorrentes concedem cada mês uma vez só', async () => {
-    const { uid, sub, gateway } = await annualSubscriber();
-    const at = new Date(monthStart(2) + HOUR);
+  // Três revisões no mesmo instante disputam a carteira de propósito.
+  it(
+    'requisições concorrentes concedem cada mês uma vez só',
+    { timeout: CONTENTION_TIMEOUT_MS },
+    async () => {
+      const { uid, sub, gateway } = await annualSubscriber();
+      const at = new Date(monthStart(2) + HOUR);
 
-    await Promise.all([1, 2, 3].map(() => reviewAccount({ db, gateway }, uid, at)));
+      await Promise.all([1, 2, 3].map(() => reviewAccount({ db, gateway }, uid, at)));
 
-    const ledger = await db
-      .collection(`users/${uid}/ledger`)
-      .where('type', '==', 'allowance')
-      .get();
-    expect(ledger.docs.map((d) => d.id).sort()).toEqual(
-      [0, 1, 2].map((k) => `allowance-${sub}-${saoPauloDate(monthStart(k))}_allowance`).sort(),
-    );
-    expect((await db.doc(`wallets/${uid}`).get()).get('franchiseMicropoints')).toBe(2 * PLUS);
-  });
+      const ledger = await db
+        .collection(`users/${uid}/ledger`)
+        .where('type', '==', 'allowance')
+        .get();
+      expect(ledger.docs.map((d) => d.id).sort()).toEqual(
+        [0, 1, 2].map((k) => `allowance-${sub}-${saoPauloDate(monthStart(k))}_allowance`).sort(),
+      );
+      expect((await db.doc(`wallets/${uid}`).get()).get('franchiseMicropoints')).toBe(2 * PLUS);
+    },
+  );
 
   it('falha transitória na concessão do mês não perde o mês: a requisição seguinte credita', async () => {
     const error = vi.spyOn(logger, 'error').mockImplementation(() => undefined);
