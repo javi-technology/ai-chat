@@ -97,6 +97,7 @@ export const api = onRequest(
         safetyApiKey: safetyApiKey.value(),
         ipHashSecret: ipHashSecret.value(),
         stripeSecretKey: stripeSecretKey.value(),
+        stripeWebhookSecret: stripeWebhookSecret.value(),
         projectId: projectID.value(),
         hosts: HOSTING_ORIGINS.map((origin) => new URL(origin).host),
       }),
