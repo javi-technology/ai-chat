@@ -1,5 +1,5 @@
 // Atualiza os documentos plans/plus e plans/pro para os preços da #10
-// (R$ 30 e R$ 90; anual pelo preço de 11 meses) e, se informados, os ids dos
+// (R$ 30 e R$ 90; anual pelo preço de 10 meses, #118) e, se informados, os ids dos
 // preços da Stripe. Muda só esses campos (update), nunca recria o plano.
 // Simulação (só mostra o que mudaria):
 //   node functions/scripts/update-plan-prices.ts

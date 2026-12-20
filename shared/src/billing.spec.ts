@@ -94,7 +94,7 @@ describe('billingStatusSchema (#10)', () => {
           planId: 'plus',
           label: 'Plus',
           priceBrlCents: 3000,
-          annualPriceBrlCents: 33_000,
+          annualPriceBrlCents: 30_000,
           allowancePoints: 5000,
         },
       ],

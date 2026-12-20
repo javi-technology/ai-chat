@@ -12,8 +12,8 @@ describe('planPriceUpdates (#10)', () => {
 
   it('leva os preços da #10 aos documentos plans/plus e plans/pro', () => {
     expect(planPriceUpdates({}, PLAN_DEFINITIONS)).toEqual([
-      { path: 'plans/plus', fields: { priceBrlCents: 3000, annualPriceBrlCents: 33_000 } },
-      { path: 'plans/pro', fields: { priceBrlCents: 9000, annualPriceBrlCents: 99_000 } },
+      { path: 'plans/plus', fields: { priceBrlCents: 3000, annualPriceBrlCents: 30_000 } },
+      { path: 'plans/pro', fields: { priceBrlCents: 9000, annualPriceBrlCents: 90_000 } },
     ]);
   });
 

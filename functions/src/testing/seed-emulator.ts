@@ -22,7 +22,7 @@ const DOCUMENTS: Readonly<Record<string, Record<string, unknown>>> = {
   // Free 30 pts/dia (ceil(10.500.525 × 2857 / 1000) = 30.000.000 µpts), Plus
   // 5.000 pts/mês (5.000.000.002 µpts: 5.000 pts exatos não existem nesse
   // fator) e Pro 16.000 pts/mês (16.000.000.000 µpts). Preços da #10 (R$ 30 e
-  // R$ 90; anual pelo preço de 11 meses); o acúmulo dá validade de 3 meses e teto de 2× aos pagos.
+  // R$ 90; anual pelo preço de 10 meses); o acúmulo dá validade de 3 meses e teto de 2× aos pagos.
   // Modelos de cada plano, um por marca (#92). O id é o do `models/{id}`.
   'plans/free': {
     maxTokens: 1024,
@@ -49,7 +49,7 @@ const DOCUMENTS: Readonly<Record<string, Record<string, unknown>>> = {
     },
     label: 'Plus',
     priceBrlCents: 3000,
-    annualPriceBrlCents: 33_000,
+    annualPriceBrlCents: 30_000,
     accumulation: { validityMonths: 3, capMultiplier: 2 },
   },
   'plans/pro': {
@@ -63,7 +63,7 @@ const DOCUMENTS: Readonly<Record<string, Record<string, unknown>>> = {
     },
     label: 'Pro',
     priceBrlCents: 9000,
-    annualPriceBrlCents: 99_000,
+    annualPriceBrlCents: 90_000,
     accumulation: { validityMonths: 3, capMultiplier: 2 },
   },
   // Preço por milhão de tokens em nano-USD (US$ 1/M = 1e9), contexto e
