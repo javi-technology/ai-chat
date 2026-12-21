@@ -8,26 +8,40 @@
   >
     <img
       [src]="image"
-      alt="Imagem anexada"
+      [alt]="alt()"
       [attr.width]="width()"
       [attr.height]="height()"
       class="block h-auto max-h-64 w-auto max-w-full rounded-lg object-contain"
     />
   </button>
+  @if (generated()) {
+    <div class="mt-2 flex flex-wrap items-center justify-between gap-2">
+      <p class="text-xs text-text-muted">Gerada por IA</p>
+      <ng-container [ngTemplateOutlet]="downloadButton" />
+    </div>
+  }
   @if (open()) {
-    <div
+    <dialog
       #dialog
+      open
       tabindex="-1"
-      role="dialog"
       aria-modal="true"
       aria-label="Imagem em tamanho real"
-      class="fixed inset-0 z-50 flex items-center justify-center bg-backdrop p-4"
+      class="fixed inset-0 z-50 m-0 flex h-dvh max-h-none w-dvw max-w-none flex-col items-center justify-center gap-3 border-0 bg-backdrop p-4 text-text"
     >
       <img
         [src]="image"
-        alt="Imagem anexada em tamanho real"
-        class="max-h-full max-w-full rounded-lg object-contain shadow-xl"
+        [alt]="generated() ? alt() : 'Imagem anexada em tamanho real'"
+        class="min-h-0 max-w-full flex-1 rounded-lg object-contain shadow-xl"
       />
+      @if (generated()) {
+        <div
+          class="flex flex-wrap items-center justify-center gap-3 rounded-lg bg-surface px-3 py-1"
+        >
+          <p class="text-sm text-text">Gerada por IA</p>
+          <ng-container [ngTemplateOutlet]="downloadButton" />
+        </div>
+      }
       <button
         #closeButton
         type="button"
@@ -37,10 +51,21 @@
       >
         <span aria-hidden="true">✕</span>
       </button>
-    </div>
+    </dialog>
   }
 } @else if (url() === null) {
   <p class="text-sm text-text-muted">Imagem indisponível</p>
 } @else {
   <p class="text-sm text-text-muted">Carregando imagem…</p>
 }
+
+<ng-template #downloadButton>
+  <button
+    type="button"
+    data-testid="download-image"
+    class="inline-flex min-h-11 items-center rounded-lg border border-border bg-surface px-3 text-sm font-medium text-text hover:bg-surface-raised focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+    (click)="download()"
+  >
+    Baixar imagem
+  </button>
+</ng-template>
