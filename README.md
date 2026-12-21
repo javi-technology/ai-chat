@@ -302,7 +302,8 @@ acessível é o nome da marca. As marcas pertencem aos seus titulares.
 ### Sincronização do catálogo (`sincronizarModelos`)
 
 Função agendada (#86) que roda todo dia às **03:00 de Brasília**
-(`America/Sao_Paulo`), uma instância por vez, e lê o `GET /api/v1/models` e,
+(`America/Sao_Paulo`), uma instância por vez, com prazo de 120 s (as duas
+consultas de até 30 s cada rodam em sequência antes do lote), e lê o `GET /api/v1/models` e,
 desde a #125, o `GET /api/v1/endpoints/zdr` da OpenRouter (ambos públicos, sem
 chave). Código em `functions/src/catalog/sync.ts`,
 `functions/src/openrouter/models.ts` e `functions/src/openrouter/zdr.ts`.
