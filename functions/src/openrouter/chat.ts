@@ -109,7 +109,7 @@ const ERROR_BODY_TIMEOUT_MS = 1000;
  * Corpo de uma recusa, com teto de tamanho e de tempo: o log não pode segurar
  * a liberação da reserva. Ilegível, cortado ou fora do formato fica sem dado.
  */
-async function readErrorDetail(response: Response): Promise<UpstreamErrorDetail> {
+export async function readErrorDetail(response: Response): Promise<UpstreamErrorDetail> {
   const reader = (response.body as ReadableStream<Uint8Array> | null)?.getReader();
   if (!reader) return toErrorDetail(null);
   const cancel = () => reader.cancel().catch(() => undefined);
@@ -137,7 +137,13 @@ async function readErrorDetail(response: Response): Promise<UpstreamErrorDetail>
 
 /** Único log de erro da OpenRouter no chat: campos e valores fechados (#104). */
 export function logUpstreamError(
-  context: { requestId: string; phase: 'open' | 'stream'; status: number; model: string },
+  context: {
+    requestId: string;
+    /** `image`: a `/api/v1/images` da geração de imagem (#126). */
+    phase: 'open' | 'stream' | 'image';
+    status: number;
+    model: string;
+  },
   { provider, errorCode, errorType }: UpstreamErrorDetail,
 ): void {
   logger.warn('openrouter.upstream_error', {
@@ -149,7 +155,7 @@ export function logUpstreamError(
   });
 }
 
-function upstreamError(status: number): HttpError {
+export function upstreamError(status: number): HttpError {
   // Moderação da OpenRouter ou do provedor (bloco 6).
   if (status === 403) return contentBlockedError();
   // Crédito da conta da OpenRouter acabou: derruba todos (bloco 8).
@@ -243,7 +249,7 @@ function countOrNull(value: unknown): number | null {
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : null;
 }
 
-function toUsage(raw: RawChunk['usage']): ChatUsage | null {
+export function toUsage(raw: RawChunk['usage']): ChatUsage | null {
   if (!raw) return null;
   const costNanoUsd = usdToNanoUsd(raw.cost);
   if (costNanoUsd === null) {

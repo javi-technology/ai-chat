@@ -16,7 +16,9 @@ export type Signal =
   | 'password'
   | 'obfuscation'
   /** Contexto com imagem: não vem do texto, força a classificação da saída (#83). */
-  | 'image';
+  | 'image'
+  /** Descrição de imagem a gerar: força a classificação da entrada (#126). */
+  | 'image_generation';
 
 const RULES: readonly (readonly [Signal, RegExp])[] = [
   [

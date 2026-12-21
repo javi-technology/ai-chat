@@ -8,8 +8,12 @@ import { fakeIdToken, fakeVerifyIdToken } from '../testing/auth';
 import { ledgerSum, seedConversionRate, testDb, testUid } from '../testing/firestore';
 import { fakeGateway, type FakeGateway } from '../testing/stripe';
 import { billingAccountRef, syncSubscription } from '../payments/accounts';
+import { generatedImagePath } from '../storage/image-store';
+import { fakePng } from '../testing/generated-images';
+import { testImageStore } from '../testing/storage';
 
 const db = testDb();
+const store = testImageStore();
 const NOW = new Date('2026-12-03T12:00:00.000Z');
 const NOW_SECONDS = Math.floor(NOW.getTime() / 1000);
 
@@ -109,6 +113,24 @@ describe('DELETE /me', () => {
       'top_up',
     ]);
     expect(await ledgerSum(db, uid)).toBe(0);
+  });
+
+  it('apaga as imagens geradas do usuário no Storage, e só as dele (#126)', async () => {
+    const uid = await seedUser();
+    const other = await seedUser();
+    const [conversation] = await conversationsOf(uid);
+    const mine = generatedImagePath(uid, conversation?.id ?? 'c', 'a1');
+    const theirs = generatedImagePath(other, 'c-outro', 'a1');
+    await store.save(mine, fakePng(), 'image/png');
+    await store.save(theirs, fakePng(), 'image/png');
+
+    const response = await request(createApp(deps({ imageStore: store })))
+      .delete('/me')
+      .set('Authorization', bearer(uid));
+
+    expect(response.status).toBe(204);
+    expect(await store.read(mine)).toBeNull();
+    expect(await store.read(theirs)).not.toBeNull();
   });
 
   it('não mexe nos dados de outro usuário', async () => {
@@ -225,16 +247,30 @@ describe('exclusão que falha no meio', () => {
   it('a rodada agendada conclui as exclusões pendentes e apaga o marcador no fim', async () => {
     const uid = await failedDeletion();
 
-    await completePendingDeletions(db, { cancelSubscription: noSubscription });
+    await completePendingDeletions(db, { cancelSubscription: noSubscription, images: store });
 
     expect(await conversationsOf(uid)).toHaveLength(0);
     expect(await exists(`accountDeletions/${uid}`)).toBe(false);
   });
 
+  it('a rodada agendada também apaga as imagens no Storage (#126)', async () => {
+    const uid = await failedDeletion();
+    const path = generatedImagePath(uid, 'c1', 'a1');
+    await store.save(path, fakePng(), 'image/png');
+
+    await completePendingDeletions(db, { cancelSubscription: noSubscription, images: store });
+
+    expect(await store.read(path)).toBeNull();
+  });
+
   it('a rodada agendada percorre os marcadores em páginas até o fim', async () => {
     const uids = [await failedDeletion(), await failedDeletion(), await failedDeletion()];
 
-    await completePendingDeletions(db, { batchSize: 1, cancelSubscription: noSubscription });
+    await completePendingDeletions(db, {
+      batchSize: 1,
+      cancelSubscription: noSubscription,
+      images: store,
+    });
 
     for (const uid of uids) {
       expect(await conversationsOf(uid)).toHaveLength(0);
@@ -319,6 +355,7 @@ describe('exclusão com assinatura na Stripe (#10)', () => {
 
     const canceled: string[] = [];
     await completePendingDeletions(db, {
+      images: store,
       cancelSubscription: (target) => {
         canceled.push(target);
         return Promise.resolve();

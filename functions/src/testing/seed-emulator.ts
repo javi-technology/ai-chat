@@ -144,6 +144,18 @@ const DOCUMENTS: Readonly<Record<string, Record<string, unknown>>> = {
     inputModalities: ['audio', 'file', 'image', 'text', 'video'],
     imageNanoUsdPerImage: 3000,
   },
+  // Geração de imagem (#126), em todos os planos; fora de `plans/{id}.models`.
+  'models/gemini-3-1-flash-lite-image': {
+    openrouterId: 'google/gemini-3.1-flash-lite-image',
+    name: 'Gemini 3.1 Flash Lite Image',
+    tier: 'basic',
+    contextTokens: 65_536,
+    promptNanoUsdPerMTokens: 250_000_000,
+    completionNanoUsdPerMTokens: 1_500_000_000,
+    inputModalities: ['image', 'text'],
+    outputModalities: ['image', 'text'],
+    imageOutputNanoUsdPerMTokens: 30_000_000_000,
+  },
 };
 
 /** Grava os documentos de desenvolvimento; recusa sem `FIRESTORE_EMULATOR_HOST`. */

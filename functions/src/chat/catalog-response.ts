@@ -28,7 +28,7 @@ export function buildCatalog(
   pointsPerUsd: number,
   active: ActiveModels,
   balance: BalanceSummary,
-): CatalogResponse {
+): Omit<CatalogResponse, 'imageGeneration'> {
   const byId = new Map(models.map((model) => [model.id, model]));
   const limits = effectivePlan(plan, active);
   const available = active.models.flatMap(({ brand, id }) => {

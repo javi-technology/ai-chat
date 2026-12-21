@@ -1,0 +1,369 @@
+import { randomUUID } from 'node:crypto';
+import type { RequestHandler, Response } from 'express';
+import type { Firestore } from 'firebase-admin/firestore';
+import { logger } from 'firebase-functions';
+import { generateImageRequestSchema, type StreamEvent } from '@ai-chat/shared';
+import { readPlanAssignment } from '../abuse/rate-limit-config';
+import { currentUser } from '../auth/authenticate';
+import { markPendingCost, releaseReservation } from '../billing/reconciliation';
+import { reserve } from '../billing/reservation';
+import { settle } from '../billing/settlement';
+import { imageGenerationNanoUsd } from '../billing/worst-case';
+import { readPlan } from '../catalog/catalog';
+import { errorLogFields } from '../error-log';
+import {
+  HttpError,
+  imageGenerationTimeoutError,
+  imageNotGeneratedError,
+  insufficientImageBalanceError,
+  imageGenerationUnavailableError,
+  invalidRequestError,
+} from '../errors';
+import { imageGenerationBody, requestImage, type ImageResult } from '../openrouter/images';
+import { inspectInput, type SafetyDeps } from '../safety/guard';
+import { generatedImagePath, type ImageStore } from '../storage/image-store';
+import { ensureAllowance } from './allowance';
+import { requireOwnConversation, type MessageSlots } from './conversations';
+import { validateGeneratedImage, type GeneratedImage } from './generated-image';
+import { IMAGE_MODEL_ID, imagePrice, promptTokens, readImageModel } from './image-model';
+import {
+  checkConversationSlot,
+  claimImageRequest,
+  completeImageRequest,
+  dailyFreeState,
+  DailyFreeTaken,
+  failImageRequest,
+  type ImageRequestKey,
+} from './image-requests';
+
+/** Prazo da geração na OpenRouter; a imagem 1K costuma levar alguns segundos. */
+export const IMAGE_TIMEOUT_MS = 120_000;
+
+export interface GenerateImageDeps extends SafetyDeps {
+  db: Firestore;
+  now: () => Date;
+  openrouterApiKey: () => string;
+  openrouterFetch?: typeof fetch;
+  images: ImageStore;
+  /** `models/{id}` do modelo de imagem; padrão `IMAGE_MODEL_ID`. */
+  imageModelId?: string;
+  heartbeatMs?: number;
+  timeoutMs?: number;
+  billingEnabled?: () => boolean;
+}
+
+function writeEvent(res: Response, event: StreamEvent): void {
+  res.write(`data: ${JSON.stringify(event)}\n\n`);
+}
+
+function parseBody(body: unknown) {
+  const parsed = generateImageRequestSchema.safeParse(body);
+  if (!parsed.success) throw invalidRequestError();
+  return parsed.data;
+}
+
+/** O que voltou da OpenRouter, já reduzido ao que importa para entregar e cobrar. */
+interface Generation {
+  result: ImageResult | null;
+  error: HttpError | null;
+}
+
+async function callOpenRouter(
+  deps: GenerateImageDeps,
+  body: ReturnType<typeof imageGenerationBody>,
+  requestId: string,
+): Promise<Generation> {
+  const timeout = new AbortController();
+  const timer = setTimeout(() => {
+    timeout.abort();
+  }, deps.timeoutMs ?? IMAGE_TIMEOUT_MS);
+  try {
+    const result = await requestImage(body, {
+      apiKey: deps.openrouterApiKey(),
+      requestId,
+      signal: timeout.signal,
+      ...(deps.openrouterFetch ? { fetch: deps.openrouterFetch } : {}),
+    });
+    return { result, error: null };
+  } catch (error) {
+    if (timeout.signal.aborted) {
+      logger.warn('chat.image_timeout', { requestId });
+      return { result: null, error: imageGenerationTimeoutError() };
+    }
+    if (error instanceof HttpError) {
+      // Moderação do provedor (403) é imagem não gerada: estorno e a mesma recusa.
+      if (error.code === 'CONTENT_BLOCKED')
+        return { result: null, error: imageNotGeneratedError() };
+      if (error.code === 'SERVICE_UNAVAILABLE') return { result: null, error };
+      return { result: null, error: imageGenerationUnavailableError() };
+    }
+    logger.error('chat.image_failed', { requestId, ...errorLogFields(error) });
+    return { result: null, error: imageGenerationUnavailableError() };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * Fecha o custo do caminho pago, como no texto: com `usage`, acerta (com
+ * estorno integral quando a imagem não foi entregue); sem ele, com a geração,
+ * fica `pending_cost` para a reconciliação (também com o estorno marcado);
+ * sem nada, libera. A OpenRouter não cobra geração cancelada ou que falhou.
+ */
+async function closeImageCost(
+  db: Firestore,
+  key: { uid: string; requestId: string },
+  { result, model, delivered }: { result: ImageResult | null; model: string; delivered: boolean },
+  now: Date,
+): Promise<void> {
+  if (result?.usage) {
+    try {
+      await settle(db, {
+        ...key,
+        costNanoUsd: result.usage.costNanoUsd,
+        model,
+        tokensIn: result.usage.tokensIn,
+        tokensOut: result.usage.tokensOut,
+        finishReason: null,
+        deliveredText: delivered,
+        refund: !delivered,
+        now,
+      });
+      return;
+    } catch (error) {
+      logger.error('chat.settle_failed', { requestId: key.requestId, ...errorLogFields(error) });
+    }
+  }
+  if (result?.generationId) {
+    await markPendingCost(db, {
+      ...key,
+      generationId: result.generationId,
+      deliveredText: delivered,
+      refund: !delivered,
+    });
+    return;
+  }
+  await releaseReservation(db, { ...key, now });
+}
+
+/**
+ * `POST /images` (chat novo) e `POST /conversations/:id/images` (#126): gera
+ * uma imagem só a partir da descrição atual, sem histórico.
+ *
+ * Antes do `start`, tudo pode recusar com JSON sem custo: limite por conversa
+ * do Free, classificador da entrada (sempre roda), cota/saldo. O `start` sai
+ * depois de gravar a descrição e tomar as cotas, logo antes da chamada à
+ * OpenRouter; a partir daí o Parar do cliente não cancela a geração (não há
+ * cancelamento remoto se o Google concluir): ela termina, a imagem entra na
+ * conversa e o custo é acertado. Sem imagem entregue, nada é cobrado nem
+ * gasto da cota.
+ */
+export function generateImage(deps: GenerateImageDeps): RequestHandler {
+  const {
+    db,
+    now,
+    images,
+    imageModelId = IMAGE_MODEL_ID,
+    heartbeatMs = 15_000,
+    billingEnabled = () => false,
+  } = deps;
+  const safetyDeps: SafetyDeps = {
+    db,
+    now,
+    safetyApiKey: deps.safetyApiKey,
+    ...(deps.safetyFetch ? { safetyFetch: deps.safetyFetch } : {}),
+    protectedValues: deps.protectedValues,
+  };
+  return async (req, res) => {
+    // Antes do `start`, o cliente que sai cancela o pedido (o classificador junto).
+    const beforeStart = new AbortController();
+    let started = false;
+    res.on('close', () => {
+      if (!res.writableEnded && !started) beforeStart.abort();
+    });
+    const clientGone = () => beforeStart.signal.aborted;
+    const { uid } = currentUser(res);
+    const param: unknown = req.params['id'];
+    const conversationId = typeof param === 'string' ? param : null;
+    const body = parseBody(req.body);
+    if (conversationId !== null) await requireOwnConversation(db, uid, conversationId);
+
+    const { planId, source } = await readPlanAssignment(db, uid);
+    const plan = await readPlan(db, planId);
+    const at = now();
+    await ensureAllowance(db, uid, planId, plan, at, source);
+    const model = await readImageModel(db, imageModelId);
+    const freePlan = planId === 'free';
+    // Limite por conversa antes de classificar: a recusa sai sem custo algum.
+    if (freePlan && conversationId !== null) await checkConversationSlot(db, conversationId, at);
+
+    const input = await inspectInput(safetyDeps, {
+      uid,
+      planId,
+      requestId: body.requestId,
+      turns: [{ role: 'user', content: body.prompt }],
+      signal: beforeStart.signal,
+      alwaysClassifyInput: true,
+    });
+    if (input === 'aborted' || clientGone()) return;
+
+    const key = { uid, requestId: body.requestId };
+    const request = {
+      uid,
+      conversationId,
+      requestId: body.requestId,
+      prompt: body.prompt,
+      modelId: model.id,
+      freePlan,
+    };
+    let dailyFree = freePlan && (await dailyFreeState(db, uid, now())) === 'available';
+    let slots: MessageSlots | null = null;
+    if (dailyFree) {
+      try {
+        slots = await claimImageRequest(db, { ...request, dailyFree: true, now: now() });
+      } catch (error) {
+        if (!(error instanceof DailyFreeTaken)) throw error;
+        dailyFree = false;
+      }
+    }
+    if (!slots) {
+      try {
+        await reserve(db, {
+          ...key,
+          worstCaseNanoUsd: imageGenerationNanoUsd({
+            promptTokens: promptTokens(body.prompt),
+            model: imagePrice(model),
+          }),
+          alternatives: [],
+          topupAvailable: billingEnabled(),
+          now: now(),
+        });
+      } catch (error) {
+        if (error instanceof HttpError && error.code === 'INSUFFICIENT_BALANCE') {
+          throw insufficientImageBalanceError(billingEnabled());
+        }
+        throw error;
+      }
+      try {
+        slots = await claimImageRequest(db, { ...request, dailyFree: false, now: now() });
+      } catch (error) {
+        await releaseReservation(db, { ...key, now: now() });
+        throw error;
+      }
+    }
+    const holds: ImageRequestKey = {
+      uid,
+      requestId: body.requestId,
+      modelId: model.id,
+      slots,
+      freePlan,
+      dailyFree,
+      now: now(),
+    };
+    // Saiu antes do `start`: desfaz tudo, sem chamar a OpenRouter.
+    if (clientGone()) {
+      await failImageRequest(db, holds);
+      if (!dailyFree) await releaseReservation(db, { ...key, now: now() });
+      return;
+    }
+
+    started = true;
+    res.status(200).set({
+      'Content-Type': 'text/event-stream',
+      'Cache-Control': 'no-cache',
+      Connection: 'keep-alive',
+      'X-Accel-Buffering': 'no',
+    });
+    res.flushHeaders();
+    writeEvent(res, {
+      type: 'start',
+      conversationId: slots.conversationId,
+      userMessageId: slots.userMessageId,
+      assistantMessageId: slots.assistantMessageId,
+    });
+    const heartbeat = setInterval(() => {
+      if (!res.writableEnded) res.write(': keep-alive\n\n');
+    }, heartbeatMs);
+
+    const { result, error } = await callOpenRouter(
+      deps,
+      imageGenerationBody({ model: model.openrouterId, prompt: body.prompt }),
+      body.requestId,
+    );
+    const image: GeneratedImage | null = result?.image
+      ? validateGeneratedImage(result.image.bytes, result.image.mediaType)
+      : null;
+    if (result && !image) logger.warn('chat.image_not_delivered', { requestId: body.requestId });
+
+    // Grava no Storage e depois a resposta; qualquer falha é "não entregue".
+    let delivered = false;
+    let saveFailed = false;
+    const attachmentId = randomUUID();
+    const path = generatedImagePath(uid, slots.conversationId, attachmentId);
+    if (image && result?.image) {
+      try {
+        await images.save(path, result.image.bytes, image.mimeType);
+        delivered = await completeImageRequest(
+          db,
+          { ...holds, now: now() },
+          {
+            attachment: { id: attachmentId, ...image, source: 'generated' },
+            servedModel: model.openrouterId,
+            costNanoUsd: result.usage?.costNanoUsd ?? null,
+            generationId: result.generationId,
+          },
+        );
+      } catch (saveError) {
+        saveFailed = true;
+        logger.error('chat.image_not_saved', {
+          requestId: body.requestId,
+          ...errorLogFields(saveError),
+        });
+      }
+      if (!delivered) {
+        await images.deletePrefix(path).catch((cleanupError: unknown) => {
+          logger.error('chat.image_cleanup_failed', {
+            requestId: body.requestId,
+            ...errorLogFields(cleanupError),
+          });
+        });
+      }
+    }
+    if (!delivered) {
+      await failImageRequest(db, { ...holds, now: now() }).catch((failError: unknown) => {
+        logger.error('chat.image_failure_not_saved', {
+          requestId: body.requestId,
+          ...errorLogFields(failError),
+        });
+      });
+    }
+    // Dinheiro: o caminho pago acerta (ou estorna); a grátis do dia fica com o produto.
+    if (!dailyFree) {
+      await closeImageCost(db, key, { result, model: model.openrouterId, delivered }, now());
+    } else if (delivered) {
+      logger.info('chat.free_image_absorbed', {
+        requestId: body.requestId,
+        costNanoUsd: result?.usage?.costNanoUsd ?? null,
+      });
+    }
+    clearInterval(heartbeat);
+    if (!res.writableEnded && !res.destroyed) {
+      if (delivered) {
+        writeEvent(res, {
+          type: 'done',
+          emptyResponse: false,
+          image: { attachmentId, dailyFree },
+        });
+      } else {
+        const failure = saveFailed
+          ? {
+              code: 'MESSAGE_NOT_SAVED',
+              message: 'A imagem não pôde ser salva no histórico. Nada foi cobrado. Tente de novo.',
+            }
+          : (error ?? imageNotGeneratedError());
+        writeEvent(res, { type: 'error', code: failure.code, message: failure.message });
+      }
+      res.end();
+    }
+  };
+}

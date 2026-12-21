@@ -7,6 +7,8 @@ import { GENERATOR_POLICY } from '../safety/policy';
 import { fakeIdToken, fakeVerifyIdToken } from './auth';
 import { seedConversionRate, testUid } from './firestore';
 import { seedSafetyConfig } from './safety';
+import { testImageStore } from './storage';
+import type { ImageStore } from '../storage/image-store';
 
 /** Plano de teste: valores só para as contas dos testes, não os de produção. */
 export const TEST_PLAN = {
@@ -77,6 +79,8 @@ export function chatApp(
     now = () => new Date(),
     billingEnabled = false,
     gateway = fakeGateway(),
+    imageStore = testImageStore(),
+    imageModelId,
   }: {
     fetch?: typeof globalThis.fetch;
     safetyFetch?: typeof globalThis.fetch;
@@ -87,6 +91,10 @@ export function chatApp(
     billingEnabled?: boolean;
     /** Stripe falsa, para conferir as chamadas (#111). */
     gateway?: FakeGateway;
+    /** Imagens geradas (#126): por padrão, o emulador do Storage. */
+    imageStore?: ImageStore;
+    /** `models/{id}` do modelo de imagem (#126); cada teste grava o seu. */
+    imageModelId?: string;
   } = {},
 ) {
   return createApp({
@@ -105,5 +113,33 @@ export function chatApp(
     protectedValues: () => protectedValues,
     now,
     billing: { gateway, enabled: () => billingEnabled, appBaseUrl: 'https://x' },
+    imageStore,
+    ...(imageModelId ? { imageModelId } : {}),
   });
+}
+
+/**
+ * Modelo de imagem de teste (#126): 1 nUSD por token de entrada, 2 de saída de
+ * texto e 1.000 de saída de imagem. O pior caso (2.048 tokens) passa de 2 M
+ * de micropontos no fator 1000, acima da franquia do `TEST_PLAN`.
+ */
+export function testImageModel(overrides: Record<string, unknown> = {}) {
+  return testModel({
+    openrouterId: 'google/gemini-3.1-flash-lite-image',
+    name: 'Gemini Flash Lite Image',
+    inputModalities: ['image', 'text'],
+    outputModalities: ['image', 'text'],
+    imageOutputNanoUsdPerMTokens: 1_000_000_000,
+    ...overrides,
+  });
+}
+
+/** Grava o modelo de imagem com id único e devolve o id. */
+export async function seedImageModel(
+  db: Firestore,
+  model: object = testImageModel(),
+): Promise<string> {
+  const id = `image-model-${randomUUID()}`;
+  await db.doc(`models/${id}`).set(model);
+  return id;
 }

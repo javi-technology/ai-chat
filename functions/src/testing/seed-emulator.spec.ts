@@ -1,6 +1,7 @@
 import { PLAN_DEFINITIONS } from '@ai-chat/shared';
 import { MICROPOINTS_PER_POINT, nanoUsdToMicropoints } from '../billing/conversion';
 import { acceptsImages, listModels, readModel, readPlan } from '../catalog/catalog';
+import { IMAGE_MODEL_ID, readImageModel } from '../chat/image-model';
 import { readSafetyConfig } from '../safety/config';
 import { testDb } from './firestore';
 import { seedEmulator } from './seed-emulator';
@@ -121,6 +122,20 @@ describe('seedEmulator', () => {
         slug,
       ).toEqual([prompt, completion, image]);
     }
+  });
+
+  it('cria o modelo de geração de imagem da #126 com o preço da OpenRouter', async () => {
+    await seedEmulator(db, { FIRESTORE_EMULATOR_HOST: '127.0.0.1:8080' });
+
+    // Preços conferidos em GET /api/v1/models: US$ 0,25/M de entrada, US$ 1,50/M
+    // de texto de saída e US$ 30/M de token de imagem gerada.
+    await expect(readImageModel(db, IMAGE_MODEL_ID)).resolves.toMatchObject({
+      openrouterId: 'google/gemini-3.1-flash-lite-image',
+      promptNanoUsdPerMTokens: 250_000_000,
+      completionNanoUsdPerMTokens: 1_500_000_000,
+      imageOutputNanoUsdPerMTokens: 30_000_000_000,
+      outputModalities: ['image', 'text'],
+    });
   });
 
   it('usa os limites do bloco 3: max_tokens e contexto por plano', async () => {

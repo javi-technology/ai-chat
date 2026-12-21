@@ -269,6 +269,7 @@ describe('pipeline de CI/CD', () => {
         'Autenticar no Google Cloud',
         'Deploy das regras e índices do Firestore',
         'Aguardar índices e TTL do Firestore',
+        'Deploy das regras do Storage',
         'Gravar BILLING_ENABLED das Functions',
         'Deploy das Functions',
         'Validar a API publicada',
@@ -327,7 +328,13 @@ describe('pipeline de CI/CD', () => {
       expect(runs).toContain(`--only ${FUNCTIONS_ONLY}`);
       expect(runs).toContain('--only hosting:javi-chat');
       expect(JSON.stringify(deploy)).toContain('aichat-a7bbe');
-      expect(runs.match(/--project "\$FIREBASE_PROJECT"/g)).toHaveLength(3);
+      expect(runs.match(/--project "\$FIREBASE_PROJECT"/g)).toHaveLength(4);
+    });
+
+    it('publica as storage.rules antes das Functions que gravam as imagens (#126)', () => {
+      const run = runOf(deploy, 'Deploy das regras do Storage');
+      expect(run).toContain('--only storage');
+      expect(run).toContain('--non-interactive');
     });
   });
 

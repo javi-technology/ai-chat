@@ -31,6 +31,7 @@ const CATALOG: CatalogResponse = {
   planId: 'pro',
   balance: { availableMicropoints: BALANCE, nextExpiration: null },
   freeModels: null,
+  imageGeneration: null,
   models: (['claude', 'gpt', 'gemini'] as const).flatMap((brand) =>
     [1_234_560_000, 20_500_000, 350_000].map((indicativeMicropoints, index) => ({
       id: `${brand}-${String(index)}`,

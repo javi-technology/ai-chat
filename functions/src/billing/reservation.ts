@@ -33,6 +33,8 @@ export interface Reservation {
   generationId: string | null;
   /** O stream entregou texto ao usuário antes do abort (para o estorno). */
   deliveredText: boolean | null;
+  /** Estornar no acerto da reconciliação: a imagem gerada não foi entregue (#126). */
+  refundOnSettle?: boolean;
   /**
    * Modelo do Free: o acerto pode debitar da cota do Free (bloco 2). Reserva
    * sem o campo (anterior à cota) nunca toca a cota.

@@ -15,9 +15,18 @@ import { resolveActiveModels } from './active-models';
 import { buildCatalog } from './catalog-response';
 import { sendMessage, type SendMessageDeps } from './send-message';
 import { deleteConversation, renameConversation } from './conversations';
+import { generateImage } from './generate-image';
+import { readGeneratedImage } from './image-file';
+import { asImageModel, IMAGE_MODEL_ID, imageGenerationCatalog } from './image-model';
+import { dailyFreeState } from './image-requests';
+import type { ImageStore } from '../storage/image-store';
 
 export interface ChatRoutesDeps extends Omit<SendMessageDeps, 'db' | 'now'> {
   db: Firestore;
+  /** Imagens geradas no Storage (#126). */
+  images: ImageStore;
+  /** `models/{id}` do modelo de imagem (#126); padrão `IMAGE_MODEL_ID`. */
+  imageModelId?: string;
   verifyIdToken: VerifyIdToken;
   now: () => Date;
   ipHashSecret: () => string;
@@ -43,6 +52,8 @@ export function chatRoutes({
   now,
   ipHashSecret,
   reviewAccount,
+  images,
+  imageModelId = IMAGE_MODEL_ID,
   ...openrouter
 }: ChatRoutesDeps): Router {
   const router = Router();
@@ -74,7 +85,13 @@ export function chatRoutes({
       catalog: { models, pointsPerUsd, wallet },
     });
     const balance = summarizeBalance(wallet, at.getTime());
-    res.json(buildCatalog(planId, plan, models, pointsPerUsd, active, balance));
+    // Geração de imagem (#126): o mesmo catálogo já lido, e a grátis do dia no Free.
+    const imageModel = asImageModel(models.find((model) => model.id === imageModelId));
+    const dailyFree = planId === 'free' ? await dailyFreeState(db, uid, at) : 'used';
+    res.json({
+      ...buildCatalog(planId, plan, models, pointsPerUsd, active, balance),
+      imageGeneration: imageGenerationCatalog(imageModel, pointsPerUsd, planId, dailyFree),
+    });
   });
 
   router.patch('/conversations/:id', ...chatUser, async (req, res) => {
@@ -85,7 +102,7 @@ export function chatRoutes({
   });
 
   router.delete('/conversations/:id', ...chatUser, async (req, res) => {
-    await deleteConversation(db, currentUser(res).uid, idParam(req.params['id']));
+    await deleteConversation(db, images, currentUser(res).uid, idParam(req.params['id']));
     res.status(204).end();
   });
 
@@ -97,6 +114,16 @@ export function chatRoutes({
   // Chat novo: a conversa nasce com a primeira mensagem aceita.
   router.post('/messages', ...send);
   router.post('/conversations/:id/messages', ...send);
+
+  // Geração de imagem (#126): o mesmo limite de envio do chat.
+  const generate = [
+    ...reviewedUser,
+    rateLimitMessages({ db, ipHashSecret, now, memory }),
+    generateImage({ db, now, images, imageModelId, ...openrouter }),
+  ];
+  router.post('/images', ...generate);
+  router.post('/conversations/:id/images', ...generate);
+  router.get('/conversations/:id/images/:aid', ...chatUser, readGeneratedImage({ db, images }));
 
   return router;
 }

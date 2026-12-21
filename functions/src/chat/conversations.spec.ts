@@ -1,6 +1,7 @@
 import { appendUserMessage, deleteConversation } from './conversations';
 import { testDb, testUid } from '../testing/firestore';
 import { jpegDataUrl } from '../testing/images';
+import { testImageStore } from '../testing/storage';
 
 const db = testDb();
 const NOW = new Date('2026-12-03T15:00:00Z');
@@ -155,7 +156,7 @@ describe('anexos de imagem (#83)', () => {
     const id = await existingConversation(uid);
     await appendUserMessage(db, uid, id, { ...MESSAGE, images: [image] }, NOW);
 
-    await deleteConversation(db, uid, id);
+    await deleteConversation(db, testImageStore(), uid, id);
 
     expect((await db.collection(`conversations/${id}/attachments`).get()).empty).toBe(true);
   });

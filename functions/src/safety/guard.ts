@@ -58,6 +58,11 @@ export interface StageRequest {
    * entrada não verifica (decisão do dono, #83).
    */
   alwaysClassifyOutput?: boolean;
+  /**
+   * Classifica a entrada mesmo sem sinal: a descrição de uma imagem a gerar
+   * (#126), que o gatilho de texto não basta para liberar.
+   */
+  alwaysClassifyInput?: boolean;
 }
 
 function logLocalRefusal(requestId: string, stage: Stage): void {
@@ -160,7 +165,8 @@ export async function inspectInput(
   // A saída pode precisar do classificador (sempre, com imagem): sem o config,
   // ela seria gerada e cobrada para depois ser retida.
   const config = await readSafetyConfig(deps.db, request.requestId);
-  const signals = contextSignals(request.turns);
+  const signals: Signal[] = contextSignals(request.turns);
+  if (request.alwaysClassifyInput) signals.push('image_generation');
   if (signals.length === 0) return 'pass';
   const verdict = await classifyStage(deps, request, 'input', signals, { config });
   if (verdict.kind === 'allow') return 'pass';

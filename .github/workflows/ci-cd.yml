@@ -361,6 +361,15 @@ jobs:
           INDEX_WAIT_INTERVAL_SECONDS: '15'
         run: node functions/scripts/wait-firestore-indexes.ts firestore.indexes.json
 
+      # Imagens geradas no chat (#126): as storage.rules negam todo acesso
+      # direto do cliente. Antes das Functions, que gravam no bucket padrão;
+      # exige o bucket do Storage já habilitado no projeto (README).
+      - name: Deploy das regras do Storage
+        run: >-
+          npx --no-install firebase deploy
+          --project "$FIREBASE_PROJECT" --non-interactive
+          --only storage
+
       # Cobrança (#10): liga só quando a variável de repositório BILLING_ENABLE
       # é exatamente `true`; qualquer outro valor, vazio ou ausente, desliga. O
       # arquivo é gerado aqui (não é versionado) e o valor não vai para o log.

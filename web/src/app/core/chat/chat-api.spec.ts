@@ -11,6 +11,7 @@ const CATALOG = {
   planId: 'free',
   balance: { availableMicropoints: 0, nextExpiration: null },
   freeModels: null,
+  imageGeneration: null,
   models: [
     {
       id: 'm1',

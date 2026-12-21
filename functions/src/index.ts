@@ -3,6 +3,7 @@ import { onRequest } from 'firebase-functions/v2/https';
 import { onSchedule } from 'firebase-functions/v2/scheduler';
 import { defineSecret, projectID } from 'firebase-functions/params';
 import { getAuth } from 'firebase-admin/auth';
+import { getStorage } from 'firebase-admin/storage';
 import { createApp } from './app';
 import { completePendingDeletions } from './account/deletion';
 import { adminAuthDeps, adminOobSender } from './auth/admin';
@@ -15,6 +16,7 @@ import { isBillingEnabled } from './payments/flag';
 import { lazyStripeGateway } from './payments/gateway';
 import { stripeEventVerifier } from './payments/webhook-app';
 import { deploymentProtectedValues } from './safety/deployment-values';
+import { bucketImageStore } from './storage/image-store';
 
 setGlobalOptions({ region: 'us-central1' });
 
@@ -148,6 +150,7 @@ export const completeAccountDeletions = onSchedule(
   async () => {
     const db = getDb();
     await completePendingDeletions(db, {
+      images: bucketImageStore(() => getStorage().bucket()),
       cancelSubscription: (uid) =>
         cancelSubscriptionOnDeletion({ db, gateway: stripe }, uid, new Date()),
     });

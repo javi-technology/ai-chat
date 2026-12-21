@@ -100,3 +100,33 @@ describe('inspectOutput', () => {
     expect(decision).toEqual({ kind: 'deliver' });
   });
 });
+
+describe('inspectInput com alwaysClassifyInput (geração de imagem, #126)', () => {
+  const stage = (requestId: string) => ({
+    uid: testUid(),
+    planId: 'free' as const,
+    requestId,
+    turns: [{ role: 'user' as const, content: 'Um gato tomando sol na janela' }],
+    signal: new AbortController().signal,
+    alwaysClassifyInput: true,
+  });
+
+  it('classifica a descrição mesmo sem sinal de suspeita', async () => {
+    await seedSafetyConfig(db);
+    const classifier = fakeClassifier(['allow']);
+    const result = await inspectInput(
+      { ...deps(), safetyFetch: classifier.fetch },
+      stage('req-image-input'),
+    );
+    expect(result).toBe('pass');
+    expect(classifier.fetch).toHaveBeenCalledOnce();
+  });
+
+  it('a recusa do classificador vira 422 REQUEST_REFUSED', async () => {
+    await seedSafetyConfig(db);
+    const classifier = fakeClassifier(['block:sexual_content']);
+    await expect(
+      inspectInput({ ...deps(), safetyFetch: classifier.fetch }, stage('req-image-refused')),
+    ).rejects.toMatchObject({ status: 422, code: 'REQUEST_REFUSED' });
+  });
+});

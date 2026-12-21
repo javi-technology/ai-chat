@@ -1,3 +1,5 @@
+import { IMAGE_GENERATION_MAX_OUTPUT_TOKENS } from '@ai-chat/shared';
+
 /** Preço por milhão de tokens em nano-USD (US$ 1/M = 1e9). */
 interface PricePerMillion {
   promptNanoUsdPerMTokens: number;
@@ -83,4 +85,42 @@ export function worstCaseNanoUsd({
     throw new RangeError('Pior caso acima do maior inteiro seguro.');
   }
   return Number(highest);
+}
+
+/** Preços do modelo de imagem (#126), em nano-USD por milhão de tokens. */
+export interface ImageModelPrice extends PricePerMillion {
+  imageOutputNanoUsdPerMTokens: number;
+}
+
+/**
+ * Custo de uma imagem gerada (#126), em nano-USD, arredondado para cima: o
+ * prompt atual (sem histórico, nem a política, que a `/api/v1/images` não
+ * recebe) mais `outputTokens` de saída pelo maior preço de saída do modelo
+ * (imagem ou texto). Sem `outputTokens`, é o pior caso da reserva
+ * (`IMAGE_GENERATION_MAX_OUTPUT_TOKENS`).
+ */
+export function imageGenerationNanoUsd({
+  promptTokens,
+  outputTokens = IMAGE_GENERATION_MAX_OUTPUT_TOKENS,
+  model,
+}: {
+  promptTokens: number;
+  outputTokens?: number;
+  model: ImageModelPrice;
+}): number {
+  const input = requireNonNegativeInteger(promptTokens, 'Tokens de entrada');
+  const output = requireNonNegativeInteger(outputTokens, 'Tokens de saída');
+  const prompt = requireNonNegativeInteger(model.promptNanoUsdPerMTokens, 'Preço de entrada');
+  const text = requireNonNegativeInteger(model.completionNanoUsdPerMTokens, 'Preço de saída');
+  const image = requireNonNegativeInteger(
+    model.imageOutputNanoUsdPerMTokens,
+    'Preço de saída de imagem',
+  );
+  const perOutput = image > text ? image : text;
+  const total =
+    (input * prompt + output * perOutput + TOKENS_PER_MILLION - 1n) / TOKENS_PER_MILLION;
+  if (total > BigInt(Number.MAX_SAFE_INTEGER)) {
+    throw new RangeError('Custo da imagem acima do maior inteiro seguro.');
+  }
+  return Number(total);
 }

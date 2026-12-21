@@ -9,7 +9,7 @@
   },
   "scripts": {
     "typecheck": "tsc -p tsconfig.json",
-    "test": "firebase emulators:exec --only firestore,auth --project demo-ai-chat 'vitest run'",
+    "test": "firebase emulators:exec --only firestore,auth,storage --project demo-ai-chat 'vitest run'",
     "build": "tsup",
     "seed:emulator": "FIRESTORE_EMULATOR_HOST=${FIRESTORE_EMULATOR_HOST:-127.0.0.1:8080} node scripts/seed-emulator.ts"
   },
