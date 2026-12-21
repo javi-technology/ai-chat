@@ -6,7 +6,11 @@ import {
   type Transaction,
 } from 'firebase-admin/firestore';
 import { saoPauloDate } from '../billing/period';
-import { imageLimitPerConversationError } from '../errors';
+import {
+  imageLimitPerConversationError,
+  requestAlreadyProcessedError,
+  requestInProgressError,
+} from '../errors';
 import {
   appendUserMessage,
   conversationRef,
@@ -39,7 +43,8 @@ export type DailyFreeState = 'available' | 'used';
 
 interface Hold {
   requestId: string;
-  status: 'held' | 'used';
+  /** `released`: devolvida sem imagem; fica só para recusar o reenvio do mesmo pedido. */
+  status: 'held' | 'used' | 'released';
   expiresAt: Timestamp;
 }
 
@@ -49,7 +54,7 @@ function quotaRef(db: Firestore, uid: string) {
 
 /** Cota ocupada: usada, ou retida por outro pedido ainda no prazo. */
 function occupied(hold: Partial<Hold> | undefined, now: Date): boolean {
-  if (!hold?.status) return false;
+  if (!hold?.status || hold.status === 'released') return false;
   if (hold.status === 'used') return true;
   return (hold.expiresAt?.toMillis() ?? 0) > now.getTime();
 }
@@ -83,6 +88,36 @@ export async function checkConversationSlot(
 ): Promise<void> {
   const conversation = await conversationRef(db, conversationId).get();
   if (occupied(slotOf(conversation), now)) throw imageLimitPerConversationError();
+}
+
+/**
+ * Reenvio do mesmo `requestId` (#126): a grátis do dia não passa pela reserva,
+ * que é o que torna o caminho pago idempotente, então a cota do dia e a vaga da
+ * conversa guardam o pedido. Retido no prazo: `409 REQUEST_IN_PROGRESS`;
+ * entregue, devolvido ou vencido: `409 REQUEST_ALREADY_PROCESSED`.
+ */
+function refuseReplay(holds: (Partial<Hold> | undefined)[], requestId: string, now: Date): void {
+  const own = holds.find((hold) => hold?.requestId === requestId);
+  if (!own) return;
+  const inProgress = own.status === 'held' && (own.expiresAt?.toMillis() ?? 0) > now.getTime();
+  throw inProgress ? requestInProgressError() : requestAlreadyProcessedError();
+}
+
+/** Conferência antecipada do reenvio, antes do classificador e da reserva. */
+export async function checkImageReplay(
+  db: Firestore,
+  {
+    uid,
+    conversationId,
+    requestId,
+  }: { uid: string; conversationId: string | null; requestId: string },
+  now: Date,
+): Promise<void> {
+  const [quota, conversation] = await Promise.all([
+    quotaRef(db, uid).get(),
+    conversationId === null ? null : conversationRef(db, conversationId).get(),
+  ]);
+  refuseReplay([quota.data(), slotOf(conversation)], requestId, now);
 }
 
 /** A imagem grátis do dia foi tomada por outro pedido entre a leitura e a transação. */
@@ -130,12 +165,14 @@ export async function claimImageRequest(
     { content: input.prompt, requestId, modelId: input.modelId },
     now,
     async (tx, existing) => {
-      const quota = input.dailyFree ? await tx.get(quotaRef(db, uid)) : null;
+      const quota = input.freePlan ? await tx.get(quotaRef(db, uid)) : null;
+      // Na transação, de novo: dois envios simultâneos do mesmo pedido.
+      refuseReplay([quota?.data(), slotOf(existing)], requestId, now);
       if (input.freePlan && occupied(slotOf(existing), now)) {
         throw imageLimitPerConversationError();
       }
-      if (quota && dailyOccupied(quota, now)) throw new DailyFreeTaken();
-      if (quota) tx.set(quotaRef(db, uid), { ...hold, day: saoPauloDate(now.getTime()) });
+      if (input.dailyFree && quota && dailyOccupied(quota, now)) throw new DailyFreeTaken();
+      if (input.dailyFree) tx.set(quotaRef(db, uid), { ...hold, day: saoPauloDate(now.getTime()) });
       return input.freePlan ? { imageSlot: hold } : undefined;
     },
   );
@@ -168,8 +205,7 @@ async function settleHolds(
     });
   }
   if (quota?.exists && quota.get('requestId') === key.requestId) {
-    if (outcome === 'used') tx.update(quota.ref, { status: 'used', ...cost });
-    else tx.delete(quota.ref);
+    tx.update(quota.ref, outcome === 'used' ? { status: 'used', ...cost } : { status: 'released' });
   }
 }
 
@@ -229,7 +265,9 @@ export async function failImageRequest(db: Firestore, key: ImageRequestKey): Pro
   if (!saved && key.dailyFree) {
     await db.runTransaction(async (tx) => {
       const quota = await tx.get(quotaRef(db, key.uid));
-      if (quota.exists && quota.get('requestId') === key.requestId) tx.delete(quota.ref);
+      if (quota.exists && quota.get('requestId') === key.requestId) {
+        tx.update(quota.ref, { status: 'released' });
+      }
     });
   }
 }

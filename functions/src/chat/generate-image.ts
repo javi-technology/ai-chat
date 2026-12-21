@@ -28,6 +28,7 @@ import { validateGeneratedImage, type GeneratedImage } from './generated-image';
 import { IMAGE_MODEL_ID, imagePrice, promptTokens, readImageModel } from './image-model';
 import {
   checkConversationSlot,
+  checkImageReplay,
   claimImageRequest,
   completeImageRequest,
   dailyFreeState,
@@ -194,7 +195,9 @@ export function generateImage(deps: GenerateImageDeps): RequestHandler {
     await ensureAllowance(db, uid, planId, plan, at, source);
     const model = await readImageModel(db, imageModelId);
     const freePlan = planId === 'free';
-    // Limite por conversa antes de classificar: a recusa sai sem custo algum.
+    // Reenvio e limite por conversa antes de classificar: a recusa sai sem custo algum.
+    if (freePlan)
+      await checkImageReplay(db, { uid, conversationId, requestId: body.requestId }, at);
     if (freePlan && conversationId !== null) await checkConversationSlot(db, conversationId, at);
 
     const input = await inspectInput(safetyDeps, {

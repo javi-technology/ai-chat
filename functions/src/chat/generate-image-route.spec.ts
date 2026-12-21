@@ -387,10 +387,108 @@ describe('plano Free: 1 imagem grátis por dia e 1 por conversa (#126)', () => {
 
     const failed = await generate(target, ctx);
     expect(parseEvents(failed.text).at(-1)).toMatchObject({ code: 'IMAGE_NOT_GENERATED' });
-    expect((await db.doc(`imageQuotas/${ctx.uid}`).get()).exists).toBe(false);
+    expect((await db.doc(`imageQuotas/${ctx.uid}`).get()).get('status')).toBe('released');
 
     const retry = await generate(target, ctx);
     expect(parseEvents(retry.text).at(-1)).toMatchObject({ image: { dailyFree: true } });
+  });
+
+  describe('reenvio do mesmo requestId na grátis do dia: 409, sem gerar nem cobrar', () => {
+    it('concluído: REQUEST_ALREADY_PROCESSED, mesmo com recarga', async () => {
+      const ctx = await setup('free', { topUp: 10_000_000 });
+      const images = fakeImages(okImage(), okImage());
+      const target = app(ctx, images, ['allow', 'allow']).app;
+      const requestId = randomUUID();
+      const first = await generate(target, ctx, undefined, requestId);
+      expect(parseEvents(first.text).at(-1)).toMatchObject({ image: { dailyFree: true } });
+      const before = await readWallet(db, ctx.uid);
+
+      const second = await generate(target, ctx, undefined, requestId);
+
+      expect(second.status).toBe(409);
+      expect(bodyOf(second).code).toBe('REQUEST_ALREADY_PROCESSED');
+      expect(images.fetch).toHaveBeenCalledOnce();
+      expect(await reservationOf(ctx.uid, requestId)).toBeUndefined();
+      expect(await readWallet(db, ctx.uid)).toEqual(before);
+      expect(await ledgerSum(db, ctx.uid)).toBe(11_000_000);
+    });
+
+    it('num chat novo, também sem conversa: REQUEST_ALREADY_PROCESSED', async () => {
+      const ctx = await setup('free', { topUp: 10_000_000 });
+      const images = fakeImages(okImage(), okImage());
+      const target = app(ctx, images, ['allow', 'allow']).app;
+      const fresh = { ...ctx, conversationId: null };
+      const requestId = randomUUID();
+      await generate(target, fresh, undefined, requestId);
+
+      const second = await generate(target, fresh, undefined, requestId);
+
+      expect(second.status).toBe(409);
+      expect(bodyOf(second).code).toBe('REQUEST_ALREADY_PROCESSED');
+      expect(images.fetch).toHaveBeenCalledOnce();
+      expect(await ledgerSum(db, ctx.uid)).toBe(11_000_000);
+    });
+
+    it('ainda gerando: REQUEST_IN_PROGRESS', async () => {
+      const ctx = await setup('free', { topUp: 10_000_000 });
+      let release!: () => void;
+      const gate = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const images = fakeImages(async () => {
+        await gate;
+        return okImage()();
+      });
+      const target = app(ctx, images, ['allow', 'allow']).app;
+      const requestId = randomUUID();
+      const first = generate(target, ctx, undefined, requestId).then((r) => r);
+      await vi.waitFor(() => {
+        expect(images.fetch).toHaveBeenCalledOnce();
+      });
+
+      const second = await generate(target, ctx, undefined, requestId);
+      release();
+      await first;
+
+      expect(second.status).toBe(409);
+      expect(bodyOf(second).code).toBe('REQUEST_IN_PROGRESS');
+      expect(images.fetch).toHaveBeenCalledOnce();
+      expect(await reservationOf(ctx.uid, requestId)).toBeUndefined();
+    });
+
+    it('falhou sem imagem: REQUEST_ALREADY_PROCESSED, e outro requestId segue grátis', async () => {
+      const ctx = await setup('free', { topUp: 10_000_000 });
+      const images = fakeImages(() => new Response('{}', { status: 403 }), okImage());
+      const target = app(ctx, images, ['allow', 'allow', 'allow']).app;
+      const requestId = randomUUID();
+      await generate(target, ctx, undefined, requestId);
+
+      const replay = await generate(target, ctx, undefined, requestId);
+      expect(replay.status).toBe(409);
+      expect(bodyOf(replay).code).toBe('REQUEST_ALREADY_PROCESSED');
+      expect(images.fetch).toHaveBeenCalledOnce();
+
+      const retry = await generate(target, ctx);
+      expect(parseEvents(retry.text).at(-1)).toMatchObject({ image: { dailyFree: true } });
+    });
+
+    it('simultâneos com o mesmo requestId: só um gera, o outro recebe 409', async () => {
+      const ctx = await setup('free', { topUp: 10_000_000 });
+      const images = fakeImages(okImage(), okImage());
+      const target = app(ctx, images, ['allow', 'allow']).app;
+      const fresh = { ...ctx, conversationId: null };
+      const requestId = randomUUID();
+
+      const [a, b] = await Promise.all([
+        generate(target, fresh, undefined, requestId),
+        generate(target, fresh, undefined, requestId),
+      ]);
+
+      const statuses = [a, b].map((r) => (r.status === 200 ? 'ok' : r.status));
+      expect(statuses.sort()).toEqual([409, 'ok']);
+      expect(images.fetch).toHaveBeenCalledOnce();
+      expect(await ledgerSum(db, ctx.uid)).toBe(11_000_000);
+    }, 30_000);
   });
 
   it('dois envios simultâneos na mesma conversa: só um gera', async () => {
