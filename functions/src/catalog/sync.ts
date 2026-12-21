@@ -15,7 +15,9 @@ const SYNCED_FIELDS = [
   'promptNanoUsdPerMTokens',
   'completionNanoUsdPerMTokens',
   'inputModalities',
+  'outputModalities',
   'imageNanoUsdPerImage',
+  'imageOutputNanoUsdPerMTokens',
 ] as const satisfies readonly (keyof OpenRouterModel)[];
 
 export interface SyncSummary {

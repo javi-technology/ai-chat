@@ -3,6 +3,9 @@ import { getApps, initializeApp } from 'firebase-admin/app';
 import { getFirestore, type Firestore } from 'firebase-admin/firestore';
 import { DATABASE_NAME } from '../firestore/db';
 
+/** Bucket padrão do projeto de teste no emulador do Storage (#126). */
+export const TEST_BUCKET = 'demo-ai-chat.appspot.com';
+
 /**
  * Firestore do emulador (`firebase emulators:exec` define
  * FIRESTORE_EMULATOR_HOST), no mesmo banco da produção (`DATABASE_NAME`).
@@ -11,7 +14,8 @@ export function testDb(): Firestore {
   if (!process.env['FIRESTORE_EMULATOR_HOST']) {
     throw new Error('Rode os testes com `npm test -w functions` (emulador do Firestore).');
   }
-  const app = getApps()[0] ?? initializeApp({ projectId: 'demo-ai-chat' });
+  const app =
+    getApps()[0] ?? initializeApp({ projectId: 'demo-ai-chat', storageBucket: TEST_BUCKET });
   return getFirestore(app, DATABASE_NAME);
 }
 

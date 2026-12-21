@@ -15,7 +15,7 @@ function isAccepted(mimeType: string): mimeType is AcceptedImageType {
   return (ACCEPTED_IMAGE_TYPES as readonly string[]).includes(mimeType);
 }
 
-function matchesSignature(bytes: Buffer, mimeType: AcceptedImageType): boolean {
+export function matchesSignature(bytes: Buffer, mimeType: AcceptedImageType): boolean {
   const signature = SIGNATURES[mimeType];
   return (
     bytes.length >= signature.length &&

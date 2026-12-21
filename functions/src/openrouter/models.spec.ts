@@ -44,6 +44,7 @@ describe('fetchOpenRouterModels', () => {
           promptNanoUsdPerMTokens: 150_000_000,
           completionNanoUsdPerMTokens: 600_000_000,
           inputModalities: ['text', 'image', 'file'],
+          outputModalities: ['text'],
           imageNanoUsdPerImage: 217_000,
         },
       ],
@@ -65,6 +66,64 @@ describe('fetchOpenRouterModels', () => {
     const result = await fetchOpenRouterModels({ fetch: fakeFetch });
 
     expect(result.kind === 'ok' && result.models[0]).not.toHaveProperty('imageNanoUsdPerImage');
+  });
+
+  it('lê as modalidades de saída e o preço de saída de imagem por token (#126)', async () => {
+    const fakeFetch = fakeFetchWith(
+      jsonResponse(200, {
+        data: [
+          item({
+            id: 'google/gemini-3.1-flash-lite-image',
+            architecture: {
+              input_modalities: ['image', 'text'],
+              output_modalities: ['image', 'text'],
+            },
+            pricing: { prompt: '0.00000025', completion: '0.0000015', image_output: '0.00003' },
+          }),
+        ],
+      }),
+    );
+
+    const result = await fetchOpenRouterModels({ fetch: fakeFetch });
+
+    expect(result.kind === 'ok' && result.models[0]).toEqual({
+      openrouterId: 'google/gemini-3.1-flash-lite-image',
+      contextTokens: 128_000,
+      promptNanoUsdPerMTokens: 250_000_000,
+      completionNanoUsdPerMTokens: 1_500_000_000,
+      inputModalities: ['image', 'text'],
+      outputModalities: ['image', 'text'],
+      imageOutputNanoUsdPerMTokens: 30_000_000_000,
+    });
+  });
+
+  it('omite outputModalities sem o campo e imageOutputNanoUsdPerMTokens sem preço (#126)', async () => {
+    const fakeFetch = fakeFetchWith(
+      jsonResponse(200, {
+        data: [
+          item({
+            architecture: { input_modalities: ['text'] },
+            pricing: { prompt: '0.0000001', completion: '0.0000002', image_output: '0' },
+          }),
+        ],
+      }),
+    );
+
+    const result = await fetchOpenRouterModels({ fetch: fakeFetch });
+
+    const [model] = result.kind === 'ok' ? result.models : [];
+    expect(model).not.toHaveProperty('outputModalities');
+    expect(model).not.toHaveProperty('imageOutputNanoUsdPerMTokens');
+  });
+
+  it('trata como inválido o preço de saída de imagem negativo (#126)', async () => {
+    vi.spyOn(logger, 'warn').mockImplementation(() => undefined);
+    const pricing = { prompt: '0', completion: '0', image_output: '-1' };
+    const fakeFetch = fakeFetchWith(jsonResponse(200, { data: [item({ pricing })] }));
+
+    const result = await fetchOpenRouterModels({ fetch: fakeFetch });
+
+    expect(result.kind === 'ok' && result.invalidIds).toEqual(['openai/gpt-4o-mini']);
   });
 
   it('ignora com aviso o item inválido isolado, sem derrubar os outros', async () => {

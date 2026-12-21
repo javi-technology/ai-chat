@@ -274,6 +274,36 @@ describe('reconcileReservations', () => {
     expect((await db.doc(`users/${uid}/ledger/${requestId}_refund`).get()).exists).toBe(true);
   });
 
+  it('estorna na reconciliação a imagem não entregue marcada para estorno (#126)', async () => {
+    const { uid, requestId } = await openReservation();
+    await markPendingCost(db, {
+      uid,
+      requestId,
+      generationId: 'gen-image',
+      deliveredText: false,
+      refund: true,
+    });
+    expect(await reservation(uid, requestId)).toMatchObject({ refundOnSettle: true });
+    const lookup = lookupReturning({
+      'gen-image': {
+        kind: 'cost',
+        costNanoUsd: 300,
+        model: 'google/gemini-3.1-flash-lite-image',
+        tokensIn: 20,
+        tokensOut: 1290,
+        finishReason: 'stop',
+      },
+    });
+
+    await reconcileReservations(db, { now: NOW, lookup, maxAttempts: MAX_ATTEMPTS });
+
+    expect(await readWallet(db, uid)).toMatchObject({
+      topupMicropoints: 1_000,
+      heldMicropoints: 0,
+    });
+    expect((await db.doc(`users/${uid}/ledger/${requestId}_refund`).get()).exists).toBe(true);
+  });
+
   it('libera a reserva aberta vencida sem generationId (a chamada nem começou)', async () => {
     const { uid, requestId } = await openReservation(new Date('2026-12-01T00:00:00Z'));
     const lookup = lookupReturning({});

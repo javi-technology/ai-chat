@@ -10,6 +10,7 @@ import {
 import { profileNotFoundError, recentLoginRequiredError, termsNotAcceptedError } from '../errors';
 import { detectAutomation, rateLimitProfileCreation } from '../abuse/rate-limit';
 import { deleteAccount, type CancelSubscription } from './deletion';
+import type { ImageStore } from '../storage/image-store';
 import type { ReviewAccount } from './require-user';
 import { createProfile, readProfile } from './profile';
 
@@ -22,6 +23,8 @@ export interface AccountRoutesDeps {
   cancelSubscription: CancelSubscription;
   /** Revisão sob demanda da conta (#111): o `GET /me` devolve o plano revisado. */
   reviewAccount: ReviewAccount;
+  /** Imagens geradas no Storage (#126), apagadas com a conta. */
+  images: ImageStore;
 }
 
 /** Idade máxima do login para excluir a conta (claim `auth_time`). */
@@ -35,6 +38,7 @@ export function accountRoutes({
   now,
   cancelSubscription,
   reviewAccount,
+  images,
 }: AccountRoutesDeps): Router {
   const router = Router();
   const automation = detectAutomation({ db, now });
@@ -66,7 +70,7 @@ export function accountRoutes({
     const { uid, authTime } = currentUser(res);
     const loginAge = Math.floor(now().getTime() / 1000) - authTime;
     if (loginAge > RECENT_LOGIN_SECONDS) throw recentLoginRequiredError();
-    await deleteAccount(db, uid, cancelSubscription);
+    await deleteAccount(db, uid, cancelSubscription, images);
     res.status(204).end();
   });
 

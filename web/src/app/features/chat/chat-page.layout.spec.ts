@@ -1,7 +1,7 @@
 import { TestBed } from '@angular/core/testing';
 import { commands, page } from 'vitest/browser';
 import { provideRouter } from '@angular/router';
-import type { BillingStatus, CatalogResponse, StreamEvent } from '@ai-chat/shared';
+import type { BillingStatus, CatalogResponse, ImageGeneration, StreamEvent } from '@ai-chat/shared';
 import { ApiRequestError } from '../../core/api/account-api';
 import { AuthGateway } from '../../core/auth/auth-gateway';
 import { BillingApi } from '../../core/billing/billing-api';
@@ -22,6 +22,7 @@ import {
   useTheme,
   useViewport,
 } from '../../../testing/layout';
+import { OBJECT_URLS } from './chat-image/chat-image';
 import { ChatPage } from './chat-page';
 
 /** Saldo largo: seis dígitos e casa decimal, `123.456,7 pontos`. */
@@ -31,6 +32,7 @@ const CATALOG: CatalogResponse = {
   planId: 'pro',
   balance: { availableMicropoints: BALANCE, nextExpiration: null },
   freeModels: null,
+  imageGeneration: null,
   models: (['claude', 'gpt', 'gemini'] as const).flatMap((brand) =>
     [1_234_560_000, 20_500_000, 350_000].map((indicativeMicropoints, index) => ({
       id: `${brand}-${String(index)}`,
@@ -677,6 +679,389 @@ describe.each(VIEWPORTS)('chat em $width px', (viewport) => {
       }
       const header = query(root, 'main > header').getBoundingClientRect();
       expect.soft(target.bottom, 'alvo fora do cabeçalho').toBeLessThanOrEqual(header.bottom);
+    });
+  });
+});
+
+/** PNG 1×1 válido: a miniatura da imagem gerada carrega como no app. */
+const PNG_1X1 =
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=';
+
+/** Plus: até 2,5 pts por imagem. */
+const IMAGE_PAID: ImageGeneration = {
+  indicativeMicropoints: 1_500_000,
+  worstCaseMicropoints: 2_500_000,
+  dailyFree: null,
+  onePerConversation: false,
+};
+const IMAGE_FREE: ImageGeneration = {
+  ...IMAGE_PAID,
+  dailyFree: 'available',
+  onePerConversation: true,
+};
+
+/** Cor de fundo efetiva: o primeiro ancestral com fundo opaco. */
+function backgroundOf(element: Element): string {
+  for (let node: Element | null = element; node; node = node.parentElement) {
+    const color = getComputedStyle(node).backgroundColor;
+    if (color !== 'rgba(0, 0, 0, 0)') return color;
+  }
+  return getComputedStyle(document.body).backgroundColor;
+}
+
+/** Contraste AA do texto (4,5:1) sobre o fundo efetivo. */
+function expectAaText(elements: Record<string, Element>): void {
+  for (const [name, element] of Object.entries(elements)) {
+    const ratio = contrastRatio(getComputedStyle(element).color, backgroundOf(element));
+    expect.soft(ratio, `contraste de ${name}`).toBeGreaterThanOrEqual(4.5);
+  }
+}
+
+function expectTouchTarget(name: string, element: HTMLElement): void {
+  const box = element.getBoundingClientRect();
+  const before = getComputedStyle(element, '::before');
+  const target =
+    before.content === 'none' || before.position !== 'absolute' ? box : touchTarget(element);
+  expect.soft(target.width, `${name}: largura do alvo`).toBeGreaterThanOrEqual(44);
+  expect.soft(target.height, `${name}: altura do alvo`).toBeGreaterThanOrEqual(44);
+}
+
+describe.each(VIEWPORTS)('gerar imagem em $width px (#126)', (viewport) => {
+  beforeEach(async () => {
+    localStorage.clear();
+    await useViewport(viewport);
+  });
+  afterEach(async () => {
+    localStorage.clear();
+    await useTheme('light');
+  });
+
+  async function renderImage(
+    imageGeneration: ImageGeneration,
+    {
+      balance = BALANCE,
+      generateImage = () => new Promise<void>(() => undefined),
+      sendMessage = () => new Promise<void>(() => undefined),
+    }: {
+      balance?: number;
+      generateImage?: (...args: unknown[]) => Promise<void>;
+      sendMessage?: (...args: unknown[]) => Promise<void>;
+    } = {},
+  ) {
+    const data = new FakeChatData();
+    const bytes = Uint8Array.from(atob(PNG_1X1), (c) => c.charCodeAt(0));
+    TestBed.configureTestingModule({
+      providers: [
+        provideRouter([]),
+        { provide: AuthGateway, useValue: new FakeAuthGateway() },
+        { provide: ChatData, useValue: data },
+        {
+          provide: ChatApi,
+          useValue: {
+            catalog: () =>
+              Promise.resolve({
+                ...CATALOG,
+                planId: imageGeneration.onePerConversation ? 'free' : 'plus',
+                imageGeneration,
+              }),
+            sendMessage,
+            generateImage,
+            generatedImage: () =>
+              Promise.resolve({
+                blob: new Blob([bytes], { type: 'image/png' }),
+                fileName: 'javi-chat-imagem-20261220-1200.png',
+              }),
+          },
+        },
+        { provide: BillingApi, useValue: { status: () => Promise.resolve(BILLING) } },
+        {
+          provide: OBJECT_URLS,
+          useValue: { create: () => `data:image/png;base64,${PNG_1X1}`, revoke: () => undefined },
+        },
+      ],
+    });
+    const fixture = TestBed.createComponent(ChatPage);
+    const update = () => settle(fixture);
+    await update();
+    data.balance$.next(balance);
+    data.conversations$.next([{ id: 'c1', title: LONG_TITLE, updatedAt: new Date() }]);
+    await update();
+    return { data, root: fixture.nativeElement as HTMLElement, update };
+  }
+
+  function toggle(root: HTMLElement): HTMLButtonElement {
+    return query(root, 'button[data-testid="image-mode"]') as HTMLButtonElement;
+  }
+
+  describe.each(THEMES)('tema %s', (theme) => {
+    beforeEach(async () => {
+      await useTheme(theme);
+    });
+
+    it('o custo divide a linha com o Enviar nos dois modos, sem uma linha só para os botões', async () => {
+      const { root, update } = await renderImage(IMAGE_PAID);
+      const sameRow = (label: string, cost: HTMLElement) => {
+        const a = cost.getBoundingClientRect();
+        const b = buttonByText(root, 'Enviar').getBoundingClientRect();
+        expect(a.top < b.bottom && b.top < a.bottom, `${label} na linha do Enviar`).toBe(true);
+      };
+      sameRow('custo indicativo', query(root, '[data-testid="indicative-cost"]'));
+
+      toggle(root).click();
+      await update();
+
+      sameRow('custo da imagem', query(root, '[data-testid="image-cost"]'));
+    });
+
+    it('modo texto: o "Parar" entra e sai sem mudar a altura do compositor', async () => {
+      let finish: () => void = () => undefined;
+      const { root, update } = await renderImage(IMAGE_PAID, {
+        sendMessage: () =>
+          new Promise<void>((resolve) => {
+            finish = resolve;
+          }),
+      });
+      const composer = query(root, 'main > form');
+      const box = query(root, 'textarea') as HTMLTextAreaElement;
+      box.value = 'Oi';
+      box.dispatchEvent(new Event('input'));
+      await update();
+      const before = composer.getBoundingClientRect().height;
+      const layout = () => {
+        expectNoHorizontalOverflow({
+          'coluna do chat': query(root, 'main'),
+          compositor: composer,
+          'ações do compositor': query(root, '[data-testid="composer-actions"]'),
+        });
+        expectInsideViewport({
+          'custo indicativo': query(root, '[data-testid="indicative-cost"]'),
+          'botão Enviar': buttonByText(root, 'Enviar'),
+        });
+      };
+      layout();
+
+      buttonByText(root, 'Enviar').click();
+      await update();
+      const stop = buttonByText(root, 'Parar');
+      expect(
+        Math.abs(composer.getBoundingClientRect().height - before),
+        'salto com o Parar',
+      ).toBeLessThanOrEqual(1);
+      layout();
+      expectInsideViewport({ 'botão Parar': stop });
+
+      finish();
+      await update();
+      expect(
+        Array.from(root.querySelectorAll('button')).some((b) => b.textContent.trim() === 'Parar'),
+        'Parar saiu',
+      ).toBe(false);
+      expect(
+        Math.abs(composer.getBoundingClientRect().height - before),
+        'salto quando o Parar sai',
+      ).toBeLessThanOrEqual(1);
+      layout();
+    });
+
+    it('ligar o modo troca o modelo pelo chip sem mudar a altura do compositor', async () => {
+      const { root, update } = await renderImage(IMAGE_PAID);
+      const composer = query(root, 'main > form');
+      const before = composer.getBoundingClientRect().height;
+
+      toggle(root).click();
+      await update();
+
+      const chip = query(root, '[data-testid="image-chip"]');
+      const cost = query(root, '[data-testid="image-cost"]');
+      expect(
+        Math.abs(composer.getBoundingClientRect().height - before),
+        'salto do compositor',
+      ).toBeLessThanOrEqual(1);
+      expectNoHorizontalOverflow({
+        'coluna do chat': query(root, 'main'),
+        compositor: composer,
+        'ações do compositor': query(root, '[data-testid="composer-actions"]'),
+      });
+      expectInsideViewport({
+        'botão Gerar imagem': toggle(root),
+        chip,
+        'custo da imagem': cost,
+        'botão Enviar': buttonByText(root, 'Enviar'),
+      });
+      expectTouchTarget('botão Gerar imagem', toggle(root));
+      expectTouchTarget('✕ do chip', query(chip, 'button'));
+      expectAaText({ chip, 'custo da imagem': cost });
+    });
+
+    it('Free com a grátis do dia: rótulo do custo legível e na tela', async () => {
+      const { root, update } = await renderImage(IMAGE_FREE, { balance: 0 });
+      toggle(root).click();
+      await update();
+
+      const cost = query(root, '[data-testid="image-cost"]');
+      expectInsideViewport({ 'custo da imagem': cost });
+      expectAaText({ 'custo da imagem': cost });
+      expectNoHorizontalOverflow({
+        'ações do compositor': query(root, '[data-testid="composer-actions"]'),
+      });
+    });
+
+    it('aviso de saldo curto cabe, com o link de 44 px e texto AA', async () => {
+      const { root, update } = await renderImage(IMAGE_PAID, { balance: 1_000_000 });
+      toggle(root).click();
+      await update();
+
+      const notice = query(root, '[data-testid="image-notice"]');
+      const link = query(notice, 'a');
+      expectNoHorizontalOverflow({ compositor: query(root, 'main > form'), aviso: notice });
+      expectInsideViewport({
+        aviso: notice,
+        'link de recarga': link,
+        'botão Enviar': buttonByText(root, 'Enviar'),
+      });
+      expectTouchTarget('link de recarga', link);
+      expectAaText({ 'texto do aviso': query(notice, 'p'), 'link de recarga': link });
+    });
+
+    it('limite por conversa no Free: o "Novo chat" do aviso tem 44 px', async () => {
+      const { root, update, data } = await renderImage(IMAGE_FREE, { balance: 0 });
+      buttonByText(root, LONG_TITLE).click();
+      await update();
+      required(data.messages$.get('c1')).next([
+        message('u1', 'user', 'Um gato laranja'),
+        {
+          ...message('a1', 'assistant', ''),
+          attachments: [{ id: 'g1', width: 1024, height: 1024, generated: true }],
+        },
+      ]);
+      await update();
+      toggle(root).click();
+      await update();
+
+      const notice = query(root, '[data-testid="image-notice"]');
+      const newChat = buttonByText(notice, 'Novo chat');
+      expectInsideViewport({ aviso: notice, 'Novo chat do aviso': newChat });
+      expectTouchTarget('Novo chat do aviso', newChat);
+      expectAaText({ 'texto do aviso': query(notice, 'p'), 'Novo chat do aviso': newChat });
+    });
+
+    it('espaço da imagem quadrado, do tamanho da miniatura (16rem), na tela e com texto AA', async () => {
+      const { root, update } = await renderImage(IMAGE_PAID);
+      toggle(root).click();
+      await update();
+      const box = query(root, 'textarea') as HTMLTextAreaElement;
+      box.value = 'Um gato laranja tomando sol';
+      box.dispatchEvent(new Event('input'));
+      await update();
+      buttonByText(root, 'Enviar').click();
+      await update();
+
+      const placeholder = query(root, '[data-testid="image-placeholder"]');
+      const { width, height } = placeholder.getBoundingClientRect();
+      expect(Math.abs(width - height), 'quadrado').toBeLessThanOrEqual(1);
+      expect(width, 'até 16rem, como a miniatura').toBeLessThanOrEqual(256);
+      expectInsideViewport({ 'espaço da imagem': placeholder });
+      expectNoHorizontalOverflow({ mensagens: query(root, '[role="log"]') });
+      for (const text of Array.from(placeholder.querySelectorAll('p'))) {
+        expectAaText({ [text.textContent.trim()]: text });
+      }
+    });
+
+    it('a imagem chega sem salto: espaço, legenda e Baixar reservados desde o envio', async () => {
+      let emit: (event: StreamEvent) => void = () => undefined;
+      let finish: () => void = () => undefined;
+      const { root, update, data } = await renderImage(IMAGE_PAID, {
+        generateImage: (...args: unknown[]) => {
+          emit = args[2] as (event: StreamEvent) => void;
+          return new Promise<void>((resolve) => {
+            finish = resolve;
+          });
+        },
+      });
+      buttonByText(root, LONG_TITLE).click();
+      await update();
+      required(data.messages$.get('c1')).next([]);
+      await update();
+      toggle(root).click();
+      await update();
+      const box = query(root, 'textarea') as HTMLTextAreaElement;
+      box.value = 'Um gato laranja tomando sol';
+      box.dispatchEvent(new Event('input'));
+      await update();
+      buttonByText(root, 'Enviar').click();
+      await update();
+
+      /** Altura ocupada pelas mensagens: do topo da primeira ao fim da última. */
+      const span = () => {
+        const children = Array.from(logContent(query(root, '[role="log"]')).children);
+        const first = required(children.at(0)).getBoundingClientRect();
+        const last = required(children.at(-1)).getBoundingClientRect();
+        return last.bottom - first.top;
+      };
+      const generating = span();
+
+      emit({ type: 'start', conversationId: 'c1', userMessageId: 'u9', assistantMessageId: 'a9' });
+      await update();
+      expect(Math.abs(span() - generating), 'salto no start').toBeLessThanOrEqual(1);
+
+      emit({ type: 'done', emptyResponse: false, image: { attachmentId: 'g9', dailyFree: false } });
+      finish();
+      await update();
+      expect(Math.abs(span() - generating), 'salto no done').toBeLessThanOrEqual(1);
+
+      required(data.messages$.get('c1')).next([
+        message('u9', 'user', 'Um gato laranja tomando sol'),
+        {
+          ...message('a9', 'assistant', ''),
+          attachments: [{ id: 'g9', width: 1024, height: 1024, generated: true }],
+        },
+      ]);
+      await update();
+      expect(Math.abs(span() - generating), 'salto enquanto a imagem carrega').toBeLessThanOrEqual(
+        1,
+      );
+      await update();
+      const image = query(root, '[role="log"] app-chat-image img') as HTMLImageElement;
+      await image.decode();
+      expect(Math.abs(span() - generating), 'salto com a imagem pronta').toBeLessThanOrEqual(1);
+    });
+
+    it('imagem gerada na conversa: "Baixar imagem" de 44 px e visualizador em tela cheia', async () => {
+      const { root, update, data } = await renderImage(IMAGE_PAID);
+      buttonByText(root, LONG_TITLE).click();
+      await update();
+      required(data.messages$.get('c1')).next([
+        message('u1', 'user', 'Um gato laranja'),
+        {
+          ...message('a1', 'assistant', ''),
+          attachments: [{ id: 'g1', width: 1024, height: 1024, generated: true }],
+        },
+      ]);
+      await update();
+
+      const download = query(root, '[role="log"] button[data-testid="download-image"]');
+      expectInsideViewport({ 'Baixar imagem': download });
+      // Legenda e botão ficam sob a imagem, não soltos na largura da coluna.
+      const thumbnail = query(root, '[role="log"] app-chat-image img').getBoundingClientRect();
+      expect(download.getBoundingClientRect().right, 'Baixar longe da imagem').toBeLessThanOrEqual(
+        Math.max(thumbnail.right, thumbnail.left + 240) + 0.5,
+      );
+      expectTouchTarget('Baixar imagem', download);
+      expectAaText({ 'Baixar imagem': download });
+
+      query(root, 'button[aria-label="Abrir imagem em tamanho real"]').click();
+      await update();
+      const dialog = query(root, 'dialog');
+      const rect = dialog.getBoundingClientRect();
+      expect(Math.round(rect.width)).toBe(window.innerWidth);
+      expect(Math.round(rect.height)).toBe(window.innerHeight);
+      const close = query(dialog, 'button[aria-label="Fechar imagem"]');
+      expectInsideViewport({
+        Fechar: close,
+        'Baixar no visualizador': query(dialog, 'button[data-testid="download-image"]'),
+      });
+      expectTouchTarget('Fechar', close);
+      expectAaText({ 'legenda Gerada por IA': required(dialog.querySelector('p')) });
     });
   });
 });

@@ -79,3 +79,39 @@ export function usageChunk(
     '[DONE]',
   ];
 }
+
+/**
+ * Resposta da `/api/v1/images` (#126) no formato documentado: a imagem em
+ * `b64_json`, o custo em `usage.cost` (USD) e a geração no cabeçalho.
+ */
+export function imageResponse({
+  bytes,
+  costUsd = 0.0013,
+  generationId = 'gen-img-test',
+  mediaType = 'image/png',
+  data,
+  usage = true,
+}: {
+  bytes?: Buffer;
+  costUsd?: number;
+  generationId?: string | null;
+  mediaType?: string;
+  /** Substitui o `data` inteiro (ex.: `[]` no bloqueio sem imagem). */
+  data?: unknown;
+  usage?: boolean;
+} = {}): Response {
+  const body = {
+    created: 1,
+    data: data ?? (bytes ? [{ b64_json: bytes.toString('base64'), media_type: mediaType }] : []),
+    ...(usage
+      ? { usage: { prompt_tokens: 12, completion_tokens: 1290, total_tokens: 1302, cost: costUsd } }
+      : {}),
+  };
+  return new Response(JSON.stringify(body), {
+    status: 200,
+    headers: {
+      'content-type': 'application/json',
+      ...(generationId ? { 'X-Generation-Id': generationId } : {}),
+    },
+  });
+}

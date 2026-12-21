@@ -29,13 +29,21 @@ export interface SettlementInput {
   finishReason: string | null;
   /** Algum texto (não raciocínio) chegou ao usuário. */
   deliveredText: boolean;
+  /**
+   * Estorno integral do consumo: a imagem gerada não foi entregue (bloqueio do
+   * provedor, resposta sem imagem ou falha ao gravar, #126).
+   */
+  refund?: boolean;
   /** Instante do acerto, para o vencimento dos pacotes (#91). */
   now?: Date;
 }
 
-/** Raciocínio consumiu todo o `max_tokens` e nenhum texto foi entregue. */
-function isEmptyResponse({ finishReason, deliveredText }: SettlementInput): boolean {
-  return finishReason === 'length' && !deliveredText;
+/**
+ * Estorno integral: o raciocínio consumiu todo o `max_tokens` e nenhum texto
+ * foi entregue, ou a imagem gerada não chegou ao usuário (#126).
+ */
+function isEmptyResponse({ finishReason, deliveredText, refund }: SettlementInput): boolean {
+  return refund === true || (finishReason === 'length' && !deliveredText);
 }
 
 /** Negativo sem `-0` (o Firestore guardaria -0). */

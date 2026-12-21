@@ -1,4 +1,4 @@
-import { worstCaseNanoUsd, type ModelPrice } from './worst-case';
+import { imageGenerationNanoUsd, worstCaseNanoUsd, type ModelPrice } from './worst-case';
 
 const basic: ModelPrice = {
   modelId: 'meta-llama/llama-3.1-8b-instruct',
@@ -89,5 +89,48 @@ describe('worstCaseNanoUsd', () => {
     [1.5, 1],
   ])('recusa tokens de entrada %s ou max_tokens %s inválidos', (inputTokens, maxTokens) => {
     expect(() => worstCaseNanoUsd({ inputTokens, maxTokens, models: [basic] })).toThrow(RangeError);
+  });
+});
+
+describe('imageGenerationNanoUsd (#126)', () => {
+  // google/gemini-3.1-flash-lite-image em 20/12/2026.
+  const gemini = {
+    promptNanoUsdPerMTokens: 250_000_000, // US$ 0,25/M
+    completionNanoUsdPerMTokens: 1_500_000_000, // US$ 1,50/M
+    imageOutputNanoUsdPerMTokens: 30_000_000_000, // US$ 30/M
+  };
+
+  it('reserva só o prompt atual e 2048 tokens de saída ao preço de imagem', () => {
+    // 1.338 × 0,25 + 2.048 × 30 (US$/M) = 334.500 + 61.440.000 nUSD
+    expect(imageGenerationNanoUsd({ promptTokens: 1338, model: gemini })).toBe(61_774_500);
+  });
+
+  it('usa o preço de saída de texto quando ele é o maior', () => {
+    const odd = { ...gemini, completionNanoUsdPerMTokens: 40_000_000_000 };
+    expect(imageGenerationNanoUsd({ promptTokens: 0, model: odd })).toBe(2048 * 40_000);
+  });
+
+  it('custo indicativo: 1.290 tokens de imagem e o prompt dado', () => {
+    // 50 × 0,25 + 1.290 × 30 = 12.500 + 38.700.000 nUSD
+    expect(imageGenerationNanoUsd({ promptTokens: 50, outputTokens: 1290, model: gemini })).toBe(
+      38_712_500,
+    );
+  });
+
+  it('arredonda para cima e recusa preço ou tokens inválidos', () => {
+    expect(
+      imageGenerationNanoUsd({
+        promptTokens: 1,
+        outputTokens: 0,
+        model: { ...gemini, promptNanoUsdPerMTokens: 1 },
+      }),
+    ).toBe(1);
+    expect(() =>
+      imageGenerationNanoUsd({
+        promptTokens: 1,
+        model: { ...gemini, imageOutputNanoUsdPerMTokens: -1 },
+      }),
+    ).toThrow(RangeError);
+    expect(() => imageGenerationNanoUsd({ promptTokens: 1.5, model: gemini })).toThrow(RangeError);
   });
 });

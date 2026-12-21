@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import {
   Timestamp,
   type DocumentReference,
+  type DocumentSnapshot,
   type Firestore,
   type Transaction,
 } from 'firebase-admin/firestore';
@@ -15,6 +16,7 @@ import {
   messageAlreadySentError,
   profileRequiredError,
 } from '../errors';
+import { conversationImagesPrefix, type ImageStore } from '../storage/image-store';
 
 /**
  * `conversations/{id}` (campo `uid`) e a subcoleção `messages`, no formato
@@ -40,12 +42,19 @@ export interface StoredMessage {
   createdAt: Timestamp;
 }
 
-/** Referência a `conversations/{id}/attachments/{attachmentId}` na mensagem. */
+/**
+ * Referência à imagem na mensagem. Anexo do usuário (#83): o dado fica em
+ * `conversations/{id}/attachments/{attachmentId}`. Imagem gerada (#126,
+ * `source: 'generated'`): o dado fica no Storage
+ * (`users/{uid}/conversations/{id}/images/{attachmentId}`) e é lido pelo
+ * endpoint autenticado.
+ */
 export interface StoredAttachment {
   id: string;
   mimeType: AcceptedImageType;
   width: number;
   height: number;
+  source?: 'generated';
 }
 
 /** Imagem já validada, pronta para gravar. */
@@ -60,11 +69,11 @@ export function conversationNotFoundError(): HttpError {
   return new HttpError(404, 'CONVERSATION_NOT_FOUND', 'Conversa não encontrada.');
 }
 
-function conversationRef(db: Firestore, id: string) {
+export function conversationRef(db: Firestore, id: string) {
   return db.collection(CONVERSATIONS).doc(id);
 }
 
-function messagesOf(db: Firestore, conversationId: string) {
+export function messagesOf(db: Firestore, conversationId: string) {
   return conversationRef(db, conversationId).collection('messages');
 }
 
@@ -82,7 +91,11 @@ function attachmentsOf(db: Firestore, conversationId: string) {
  * `requireAiChatUser` não é transacional, e uma requisição que passou dele um
  * instante antes da exclusão (#8) deixaria conversa órfã com conteúdo pessoal.
  */
-async function requireActiveAccount(tx: Transaction, db: Firestore, uid: string): Promise<void> {
+export async function requireActiveAccount(
+  tx: Transaction,
+  db: Firestore,
+  uid: string,
+): Promise<void> {
   const [profile, deletion] = await Promise.all([
     tx.get(profileRef(db, uid)),
     tx.get(accountDeletionRef(db, uid)),
@@ -110,8 +123,19 @@ export async function renameConversation(
   await conversationRef(db, id).update({ title });
 }
 
-export async function deleteConversation(db: Firestore, uid: string, id: string): Promise<void> {
+/**
+ * Apaga a conversa, as mensagens, os anexos e as imagens geradas dela no
+ * Storage (#126). O Storage vai antes: se falhar, a conversa segue visível e
+ * apagar de novo conclui.
+ */
+export async function deleteConversation(
+  db: Firestore,
+  images: ImageStore,
+  uid: string,
+  id: string,
+): Promise<void> {
   await requireOwnConversation(db, uid, id);
+  await images.deletePrefix(conversationImagesPrefix(uid, id));
   await db.recursiveDelete(conversationRef(db, id));
 }
 
@@ -123,6 +147,16 @@ export async function listMessages(
   const snapshot = await messagesOf(db, conversationId).orderBy('position').get();
   return snapshot.docs.map((doc) => doc.data() as StoredMessage);
 }
+
+/**
+ * Passo extra na transação do envio, depois das leituras da conta e da
+ * conversa (`existing`; `null` num chat novo) e antes das gravações: pode ler,
+ * gravar, recusar (lançando) e devolver campos a mais para a conversa (#126).
+ */
+export type BeforeAppend = (
+  tx: Transaction,
+  existing: DocumentSnapshot | null,
+) => Promise<Record<string, unknown> | undefined>;
 
 /**
  * Id determinístico de um envio com `idempotencyKey` (#123): o da conversa
@@ -204,6 +238,7 @@ export async function appendUserMessage(
     images?: readonly NewAttachment[];
   },
   now: Date,
+  beforeWrite?: BeforeAppend,
 ): Promise<MessageSlots> {
   const marker =
     idempotencyKey === undefined ? null : sentMarker(db, uid, conversationId, idempotencyKey);
@@ -225,11 +260,13 @@ export async function appendUserMessage(
       throw messageAlreadySentError(marker.conversationId);
     }
     let position = 0;
+    let existing: DocumentSnapshot | null = null;
     if (conversationId !== null) {
-      const doc = await tx.get(conversation);
-      if (!doc.exists || doc.get('uid') !== uid) throw conversationNotFoundError();
-      position = (doc.get('messageCount') as number | undefined) ?? 0;
+      existing = await tx.get(conversation);
+      if (!existing.exists || existing.get('uid') !== uid) throw conversationNotFoundError();
+      position = (existing.get('messageCount') as number | undefined) ?? 0;
     }
+    const extra = (await beforeWrite?.(tx, existing)) ?? {};
     const stored: StoredMessage = {
       role: 'user',
       status: 'complete',
@@ -258,9 +295,10 @@ export async function appendUserMessage(
         messageCount: 2,
         createdAt: at,
         updatedAt: at,
+        ...extra,
       });
     } else {
-      tx.update(conversation, { messageCount: position + 2, updatedAt: at });
+      tx.update(conversation, { messageCount: position + 2, updatedAt: at, ...extra });
     }
     return {
       conversationId: conversation.id,
@@ -278,11 +316,15 @@ export interface AssistantMessage {
   modelId: string;
   /** Modelo efetivamente servido, quando o stream informou. */
   servedModel: string | null;
+  /** Imagem gerada (#126), gravada como anexo da resposta. */
+  attachments?: StoredAttachment[];
 }
 
 /**
  * Grava a resposta na posição reservada. Se a conversa foi apagada durante o
- * stream, não recria nada.
+ * stream, não recria nada e devolve `false`. `alsoWrite` roda na mesma
+ * transação, antes da gravação, com a conversa existente (lê antes de
+ * escrever, como pede o Firestore).
  */
 export async function saveAssistantMessage(
   db: Firestore,
@@ -290,11 +332,13 @@ export async function saveAssistantMessage(
   slots: MessageSlots,
   message: AssistantMessage,
   now: Date,
-): Promise<void> {
+  alsoWrite?: (tx: Transaction) => Promise<void>,
+): Promise<boolean> {
   const conversation = conversationRef(db, conversationId);
   const at = Timestamp.fromDate(now);
-  await db.runTransaction(async (tx) => {
-    if (!(await tx.get(conversation)).exists) return;
+  return db.runTransaction(async (tx) => {
+    if (!(await tx.get(conversation)).exists) return false;
+    await alsoWrite?.(tx);
     tx.set(messagesOf(db, conversationId).doc(slots.assistantMessageId), {
       role: 'assistant',
       position: slots.assistantPosition,
@@ -302,5 +346,6 @@ export async function saveAssistantMessage(
       ...message,
     });
     tx.update(conversation, { updatedAt: at });
+    return true;
   });
 }

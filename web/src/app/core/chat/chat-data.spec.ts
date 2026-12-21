@@ -54,6 +54,25 @@ describe('toMessage', () => {
   });
 });
 
+describe('toMessage: imagem gerada (#126)', () => {
+  it('marca o anexo da resposta com source "generated" como imagem gerada', () => {
+    expect(
+      toMessage('m2', {
+        role: 'assistant',
+        content: '',
+        status: 'complete',
+        attachments: [
+          { id: 'g1', mimeType: 'image/png', width: 1024, height: 1024, source: 'generated' },
+          { id: 'a1', mimeType: 'image/png', width: 10, height: 20, source: 'outro' },
+        ],
+      })?.attachments,
+    ).toEqual([
+      { id: 'g1', width: 1024, height: 1024, generated: true },
+      { id: 'a1', width: 10, height: 20 },
+    ]);
+  });
+});
+
 describe('attachmentDataUrlOf', () => {
   it('anexo legado com a descrição da #85 abre igual: o campo é ignorado (#92)', () => {
     const dataUrl = 'data:image/png;base64,AAAA';

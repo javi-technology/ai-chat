@@ -238,6 +238,22 @@ describe('settle', () => {
     },
   );
 
+  it('estorna integralmente a imagem não entregue (#126), com qualquer finish_reason', async () => {
+    const uid = await prepareReservation({ topUp: 1_000, reservation: 600 });
+
+    await settle(db, settlement(uid, { costNanoUsd: 500, refund: true }));
+
+    expect(await readWallet(db, uid)).toMatchObject({
+      topupMicropoints: 1_000,
+      heldMicropoints: 0,
+    });
+    expect((await db.doc(`users/${uid}/ledger/req-1_refund`).get()).data()).toMatchObject({
+      type: 'refund',
+      amountMicropoints: 500,
+    });
+    expect(await ledgerSum(db, uid)).toBe(1_000);
+  });
+
   it('falha sem reserva correspondente, sem gravar lançamento', async () => {
     const uid = testUid();
 

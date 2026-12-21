@@ -439,3 +439,58 @@ export function paymentAlreadyReversedError(): HttpError {
 export function paymentNotRecordedError(): HttpError {
   return new HttpError(503, 'PAYMENT_NOT_RECORDED', 'Pagamento ainda não registrado.');
 }
+
+/** Geração de imagem (#126) sem o modelo de imagem configurado ou com preço ausente. */
+export function imageGenerationUnavailableError(): HttpError {
+  return new HttpError(
+    503,
+    'IMAGE_GENERATION_UNAVAILABLE',
+    'A geração de imagem está indisponível no momento. Tente de novo mais tarde.',
+  );
+}
+
+/** No Free, cada conversa gera uma imagem só (#126, decisão do dono). */
+export function imageLimitPerConversationError(): HttpError {
+  return new HttpError(
+    409,
+    'IMAGE_LIMIT_PER_CONVERSATION',
+    'No plano Free, cada conversa gera uma imagem. Comece um novo chat para gerar outra.',
+  );
+}
+
+/** Saldo livre não cobre a reserva de pior caso da imagem (#126); nada foi cobrado. */
+export function insufficientImageBalanceError(topupAvailable: boolean): HttpError {
+  return new HttpError(
+    402,
+    'INSUFFICIENT_BALANCE',
+    'Saldo insuficiente para gerar uma imagem. Recarregue para gerar.',
+    { alternativeModels: [], topupAvailable },
+  );
+}
+
+/** Imagem gerada ausente ou de outra conta (#126). */
+export function imageNotFoundError(): HttpError {
+  return new HttpError(404, 'IMAGE_NOT_FOUND', 'Imagem não encontrada.');
+}
+
+/**
+ * A geração terminou sem imagem entregue (bloqueio do provedor, resposta sem
+ * imagem ou fora do formato, #126). Vai no evento `error` do SSE; o consumo é
+ * estornado e a cota do Free não é gasta.
+ */
+export function imageNotGeneratedError(): HttpError {
+  return new HttpError(
+    422,
+    'IMAGE_NOT_GENERATED',
+    'Não foi possível gerar esta imagem. Tente descrever de outro jeito. Nada foi cobrado.',
+  );
+}
+
+/** A geração passou do prazo (#126): a OpenRouter não cobra geração cancelada. */
+export function imageGenerationTimeoutError(): HttpError {
+  return new HttpError(
+    504,
+    'IMAGE_GENERATION_TIMEOUT',
+    'A geração da imagem demorou demais. Nada foi cobrado. Tente de novo.',
+  );
+}

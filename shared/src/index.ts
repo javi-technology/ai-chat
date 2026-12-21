@@ -6,3 +6,4 @@ export * from './chat';
 export * from './balance';
 export * from './wallet-format';
 export * from './billing';
+export * from './image-generation';

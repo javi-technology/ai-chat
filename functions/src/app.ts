@@ -13,6 +13,8 @@ import type { StripeGateway } from './payments/gateway';
 import { cancelSubscriptionOnDeletion, reviewAccount } from './payments/accounts';
 import { billingRoutes } from './payments/routes';
 import { stripeWebhookRoutes, type VerifyStripeEvent } from './payments/webhook-app';
+import { getStorage } from 'firebase-admin/storage';
+import { bucketImageStore, type ImageStore } from './storage/image-store';
 
 /** Dependências externas do app, injetadas para os testes. */
 export interface AppDeps {
@@ -33,6 +35,15 @@ export interface AppDeps {
   /** Valores operacionais reais para o comparador local; nunca saem do servidor. */
   protectedValues?: () => readonly string[];
   now?: () => Date;
+  /**
+   * Imagens geradas no chat (#126). Ausente, o bucket padrão do projeto no
+   * Firebase Storage (Admin SDK); os testes passam o emulador.
+   */
+  imageStore?: ImageStore;
+  /** `models/{id}` do modelo de imagem (#126); padrão `IMAGE_MODEL_ID`. */
+  imageModelId?: string;
+  /** Prazo da geração de imagem na OpenRouter (#126); padrão `IMAGE_TIMEOUT_MS`. */
+  imageTimeoutMs?: number;
   /** Origens liberadas no CORS (site `javi-chat` do Hosting). */
   allowedOrigins?: readonly string[];
   /**
@@ -89,6 +100,9 @@ export function createApp({
   protectedValues = () => [],
   now = () => new Date(),
   allowedOrigins = [],
+  imageStore = bucketImageStore(() => getStorage().bucket()),
+  imageModelId,
+  imageTimeoutMs,
   billing = {
     gateway: disabledGateway(),
     enabled: () => false,
@@ -131,6 +145,7 @@ export function createApp({
       cancelSubscription: (uid) =>
         cancelSubscriptionOnDeletion({ db, gateway: billing.gateway }, uid, now()),
       reviewAccount: review,
+      images: imageStore,
     }),
   );
   app.use(authEmailRoutes({ db, verifyIdToken, ipHashSecret, now, sendOobEmail }));
@@ -147,6 +162,9 @@ export function createApp({
       protectedValues,
       billingEnabled: billing.enabled,
       reviewAccount: review,
+      images: imageStore,
+      ...(imageModelId ? { imageModelId } : {}),
+      ...(imageTimeoutMs === undefined ? {} : { imageTimeoutMs }),
     }),
   );
 

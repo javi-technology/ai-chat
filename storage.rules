@@ -1,0 +1,13 @@
+rules_version = '2';
+
+// Imagens geradas no chat (#126): o cliente nunca lê nem grava direto no
+// Storage. A gravação é das Functions (Admin SDK) e a exibição e o download
+// passam pelo endpoint autenticado `GET /conversations/:id/images/:aid`, que
+// confere o dono.
+service firebase.storage {
+  match /b/{bucket}/o {
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}

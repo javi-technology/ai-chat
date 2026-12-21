@@ -1,33 +1,38 @@
 @if (url(); as image) {
-  <button
-    #thumbnail
-    type="button"
-    aria-label="Abrir imagem em tamanho real"
-    class="block max-w-full rounded-lg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
-    (click)="show()"
-  >
-    <img
-      [src]="image"
-      alt="Imagem anexada"
-      [attr.width]="width()"
-      [attr.height]="height()"
-      class="block h-auto max-h-64 w-auto max-w-full rounded-lg object-contain"
-    />
-  </button>
+  @if (generated()) {
+    <!-- Imagem gerada (#126): legenda e "Baixar" na largura da imagem. -->
+    <figure class="flex max-w-full flex-col gap-2" [style.width]="generatedWidth()">
+      <ng-container [ngTemplateOutlet]="thumbnailButton" [ngTemplateOutletContext]="{ image }" />
+      <figcaption class="flex flex-wrap items-center justify-between gap-2">
+        <span class="text-xs text-text-muted">Gerada por IA</span>
+        <ng-container [ngTemplateOutlet]="downloadButton" />
+      </figcaption>
+    </figure>
+  } @else {
+    <ng-container [ngTemplateOutlet]="thumbnailButton" [ngTemplateOutletContext]="{ image }" />
+  }
   @if (open()) {
-    <div
+    <dialog
       #dialog
+      open
       tabindex="-1"
-      role="dialog"
       aria-modal="true"
       aria-label="Imagem em tamanho real"
-      class="fixed inset-0 z-50 flex items-center justify-center bg-backdrop p-4"
+      class="fixed inset-0 z-50 m-0 flex h-dvh max-h-none w-dvw max-w-none flex-col items-center justify-center gap-3 border-0 bg-backdrop p-4 text-text"
     >
       <img
         [src]="image"
-        alt="Imagem anexada em tamanho real"
-        class="max-h-full max-w-full rounded-lg object-contain shadow-xl"
+        [alt]="generated() ? alt() : 'Imagem anexada em tamanho real'"
+        class="min-h-0 max-w-full flex-1 rounded-lg object-contain shadow-xl"
       />
+      @if (generated()) {
+        <div
+          class="flex flex-wrap items-center justify-center gap-3 rounded-lg bg-surface px-3 py-1"
+        >
+          <p class="text-sm text-text">Gerada por IA</p>
+          <ng-container [ngTemplateOutlet]="downloadButton" />
+        </div>
+      }
       <button
         #closeButton
         type="button"
@@ -37,10 +42,65 @@
       >
         <span aria-hidden="true">✕</span>
       </button>
-    </div>
+    </dialog>
   }
+} @else if (generated()) {
+  <!-- Imagem gerada carregando ou indisponível (#126): o mesmo espaço da miniatura,
+       com a linha da legenda reservada, para a imagem chegar sem salto. -->
+  <div class="flex w-full max-w-64 flex-col gap-2">
+    <div
+      class="flex aspect-square w-full flex-col items-center justify-center gap-2 rounded-lg border border-border-subtle bg-surface-raised p-4 text-center motion-reduce:animate-none"
+      [class.animate-pulse]="url() === undefined"
+    >
+      @if (url() === null) {
+        <p class="text-sm text-text-muted">Imagem indisponível</p>
+        <button
+          type="button"
+          class="inline-flex min-h-11 items-center rounded-lg border border-border bg-surface px-3 text-sm font-medium text-text hover:bg-surface-raised focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+          (click)="retry()"
+        >
+          Tentar de novo
+        </button>
+      } @else {
+        <p class="text-sm text-text-muted">Carregando imagem…</p>
+      }
+    </div>
+    <div class="min-h-11" aria-hidden="true"></div>
+  </div>
 } @else if (url() === null) {
   <p class="text-sm text-text-muted">Imagem indisponível</p>
 } @else {
   <p class="text-sm text-text-muted">Carregando imagem…</p>
 }
+
+<ng-template #downloadButton>
+  <button
+    type="button"
+    data-testid="download-image"
+    class="inline-flex min-h-11 items-center rounded-lg border border-border bg-surface px-3 text-sm font-medium text-text hover:bg-surface-raised focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+    (click)="download()"
+  >
+    Baixar imagem
+  </button>
+</ng-template>
+
+<ng-template #thumbnailButton let-image="image">
+  <button
+    #thumbnail
+    type="button"
+    aria-label="Abrir imagem em tamanho real"
+    class="block max-w-full rounded-lg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+    (click)="show()"
+  >
+    <img
+      [src]="image"
+      [alt]="alt()"
+      [attr.width]="width()"
+      [attr.height]="height()"
+      class="block h-auto max-w-full rounded-lg object-contain"
+      [class.w-full]="generated()"
+      [class.w-auto]="!generated()"
+      [class.max-h-64]="!generated()"
+    />
+  </button>
+</ng-template>

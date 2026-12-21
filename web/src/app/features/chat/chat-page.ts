@@ -13,6 +13,7 @@ import {
 } from '@angular/core';
 import { takeUntilDestroyed, toObservable } from '@angular/core/rxjs-interop';
 import { FormControl, ReactiveFormsModule } from '@angular/forms';
+import { NgTemplateOutlet } from '@angular/common';
 import { RouterLink } from '@angular/router';
 import { of, switchMap } from 'rxjs';
 import {
@@ -22,11 +23,13 @@ import {
   estimateContextTokens,
   estimateImageTokens,
   isLongConversation,
+  MAX_IMAGE_PROMPT_CHARS,
   messageAlreadySentErrorSchema,
   withImageMarkers,
   type CatalogModel,
   type BillingStatus,
   type CatalogResponse,
+  type ImageGeneration,
   type ImageInput,
   type StreamEvent,
 } from '@ai-chat/shared';
@@ -51,6 +54,8 @@ import {
   chatErrorMessage,
   formatDate,
   formatPoints,
+  imageErrorMessage,
+  imageStreamErrorMessage,
   optionLabels,
   saoPauloDay,
   streamErrorMessage,
@@ -94,8 +99,23 @@ type BalanceView =
   | { kind: 'failed' }
   | { kind: 'value'; micropoints: number };
 
+/** Tempo de geração a partir do qual o espaço da imagem diz "Ainda gerando…" (#126). */
+const IMAGE_SLOW_MS = 30_000;
+
+/**
+ * Por que "Gerar imagem" não está disponível (#126), na ordem de precedência:
+ * limite de 1 por conversa no Free (`exhausted` sem grátis nem saldo), grátis
+ * do dia já usada no Free sem saldo, e saldo curto no plano pago.
+ */
+type ImageBlock =
+  { kind: 'conversation'; exhausted: boolean } | { kind: 'free-used' } | { kind: 'balance' };
+
 /** Resposta em andamento, mostrada até a mensagem gravada chegar do Firestore. */
 interface PendingReply {
+  /** Geração de imagem (#126): o espaço da imagem no lugar do texto. */
+  image: boolean;
+  /** Imagem gerada entregue (#126): o espaço fica até a mensagem chegar, sem salto. */
+  delivered: boolean;
   userContent: string;
   /** Imagem do envio em andamento (#83). */
   userImage: ImageInput | null;
@@ -108,6 +128,9 @@ interface PendingReply {
 function sentences(...parts: string[]): string {
   return parts.filter((part) => part !== '').join(' ');
 }
+
+/** Explicação do "Anexar" com o modo imagem ligado (#126). */
+const IMAGE_MODE_ATTACH_HINT = 'Gerar imagem usa só a sua descrição.';
 
 /** Envio que ainda não chegou ao `start`, para devolver ao compositor (#121). */
 interface UnsentMessage {
@@ -132,7 +155,15 @@ function alreadySentConversation(error: unknown): string | null {
 /** Chat: histórico, seleção de modelo por faixa, envio com streaming e saldo. */
 @Component({
   selector: 'app-chat',
-  imports: [ChatImage, ConfirmDialog, MarkdownView, ModelPicker, ReactiveFormsModule, RouterLink],
+  imports: [
+    ChatImage,
+    ConfirmDialog,
+    MarkdownView,
+    ModelPicker,
+    NgTemplateOutlet,
+    ReactiveFormsModule,
+    RouterLink,
+  ],
   templateUrl: './chat-page.html',
   host: {
     '(keydown.escape)': 'closeConversations()',
@@ -222,6 +253,8 @@ export class ChatPage {
    * o usuário já escreveu outra coisa (#121): aparece junto do aviso.
    */
   protected readonly unsentText = signal<string | null>(null);
+  /** O erro é uma recusa da geração de imagem: vai como `role=alert` (#126). */
+  protected readonly errorIsAlert = signal(false);
   private controller: AbortController | null = null;
   /**
    * Envio devolvido intacto ao compositor (#121), cuja chave de idempotência
@@ -229,6 +262,21 @@ export class ChatPage {
    * conversa o descarta, e o próximo envio leva chave nova.
    */
   private restored: UnsentMessage | null = null;
+
+  /** Modo "Gerar imagem" (#126): o próximo envio gera uma imagem pela descrição. */
+  protected readonly imageMode = signal(false);
+  /** A geração passou de 30 s. */
+  protected readonly imageSlow = signal(false);
+  /** Anúncio do leitor de tela: "Gerando imagem" e "Imagem gerada". */
+  protected readonly imageAnnouncement = signal('');
+  /** Parou depois do `start`: a imagem segue no servidor. */
+  protected readonly imageStopNotice = signal(false);
+  /** O usuário tocou no "Gerar imagem" indisponível: o aviso explica por quê. */
+  private readonly imageBlockShown = signal(false);
+  /** A grátis do dia foi usada nesta visita (o catálogo só sabe no próximo carregamento). */
+  private readonly dailyFreeUsed = signal(false);
+  /** Conversas que já receberam imagem nesta visita, antes de o Firestore mostrar. */
+  private readonly imageConversations = signal<ReadonlySet<string>>(new Set());
 
   /** Imagem anexada ao próximo envio (#83): uma por mensagem. */
   protected readonly attachment = signal<ImageInput | null>(null);
@@ -281,6 +329,68 @@ export class ChatPage {
   /** Imagem anexada e modelo sem visão: o envio fica bloqueado até trocar ou remover. */
   protected readonly attachmentUnsupported = computed(
     () => this.attachment() !== null && this.selectedModel() !== null && !this.acceptsImages(),
+  );
+
+  /** Custo e estado da geração de imagem (#126); `null` sem o modelo de imagem. */
+  protected readonly imageGeneration = computed<ImageGeneration | null>(() => {
+    const generation = this.catalog()?.imageGeneration ?? null;
+    if (generation?.dailyFree === 'available' && this.dailyFreeUsed()) {
+      return { ...generation, dailyFree: 'used' };
+    }
+    return generation;
+  });
+
+  protected readonly dailyFreeAvailable = computed(
+    () => this.imageGeneration()?.dailyFree === 'available',
+  );
+
+  /** Saldo conhecido em micropontos; sem dado, `null` (nunca zero). */
+  protected readonly balanceMicropoints = computed(() => {
+    const balance = this.balance();
+    return balance.kind === 'value' ? balance.micropoints : null;
+  });
+
+  /** O saldo conhecido não cobre o pior caso da imagem. Sem dado, o servidor decide. */
+  private readonly imageUnaffordable = computed(() => {
+    const generation = this.imageGeneration();
+    const balance = this.balanceMicropoints();
+    return generation !== null && balance !== null && balance < generation.worstCaseMicropoints;
+  });
+
+  private readonly conversationHasImage = computed(() => {
+    const id = this.activeId();
+    if (id === null) return false;
+    return (
+      this.imageConversations().has(id) ||
+      this.messages().some((m) => m.attachments?.some((a) => a.generated) ?? false)
+    );
+  });
+
+  protected readonly imageBlock = computed<ImageBlock | null>(() => {
+    const generation = this.imageGeneration();
+    if (!generation) return null;
+    const free = this.dailyFreeAvailable();
+    if (generation.onePerConversation && this.conversationHasImage()) {
+      return { kind: 'conversation', exhausted: !free && this.imageUnaffordable() };
+    }
+    if (free || !this.imageUnaffordable()) return null;
+    return generation.onePerConversation ? { kind: 'free-used' } : { kind: 'balance' };
+  });
+
+  protected readonly imageToggleLabel = computed(() => {
+    if (this.imageBlock()?.kind === 'conversation') {
+      return 'Gerar imagem (limite de 1 por conversa no Free)';
+    }
+    return this.dailyFreeAvailable() ? 'Gerar imagem (1 grátis por dia)' : 'Gerar imagem';
+  });
+
+  protected readonly imageNoticeVisible = computed(
+    () => this.imageBlock() !== null && (this.imageMode() || this.imageBlockShown()),
+  );
+
+  /** Imagem anexada com o modo imagem ligado: a geração usa só a descrição. */
+  protected readonly imageAttachmentConflict = computed(
+    () => this.imageMode() && this.attachment() !== null,
   );
 
   protected readonly activeTitle = computed(() => {
@@ -452,11 +562,30 @@ export class ChatPage {
       .subscribe({
         next: (list) => {
           this.messages.set(list);
+          this.settleStoppedImage(list);
         },
         error: () => {
           this.error.set('Não foi possível carregar as mensagens.');
         },
       });
+  }
+
+  /**
+   * Parar depois do `start` (#126): a geração seguiu no servidor. Quando a
+   * resposta pendente chega do Firestore, o aviso sai; com a imagem, anuncia e
+   * recarrega o catálogo (o Free vê a grátis do dia atualizada).
+   */
+  private settleStoppedImage(list: readonly ChatMessageView[]): void {
+    const pending = this.pending();
+    if (!this.imageStopNotice() || !pending?.image || pending.assistantMessageId === null) return;
+    const reply = list.find((m) => m.id === pending.assistantMessageId);
+    if (!reply) return;
+    this.imageStopNotice.set(false);
+    this.pending.set(null);
+    if (reply.attachments?.some((a) => a.generated === true)) {
+      this.imageAnnouncement.set('Imagem gerada');
+      void this.loadCatalog();
+    }
   }
 
   protected async loadCatalog(): Promise<void> {
@@ -465,6 +594,8 @@ export class ChatPage {
       const catalog = await this.api.catalog();
       const brand = this.selectedModel()?.brand;
       this.catalog.set(catalog);
+      // O catálogo novo já traz o estado da grátis do dia.
+      this.dailyFreeUsed.set(false);
       // Escolha que saiu do conjunto (#92): a mesma marca no conjunto novo, se
       // houver; senão a primeira. Conjunto vazio não deixa escolha.
       const kept = catalog.models.some((m) => m.id === this.modelId.value);
@@ -484,6 +615,7 @@ export class ChatPage {
     this.pending.set(null);
     this.clearFeedback();
     this.cancelAttaching();
+    this.setImageMode(false);
     this.activeId.set(id);
   }
 
@@ -494,7 +626,50 @@ export class ChatPage {
     this.pending.set(null);
     this.clearFeedback();
     this.cancelAttaching();
+    this.setImageMode(false);
     this.activeId.set(null);
+  }
+
+  /**
+   * "Novo chat" do aviso do limite por conversa (#126): o rascunho fica, o
+   * modo imagem segue ligado (a intenção era gerar outra) e o foco vai ao campo.
+   */
+  protected newChatForImage(): void {
+    this.newChat();
+    this.setImageMode(true);
+    this.focusAfterRender(() => this.draftBox());
+  }
+
+  /** Botão "Gerar imagem": indisponível, explica em vez de ligar. */
+  protected toggleImageMode(): void {
+    if (this.imageMode()) {
+      this.setImageMode(false);
+      return;
+    }
+    if (this.imageBlock() !== null) {
+      this.imageBlockShown.set(true);
+      return;
+    }
+    this.setImageMode(true);
+  }
+
+  /** ✕ do chip: desliga o modo e volta ao campo. */
+  protected leaveImageMode(): void {
+    this.setImageMode(false);
+    this.draftBox().nativeElement.focus();
+  }
+
+  private setImageMode(on: boolean): void {
+    this.imageMode.set(on);
+    this.imageBlockShown.set(false);
+    // O aviso do anexo ("usa só a descrição" ou modelo sem visão) é do modo anterior.
+    this.attachmentError.set(null);
+  }
+
+  /** Descrição antes da imagem gerada, para o texto alternativo. */
+  protected promptBefore(index: number): string {
+    const previous = this.messages()[index - 1];
+    return previous?.role === 'user' ? previous.content : '';
   }
 
   protected toggleExpiration(): void {
@@ -534,6 +709,18 @@ export class ChatPage {
   }
 
   protected canSend(): boolean {
+    if (this.imageMode()) {
+      const prompt = this.draft.value.trim();
+      return (
+        !this.sending() &&
+        !this.attaching() &&
+        prompt !== '' &&
+        prompt.length <= MAX_IMAGE_PROMPT_CHARS &&
+        this.imageGeneration() !== null &&
+        this.imageBlock() === null &&
+        this.attachment() === null
+      );
+    }
     const hasContent = this.draft.value.trim() !== '' || this.attachment() !== null;
     return (
       !this.sending() &&
@@ -549,11 +736,19 @@ export class ChatPage {
     const file = imageFileFrom(event.clipboardData);
     if (!file) return;
     event.preventDefault();
+    if (this.imageMode()) {
+      this.attachmentError.set(IMAGE_MODE_ATTACH_HINT);
+      return;
+    }
     void this.attach(file);
   }
 
   /** Botão de anexar: com modelo sem visão, explica em vez de abrir o seletor. */
   protected openImagePicker(): void {
+    if (this.imageMode()) {
+      this.attachmentError.set(IMAGE_MODE_ATTACH_HINT);
+      return;
+    }
     if (!this.acceptsImages()) {
       this.attachmentError.set(
         'O modelo escolhido não aceita imagens. Escolha um modelo com visão.',
@@ -616,6 +811,10 @@ export class ChatPage {
    */
   protected async send(): Promise<void> {
     if (!this.canSend()) return;
+    if (this.imageMode()) {
+      await this.generateImage();
+      return;
+    }
     const draft = this.draft.value;
     const content = draft.trim();
     const image = this.attachment();
@@ -634,6 +833,8 @@ export class ChatPage {
     this.sending.set(true);
     this.clearFeedback();
     this.pending.set({
+      image: false,
+      delivered: false,
       userContent: content,
       userImage: image,
       userMessageId: null,
@@ -697,6 +898,126 @@ export class ChatPage {
       this.controller = null;
       this.sending.set(false);
     }
+  }
+
+  /**
+   * Gera uma imagem pela descrição (#126). O modo desliga no envio e volta
+   * com a descrição se a geração falhar ou for parada antes do `start`.
+   * Depois do `start` não há cancelamento remoto: Parar só para a exibição.
+   */
+  private async generateImage(): Promise<void> {
+    const draft = this.draft.value;
+    const prompt = draft.trim();
+    const conversationId = this.activeId();
+    this.following = true;
+    this.conversationsOpen.set(false);
+    this.sending.set(true);
+    this.clearFeedback();
+    this.pending.set({
+      image: true,
+      delivered: false,
+      userContent: prompt,
+      userImage: null,
+      userMessageId: null,
+      assistantMessageId: null,
+      text: '',
+    });
+    this.setImageMode(false);
+    this.imageAnnouncement.set('Gerando imagem');
+    this.draft.setValue('');
+    this.fitDraft();
+    this.draftBox().nativeElement.focus();
+    const slow = setTimeout(() => {
+      this.imageSlow.set(true);
+    }, IMAGE_SLOW_MS);
+    const controller = new AbortController();
+    this.controller = controller;
+    let started: string | null = null;
+    const startedIn = () => started;
+    // Objeto, não `let`: o TypeScript não vê a escrita dentro do callback.
+    const outcome = { delivered: false };
+    // A geração não usa a chave de idempotência do envio de texto (#123): o
+    // `requestId` já impede gerar duas vezes.
+    const unsent: UnsentMessage = {
+      draft,
+      image: null,
+      conversationId,
+      idempotencyKey: crypto.randomUUID(),
+    };
+    try {
+      await this.api.generateImage(
+        conversationId,
+        { requestId: crypto.randomUUID(), prompt },
+        (event) => {
+          if (this.controller !== controller) return;
+          if (event.type === 'start') started = event.conversationId;
+          if (event.type === 'done' && event.image) {
+            outcome.delivered = true;
+            this.pending.update((p) => p && { ...p, delivered: true });
+            this.imageDelivered(startedIn() ?? conversationId, event.image.dailyFree);
+          }
+          this.onEvent(event);
+        },
+        controller.signal,
+      );
+      if (controller.signal.aborted) {
+        if (startedIn() === null) {
+          this.pending.set(null);
+          this.notice.set(
+            sentences('Geração cancelada. Nada foi cobrado.', this.restoreImagePrompt(unsent)),
+          );
+        } else if (!outcome.delivered) {
+          this.imageStopNotice.set(true);
+          // A resposta pode já ter chegado do Firestore antes do Parar terminar.
+          this.settleStoppedImage(this.messages());
+        }
+      }
+    } catch (error) {
+      this.pending.set(null);
+      if (startedIn() !== null) {
+        this.error.set(chatErrorMessage(error, this.modelNames()));
+      } else {
+        if (
+          error instanceof ApiRequestError &&
+          error.code === 'IMAGE_LIMIT_PER_CONVERSATION' &&
+          conversationId !== null
+        ) {
+          this.markConversationImage(conversationId);
+        }
+        this.errorIsAlert.set(true);
+        this.error.set(
+          sentences(imageErrorMessage(error, this.modelNames()), this.restoreImagePrompt(unsent)),
+        );
+      }
+    } finally {
+      clearTimeout(slow);
+      this.imageSlow.set(false);
+      this.controller = null;
+      this.sending.set(false);
+      // Sem `done`, sai o "Gerando imagem"; o "Imagem gerada" de uma resposta já chegada fica.
+      if (!outcome.delivered && this.imageAnnouncement() === 'Gerando imagem') {
+        this.imageAnnouncement.set('');
+      }
+    }
+  }
+
+  /** Devolve a descrição (#121) e, se ela voltou, religa o modo imagem. */
+  private restoreImagePrompt(unsent: UnsentMessage): string {
+    const sentence = this.restoreUnsent(unsent);
+    // A descrição devolvida não é um envio de texto a repetir (#123).
+    this.restored = null;
+    if (this.draft.value === unsent.draft) this.setImageMode(true);
+    return sentence;
+  }
+
+  private imageDelivered(conversationId: string | null, dailyFree: boolean): void {
+    this.imageAnnouncement.set('Imagem gerada');
+    if (dailyFree) this.dailyFreeUsed.set(true);
+    if (conversationId !== null) this.markConversationImage(conversationId);
+  }
+
+  private markConversationImage(conversationId: string): void {
+    this.imageConversations.update((ids) => new Set([...ids, conversationId]));
   }
 
   /**
@@ -779,8 +1100,10 @@ export class ChatPage {
 
   private clearFeedback(): void {
     this.error.set(null);
+    this.errorIsAlert.set(false);
     this.notice.set(null);
     this.unsentText.set(null);
+    this.imageStopNotice.set(false);
   }
 
   protected onMessagesScroll(): void {
@@ -862,7 +1185,12 @@ export class ChatPage {
         }
         break;
       case 'error':
-        this.error.set(streamErrorMessage(event.code, event.message, this.modelNames()));
+        if (this.pending()?.image) {
+          this.errorIsAlert.set(true);
+          this.error.set(imageStreamErrorMessage(event.code, event.message, this.modelNames()));
+        } else {
+          this.error.set(streamErrorMessage(event.code, event.message, this.modelNames()));
+        }
         break;
     }
   }

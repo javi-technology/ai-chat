@@ -183,6 +183,7 @@ describe('catalogResponseSchema', () => {
     const catalog = {
       planId: 'free',
       freeModels: null,
+      imageGeneration: null,
       models: [model('claude'), model('gpt'), model('gemini')],
       balance: {
         availableMicropoints: 5_000_000_000,
@@ -193,7 +194,12 @@ describe('catalogResponseSchema', () => {
   });
 
   it('exige o resumo do saldo (#91)', () => {
-    const catalog = { planId: 'free', freeModels: null, models: [model('gpt')] };
+    const catalog = {
+      planId: 'free',
+      freeModels: null,
+      imageGeneration: null,
+      models: [model('gpt')],
+    };
     expect(catalogResponseSchema.safeParse(catalog).success).toBe(false);
     expect(
       catalogResponseSchema.safeParse({
@@ -209,13 +215,14 @@ describe('catalogResponseSchema', () => {
       freeModels: null,
       models: [{ ...model('gpt'), name: 'GPT-4.1 Nano' }],
       balance,
+      imageGeneration: null,
     };
     const [parsed] = catalogResponseSchema.parse(catalog).models;
     expect(parsed).not.toHaveProperty('name');
   });
 
   it('exige freeModels: null com o saldo do plano ou free_quota na cota do Free (#102)', () => {
-    const catalog = { planId: 'plus', models: [model('gpt')], balance };
+    const catalog = { planId: 'plus', models: [model('gpt')], balance, imageGeneration: null };
     expect(catalogResponseSchema.safeParse(catalog).success).toBe(false);
     for (const freeModels of [null, 'free_quota'] as const) {
       expect(catalogResponseSchema.parse({ ...catalog, freeModels }).freeModels).toBe(freeModels);
@@ -232,7 +239,7 @@ describe('catalogResponseSchema', () => {
   });
 
   it('aceita vários modelos na mesma marca, sem repetir o mesmo modelo nela (#102)', () => {
-    const catalog = { planId: 'plus', freeModels: null, balance };
+    const catalog = { planId: 'plus', freeModels: null, balance, imageGeneration: null };
     const models = [model('gpt', 'a'), model('gpt', 'b')];
     expect(catalogResponseSchema.parse({ ...catalog, models }).models).toEqual(models);
     expect(

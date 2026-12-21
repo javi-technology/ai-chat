@@ -22,7 +22,12 @@ function reservationNotFound(): Error {
  */
 export async function markPendingCost(
   db: Firestore,
-  input: ReservationKey & { generationId: string; deliveredText: boolean },
+  input: ReservationKey & {
+    generationId: string;
+    deliveredText: boolean;
+    /** A imagem gerada não foi entregue: o acerto estorna o consumo (#126). */
+    refund?: boolean;
+  },
 ): Promise<void> {
   const { uid, requestId } = input;
   await db.runTransaction(async (tx) => {
@@ -33,6 +38,7 @@ export async function markPendingCost(
       status: 'pending_cost',
       generationId: input.generationId,
       deliveredText: input.deliveredText,
+      ...(input.refund ? { refundOnSettle: true } : {}),
     });
   });
 }
@@ -127,6 +133,7 @@ async function reconcileOne(
       finishReason: result.finishReason,
       // Sem registro do que foi entregue, não se presume resposta vazia.
       deliveredText: reservation.deliveredText ?? true,
+      refund: reservation.refundOnSettle === true,
       now,
     });
     return;

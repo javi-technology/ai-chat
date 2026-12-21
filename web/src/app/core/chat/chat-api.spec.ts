@@ -11,6 +11,7 @@ const CATALOG = {
   planId: 'free',
   balance: { availableMicropoints: 0, nextExpiration: null },
   freeModels: null,
+  imageGeneration: null,
   models: [
     {
       id: 'm1',
@@ -207,5 +208,114 @@ describe('ChatApi.sendMessage', () => {
     controller.abort();
 
     await expect(sending).resolves.toBeUndefined();
+  });
+});
+
+describe('ChatApi.generateImage (#126)', () => {
+  const REQUEST = { requestId: '0b6f8a52-3c1d-4e0f-9a7b-2d5c6e7f8a9b', prompt: 'Um gato' };
+  const DONE =
+    'data: {"type":"done","emptyResponse":false,"image":{"attachmentId":"att1","dailyFree":true}}\n\n';
+
+  it('na conversa, faz POST em /conversations/:id/images e repassa start e done com a imagem', async () => {
+    const fetchFn = vi
+      .fn<typeof fetch>()
+      .mockResolvedValue(
+        new Response(
+          streamOf(
+            'data: {"type":"start","conversationId":"c1","userMessageId":"u","assistantMessageId":"a"}\n\n',
+            DONE,
+          ),
+          { status: 200 },
+        ),
+      );
+    const { api } = setup(fetchFn);
+    const events: StreamEvent[] = [];
+    const controller = new AbortController();
+
+    await api.generateImage('c1', REQUEST, (event) => events.push(event), controller.signal);
+
+    expect(events).toEqual([
+      { type: 'start', conversationId: 'c1', userMessageId: 'u', assistantMessageId: 'a' },
+      { type: 'done', emptyResponse: false, image: { attachmentId: 'att1', dailyFree: true } },
+    ]);
+    const [url, init] = fetchFn.mock.calls[0] ?? [];
+    expect(url).toBe('https://api.test/conversations/c1/images');
+    expect(init?.method).toBe('POST');
+    expect(init?.signal).toBe(controller.signal);
+    expect(new Headers(init?.headers).get('Authorization')).toBe('Bearer id-token');
+    expect(JSON.parse(init?.body as string)).toEqual(REQUEST);
+  });
+
+  it('chat novo vai para /images; recusa antes do stream vira ApiRequestError', async () => {
+    const fetchFn = vi.fn<typeof fetch>().mockResolvedValue(
+      Response.json(
+        {
+          code: 'IMAGE_LIMIT_PER_CONVERSATION',
+          message: 'No plano Free, cada conversa gera uma imagem.',
+        },
+        { status: 409 },
+      ),
+    );
+    const { api } = setup(fetchFn);
+
+    await expect(
+      api.generateImage(null, REQUEST, () => undefined, new AbortController().signal),
+    ).rejects.toMatchObject({ code: 'IMAGE_LIMIT_PER_CONVERSATION', status: 409 });
+    expect(fetchFn.mock.calls[0]?.[0]).toBe('https://api.test/images');
+  });
+});
+
+describe('ChatApi.generatedImage (#126)', () => {
+  it('baixa a imagem com o token e usa o nome do Content-Disposition', async () => {
+    const bytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47]);
+    const fetchFn = vi.fn<typeof fetch>().mockResolvedValue(
+      new Response(bytes, {
+        status: 200,
+        headers: {
+          'Content-Type': 'image/png',
+          'Content-Disposition': 'attachment; filename="javi-chat-imagem-20261220-1200.png"',
+        },
+      }),
+    );
+    const { api } = setup(fetchFn);
+
+    const image = await api.generatedImage('c1', 'a/1');
+
+    expect(fetchFn.mock.calls[0]?.[0]).toBe('https://api.test/conversations/c1/images/a%2F1');
+    expect(new Headers(fetchFn.mock.calls[0]?.[1]?.headers).get('Authorization')).toBe(
+      'Bearer id-token',
+    );
+    expect(image.fileName).toBe('javi-chat-imagem-20261220-1200.png');
+    expect(image.blob.type).toBe('image/png');
+    expect(new Uint8Array(await image.blob.arrayBuffer())).toEqual(bytes);
+  });
+
+  it('sem nome no cabeçalho, gera o nome pelo tipo; erro vira ApiRequestError', async () => {
+    const ok = setup(
+      vi
+        .fn<typeof fetch>()
+        .mockResolvedValue(
+          new Response(new Uint8Array([1]), { headers: { 'Content-Type': 'image/webp' } }),
+        ),
+    );
+    expect((await ok.api.generatedImage('c1', 'a1')).fileName).toMatch(
+      /^javi-chat-imagem-\d{8}-\d{4}\.webp$/,
+    );
+
+    TestBed.resetTestingModule();
+    const missing = setup(
+      vi
+        .fn<typeof fetch>()
+        .mockResolvedValue(
+          Response.json(
+            { code: 'IMAGE_NOT_FOUND', message: 'Imagem não encontrada.' },
+            { status: 404 },
+          ),
+        ),
+    );
+    await expect(missing.api.generatedImage('c1', 'a1')).rejects.toMatchObject({
+      code: 'IMAGE_NOT_FOUND',
+      status: 404,
+    });
   });
 });

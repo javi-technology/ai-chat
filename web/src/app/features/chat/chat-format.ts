@@ -165,3 +165,47 @@ export function streamErrorMessage(
   if (STREAM_USER_MESSAGES.has(code)) return message;
   return chatErrorMessage(new ApiRequestError(code, message, 503), modelNames);
 }
+
+/** Recusa da moderação na geração de imagem (#126), com ou sem categoria. */
+const IMAGE_MODERATION = 'Não foi possível gerar esta imagem. Tente descrever de outro jeito.';
+const IMAGE_MODERATION_CODES = new Set(['REQUEST_REFUSED', 'CONTENT_BLOCKED']);
+/** Mensagens da API da geração de imagem que já falam com o usuário. */
+const IMAGE_USER_MESSAGES = new Set([
+  'IMAGE_NOT_GENERATED',
+  'IMAGE_GENERATION_TIMEOUT',
+  'IMAGE_GENERATION_UNAVAILABLE',
+  'IMAGE_LIMIT_PER_CONVERSATION',
+  'INSUFFICIENT_BALANCE',
+]);
+const NOTHING_CHARGED = 'Nada foi cobrado.';
+
+function withNothingCharged(text: string): string {
+  return text.includes(NOTHING_CHARGED) ? text : `${text} ${NOTHING_CHARGED}`;
+}
+
+/** Falha de rede antes do `start` da geração de imagem (#126). */
+const IMAGE_UNCONFIRMED =
+  'Não foi possível confirmar o envio. Confira a conversa antes de tentar de novo.';
+
+/**
+ * Erro da geração de imagem antes do `start` (#126). Resposta da API (recusa
+ * ou falha antes de gerar) nunca cobra, e a mensagem diz isso; falha de rede
+ * não tem essa garantia e pede para conferir a conversa antes de repetir.
+ */
+export function imageErrorMessage(error: unknown, modelNames: ReadonlyMap<string, string>): string {
+  if (!(error instanceof ApiRequestError) || error.status === 0) return IMAGE_UNCONFIRMED;
+  if (IMAGE_MODERATION_CODES.has(error.code)) return withNothingCharged(IMAGE_MODERATION);
+  if (IMAGE_USER_MESSAGES.has(error.code)) return withNothingCharged(error.message);
+  return withNothingCharged(chatErrorMessage(error, modelNames));
+}
+
+/** Evento `error` da geração de imagem depois do `start` (#126). */
+export function imageStreamErrorMessage(
+  code: string,
+  message: string,
+  modelNames: ReadonlyMap<string, string>,
+): string {
+  if (IMAGE_MODERATION_CODES.has(code)) return withNothingCharged(IMAGE_MODERATION);
+  if (IMAGE_USER_MESSAGES.has(code)) return message;
+  return streamErrorMessage(code, message, modelNames);
+}

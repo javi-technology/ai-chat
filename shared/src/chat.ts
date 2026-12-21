@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { planIdSchema } from './account';
 import { balanceSummarySchema } from './balance';
+import { generatedImageEventSchema, imageGenerationSchema } from './image-generation';
 
 /** Faixas de modelo do catálogo (bloco 1): Básico, Padrão, Avançado e Premium. */
 export const tierSchema = z.enum(['basic', 'standard', 'advanced', 'premium']);
@@ -201,6 +202,8 @@ export const catalogResponseSchema = z.object({
       error: 'Modelo repetido na mesma marca.',
     }),
   balance: balanceSummarySchema,
+  /** Geração de imagem (#126), em todos os planos; `null` com o modelo indisponível. */
+  imageGeneration: imageGenerationSchema.nullable(),
 });
 
 export type CatalogResponse = z.infer<typeof catalogResponseSchema>;
@@ -215,8 +218,15 @@ export const streamEventSchema = z.discriminatedUnion('type', [
     assistantMessageId: z.string().min(1),
   }),
   z.object({ type: z.literal('delta'), text: z.string() }),
-  /** `emptyResponse`: o raciocínio consumiu tudo e nada foi entregue (consumo estornado). */
-  z.object({ type: z.literal('done'), emptyResponse: z.boolean() }),
+  /**
+   * `emptyResponse`: o raciocínio consumiu tudo e nada foi entregue (consumo
+   * estornado). `image`: a imagem gerada (#126), já gravada na resposta.
+   */
+  z.object({
+    type: z.literal('done'),
+    emptyResponse: z.boolean(),
+    image: generatedImageEventSchema.optional(),
+  }),
   z.object({ type: z.literal('error'), code: z.string().min(1), message: z.string().min(1) }),
 ]);
 

@@ -2,9 +2,12 @@ import { HttpClient, HttpHeaders } from '@angular/common/http';
 import { Injectable, InjectionToken, inject } from '@angular/core';
 import { firstValueFrom } from 'rxjs';
 import {
+  ACCEPTED_IMAGE_TYPES,
   apiErrorSchema,
   catalogResponseSchema,
+  generatedImageFileName,
   type CatalogResponse,
+  type GenerateImageRequest,
   type SendMessageRequest,
   type StreamEvent,
 } from '@ai-chat/shared';
@@ -44,6 +47,20 @@ function isAbort(error: unknown): boolean {
   return error instanceof DOMException && error.name === 'AbortError';
 }
 
+/** Imagem gerada baixada pela API (#126), com o nome do arquivo para salvar. */
+export interface GeneratedImageFile {
+  blob: Blob;
+  fileName: string;
+}
+
+function fileNameOf(response: Response, blob: Blob): string {
+  const header = response.headers.get('Content-Disposition') ?? '';
+  const match = /filename="([^"]+)"/.exec(header);
+  if (match?.[1]) return match[1];
+  const type = ACCEPTED_IMAGE_TYPES.find((accepted) => accepted === blob.type);
+  return generatedImageFileName(new Date(), type ?? 'image/png');
+}
+
 /** Rotas do chat na `api`, com o ID token no cabeçalho. */
 @Injectable({ providedIn: 'root' })
 export class ChatApi {
@@ -76,24 +93,65 @@ export class ChatApi {
     onEvent: (event: StreamEvent) => void,
     signal: AbortSignal,
   ): Promise<void> {
+    await this.stream(this.chatPath(conversationId, 'messages'), request, onEvent, signal);
+  }
+
+  /**
+   * Gera uma imagem (#126) pelo mesmo SSE do envio: `start` e depois `done`
+   * com `image.attachmentId`, ou `error`. Mesmas regras de erro e cancelamento
+   * do `sendMessage`; cancelar depois do `start` só para a exibição.
+   */
+  async generateImage(
+    conversationId: string | null,
+    request: GenerateImageRequest,
+    onEvent: (event: StreamEvent) => void,
+    signal: AbortSignal,
+  ): Promise<void> {
+    await this.stream(this.chatPath(conversationId, 'images'), request, onEvent, signal);
+  }
+
+  /** Baixa a imagem gerada com o ID token (o Storage não é lido pelo cliente). */
+  async generatedImage(conversationId: string, attachmentId: string): Promise<GeneratedImageFile> {
+    let response: Response;
+    try {
+      const token = await this.auth.idToken();
+      response = await this.fetch(
+        `${this.base}/conversations/${encodeURIComponent(conversationId)}/images/${encodeURIComponent(attachmentId)}`,
+        { headers: { Authorization: `Bearer ${token}` } },
+      );
+    } catch {
+      throw new ApiRequestError('NETWORK_ERROR', NETWORK_MESSAGE, 0);
+    }
+    if (!response.ok) throw await errorFromResponse(response);
+    const blob = await response.blob();
+    return { blob, fileName: fileNameOf(response, blob) };
+  }
+
+  private chatPath(conversationId: string | null, resource: 'messages' | 'images'): string {
+    return conversationId === null
+      ? `${this.base}/${resource}`
+      : `${this.base}/conversations/${encodeURIComponent(conversationId)}/${resource}`;
+  }
+
+  private async stream(
+    url: string,
+    request: SendMessageRequest | GenerateImageRequest,
+    onEvent: (event: StreamEvent) => void,
+    signal: AbortSignal,
+  ): Promise<void> {
     try {
       const token = await this.auth.idToken();
       // Cancelado enquanto o token era renovado: nada sai.
       if (signal.aborted) return;
-      const response = await this.fetch(
-        conversationId === null
-          ? `${this.base}/messages`
-          : `${this.base}/conversations/${encodeURIComponent(conversationId)}/messages`,
-        {
-          method: 'POST',
-          headers: {
-            Authorization: `Bearer ${token}`,
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify(request),
-          signal,
+      const response = await this.fetch(url, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'application/json',
         },
-      );
+        body: JSON.stringify(request),
+        signal,
+      });
       if (!response.ok || !response.body) throw await errorFromResponse(response);
       const decoder = new SseDecoder();
       const text = new TextDecoder();

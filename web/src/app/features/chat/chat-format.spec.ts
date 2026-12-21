@@ -4,6 +4,8 @@ import {
   chatErrorMessage,
   formatDate,
   formatPoints,
+  imageErrorMessage,
+  imageStreamErrorMessage,
   optionLabels,
   streamErrorMessage,
 } from './chat-format';
@@ -181,5 +183,51 @@ describe('optionLabels (#102)', () => {
   it('três opções de custo exato igual: mais avançada, intermediária e a última sem nada', () => {
     const tie = ['a', 'b', 'c'].map((id) => option(id, 'gpt', 10_000_000));
     expect(labels(...tie)).toEqual(['10 Mais avançada', '10 Intermediária', '10']);
+  });
+});
+
+describe('mensagens da geração de imagem (#126)', () => {
+  const names = new Map<string, string>();
+
+  it('resposta da API antes do start diz que nada foi cobrado, sem repetir', () => {
+    expect(
+      imageErrorMessage(
+        new ApiRequestError('TOO_MANY_STREAMS', 'Aguarde uma resposta.', 429),
+        names,
+      ),
+    ).toBe('Aguarde uma resposta. Nada foi cobrado.');
+    expect(
+      imageErrorMessage(
+        new ApiRequestError(
+          'IMAGE_GENERATION_TIMEOUT',
+          'Demorou. Nada foi cobrado. Tente de novo.',
+          504,
+        ),
+        names,
+      ),
+    ).toBe('Demorou. Nada foi cobrado. Tente de novo.');
+  });
+
+  it('falha de rede antes do start: pede para conferir a conversa, sem garantir nada', () => {
+    const network = imageErrorMessage(
+      new ApiRequestError('NETWORK_ERROR', 'Sem conexão.', 0),
+      names,
+    );
+    expect(network).toBe(
+      'Não foi possível confirmar o envio. Confira a conversa antes de tentar de novo.',
+    );
+    expect(imageErrorMessage(new TypeError('Failed to fetch'), names)).toBe(network);
+  });
+
+  it('erro no stream: moderação vira o texto da Ateliê; o resto segue a regra do chat', () => {
+    expect(imageStreamErrorMessage('CONTENT_BLOCKED', 'x', names)).toBe(
+      'Não foi possível gerar esta imagem. Tente descrever de outro jeito. Nada foi cobrado.',
+    );
+    expect(
+      imageStreamErrorMessage('IMAGE_NOT_GENERATED', 'Sem imagem. Nada foi cobrado.', names),
+    ).toBe('Sem imagem. Nada foi cobrado.');
+    expect(imageStreamErrorMessage('INTERNAL', 'detalhe interno', names)).not.toContain(
+      'detalhe interno',
+    );
   });
 });

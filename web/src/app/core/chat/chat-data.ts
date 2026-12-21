@@ -19,6 +19,8 @@ export interface AttachmentView {
   id: string;
   width: number;
   height: number;
+  /** Imagem gerada pelo modelo (#126): o dado vem da API, não do Firestore. */
+  generated?: true;
 }
 
 export interface ChatMessageView {
@@ -57,11 +59,11 @@ function isPositiveInt(value: unknown): value is number {
 
 function toAttachment(value: unknown): AttachmentView | null {
   if (!value || typeof value !== 'object') return null;
-  const { id, width, height } = value as Data;
+  const { id, width, height, source } = value as Data;
   if (typeof id !== 'string' || id === '' || !isPositiveInt(width) || !isPositiveInt(height)) {
     return null;
   }
-  return { id, width, height };
+  return source === 'generated' ? { id, width, height, generated: true } : { id, width, height };
 }
 
 /** Mensagem gravada pelas Functions; fora do formato, `null` (não aparece). */

@@ -3,6 +3,8 @@ import { provideRouter } from '@angular/router';
 import type {
   BillingStatus,
   CatalogResponse,
+  GenerateImageRequest,
+  ImageGeneration,
   SendMessageRequest,
   StreamEvent,
 } from '@ai-chat/shared';
@@ -20,12 +22,14 @@ import { ImageEncoder, type EncodedImage } from '../../core/chat/image-encoder';
 import { buttonByText, query, required } from '../../../testing/dom';
 import { FakeAuthGateway, settle } from '../../../testing/fake-auth-gateway';
 import { FakeChatData } from '../../../testing/fake-chat-data';
+import { OBJECT_URLS } from './chat-image/chat-image';
 import { ChatPage } from './chat-page';
 
 const CATALOG: CatalogResponse = {
   planId: 'free',
   balance: { availableMicropoints: 0, nextExpiration: null },
   freeModels: null,
+  imageGeneration: null,
   models: [
     {
       id: 'm1',
@@ -68,12 +72,23 @@ type SendFn = (
   signal: AbortSignal,
 ) => Promise<void>;
 
+type GenerateFn = (
+  conversationId: string | null,
+  request: GenerateImageRequest,
+  onEvent: (event: StreamEvent) => void,
+  signal: AbortSignal,
+) => Promise<void>;
+
 function fakeApi() {
   return {
     catalog: vi.fn(() => Promise.resolve(CATALOG)),
     renameConversation: vi.fn(() => Promise.resolve()),
     deleteConversation: vi.fn(() => Promise.resolve()),
     sendMessage: vi.fn<SendFn>(() => Promise.resolve()),
+    generateImage: vi.fn<GenerateFn>(() => Promise.resolve()),
+    generatedImage: vi.fn(() =>
+      Promise.resolve({ blob: new Blob([], { type: 'image/png' }), fileName: 'imagem.png' }),
+    ),
   };
 }
 
@@ -104,6 +119,7 @@ async function render(
       { provide: ChatData, useValue: data },
       { provide: ChatApi, useValue: api },
       { provide: BillingApi, useValue: billingApi },
+      { provide: OBJECT_URLS, useValue: { create: () => 'blob:gerada', revoke: vi.fn() } },
     ],
   });
   const fixture = TestBed.createComponent(ChatPage);
@@ -3569,5 +3585,638 @@ describe('ChatPage', () => {
         expect(box(root).value).toBe('Oi');
       });
     });
+  });
+});
+
+describe('ChatPage: gerar imagem (#126)', () => {
+  /** Plus/Pro: até 2,5 pts por imagem, sem grátis do dia. */
+  const PAID: ImageGeneration = {
+    indicativeMicropoints: 1_500_000,
+    worstCaseMicropoints: 2_500_000,
+    dailyFree: null,
+    onePerConversation: false,
+  };
+  /** Free com a imagem grátis do dia disponível. */
+  const FREE: ImageGeneration = { ...PAID, dailyFree: 'available', onePerConversation: true };
+  const FREE_USED: ImageGeneration = { ...FREE, dailyFree: 'used' };
+
+  async function renderImage(
+    imageGeneration: ImageGeneration | null,
+    { planId = 'plus', balance = 10_000_000 }: { planId?: 'free' | 'plus'; balance?: number } = {},
+    setup: (api: ReturnType<typeof fakeApi>) => void = () => undefined,
+  ) {
+    const page = await render((api) => {
+      api.catalog.mockResolvedValue({ ...CATALOG, planId, imageGeneration });
+      setup(api);
+    });
+    page.data.balance$.next(balance);
+    await page.update();
+    return page;
+  }
+
+  function toggle(root: HTMLElement): HTMLButtonElement {
+    return query(root, 'button[data-testid="image-mode"]') as HTMLButtonElement;
+  }
+
+  function text(element: Element): string {
+    return element.textContent.replace(/\s+/g, ' ').trim();
+  }
+
+  async function openWithImage(
+    page: Awaited<ReturnType<typeof renderImage>>,
+    id = 'c1',
+  ): Promise<void> {
+    page.data.conversations$.next([{ id, title: 'Gato', updatedAt: null }]);
+    await page.update();
+    buttonByText(page.root, 'Gato').click();
+    await page.update();
+    required(page.data.messages$.get(id)).next([
+      { id: 'u1', role: 'user', content: 'Um gato', status: 'complete' },
+      {
+        id: 'a1',
+        role: 'assistant',
+        content: '',
+        status: 'complete',
+        attachments: [{ id: 'g1', width: 1024, height: 1024, generated: true }],
+      },
+    ]);
+    await page.update();
+  }
+
+  it('sem modelo de imagem no catálogo, não mostra o botão', async () => {
+    const { root } = await renderImage(null);
+    expect(root.querySelector('[data-testid="image-mode"]')).toBeNull();
+  });
+
+  it('liga o modo: aria-pressed, chip com ✕ de 44 px, descrição no campo e sem o modelo de texto', async () => {
+    const { root, update } = await renderImage(PAID);
+    const button = toggle(root);
+    expect(button.getAttribute('aria-pressed')).toBe('false');
+    expect(button.getAttribute('aria-label')).toBe('Gerar imagem');
+    expect(root.querySelector('app-model-picker')).not.toBeNull();
+
+    button.click();
+    await update();
+
+    expect(toggle(root).getAttribute('aria-pressed')).toBe('true');
+    const chip = query(root, '[data-testid="image-chip"]');
+    expect(text(chip)).toContain('Gerar imagem');
+    const off = query(chip, 'button[aria-label="Sair de Gerar imagem"]');
+    expect(off.className).toMatch(/size-11|before:-inset/);
+    expect((query(root, 'textarea') as HTMLTextAreaElement).placeholder).toBe(
+      'Descreva a imagem que você quer criar',
+    );
+    expect(root.querySelector('app-model-picker')).toBeNull();
+    expect(root.querySelector('[data-testid="indicative-cost"]')).toBeNull();
+    expect(text(query(root, '[data-testid="image-cost"]'))).toBe(
+      'até ~2,5 pts por imagem · saldo 10 pts',
+    );
+
+    off.click();
+    await update();
+    expect(toggle(root).getAttribute('aria-pressed')).toBe('false');
+    expect(root.querySelector('[data-testid="image-chip"]')).toBeNull();
+    expect(document.activeElement).toBe(query(root, 'textarea'));
+  });
+
+  it('Free com a grátis do dia: rótulo e custo dizem que é grátis e não usa os pontos', async () => {
+    const { root, update } = await renderImage(FREE, { planId: 'free', balance: 0 });
+    expect(toggle(root).getAttribute('aria-label')).toBe('Gerar imagem (1 grátis por dia)');
+    expect(toggle(root).title).toBe('Gerar imagem (1 grátis por dia)');
+
+    toggle(root).click();
+    await update();
+
+    const cost = text(query(root, '[data-testid="image-cost"]'));
+    expect(cost).toContain('1 imagem grátis hoje');
+    expect(cost).toContain('Não usa os pontos das suas conversas.');
+    expect(toggle(root).getAttribute('aria-disabled')).toBeNull();
+  });
+
+  it('envia a descrição para gerar, desliga o modo e mostra o espaço da imagem até ela chegar', async () => {
+    let emit: (event: StreamEvent) => void = () => undefined;
+    let finish: () => void = () => undefined;
+    const { root, update, api, data } = await renderImage(PAID, {}, (fake) => {
+      fake.generateImage.mockImplementation((_id, _request, onEvent) => {
+        emit = onEvent;
+        return new Promise<void>((resolve) => {
+          finish = resolve;
+        });
+      });
+    });
+    toggle(root).click();
+    await update();
+    typeDraft(root, '  Um gato laranja  ');
+    await update();
+
+    sendButton(root).click();
+    await update();
+
+    expect(api.sendMessage).not.toHaveBeenCalled();
+    const [conversationId, request] = required(api.generateImage.mock.calls[0]);
+    expect(conversationId).toBeNull();
+    expect(request.prompt).toBe('Um gato laranja');
+    expect(request.requestId).toMatch(/^[0-9a-f-]{36}$/);
+    expect(toggle(root).getAttribute('aria-pressed')).toBe('false');
+    const placeholder = query(root, '[data-testid="image-placeholder"]');
+    expect(placeholder.className).toContain('aspect-square');
+    expect(placeholder.className).toContain('animate-pulse');
+    expect(placeholder.className).toContain('motion-reduce:animate-none');
+    expect(text(placeholder)).toContain('Gerando imagem…');
+    expect(text(placeholder)).toContain('Pode levar alguns segundos');
+    expect(text(query(root, '[data-testid="image-announcer"]'))).toBe('Gerando imagem');
+
+    emit({ type: 'start', conversationId: 'c9', userMessageId: 'u9', assistantMessageId: 'a9' });
+    emit({
+      type: 'done',
+      emptyResponse: false,
+      image: { attachmentId: 'g9', dailyFree: false },
+    });
+    finish();
+    await update();
+    expect(text(query(root, '[data-testid="image-announcer"]'))).toBe('Imagem gerada');
+    // Sem salto: o espaço fica até a mensagem gravada chegar do Firestore.
+    expect(root.querySelector('[data-testid="image-placeholder"]')).not.toBeNull();
+
+    required(data.messages$.get('c9')).next([
+      { id: 'u9', role: 'user', content: 'Um gato laranja', status: 'complete' },
+      {
+        id: 'a9',
+        role: 'assistant',
+        content: '',
+        status: 'complete',
+        attachments: [{ id: 'g9', width: 1024, height: 1024, generated: true }],
+      },
+    ]);
+    await update();
+    expect(root.querySelector('[data-testid="image-placeholder"]')).toBeNull();
+  });
+
+  it('depois de 30 s gerando, avisa "Ainda gerando…"', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const page = await (async () => {
+        const pending = renderImage(PAID, {}, (fake) => {
+          fake.generateImage.mockImplementation(() => new Promise<void>(() => undefined));
+        });
+        await vi.advanceTimersByTimeAsync(10);
+        return pending;
+      })();
+      toggle(page.root).click();
+      typeDraft(page.root, 'Um gato');
+      await vi.advanceTimersByTimeAsync(10);
+      sendButton(page.root).click();
+      await vi.advanceTimersByTimeAsync(10);
+      expect(text(query(page.root, '[data-testid="image-placeholder"]'))).not.toContain(
+        'Ainda gerando…',
+      );
+
+      await vi.advanceTimersByTimeAsync(30_000);
+      page.fixture.detectChanges();
+
+      expect(text(query(page.root, '[data-testid="image-placeholder"]'))).toContain(
+        'Ainda gerando…',
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('no modo imagem, "Anexar" fica aria-disabled e explica; com anexo, pede para removê-lo', async () => {
+    const { root, update } = await renderImage(PAID);
+    toggle(root).click();
+    await update();
+    const attach = query(root, 'button[aria-label="Anexar imagem"]');
+    const picker = vi.spyOn(query(root, 'input[type="file"]') as HTMLInputElement, 'click');
+
+    expect(attach.getAttribute('aria-disabled')).toBe('true');
+    attach.click();
+    await update();
+
+    expect(picker).not.toHaveBeenCalled();
+    expect(root.textContent).toContain('Gerar imagem usa só a sua descrição.');
+  });
+
+  it('com imagem anexada, o modo imagem bloqueia o envio até remover o anexo', async () => {
+    const encode = vi.fn(() =>
+      Promise.resolve({
+        dataUrl: 'data:image/jpeg;base64,/9j/',
+        mimeType: 'image/jpeg' as const,
+        width: 10,
+        height: 10,
+        bytes: 10,
+      }),
+    );
+    TestBed.configureTestingModule({
+      providers: [{ provide: ImageEncoder, useValue: { encode } }],
+    });
+    const { root, update } = await renderImage(PAID);
+    const input = query(root, 'input[type="file"]') as HTMLInputElement;
+    Object.defineProperty(input, 'files', {
+      configurable: true,
+      value: [new File(['x'], 'foto.png', { type: 'image/png' })],
+    });
+    input.dispatchEvent(new Event('change'));
+    await update();
+    toggle(root).click();
+    typeDraft(root, 'Um gato');
+    await update();
+
+    const status = query(root, '[data-testid="image-attachment-conflict"]');
+    expect(status.getAttribute('role')).toBe('status');
+    expect(text(status)).toBe('Remova a imagem anexada para gerar uma imagem.');
+    expect(sendButton(root).disabled).toBe(true);
+
+    query(root, 'button[aria-label="Remover imagem"]').click();
+    await update();
+    expect(sendButton(root).disabled).toBe(false);
+  });
+
+  it('saldo que não cobre o pior caso (Plus): aria-disabled e aviso com o link de recarga', async () => {
+    const { root, update } = await renderImage(PAID, { balance: 1_000_000 });
+    expect(toggle(root).getAttribute('aria-disabled')).toBe('true');
+
+    toggle(root).click();
+    await update();
+
+    expect(toggle(root).getAttribute('aria-pressed')).toBe('false');
+    const notice = query(root, '[data-testid="image-notice"]');
+    expect(notice.getAttribute('role')).toBe('status');
+    expect(text(notice)).toContain(
+      'Saldo insuficiente para gerar uma imagem (até ~2,5 pts; você tem 1 pts). Recarregue para gerar.',
+    );
+    const link = query(notice, 'a') as HTMLAnchorElement;
+    expect(text(link)).toBe('Ver recarga e planos');
+    expect(link.getAttribute('href')).toBe('/planos?de=chat');
+  });
+
+  it('Free, conversa que já tem imagem e grátis disponível: limite por conversa com "Novo chat"', async () => {
+    const page = await renderImage(FREE, { planId: 'free', balance: 0 });
+    await openWithImage(page);
+    const { root, update } = page;
+    expect(toggle(root).getAttribute('aria-disabled')).toBe('true');
+    expect(toggle(root).getAttribute('aria-label')).toBe(
+      'Gerar imagem (limite de 1 por conversa no Free)',
+    );
+    typeDraft(root, 'Um cachorro');
+    toggle(root).click();
+    await update();
+
+    const notice = query(root, '[data-testid="image-notice"]');
+    expect(text(notice)).toContain(
+      'No plano Free, cada conversa gera uma imagem. Comece um novo chat para gerar outra.',
+    );
+    const newChat = buttonByText(notice, 'Novo chat');
+    expect(newChat.className).toContain('min-h-11');
+
+    newChat.click();
+    await update();
+
+    expect(root.querySelector('[data-testid="empty-chat"]')).not.toBeNull();
+    expect((query(root, 'textarea') as HTMLTextAreaElement).value).toBe('Um cachorro');
+    expect(document.activeElement).toBe(query(root, 'textarea'));
+    // A intenção era gerar outra imagem: o modo fica ligado no chat novo.
+    expect(toggle(root).getAttribute('aria-pressed')).toBe('true');
+    expect(root.querySelector('[data-testid="image-notice"]')).toBeNull();
+  });
+
+  it('Free, conversa com imagem, sem grátis nem saldo: volte amanhã ou recarregue', async () => {
+    const page = await renderImage(FREE_USED, { planId: 'free', balance: 0 });
+    await openWithImage(page);
+    toggle(page.root).click();
+    await page.update();
+
+    const notice = query(page.root, '[data-testid="image-notice"]');
+    expect(text(notice)).toContain(
+      'No plano Free, cada conversa gera uma imagem, e a de hoje já foi usada. Volte amanhã ou faça uma recarga.',
+    );
+    expect(text(query(notice, 'a'))).toBe('Ver recarga');
+    expect(notice.querySelector('button')).toBeNull();
+  });
+
+  it('Free, grátis do dia usada e saldo curto: custo e saldo no aviso', async () => {
+    const { root, update } = await renderImage(FREE_USED, { planId: 'free', balance: 1_000_000 });
+    expect(toggle(root).getAttribute('aria-label')).toBe('Gerar imagem');
+    toggle(root).click();
+    await update();
+
+    const notice = query(root, '[data-testid="image-notice"]');
+    expect(text(notice)).toContain(
+      'Você já usou a imagem grátis de hoje. Uma nova imagem custa até ~2,5 pts e você tem 1 pts. Volte amanhã ou faça uma recarga.',
+    );
+    expect(text(query(notice, 'a'))).toBe('Ver recarga');
+  });
+
+  it('saldo que cai a zero com o modo ligado aparece como "saldo 0 pts" (zero é dado)', async () => {
+    const { root, update, data } = await renderImage(PAID);
+    toggle(root).click();
+    await update();
+
+    data.balance$.next(0);
+    await update();
+
+    expect(text(query(root, '[data-testid="image-cost"]'))).toBe(
+      'até ~2,5 pts por imagem · saldo 0 pts',
+    );
+  });
+
+  it('Free, grátis do dia usada mas com saldo: gera pago, com o custo no lugar do "grátis"', async () => {
+    const { root, update } = await renderImage(FREE_USED, { planId: 'free', balance: 10_000_000 });
+    toggle(root).click();
+    await update();
+
+    expect(root.querySelector('[data-testid="image-notice"]')).toBeNull();
+    expect(text(query(root, '[data-testid="image-cost"]'))).toBe(
+      'até ~2,5 pts por imagem · saldo 10 pts',
+    );
+  });
+
+  it.each([
+    [
+      new ApiRequestError(
+        'INSUFFICIENT_BALANCE',
+        'Saldo insuficiente para gerar uma imagem. Recarregue para gerar.',
+        402,
+      ),
+      'Saldo insuficiente para gerar uma imagem. Recarregue para gerar. Nada foi cobrado.',
+    ],
+    [
+      new ApiRequestError('REQUEST_REFUSED', 'Não posso ajudar com esse pedido.', 422),
+      'Não foi possível gerar esta imagem. Tente descrever de outro jeito. Nada foi cobrado.',
+    ],
+    [
+      new ApiRequestError('CONTENT_BLOCKED', 'Conteúdo bloqueado.', 422),
+      'Não foi possível gerar esta imagem. Tente descrever de outro jeito. Nada foi cobrado.',
+    ],
+    [
+      new ApiRequestError(
+        'IMAGE_LIMIT_PER_CONVERSATION',
+        'No plano Free, cada conversa gera uma imagem. Comece um novo chat para gerar outra.',
+        409,
+      ),
+      'No plano Free, cada conversa gera uma imagem. Comece um novo chat para gerar outra. Nada foi cobrado.',
+    ],
+  ])(
+    'recusa do servidor (%s): alerta, devolve a descrição e mantém o modo',
+    async (error, message) => {
+      const { root, update } = await renderImage(PAID, {}, (fake) => {
+        fake.generateImage.mockRejectedValue(error);
+      });
+      toggle(root).click();
+      typeDraft(root, 'Um gato');
+      await update();
+
+      sendButton(root).click();
+      await update();
+
+      const alert = query(root, '[data-testid="chat-error"]');
+      expect(alert.getAttribute('role')).toBe('alert');
+      expect(text(alert)).toContain(message);
+      expect((query(root, 'textarea') as HTMLTextAreaElement).value).toBe('Um gato');
+      expect(toggle(root).getAttribute('aria-pressed')).toBe('true');
+    },
+  );
+
+  it('Parar antes do start: "Geração cancelada. Nada foi cobrado." e a descrição volta', async () => {
+    const { root, update } = await renderImage(PAID, {}, (fake) => {
+      fake.generateImage.mockImplementation(
+        (_id, _request, _onEvent, signal) =>
+          new Promise<void>((resolve) => {
+            signal.addEventListener('abort', () => {
+              resolve();
+            });
+          }),
+      );
+    });
+    toggle(root).click();
+    typeDraft(root, 'Um gato');
+    await update();
+    sendButton(root).click();
+    await update();
+
+    buttonByText(root, 'Parar').click();
+    await update();
+
+    expect(text(query(root, '[data-testid="chat-notice"]'))).toContain(
+      'Geração cancelada. Nada foi cobrado.',
+    );
+    expect((query(root, 'textarea') as HTMLTextAreaElement).value).toBe('Um gato');
+    expect(toggle(root).getAttribute('aria-pressed')).toBe('true');
+  });
+
+  it('Parar depois do start: avisa que a imagem segue no servidor e pode ser cobrada', async () => {
+    const { root, update } = await renderImage(PAID, {}, (fake) => {
+      fake.generateImage.mockImplementation(
+        (_id, _request, onEvent, signal) =>
+          new Promise<void>((resolve) => {
+            onEvent({
+              type: 'start',
+              conversationId: 'c9',
+              userMessageId: 'u9',
+              assistantMessageId: 'a9',
+            });
+            signal.addEventListener('abort', () => {
+              resolve();
+            });
+          }),
+      );
+    });
+    toggle(root).click();
+    typeDraft(root, 'Um gato');
+    await update();
+    sendButton(root).click();
+    await update();
+
+    buttonByText(root, 'Parar').click();
+    await update();
+
+    const status = query(root, '[data-testid="image-stop-notice"]');
+    expect(status.getAttribute('role')).toBe('status');
+    expect(text(status)).toBe(
+      'Parando a exibição. A imagem já está sendo gerada no servidor e não dá para cancelar; ela pode ser cobrada e vai aparecer na conversa.',
+    );
+    expect((query(root, 'textarea') as HTMLTextAreaElement).value).toBe('');
+  });
+
+  describe('Parar depois do start: a resposta chega do Firestore (#126)', () => {
+    async function stopAfterStart(planId: 'free' | 'plus' = 'plus') {
+      const page = await renderImage(planId === 'free' ? FREE : PAID, { planId }, (fake) => {
+        fake.generateImage.mockImplementation(
+          (_id, _request, onEvent, signal) =>
+            new Promise<void>((resolve) => {
+              onEvent({
+                type: 'start',
+                conversationId: 'c9',
+                userMessageId: 'u9',
+                assistantMessageId: 'a9',
+              });
+              signal.addEventListener('abort', () => {
+                resolve();
+              });
+            }),
+        );
+      });
+      const { root, update } = page;
+      toggle(root).click();
+      typeDraft(root, 'Um gato');
+      await update();
+      sendButton(root).click();
+      await update();
+      buttonByText(root, 'Parar').click();
+      await update();
+      expect(root.querySelector('[data-testid="image-stop-notice"]')).not.toBeNull();
+      return page;
+    }
+
+    it('com a imagem: tira o aviso, anuncia "Imagem gerada" e recarrega o catálogo', async () => {
+      const { root, update, data, api } = await stopAfterStart('free');
+      const catalogCalls = api.catalog.mock.calls.length;
+
+      required(data.messages$.get('c9')).next([
+        { id: 'u9', role: 'user', content: 'Um gato', status: 'complete' },
+        {
+          id: 'a9',
+          role: 'assistant',
+          content: '',
+          status: 'complete',
+          attachments: [{ id: 'g9', width: 1024, height: 1024, generated: true }],
+        },
+      ]);
+      await update();
+
+      expect(root.querySelector('[data-testid="image-stop-notice"]')).toBeNull();
+      expect(text(query(root, '[data-testid="image-announcer"]'))).toBe('Imagem gerada');
+      // O Free vê a grátis do dia atualizada.
+      expect(api.catalog.mock.calls.length).toBe(catalogCalls + 1);
+      expect(root.querySelectorAll('[role="log"] app-chat-image')).toHaveLength(1);
+    });
+
+    it('sem imagem (falhou no servidor): tira o aviso, sem anunciar nem recarregar', async () => {
+      const { root, update, data, api } = await stopAfterStart();
+      const catalogCalls = api.catalog.mock.calls.length;
+
+      required(data.messages$.get('c9')).next([
+        { id: 'u9', role: 'user', content: 'Um gato', status: 'complete' },
+        { id: 'a9', role: 'assistant', content: '', status: 'error' },
+      ]);
+      await update();
+
+      expect(root.querySelector('[data-testid="image-stop-notice"]')).toBeNull();
+      expect(text(query(root, '[data-testid="image-announcer"]'))).not.toBe('Imagem gerada');
+      expect(api.catalog.mock.calls.length).toBe(catalogCalls);
+    });
+
+    it('a resposta chegou antes do Parar: o aviso nem fica', async () => {
+      const { root, update, data } = await renderImage(PAID, {}, (fake) => {
+        fake.generateImage.mockImplementation(
+          (_id, _request, onEvent, signal) =>
+            new Promise<void>((resolve) => {
+              onEvent({
+                type: 'start',
+                conversationId: 'c9',
+                userMessageId: 'u9',
+                assistantMessageId: 'a9',
+              });
+              signal.addEventListener('abort', () => {
+                resolve();
+              });
+            }),
+        );
+      });
+      toggle(root).click();
+      typeDraft(root, 'Um gato');
+      await update();
+      sendButton(root).click();
+      await update();
+      required(data.messages$.get('c9')).next([
+        { id: 'u9', role: 'user', content: 'Um gato', status: 'complete' },
+        {
+          id: 'a9',
+          role: 'assistant',
+          content: '',
+          status: 'complete',
+          attachments: [{ id: 'g9', width: 1024, height: 1024, generated: true }],
+        },
+      ]);
+      await update();
+
+      buttonByText(root, 'Parar').click();
+      await update();
+
+      expect(root.querySelector('[data-testid="image-stop-notice"]')).toBeNull();
+      expect(text(query(root, '[data-testid="image-announcer"]'))).toBe('Imagem gerada');
+    });
+
+    it('outra mensagem que não é a resposta pendente: o aviso fica', async () => {
+      const { root, update, data } = await stopAfterStart();
+
+      required(data.messages$.get('c9')).next([
+        { id: 'u9', role: 'user', content: 'Um gato', status: 'complete' },
+      ]);
+      await update();
+
+      expect(root.querySelector('[data-testid="image-stop-notice"]')).not.toBeNull();
+    });
+  });
+
+  it('o modo desliga ao abrir outra conversa e no Novo chat', async () => {
+    const { root, update, data } = await renderImage(PAID);
+    data.conversations$.next([{ id: 'c1', title: 'Bolos', updatedAt: null }]);
+    toggle(root).click();
+    await update();
+
+    buttonByText(root, 'Bolos').click();
+    await update();
+    expect(toggle(root).getAttribute('aria-pressed')).toBe('false');
+
+    toggle(root).click();
+    await update();
+    buttonByText(query(root, 'aside'), 'Novo chat').click();
+    await update();
+    expect(toggle(root).getAttribute('aria-pressed')).toBe('false');
+  });
+
+  it('Free: a imagem grátis entregue marca a grátis do dia e o limite da conversa', async () => {
+    const { root, update } = await renderImage(FREE, { planId: 'free', balance: 0 }, (fake) => {
+      fake.generateImage.mockImplementation((_id, _request, onEvent) => {
+        onEvent({
+          type: 'start',
+          conversationId: 'c9',
+          userMessageId: 'u9',
+          assistantMessageId: 'a9',
+        });
+        onEvent({
+          type: 'done',
+          emptyResponse: false,
+          image: { attachmentId: 'g9', dailyFree: true },
+        });
+        return Promise.resolve();
+      });
+    });
+    toggle(root).click();
+    typeDraft(root, 'Um gato');
+    await update();
+    sendButton(root).click();
+    await update();
+
+    expect(toggle(root).getAttribute('aria-label')).toBe(
+      'Gerar imagem (limite de 1 por conversa no Free)',
+    );
+    buttonByText(query(root, 'aside'), 'Novo chat').click();
+    await update();
+    // Sem a grátis e sem saldo: o aviso 2 no chat novo.
+    expect(toggle(root).getAttribute('aria-label')).toBe('Gerar imagem');
+    expect(toggle(root).getAttribute('aria-disabled')).toBe('true');
+  });
+
+  it('a imagem gerada aparece na conversa com a descrição no texto alternativo', async () => {
+    const page = await renderImage(PAID);
+    await openWithImage(page);
+    await page.update();
+
+    const image = query(page.root, 'app-chat-image img') as HTMLImageElement;
+    expect(image.alt).toBe('Imagem gerada: Um gato');
+    expect(page.root.textContent).toContain('Gerada por IA');
+    expect(page.api.generatedImage).toHaveBeenCalledWith('c1', 'g1');
   });
 });
