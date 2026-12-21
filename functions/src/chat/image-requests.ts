@@ -5,6 +5,7 @@ import {
   type Firestore,
   type Transaction,
 } from 'firebase-admin/firestore';
+import { IMAGE_QUOTAS } from '../account/deletion';
 import { saoPauloDate } from '../billing/period';
 import {
   imageLimitPerConversationError,
@@ -33,9 +34,6 @@ import {
  * falha. Uma retida por processo que caiu vence com o mesmo prazo da reserva.
  */
 
-/** `imageQuotas/{uid}`: a imagem grátis do dia do Free. Só as Functions leem e gravam. */
-export const IMAGE_QUOTAS = 'imageQuotas';
-
 /** Prazo de uma cota retida: o timeout da `api` mais a margem da reserva. */
 const HOLD_MS = 900_000 + 120_000;
 
@@ -48,6 +46,7 @@ interface Hold {
   expiresAt: Timestamp;
 }
 
+/** `imageQuotas/{uid}`: a imagem grátis do dia do Free. Só as Functions leem e gravam. */
 function quotaRef(db: Firestore, uid: string) {
   return db.collection(IMAGE_QUOTAS).doc(uid);
 }

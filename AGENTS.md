@@ -275,8 +275,9 @@ PLAN_UNAVAILABLE`/`MODEL_UNAVAILABLE`. No emulador, `npm run seed:emulator
   (`functions/src/storage/image-store.ts`), injetado no `createApp`; nos
   testes, `testImageStore()` no emulador do Storage e a OpenRouter simulada
   com `imageResponse`. `storage.rules` nega tudo ao cliente. Free: grátis do
-  dia em `imageQuotas/{uid}` e `imageSlot` na conversa, na transação da
-  mensagem (`chat/image-requests.ts`). Estorno total sem imagem
+  dia em `imageQuotas/{uid}` (apagada na exclusão da conta, como as imagens
+  do Storage) e `imageSlot` na conversa, na transação da mensagem
+  (`chat/image-requests.ts`). Estorno total sem imagem
   (`refund` no `settle`, `refundOnSettle` na reconciliação).
 - **Cobrança (desde a #10)**: Stripe em `functions/src/payments/`, atrás de
   `BILLING_ENABLED` (desligada por padrão; ver README, "Cobrança pela
