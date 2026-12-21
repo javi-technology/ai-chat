@@ -31,7 +31,9 @@ const DOCUMENTS: Readonly<Record<string, Record<string, unknown>>> = {
     models: {
       claude: 'claude-haiku-5-5',
       gpt: 'gpt-4-1-nano',
-      gemini: 'gemini-2-5-flash-lite',
+      // #125: o Gemini 2.5 Flash Lite não tem endpoint ZDR na OpenRouter; o
+      // Free usa o mesmo Gemini do Plus (cerca de 2,86 pts por mensagem).
+      gemini: 'gemini-3-1-flash-lite',
     },
     label: 'Free',
     priceBrlCents: 0,
@@ -85,16 +87,6 @@ const DOCUMENTS: Readonly<Record<string, Record<string, unknown>>> = {
     promptNanoUsdPerMTokens: 100_000_000,
     completionNanoUsdPerMTokens: 400_000_000,
     inputModalities: ['image', 'text', 'file'],
-  },
-  'models/gemini-2-5-flash-lite': {
-    openrouterId: 'google/gemini-2.5-flash-lite',
-    name: 'Gemini 2.5 Flash Lite',
-    tier: 'basic',
-    contextTokens: 1_048_576,
-    promptNanoUsdPerMTokens: 100_000_000,
-    completionNanoUsdPerMTokens: 400_000_000,
-    inputModalities: ['text', 'image', 'file', 'audio', 'video'],
-    imageNanoUsdPerImage: 100,
   },
   'models/gpt-4-1-mini': {
     openrouterId: 'openai/gpt-4.1-mini',

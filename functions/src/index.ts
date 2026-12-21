@@ -166,6 +166,9 @@ export const sincronizarModelos = onSchedule(
     timeZone: SCHEDULE_TIME_ZONE,
     maxInstances: 1,
     concurrency: 1,
+    // #125: GET /models e GET /endpoints/zdr (até 30 s cada) rodam em
+    // sequência antes do lote; o padrão de 60 s poderia abortar o commit.
+    timeoutSeconds: 120,
     retryCount: 3,
     minBackoffSeconds: 600,
   },

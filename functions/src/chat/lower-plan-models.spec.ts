@@ -11,13 +11,13 @@ import { seedEmulator } from '../testing/seed-emulator';
 /**
  * Seleção voluntária de modelos de planos inferiores (#102), com os planos e
  * os modelos decididos na #92 (`seedEmulator`, fator 2857): o Claude Haiku 5.5
- * é do Free e do Plus.
+ * e o Gemini 3.1 Flash Lite (#125) são do Free e do Plus.
  */
 const db = testDb();
 const NOW = new Date('2026-12-03T18:00:00Z');
 const DAY = '2026-12-03';
 
-const FREE = ['claude-haiku-5-5', 'gpt-4-1-nano', 'gemini-2-5-flash-lite'];
+const FREE = ['claude-haiku-5-5', 'gpt-4-1-nano', 'gemini-3-1-flash-lite'];
 
 beforeEach(async () => {
   await seedEmulator(db, { FIRESTORE_EMULATOR_HOST: '127.0.0.1:8080' });
@@ -80,20 +80,20 @@ describe('catálogo por plano com os planos inferiores (#102)', () => {
     const user = await userWith('pro');
 
     expect(await byBrand(user.auth)).toEqual({
-      // O Haiku é do Plus e do Free: aparece uma vez só.
+      // O Haiku e o Gemini 3.1 Flash Lite são do Plus e do Free: aparecem uma vez só.
       claude: ['claude-opus-5-5', 'claude-haiku-5-5'],
       gpt: ['gpt-6-3-astra', 'gpt-4-1-mini', 'gpt-4-1-nano'],
-      gemini: ['gemini-4-neon', 'gemini-3-1-flash-lite', 'gemini-2-5-flash-lite'],
+      gemini: ['gemini-4-neon', 'gemini-3-1-flash-lite'],
     });
   });
 
-  it('Plus vê Plus e Free, sem repetir o Haiku e sem modelo do Pro', async () => {
+  it('Plus vê Plus e Free, sem repetir o Haiku e o Gemini e sem modelo do Pro', async () => {
     const user = await userWith('plus');
 
     expect(await byBrand(user.auth)).toEqual({
       claude: ['claude-haiku-5-5'],
       gpt: ['gpt-4-1-mini', 'gpt-4-1-nano'],
-      gemini: ['gemini-3-1-flash-lite', 'gemini-2-5-flash-lite'],
+      gemini: ['gemini-3-1-flash-lite'],
     });
   });
 
@@ -120,7 +120,6 @@ describe('catálogo por plano com os planos inferiores (#102)', () => {
       'gpt',
       'gpt',
       'gpt',
-      'gemini',
       'gemini',
       'gemini',
     ]);
@@ -183,7 +182,7 @@ describe('catálogo por plano com os planos inferiores (#102)', () => {
     expect(await byBrand(user.auth)).toEqual({
       claude: ['claude-opus-5-5', 'claude-haiku-5-5'],
       gpt: ['gpt-6-3-astra', 'gpt-4-1-nano'],
-      gemini: ['gemini-4-neon', 'gemini-2-5-flash-lite'],
+      gemini: ['gemini-4-neon', 'gemini-3-1-flash-lite'],
     });
   });
 
@@ -276,7 +275,7 @@ describe('sem rebaixamento automático (#102)', () => {
     const result = await catalog(user.auth);
 
     expect(result.freeModels).toBeNull();
-    expect(result.models).toHaveLength(8);
+    expect(result.models).toHaveLength(7);
   });
 
   it('modelo caro demais para o saldo: 402 com as alternativas dos planos inferiores, da mais barata', async () => {
@@ -288,7 +287,6 @@ describe('sem rebaixamento automático (#102)', () => {
     expect(sent.body.code).toBe('INSUFFICIENT_BALANCE');
     expect(sent.body.alternativeModels?.slice().sort()).toEqual([
       'claude-haiku-5-5',
-      'gemini-2-5-flash-lite',
       'gemini-3-1-flash-lite',
       'gpt-4-1-mini',
       'gpt-4-1-nano',
@@ -299,13 +297,17 @@ describe('sem rebaixamento automático (#102)', () => {
   });
 
   it('as alternativas são só as que cabem no saldo', async () => {
-    // Nano ≈ 9,4 pontos e Haiku ≈ 11,7; os do Plus passam de 30.
+    // Nano ≈ 9,4 pontos e Haiku ≈ 11,7; os do Plus (o Gemini 3.1 também é
+    // do Free) passam de 30 com o max_tokens do Pro.
     const user = await userWith('pro', 15_000_000);
 
     const sent = await send(user, 'claude-opus-5-5');
 
     expect(sent.status).toBe(402);
-    expect(sent.body.alternativeModels?.slice().sort()).toEqual([...FREE].sort());
+    expect(sent.body.alternativeModels?.slice().sort()).toEqual([
+      'claude-haiku-5-5',
+      'gpt-4-1-nano',
+    ]);
   });
 });
 
