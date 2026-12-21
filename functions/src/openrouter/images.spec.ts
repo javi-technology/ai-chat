@@ -1,4 +1,5 @@
 import { logger } from 'firebase-functions';
+import { MAX_GENERATED_IMAGE_BYTES } from '@ai-chat/shared';
 import { imageGenerationBody, requestImage } from './images';
 
 const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]);
@@ -89,6 +90,29 @@ describe('requestImage (#126)', () => {
     vi.spyOn(logger, 'warn').mockImplementation(() => undefined);
     const result = await call(vi.fn<typeof fetch>().mockResolvedValue(imageResponse(overrides)));
     expect(result.image).toBeNull();
+  });
+
+  it('base64 maior que o limite da imagem gerada: sem imagem, sem decodificar', async () => {
+    const big = Buffer.alloc(MAX_GENERATED_IMAGE_BYTES + 3).toString('base64');
+    const decode = vi.spyOn(Buffer, 'from');
+
+    const result = await call(
+      vi.fn<typeof fetch>().mockResolvedValue(imageResponse({ data: [{ b64_json: big }] })),
+    );
+
+    expect(result.image).toBeNull();
+    expect(decode).not.toHaveBeenCalledWith(big, 'base64');
+    expect(result.generationId).toBe('gen-img-1');
+  });
+
+  it('base64 no limite da imagem gerada: decodifica', async () => {
+    const max = Buffer.alloc(MAX_GENERATED_IMAGE_BYTES).toString('base64');
+
+    const result = await call(
+      vi.fn<typeof fetch>().mockResolvedValue(imageResponse({ data: [{ b64_json: max }] })),
+    );
+
+    expect(result.image?.bytes.length).toBe(MAX_GENERATED_IMAGE_BYTES);
   });
 
   it('sem media_type: mediaType null (a API confere pelos bytes)', async () => {

@@ -1,4 +1,5 @@
 import { logger } from 'firebase-functions';
+import { MAX_GENERATED_IMAGE_BYTES } from '@ai-chat/shared';
 import { errorLogFields } from '../error-log';
 import { modelUnavailableError } from '../errors';
 import { logUpstreamError, readErrorDetail, toUsage, upstreamError, type ChatUsage } from './chat';
@@ -49,11 +50,18 @@ interface RawImageBody {
 
 const BASE64 = /^[A-Za-z0-9+/]+={0,2}$/;
 
+/** Base64 de uma imagem no limite (`MAX_GENERATED_IMAGE_BYTES`): 4 caracteres a cada 3 bytes. */
+const MAX_BASE64_CHARS = Math.ceil(MAX_GENERATED_IMAGE_BYTES / 3) * 4;
+
 function firstImage(data: unknown): ImageResult['image'] {
   if (!Array.isArray(data)) return null;
   const first = data[0] as { b64_json?: unknown; media_type?: unknown } | undefined;
   const b64 = first?.b64_json;
-  if (typeof b64 !== 'string' || b64.length % 4 !== 0 || !BASE64.test(b64)) return null;
+  // Confere o tamanho antes da regex e do `Buffer.from`: nada de decodificar o que será recusado.
+  if (typeof b64 !== 'string' || b64.length > MAX_BASE64_CHARS || b64.length % 4 !== 0) {
+    return null;
+  }
+  if (!BASE64.test(b64)) return null;
   const mediaType = first?.media_type;
   return {
     bytes: Buffer.from(b64, 'base64'),
