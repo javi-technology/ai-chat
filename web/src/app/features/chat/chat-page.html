@@ -680,7 +680,9 @@
                 Não usa os pontos das suas conversas.
               } @else {
                 até ~{{ formatPoints(generation.worstCaseMicropoints) }} pts por imagem
-                @if (balanceMicropoints(); as balance) {
+                <!-- Saldo zero é dado e aparece; só a ausência (null) some. -->
+                @let balance = balanceMicropoints();
+                @if (balance !== null) {
                   · saldo {{ formatPoints(balance) }} pts
                 }
               }

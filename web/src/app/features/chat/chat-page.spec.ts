@@ -3907,6 +3907,19 @@ describe('ChatPage: gerar imagem (#126)', () => {
     expect(text(query(notice, 'a'))).toBe('Ver recarga');
   });
 
+  it('saldo que cai a zero com o modo ligado aparece como "saldo 0 pts" (zero é dado)', async () => {
+    const { root, update, data } = await renderImage(PAID);
+    toggle(root).click();
+    await update();
+
+    data.balance$.next(0);
+    await update();
+
+    expect(text(query(root, '[data-testid="image-cost"]'))).toBe(
+      'até ~2,5 pts por imagem · saldo 0 pts',
+    );
+  });
+
   it('Free, grátis do dia usada mas com saldo: gera pago, com o custo no lugar do "grátis"', async () => {
     const { root, update } = await renderImage(FREE_USED, { planId: 'free', balance: 10_000_000 });
     toggle(root).click();
