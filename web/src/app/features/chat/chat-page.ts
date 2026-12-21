@@ -724,11 +724,13 @@ export class ChatPage {
   /**
    * A mensagem já estava gravada (#123): um envio anterior caiu depois de
    * gravar e antes do `start`. Nada volta ao campo (ela está na conversa) e a
-   * conversa abre, inclusive a que nasceu num chat novo.
+   * conversa abre, inclusive a que nasceu num chat novo. Se outra conversa já
+   * está aberta, não troca nem avisa: o "nesta conversa" ficaria errado.
    */
   private openSentMessage(sentTo: string, sentFrom: string | null): void {
-    if (this.activeId() === sentFrom) this.activeId.set(sentTo);
-    this.notice.set('Esta mensagem já tinha sido enviada e está na conversa.');
+    if (this.activeId() !== sentFrom) return;
+    this.activeId.set(sentTo);
+    this.notice.set('Sua mensagem já tinha sido enviada e está nesta conversa.');
   }
 
   /**

@@ -3485,8 +3485,8 @@ describe('ChatPage', () => {
         expect(data.messages).toHaveBeenCalledWith('c9');
         expect(box(root).value).toBe('');
         expect(root.querySelector('[data-testid="chat-error"]')).toBeNull();
-        expect(query(root, '[data-testid="chat-notice"]').textContent).toContain(
-          'já tinha sido enviada',
+        expect(query(root, '[data-testid="chat-notice"]').textContent.trim()).toBe(
+          'Sua mensagem já tinha sido enviada e está nesta conversa.',
         );
         expect(query(root, '[aria-label="Mensagens"]').querySelector('article')).toBeNull();
         typeDraft(root, 'Próxima');
@@ -3495,6 +3495,64 @@ describe('ChatPage', () => {
         await sendNow(root, update);
         expect(sent(api, 2).conversationId).toBe('c9');
         expect(sent(api, 2).idempotencyKey).not.toBe(sent(api, 0).idempotencyKey);
+      });
+
+      it.each([
+        ['chat novo', null],
+        ['conversa existente', 'c1'],
+      ])(
+        'mensagem já gravada (409), %s: troca para a conversa devolvida junto com o aviso',
+        async (_name, origin) => {
+          const { api, data, fixture, root, update } = await render();
+          const page = fixture.componentInstance as unknown as {
+            activeId: { set: (id: string | null) => void; (): string | null };
+          };
+          page.activeId.set(origin);
+          await update();
+          const ctl = controlledSend(api);
+          typeDraft(root, 'Oi');
+          await update();
+          await sendNow(root, update);
+
+          ctl.fail(
+            new ApiRequestError('MESSAGE_ALREADY_SENT', 'Já enviada.', 409, {
+              conversationId: origin ?? 'c9',
+            }),
+          );
+          await update();
+
+          expect(page.activeId()).toBe(origin ?? 'c9');
+          expect(data.messages).toHaveBeenCalledWith(origin ?? 'c9');
+          expect(query(root, '[data-testid="chat-notice"]').textContent.trim()).toBe(
+            'Sua mensagem já tinha sido enviada e está nesta conversa.',
+          );
+        },
+      );
+
+      it('mensagem já gravada (409) com outra conversa aberta: não troca nem mostra o aviso', async () => {
+        const { api, fixture, root, update } = await render();
+        const ctl = controlledSend(api);
+        typeDraft(root, 'Oi');
+        await update();
+        await sendNow(root, update);
+        // A navegação fica bloqueada durante o envio; o teste troca direto.
+        const page = fixture.componentInstance as unknown as {
+          activeId: { set: (id: string | null) => void; (): string | null };
+        };
+        page.activeId.set('outra');
+        await update();
+
+        ctl.fail(
+          new ApiRequestError('MESSAGE_ALREADY_SENT', 'Já enviada.', 409, {
+            conversationId: 'c9',
+          }),
+        );
+        await update();
+
+        expect(page.activeId()).toBe('outra');
+        expect(root.querySelector('[data-testid="chat-notice"]')).toBeNull();
+        expect(root.querySelector('[data-testid="chat-error"]')).toBeNull();
+        expect(sendButton(root)).toBeTruthy();
       });
 
       it('409 sem a conversa no corpo vira erro comum e devolve o texto', async () => {
