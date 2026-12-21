@@ -195,6 +195,12 @@ describe('ChatImage: imagem gerada (#126)', () => {
     expect(root.textContent).toContain('Gerada por IA');
   });
 
+  it.each(['', '   '])('sem descrição (%j), o alt é só "Imagem gerada"', async (prompt) => {
+    const { root } = await render({ ...inputs, prompt });
+
+    expect((query(root, 'img') as HTMLImageElement).alt).toBe('Imagem gerada');
+  });
+
   it('o alt corta a descrição em 120 caracteres', async () => {
     const { root } = await render({ ...inputs, prompt: 'a'.repeat(200) });
 

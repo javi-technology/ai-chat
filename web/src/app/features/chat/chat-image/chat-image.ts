@@ -114,6 +114,7 @@ export class ChatImage {
   protected readonly alt = computed(() => {
     if (!this.generated()) return 'Imagem anexada';
     const prompt = this.prompt().trim();
+    if (prompt === '') return 'Imagem gerada';
     const short =
       prompt.length > ALT_PROMPT_CHARS ? `${prompt.slice(0, ALT_PROMPT_CHARS - 1)}…` : prompt;
     return `Imagem gerada: ${short}`;
