@@ -240,7 +240,7 @@ de 2,86 pontos por mensagem típica, dentro da cota de 30 pontos por dia). O
 `google/gemini-2.5-flash-lite` saiu porque não tem endpoint ZDR na OpenRouter, e
 o envio exige `zdr: true`: a OpenRouter devolvia 404 e o chat,
 `503 MODEL_UNAVAILABLE`. A troca em produção é feita pelo script
-`functions/scripts/update-free-gemini.ts` (seção "Troca do Gemini do Free").
+`functions/scripts/update-free-gemini.ts` (abaixo, "Troca do Gemini do Free").
 
 Não há rebaixamento automático: com saldo curto para o modelo escolhido, o
 envio responde `402` com as alternativas acessíveis que cabem. Só quando o
@@ -264,6 +264,28 @@ a mensagem tem imagem, e a tela avisa e bloqueia o envio. A conversão de imagem
 em texto da #85 foi removida; anexos antigos com o campo `description` seguem
 abrindo na conversa, e o campo é ignorado (sem migração). Só a imagem da mensagem
 atual vai ao modelo; as do histórico viram o marcador `[imagem]` (#105).
+
+#### Troca do Gemini do Free (#125)
+
+Em produção, o `plans/free.models.gemini` passa de `gemini-2-5-flash-lite` para
+`gemini-3-1-flash-lite` pelo script `functions/scripts/update-free-gemini.ts`.
+Ele muda só esse campo, com precondição de `updateTime` (plano editado no meio
+não é sobrescrito), e recusa se o `models/gemini-3-1-flash-lite` não existir,
+apontar para outro slug, estiver oculto ou não aceitar imagem. Rodar de novo
+depois da troca não grava nada. Não depende do deploy: pode rodar antes dele.
+Use as credenciais do gcloud de quem opera, num terminal sem
+`FIRESTORE_EMULATOR_HOST`; nunca roda no CI.
+
+```sh
+# Simulação: lê o projeto e mostra a troca, sem gravar.
+node functions/scripts/update-free-gemini.ts --project aichat-a7bbe
+# Aplicar.
+node functions/scripts/update-free-gemini.ts --apply --project aichat-a7bbe
+```
+
+O `models/gemini-2-5-flash-lite` não precisa ser apagado: sem plano que o use, o
+envio o recusa com `403 MODEL_NOT_IN_PLAN`, e a `sincronizarModelos` o oculta
+por falta de endpoint ZDR (`hiddenBySync`).
 
 ### Ícones das marcas
 
