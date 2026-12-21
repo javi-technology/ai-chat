@@ -257,6 +257,17 @@ PLAN_UNAVAILABLE`/`MODEL_UNAVAILABLE`. No emulador, `npm run seed:emulator
   `[imagem]` e a resposta a uma mensagem com imagem é sempre classificada. No
   web, o `ImageEncoder` reduz e recomprime (falso nos testes, o jsdom não tem
   canvas).
+- **Geração de imagem (desde a #126)**: `POST /images` e
+  `POST /conversations/:id/images` (`functions/src/chat/generate-image.ts`)
+  chamam a `POST /api/v1/images` da OpenRouter (`openrouter/images.ts`) com o
+  modelo `models/gemini-3-1-flash-lite-image` (`IMAGE_MODEL_ID`), só a
+  descrição atual. A imagem vai para o Storage pelo `ImageStore`
+  (`functions/src/storage/image-store.ts`), injetado no `createApp`; nos
+  testes, `testImageStore()` no emulador do Storage e a OpenRouter simulada
+  com `imageResponse`. `storage.rules` nega tudo ao cliente. Free: grátis do
+  dia em `imageQuotas/{uid}` e `imageSlot` na conversa, na transação da
+  mensagem (`chat/image-requests.ts`). Estorno total sem imagem
+  (`refund` no `settle`, `refundOnSettle` na reconciliação).
 - **Cobrança (desde a #10)**: Stripe em `functions/src/payments/`, atrás de
   `BILLING_ENABLED` (desligada por padrão; ver README, "Cobrança pela
   Stripe"). O deploy gera `functions/.env.aichat-a7bbe` (não versionado) a

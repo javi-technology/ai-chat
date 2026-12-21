@@ -39,7 +39,7 @@ Frontend sozinho (http://localhost:4200):
 npm start -w web
 ```
 
-Firebase Emulator Suite (Auth, Functions, Firestore e Hosting; interface em
+Firebase Emulator Suite (Auth, Functions, Firestore, Storage e Hosting; interface em
 http://localhost:4000):
 
 ```sh
@@ -85,15 +85,16 @@ está no `.gitignore`).
 O código não grava valores de negócio por seed: sem estes documentos no banco
 padrão `(default)` do projeto `aichat-a7bbe`, a rota correspondente falha fechado com `503`.
 
-| Documento               | Campos                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             | Sem ele                                                                   |
-| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------- |
-| `config/legal`          | `termsVersion`, `privacyVersion` (strings)                                                                                                                                                                                                                                                                                                                                                                                                                                                                         | `503 TERMS_VERSION_UNAVAILABLE` no cadastro                               |
-| `config/billing`        | `conversionRateId` (string)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        | `503 CONVERSION_RATE_UNAVAILABLE`                                         |
-| `conversionRates/{id}`  | `pointsPerUsd` (inteiro > 0; valor decidido: 2857)                                                                                                                                                                                                                                                                                                                                                                                                                                                                 | `503 CONVERSION_RATE_UNAVAILABLE`                                         |
-| `plans/{free,plus,pro}` | `maxTokens`, `contextTokens` (inteiros > 0), `allowanceNanoUsd` (inteiro ≥ 0, franquia diária no Free e mensal nos pagos), `models` (marca → id do `models/{id}`: `claude`, `gpt`, `gemini`, ao menos uma; ver abaixo); opcionais (#91) `label`, `priceBrlCents` e `annualPriceBrlCents` (exibição, #10) e `accumulation` (`{ validityMonths, capMultiplier }` ou `null`), que valem o `PLAN_DEFINITIONS` do código quando ausentes; nos pagos, `stripePriceIds` (`{ month, year }`, ids `price_…` da Stripe, #10) | `503 PLAN_UNAVAILABLE` no catálogo e no envio                             |
-| `models/{id}`           | `openrouterId` (slug da OpenRouter), `name`, `tier`, `contextTokens`, `promptNanoUsdPerMTokens` e `completionNanoUsdPerMTokens` (nano-USD por milhão de tokens), opcionais `overrides`, `hidden`, `inputModalities` (cópia de `architecture.input_modalities`; sem `image`, o modelo não aceita imagem) e `imageNanoUsdPerImage` (`pricing.image` em nano-USD), `hiddenBySync` (só a `sincronizarModelos` grava)                                                                                                   | o modelo some do catálogo; pedido direto responde `503 MODEL_UNAVAILABLE` |
-| `config/rateLimits`     | opcional (bloco 6)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 | vale o padrão do código                                                   |
-| `config/safety`         | `promptNanoUsdPerMTokens` e `completionNanoUsdPerMTokens` (preço do classificador `gpt-oss-safeguard-20b`), `providerKeyDailyLimitUsd` (limite configurado na chave dedicada, até 10)                                                                                                                                                                                                                                                                                                                              | todo envio falha com `503 SAFETY_UNAVAILABLE`, sem reservar (#104)        |
+| Documento                            | Campos                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          | Sem ele                                                                             |
+| ------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
+| `config/legal`                       | `termsVersion`, `privacyVersion` (strings)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      | `503 TERMS_VERSION_UNAVAILABLE` no cadastro                                         |
+| `config/billing`                     | `conversionRateId` (string)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     | `503 CONVERSION_RATE_UNAVAILABLE`                                                   |
+| `conversionRates/{id}`               | `pointsPerUsd` (inteiro > 0; valor decidido: 2857)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              | `503 CONVERSION_RATE_UNAVAILABLE`                                                   |
+| `plans/{free,plus,pro}`              | `maxTokens`, `contextTokens` (inteiros > 0), `allowanceNanoUsd` (inteiro ≥ 0, franquia diária no Free e mensal nos pagos), `models` (marca → id do `models/{id}`: `claude`, `gpt`, `gemini`, ao menos uma; ver abaixo); opcionais (#91) `label`, `priceBrlCents` e `annualPriceBrlCents` (exibição, #10) e `accumulation` (`{ validityMonths, capMultiplier }` ou `null`), que valem o `PLAN_DEFINITIONS` do código quando ausentes; nos pagos, `stripePriceIds` (`{ month, year }`, ids `price_…` da Stripe, #10)                                                                              | `503 PLAN_UNAVAILABLE` no catálogo e no envio                                       |
+| `models/{id}`                        | `openrouterId` (slug da OpenRouter), `name`, `tier`, `contextTokens`, `promptNanoUsdPerMTokens` e `completionNanoUsdPerMTokens` (nano-USD por milhão de tokens), opcionais `overrides`, `hidden`, `inputModalities` (cópia de `architecture.input_modalities`; sem `image`, o modelo não aceita imagem), `imageNanoUsdPerImage` (`pricing.image` em nano-USD), `outputModalities` (cópia de `architecture.output_modalities`) e `imageOutputNanoUsdPerMTokens` (`pricing.image_output`, nano-USD por milhão de tokens de imagem gerada, #126), `hiddenBySync` (só a `sincronizarModelos` grava) | o modelo some do catálogo; pedido direto responde `503 MODEL_UNAVAILABLE`           |
+| `models/gemini-3-1-flash-lite-image` | modelo da geração de imagem (#126): `openrouterId` `google/gemini-3.1-flash-lite-image`, `name`, `tier`, `contextTokens`, os preços de texto, `outputModalities` com `image` e `imageOutputNanoUsdPerMTokens`; fica fora de `plans/{id}.models`                                                                                                                                                                                                                                                                                                                                                 | `imageGeneration: null` no catálogo e `503 IMAGE_GENERATION_UNAVAILABLE` na geração |
+| `config/rateLimits`                  | opcional (bloco 6)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              | vale o padrão do código                                                             |
+| `config/safety`                      | `promptNanoUsdPerMTokens` e `completionNanoUsdPerMTokens` (preço do classificador `gpt-oss-safeguard-20b`), `providerKeyDailyLimitUsd` (limite configurado na chave dedicada, até 10)                                                                                                                                                                                                                                                                                                                                                                                                           | todo envio falha com `503 SAFETY_UNAVAILABLE`, sem reservar (#104)                  |
 
 A franquia de `plans/*` segue a #91 (Free 30 pts/dia, Plus 5.000 pts/mês e
 Pro 16.000 pts/mês); com o fator 2857, `allowanceNanoUsd` é 10.500.525 no
@@ -287,8 +288,10 @@ OpenRouter (público, sem chave). Código em `functions/src/catalog/sync.ts` e
 - **Campos sincronizados:** `promptNanoUsdPerMTokens` e
   `completionNanoUsdPerMTokens` (`pricing.prompt`/`completion` × 1 milhão),
   `contextTokens` (`context_length`), `inputModalities`
-  (`architecture.input_modalities`) e `imageNanoUsdPerImage` (`pricing.image`;
-  o campo é removido quando o preço some ou é `0`). A conversão USD → nano-USD
+  (`architecture.input_modalities`), `imageNanoUsdPerImage` (`pricing.image`;
+  o campo é removido quando o preço some ou é `0`), `outputModalities`
+  (`architecture.output_modalities`) e `imageOutputNanoUsdPerMTokens`
+  (`pricing.image_output` × 1 milhão; removido quando some ou é `0`, #126). A conversão USD → nano-USD
   é feita sobre a string decimal, em inteiros, com arredondamento para cima
   (`decimalUsdToNanoUsd` em `billing/conversion.ts`): o preço gravado nunca
   fica abaixo do da OpenRouter.
@@ -320,13 +323,39 @@ OpenRouter (público, sem chave). Código em `functions/src/catalog/sync.ts` e
 - **Rodar à mão:** `gcloud scheduler jobs run firebase-schedule-sincronizarModelos-us-central1 --location us-central1 --project aichat-a7bbe`
   (ou "Forçar execução" no console do Cloud Scheduler).
 
+### Geração de imagem (#126)
+
+O botão "Gerar imagem" do chat usa o modelo `models/gemini-3-1-flash-lite-image`
+(`google/gemini-3.1-flash-lite-image`) em todos os planos, pela
+`POST /api/v1/images` da OpenRouter, com `zdr: true` e
+`data_collection: 'deny'` (o único provedor ZDR é o Google Vertex). Só a
+descrição atual vai ao modelo, em 1:1 e 1K. Código em
+`functions/src/chat/generate-image.ts` e `functions/src/openrouter/images.ts`.
+
+- **Rotas:** `POST /images` (chat novo) e `POST /conversations/:id/images`,
+  com SSE `start` e depois `done` (com `image.attachmentId`) ou `error`; a
+  imagem sai só por `GET /conversations/:id/images/:aid`, autenticada.
+- **Storage:** a imagem validada (PNG, JPEG ou WebP pela assinatura, até
+  4 MB) fica no bucket padrão em
+  `users/{uid}/conversations/{id}/images/{attId}`, como anexo da resposta. As
+  regras negam todo acesso do cliente; excluir a conversa ou a conta apaga o
+  prefixo.
+- **Custo:** reserva de pior caso só com a descrição e 2.048 tokens de
+  imagem, acerto pelo `usage.cost`. Bloqueio do provedor ou resposta sem
+  imagem estorna tudo.
+- **Free:** 1 imagem grátis por dia (renova à meia-noite de São Paulo, fora
+  da franquia de texto, registrada em `imageQuotas/{uid}`) e 1 imagem por
+  conversa, mesmo com recarga; depois da grátis do dia, cobra o custo real.
+- **Preço:** a `sincronizarModelos` grava o `imageOutputNanoUsdPerMTokens`
+  do documento, que precisa existir antes (criado à mão, como os demais).
+
 ## Testar
 
 ```sh
 npm test                 # todos os workspaces
 npm test -w web          # Angular com Vitest + jsdom (sem navegador)
 npm run test:layout -w web  # estouro horizontal em Chromium headless (320, 359, 360 e 1440 px)
-npm test -w functions    # Vitest + supertest sob os emuladores do Firestore e do Auth
+npm test -w functions    # Vitest + supertest sob os emuladores do Firestore, do Auth e do Storage
 npm test -w shared       # Vitest
 ```
 
@@ -486,6 +515,9 @@ de uma etapa barra as seguintes):
   Firestore Admin a cada 15 s até todos os índices do arquivo ficarem `READY` e
   os TTLs `ACTIVE`. Falha com a lista do que faltou após 20 min, ou na hora em
   `NEEDS_REPAIR`. O token vem do `gcloud` e não é impresso;
+- `storage` (#126): as regras do `storage.rules`, que negam toda leitura e
+  escrita do cliente no bucket padrão (as imagens geradas só saem pela API).
+  O bucket precisa existir antes (ver "Antes do primeiro deploy");
 - as Functions do codebase `ai-chat`, filtradas por função desde a #111
   (`--only functions:ai-chat:<função>,…`, uma por exportação do
   `functions/src/index.ts`; ver [Cobrança pela Stripe](#cobrança-pela-stripe-10),
@@ -516,6 +548,10 @@ teste `functions/src/ops/cicd-workflow.spec.ts`.
 - **Variável do repositório `BILLING_ENABLE`** (opcional, não é segredo): só
   `true` liga a cobrança no deploy; ausente, desliga (ver
   [Cobrança pela Stripe](#cobrança-pela-stripe-10)).
+- **Bucket padrão do Firebase Storage** (#126): ativado no console
+  (Storage → Começar), com a conta de serviço das Functions com acesso de
+  leitura e escrita aos objetos dele (`roles/storage.objectAdmin` no bucket).
+  Sem ele, o passo das regras do Storage falha e o deploy para.
 - **Segredos das Functions no Secret Manager** do `aichat-a7bbe`, declarados com
   `defineSecret`: `OPENROUTER_API_KEY`, `OPENROUTER_SAFETY_API_KEY` (chave
   dedicada do classificador, com limite de US$ 10/dia na OpenRouter),
