@@ -1,24 +1,15 @@
 @if (url(); as image) {
-  <button
-    #thumbnail
-    type="button"
-    aria-label="Abrir imagem em tamanho real"
-    class="block max-w-full rounded-lg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
-    (click)="show()"
-  >
-    <img
-      [src]="image"
-      [alt]="alt()"
-      [attr.width]="width()"
-      [attr.height]="height()"
-      class="block h-auto max-h-64 w-auto max-w-full rounded-lg object-contain"
-    />
-  </button>
   @if (generated()) {
-    <div class="mt-2 flex flex-wrap items-center justify-between gap-2">
-      <p class="text-xs text-text-muted">Gerada por IA</p>
-      <ng-container [ngTemplateOutlet]="downloadButton" />
-    </div>
+    <!-- Imagem gerada (#126): legenda e "Baixar" na largura da imagem. -->
+    <figure class="inline-flex max-w-full flex-col gap-2">
+      <ng-container [ngTemplateOutlet]="thumbnailButton" [ngTemplateOutletContext]="{ image }" />
+      <figcaption class="flex flex-wrap items-center justify-between gap-2">
+        <span class="text-xs text-text-muted">Gerada por IA</span>
+        <ng-container [ngTemplateOutlet]="downloadButton" />
+      </figcaption>
+    </figure>
+  } @else {
+    <ng-container [ngTemplateOutlet]="thumbnailButton" [ngTemplateOutletContext]="{ image }" />
   }
   @if (open()) {
     <dialog
@@ -67,5 +58,23 @@
     (click)="download()"
   >
     Baixar imagem
+  </button>
+</ng-template>
+
+<ng-template #thumbnailButton let-image="image">
+  <button
+    #thumbnail
+    type="button"
+    aria-label="Abrir imagem em tamanho real"
+    class="block max-w-full rounded-lg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+    (click)="show()"
+  >
+    <img
+      [src]="image"
+      [alt]="alt()"
+      [attr.width]="width()"
+      [attr.height]="height()"
+      class="block h-auto max-h-64 w-auto max-w-full rounded-lg object-contain"
+    />
   </button>
 </ng-template>

@@ -915,6 +915,11 @@ describe.each(VIEWPORTS)('gerar imagem em $width px (#126)', (viewport) => {
 
       const download = query(root, '[role="log"] button[data-testid="download-image"]');
       expectInsideViewport({ 'Baixar imagem': download });
+      // Legenda e botão ficam sob a imagem, não soltos na largura da coluna.
+      const thumbnail = query(root, '[role="log"] app-chat-image img').getBoundingClientRect();
+      expect(download.getBoundingClientRect().right, 'Baixar longe da imagem').toBeLessThanOrEqual(
+        Math.max(thumbnail.right, thumbnail.left + 240) + 0.5,
+      );
       expectTouchTarget('Baixar imagem', download);
       expectAaText({ 'Baixar imagem': download });
 
