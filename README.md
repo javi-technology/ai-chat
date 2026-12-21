@@ -231,9 +231,16 @@ assinante. O envio recusa modelo de plano superior com
 
 | Plano | Claude                       | GPT                    | Gemini                         |
 | ----- | ---------------------------- | ---------------------- | ------------------------------ |
-| Free  | `anthropic/claude-haiku-5.5` | `openai/gpt-4.1-nano`  | `google/gemini-2.5-flash-lite` |
+| Free  | `anthropic/claude-haiku-5.5` | `openai/gpt-4.1-nano`  | `google/gemini-3.1-flash-lite` |
 | Plus  | `anthropic/claude-haiku-5.5` | `openai/gpt-4.1-mini`  | `google/gemini-3.1-flash-lite` |
 | Pro   | `anthropic/claude-opus-5.5`  | `openai/gpt-6.3-astra` | `google/gemini-4-neon`         |
+
+Desde a #125, o Free usa o mesmo Gemini do Plus (`gemini-3-1-flash-lite`, cerca
+de 2,86 pontos por mensagem típica, dentro da cota de 30 pontos por dia). O
+`google/gemini-2.5-flash-lite` saiu porque não tem endpoint ZDR na OpenRouter, e
+o envio exige `zdr: true`: a OpenRouter devolvia 404 e o chat, `503
+MODEL_UNAVAILABLE`. A troca em produção é feita pelo script
+`functions/scripts/update-free-gemini.ts` (seção "Troca do Gemini do Free").
 
 Não há rebaixamento automático: com saldo curto para o modelo escolhido, o
 envio responde `402` com as alternativas acessíveis que cabem. Só quando o
@@ -245,7 +252,7 @@ disso). Uma fração de saldo que ainda cubra a mensagem com os limites do Free 
 gasta antes; depois entra a cota. Com crédito do plano ou recarga, volta o
 conjunto inteiro. A regra fica em `functions/src/chat/active-models.ts`.
 
-**Antes do deploy da #92**, na operação: criar os `models/{id}` dos 8 slugs
+**Antes do deploy da #92**, na operação: criar os `models/{id}` dos slugs
 acima com `openrouterId`, `name`, `tier`, preço, `contextTokens` e
 `inputModalities` (todos aceitam `image` hoje), conferir os valores no
 `GET /api/v1/models` e trocar `tiers` por `models` nos três `plans/*`. A
