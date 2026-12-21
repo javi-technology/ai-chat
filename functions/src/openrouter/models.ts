@@ -1,6 +1,7 @@
 import { logger } from 'firebase-functions';
 import { z } from 'zod';
 import { decimalUsdToNanoUsd } from '../billing/conversion';
+import { getPublicJson } from './public-json';
 
 const MODELS_URL = 'https://openrouter.ai/api/v1/models';
 
@@ -57,31 +58,9 @@ const itemSchema = z.object({
 export async function fetchOpenRouterModels({
   fetch: fetchFn = fetch,
 }: ModelsOptions = {}): Promise<ModelsResult> {
-  // `setTimeout` em vez de `AbortSignal.timeout`: o prazo também cobre a
-  // leitura do corpo e é controlável pelos fake timers dos testes.
-  const controller = new AbortController();
-  const timer = setTimeout(() => {
-    controller.abort();
-  }, MODELS_TIMEOUT_MS);
-  try {
-    return await requestModels(fetchFn, controller.signal);
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
-async function requestModels(fetchFn: typeof fetch, signal: AbortSignal): Promise<ModelsResult> {
-  let body: unknown;
-  try {
-    const response = await fetchFn(MODELS_URL, { signal });
-    if (!response.ok) return { kind: 'failed', reason: 'http', status: response.status };
-    body = await response.json();
-  } catch (error) {
-    if (signal.aborted) return { kind: 'failed', reason: 'timeout' };
-    if (error instanceof SyntaxError) return { kind: 'failed', reason: 'invalid_payload' };
-    return { kind: 'failed', reason: 'network' };
-  }
-  const envelope = envelopeSchema.safeParse(body);
+  const fetched = await getPublicJson(MODELS_URL, fetchFn, MODELS_TIMEOUT_MS);
+  if (fetched.kind === 'failed') return fetched;
+  const envelope = envelopeSchema.safeParse(fetched.body);
   if (!envelope.success) return { kind: 'failed', reason: 'invalid_payload' };
   const models: OpenRouterModel[] = [];
   const invalidIds: string[] = [];
