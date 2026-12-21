@@ -183,15 +183,17 @@ function withNothingCharged(text: string): string {
   return text.includes(NOTHING_CHARGED) ? text : `${text} ${NOTHING_CHARGED}`;
 }
 
+/** Falha de rede antes do `start` da geração de imagem (#126). */
+const IMAGE_UNCONFIRMED =
+  'Não foi possível confirmar o envio. Confira a conversa antes de tentar de novo.';
+
 /**
  * Erro da geração de imagem antes do `start` (#126). Resposta da API (recusa
  * ou falha antes de gerar) nunca cobra, e a mensagem diz isso; falha de rede
- * não tem essa garantia e fica com a mensagem comum.
+ * não tem essa garantia e pede para conferir a conversa antes de repetir.
  */
 export function imageErrorMessage(error: unknown, modelNames: ReadonlyMap<string, string>): string {
-  if (!(error instanceof ApiRequestError) || error.status === 0) {
-    return chatErrorMessage(error, modelNames);
-  }
+  if (!(error instanceof ApiRequestError) || error.status === 0) return IMAGE_UNCONFIRMED;
   if (IMAGE_MODERATION_CODES.has(error.code)) return withNothingCharged(IMAGE_MODERATION);
   if (IMAGE_USER_MESSAGES.has(error.code)) return withNothingCharged(error.message);
   return withNothingCharged(chatErrorMessage(error, modelNames));

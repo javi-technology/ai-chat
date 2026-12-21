@@ -208,10 +208,15 @@ describe('mensagens da geração de imagem (#126)', () => {
     ).toBe('Demorou. Nada foi cobrado. Tente de novo.');
   });
 
-  it('falha de rede não garante que nada foi cobrado', () => {
-    expect(
-      imageErrorMessage(new ApiRequestError('NETWORK_ERROR', 'Sem conexão.', 0), names),
-    ).not.toContain('Nada foi cobrado');
+  it('falha de rede antes do start: pede para conferir a conversa, sem garantir nada', () => {
+    const network = imageErrorMessage(
+      new ApiRequestError('NETWORK_ERROR', 'Sem conexão.', 0),
+      names,
+    );
+    expect(network).toBe(
+      'Não foi possível confirmar o envio. Confira a conversa antes de tentar de novo.',
+    );
+    expect(imageErrorMessage(new TypeError('Failed to fetch'), names)).toBe(network);
   });
 
   it('erro no stream: moderação vira o texto da Ateliê; o resto segue a regra do chat', () => {
