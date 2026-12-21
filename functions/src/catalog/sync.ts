@@ -7,6 +7,7 @@ import {
 } from 'firebase-admin/firestore';
 import { logger } from 'firebase-functions';
 import { fetchOpenRouterModels, type OpenRouterModel } from '../openrouter/models';
+import { fetchZdrModelIds } from '../openrouter/zdr';
 
 /** Campos que a sincronização copia da OpenRouter; o resto do documento é editorial. */
 const SYNCED_FIELDS = [
@@ -21,7 +22,7 @@ export interface SyncSummary {
   kind: 'synced';
   /** Documentos com algum campo sincronizado alterado. */
   updated: number;
-  /** Ocultados agora por terem saído da OpenRouter (`hiddenBySync`). */
+  /** Ocultados agora por terem saído da OpenRouter ou ficado sem endpoint ZDR (`hiddenBySync`). */
   hidden: number;
   /** Reexibidos agora: estavam ocultos pela sincronização e voltaram. */
   shown: number;
@@ -30,6 +31,11 @@ export interface SyncSummary {
   invalid: number;
   /** Modelos da OpenRouter fora da curadoria (só log, nunca criados). */
   uncurated: number;
+  /**
+   * Checagem de ZDR (#125): `unavailable` quando a lista de endpoints ZDR
+   * falhou; aí nenhum `hidden` muda por ZDR (nem para ocultar nem para mostrar).
+   */
+  zdr: 'checked' | 'unavailable';
 }
 
 export type SyncResult =
@@ -59,9 +65,12 @@ export interface SyncOptions {
  * OpenRouter.
  *
  * - Só atualiza os campos de `SYNCED_FIELDS`; não cria modelo novo.
- * - Modelo curado que sai da OpenRouter fica `hidden: true` com
- *   `hiddenBySync: true`; só esse marcador é desfeito quando ele volta. O
- *   `hidden` manual (sem o marcador) nunca é desfeito.
+ * - Modelo curado que sai da OpenRouter, ou que fica sem endpoint ZDR em
+ *   `GET /api/v1/endpoints/zdr` (#125: o envio exige `zdr: true`), fica
+ *   `hidden: true` com `hiddenBySync: true`; só esse marcador é desfeito
+ *   quando ele volta. O `hidden` manual (sem o marcador) nunca é desfeito.
+ * - Falha na lista de ZDR não derruba a sincronização: preços seguem, e
+ *   nenhum `hidden` muda por ZDR até a próxima execução.
  * - Qualquer falha da API não grava nada: o catálogo fica como estava e a
  *   próxima execução tenta de novo. A escrita é um lote único, com
  *   precondição de `updateTime`: documento editado no meio derruba o lote.
@@ -78,6 +87,7 @@ export async function syncModels(db: Firestore, options: SyncOptions = {}): Prom
     unchanged: 0,
     invalid: 0,
     uncurated: 0,
+    zdr: 'unavailable',
   };
   if (docs.length === 0) {
     logger.info('catalog.sync_no_curated_models');
@@ -104,6 +114,10 @@ export async function syncModels(db: Firestore, options: SyncOptions = {}): Prom
     return fail({ reason: anyInvalid ? 'invalid_payload' : 'missing_curated' });
   }
 
+  const zdr = await zdrModelIds(curatedIds, options);
+  summary.zdr = zdr === null ? 'unavailable' : 'checked';
+  const withoutZdr: string[] = [];
+
   const batch = db.batch();
   let writes = 0;
   for (const doc of docs) {
@@ -114,13 +128,20 @@ export async function syncModels(db: Firestore, options: SyncOptions = {}): Prom
       continue;
     }
     const model = available.get(openrouterId);
-    const changes = model ? present(doc.data(), model, summary) : absent(doc.data(), summary);
+    // `null`: lista de ZDR indisponível; o `hidden` fica como está.
+    const hasZdr = zdr === null ? null : zdr.has(openrouterId);
+    if (model && hasZdr === false) withoutZdr.push(doc.id);
+    const changes = model ? present(doc.data(), model, hasZdr, summary) : hide(doc.data(), summary);
     if (Object.keys(changes).length === 0) {
       summary.unchanged++;
       continue;
     }
     batch.update(doc.ref, changes, { lastUpdateTime: doc.updateTime });
     writes++;
+  }
+
+  if (withoutZdr.length > 0) {
+    logger.warn('catalog.sync_without_zdr', { count: withoutZdr.length, modelIds: withoutZdr });
   }
 
   const uncurated = [...available.keys()].filter((id) => !curatedIds.has(id)).sort();
@@ -162,8 +183,39 @@ function openrouterIdOf(doc: QueryDocumentSnapshot): string {
   return curatedId(doc.get('openrouterId')) ?? '';
 }
 
-/** Mudanças no documento de um modelo presente na OpenRouter. */
-function present(data: DocumentData, model: OpenRouterModel, summary: SyncSummary) {
+/**
+ * Slugs com endpoint ZDR, ou `null` quando a lista falhou ou não traz nenhum
+ * curado (resposta parcial: valer-se dela ocultaria o catálogo inteiro).
+ */
+async function zdrModelIds(
+  curatedIds: ReadonlySet<string>,
+  options: SyncOptions,
+): Promise<ReadonlySet<string> | null> {
+  const result = await fetchZdrModelIds(options);
+  if (result.kind === 'failed') {
+    logger.error('catalog.sync_zdr_failed', {
+      reason: result.reason,
+      ...(result.reason === 'http' ? { status: result.status } : {}),
+    });
+    return null;
+  }
+  if (![...curatedIds].some((id) => result.modelIds.has(id))) {
+    logger.error('catalog.sync_zdr_failed', { reason: 'missing_curated' });
+    return null;
+  }
+  return result.modelIds;
+}
+
+/**
+ * Mudanças no documento de um modelo presente na OpenRouter. `hasZdr`
+ * `null` (lista indisponível) não oculta nem reexibe.
+ */
+function present(
+  data: DocumentData,
+  model: OpenRouterModel,
+  hasZdr: boolean | null,
+  summary: SyncSummary,
+) {
   const changes: Record<string, unknown> = {};
   for (const field of SYNCED_FIELDS) {
     const next = model[field];
@@ -174,7 +226,8 @@ function present(data: DocumentData, model: OpenRouterModel, summary: SyncSummar
     }
   }
   if (Object.keys(changes).length > 0) summary.updated++;
-  if (data['hiddenBySync'] === true) {
+  if (hasZdr === false) return { ...changes, ...hide(data, summary) };
+  if (hasZdr === true && data['hiddenBySync'] === true) {
     changes['hidden'] = FieldValue.delete();
     changes['hiddenBySync'] = FieldValue.delete();
     summary.shown++;
@@ -182,8 +235,11 @@ function present(data: DocumentData, model: OpenRouterModel, summary: SyncSummar
   return changes;
 }
 
-/** Mudanças no documento de um modelo que não veio na OpenRouter. */
-function absent(data: DocumentData, summary: SyncSummary) {
+/**
+ * Oculta pela sincronização, com o marcador que permite reexibir: modelo que
+ * saiu da OpenRouter ou que ficou sem endpoint ZDR.
+ */
+function hide(data: DocumentData, summary: SyncSummary): Record<string, unknown> {
   // Já oculto (à mão ou pela sincronização): nada muda, e o hidden manual
   // não ganha o marcador, para não voltar sozinho.
   if (data['hidden'] === true) return {};

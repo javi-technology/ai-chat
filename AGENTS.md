@@ -160,8 +160,11 @@ PLAN_UNAVAILABLE`/`MODEL_UNAVAILABLE`. No emulador, `npm run seed:emulator
   `models/{id}` existentes (por `openrouterId`): preço, `contextTokens`,
   `inputModalities` e `imageNanoUsdPerImage`. Não cria modelo nem mexe em
   `name`, `tier`, `overrides` ou `hidden` manual; modelo ausente vira
-  `hidden` + `hiddenBySync` e volta sozinho. Falha não grava nada e lança
-  (retry do agendador). Preço da OpenRouter (string em USD) vira nano-USD só
+  `hidden` + `hiddenBySync` e volta sozinho; desde a #125, o mesmo vale para
+  modelo fora do `GET /api/v1/endpoints/zdr`
+  (`functions/src/openrouter/zdr.ts`), e falha nessa lista só deixa o `hidden`
+  como está, sem lançar. Falha do catálogo não grava nada e lança (retry do
+  agendador). Preço da OpenRouter (string em USD) vira nano-USD só
   por `decimalUsdToNanoUsd`, arredondando para cima. Nos testes, `fetch`
   simulado; o `sync.spec.ts` limpa a coleção `models` antes de cada teste.
 - **Pacotes de franquia (desde a #91)**: `wallets/{uid}.franchiseLots` guarda

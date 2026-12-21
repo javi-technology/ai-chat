@@ -238,8 +238,8 @@ assinante. O envio recusa modelo de plano superior com
 Desde a #125, o Free usa o mesmo Gemini do Plus (`gemini-3-1-flash-lite`, cerca
 de 2,86 pontos por mensagem típica, dentro da cota de 30 pontos por dia). O
 `google/gemini-2.5-flash-lite` saiu porque não tem endpoint ZDR na OpenRouter, e
-o envio exige `zdr: true`: a OpenRouter devolvia 404 e o chat, `503
-MODEL_UNAVAILABLE`. A troca em produção é feita pelo script
+o envio exige `zdr: true`: a OpenRouter devolvia 404 e o chat,
+`503 MODEL_UNAVAILABLE`. A troca em produção é feita pelo script
 `functions/scripts/update-free-gemini.ts` (seção "Troca do Gemini do Free").
 
 Não há rebaixamento automático: com saldo curto para o modelo escolhido, o
@@ -280,9 +280,10 @@ acessível é o nome da marca. As marcas pertencem aos seus titulares.
 ### Sincronização do catálogo (`sincronizarModelos`)
 
 Função agendada (#86) que roda todo dia às **03:00 de Brasília**
-(`America/Sao_Paulo`), uma instância por vez, e lê o `GET /api/v1/models` da
-OpenRouter (público, sem chave). Código em `functions/src/catalog/sync.ts` e
-`functions/src/openrouter/models.ts`.
+(`America/Sao_Paulo`), uma instância por vez, e lê o `GET /api/v1/models` e,
+desde a #125, o `GET /api/v1/endpoints/zdr` da OpenRouter (ambos públicos, sem
+chave). Código em `functions/src/catalog/sync.ts`,
+`functions/src/openrouter/models.ts` e `functions/src/openrouter/zdr.ts`.
 
 - **Só modelos curados.** Sincroniza os documentos `models/{id}` que já
   existem, casados pelo `openrouterId`. Não cria modelo: os slugs da OpenRouter
@@ -307,6 +308,27 @@ OpenRouter (público, sem chave). Código em `functions/src/catalog/sync.ts` e
   reaparece. Um `hidden: true` sem `hiddenBySync` é manual e nunca é desfeito.
   Para ocultar à mão um modelo que a sincronização ocultou, apague o
   `hiddenBySync` e mantenha `hidden: true`.
+- **Modelo sem endpoint ZDR** (#125): o envio exige `provider.zdr: true`, e a
+  OpenRouter responde 404 a modelo sem endpoint ZDR (o chat devolvia
+  `503 MODEL_UNAVAILABLE`). Modelo curado presente no catálogo, mas fora da
+  lista de `GET /api/v1/endpoints/zdr`, fica `hidden: true` com `hiddenBySync: true`
+  (log `catalog.sync_without_zdr` com os ids), e volta sozinho quando ganha um
+  endpoint ZDR. Vale a presença na lista, não o `status` de saúde do endpoint:
+  instabilidade passageira não tira o modelo do seletor.
+- **Falha na lista de ZDR** (rede, prazo, HTTP fora de 2xx, lista vazia ou
+  sem nenhum curado) não derruba a sincronização: preço, contexto e
+  modalidades seguem atualizados e o modelo que sai da OpenRouter continua
+  sendo ocultado, mas nenhum `hidden` muda por ZDR, nem para ocultar nem para
+  reexibir, até a próxima execução. Registra `catalog.sync_zdr_failed` (erro)
+  com o motivo e o resumo traz `zdr: 'unavailable'`. Ocultar tudo derrubaria o
+  chat por uma falha da OpenRouter; mostrar tudo reexibiria modelo sem ZDR. O
+  envio continua falhando fechado de qualquer forma, porque o `zdr: true` vai
+  em toda requisição.
+- **Plano com modelo ocultado:** a marca some do seletor desse plano (aviso
+  `catalog.plan_model_unavailable`), os modelos dos planos inferiores na mesma
+  marca continuam, e o envio direto com o id oculto responde
+  `503 MODEL_UNAVAILABLE` sem reservar saldo. Nada troca o modelo do plano sozinho:
+  a operação aponta `plans/{planId}.models.<marca>` para outro modelo.
 - **Item inválido** da OpenRouter (ex.: preço `-1` dos roteadores, contexto
   ausente) é ignorado com aviso `openrouter.models_invalid_item`; se for de um
   modelo curado, o documento fica intacto (`catalog.sync_invalid_model`), sem
@@ -323,7 +345,8 @@ OpenRouter (público, sem chave). Código em `functions/src/catalog/sync.ts` e
   o lote inteiro é recusado (`write_conflict`) e nada muda; outro erro do
   Firestore vira `write_failed`, com o código gRPC no log. Documento sem
   mudança não é regravado. O resumo vai em `catalog.sync_done` (atualizados,
-  ocultados, reexibidos, sem mudança, inválidos e fora da curadoria).
+  ocultados, reexibidos, sem mudança, inválidos, fora da curadoria e o estado
+  da checagem de ZDR).
 - **Rodar à mão:** `gcloud scheduler jobs run firebase-schedule-sincronizarModelos-us-central1 --location us-central1 --project aichat-a7bbe`
   (ou "Forçar execução" no console do Cloud Scheduler).
 
