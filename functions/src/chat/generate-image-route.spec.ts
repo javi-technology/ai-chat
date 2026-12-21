@@ -567,6 +567,60 @@ describe('Parar e desconexão (#126)', () => {
     }
   });
 
+  it('desconexão depois do start: o heartbeat para na hora, sem esperar a geração', async () => {
+    const ctx = await setup('plus', { topUp: 5_000_000 });
+    const setSpy = vi.spyOn(globalThis, 'setInterval');
+    const clearSpy = vi.spyOn(globalThis, 'clearInterval');
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const images = fakeImages(async () => {
+      await gate;
+      return okImage()();
+    });
+    const requestId = randomUUID();
+    const server = app(ctx, images).app.listen(0);
+    const { port } = server.address() as { port: number };
+    const controller = new AbortController();
+    try {
+      const response = await fetch(
+        `http://127.0.0.1:${String(port)}/conversations/${ctx.conversationId}/images`,
+        {
+          method: 'POST',
+          headers: {
+            Authorization: ctx.auth,
+            'User-Agent': BROWSER_UA,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({ requestId, prompt: 'Um gato' }),
+          signal: controller.signal,
+        },
+      );
+      await response.body?.getReader().read();
+      const index = setSpy.mock.calls.findIndex(([, ms]) => ms === 15_000);
+      const heartbeat = setSpy.mock.results[index]?.value as unknown;
+      expect(heartbeat, 'heartbeat criado depois do start').toBeDefined();
+
+      controller.abort();
+
+      // Ainda gerando (o gate segura a OpenRouter): o timer já foi limpo.
+      await vi.waitFor(() => {
+        expect(clearSpy).toHaveBeenCalledWith(heartbeat);
+      });
+      release();
+      await vi.waitFor(
+        async () => {
+          expect(await reservationOf(ctx.uid, requestId)).toMatchObject({ status: 'settled' });
+        },
+        { timeout: 5_000 },
+      );
+    } finally {
+      release();
+      server.close();
+    }
+  });
+
   it('sem modelo de imagem configurado: 503 IMAGE_GENERATION_UNAVAILABLE', async () => {
     const ctx = await setup('plus', { topUp: 5_000_000 });
     await db.doc(`models/${ctx.imageModelId}`).set(testImageModel({ outputModalities: ['text'] }));

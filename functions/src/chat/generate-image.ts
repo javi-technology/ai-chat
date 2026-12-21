@@ -284,89 +284,97 @@ export function generateImage(deps: GenerateImageDeps): RequestHandler {
       userMessageId: slots.userMessageId,
       assistantMessageId: slots.assistantMessageId,
     });
+
+    // Mantém a conexão viva durante a geração; para quando o cliente sai ou a resposta termina.
     const heartbeat = setInterval(() => {
-      if (!res.writableEnded) res.write(': keep-alive\n\n');
+      if (!res.writableEnded && !res.destroyed) res.write(': keep-alive\n\n');
     }, heartbeatMs);
+    res.on('close', () => {
+      clearInterval(heartbeat);
+    });
+    try {
+      const { result, error } = await callOpenRouter(
+        deps,
+        imageGenerationBody({ model: model.openrouterId, prompt: body.prompt }),
+        body.requestId,
+      );
+      const image: GeneratedImage | null = result?.image
+        ? validateGeneratedImage(result.image.bytes, result.image.mediaType)
+        : null;
+      if (result && !image) logger.warn('chat.image_not_delivered', { requestId: body.requestId });
 
-    const { result, error } = await callOpenRouter(
-      deps,
-      imageGenerationBody({ model: model.openrouterId, prompt: body.prompt }),
-      body.requestId,
-    );
-    const image: GeneratedImage | null = result?.image
-      ? validateGeneratedImage(result.image.bytes, result.image.mediaType)
-      : null;
-    if (result && !image) logger.warn('chat.image_not_delivered', { requestId: body.requestId });
-
-    // Grava no Storage e depois a resposta; qualquer falha é "não entregue".
-    let delivered = false;
-    let saveFailed = false;
-    const attachmentId = randomUUID();
-    const path = generatedImagePath(uid, slots.conversationId, attachmentId);
-    if (image && result?.image) {
-      try {
-        await images.save(path, result.image.bytes, image.mimeType);
-        delivered = await completeImageRequest(
-          db,
-          { ...holds, now: now() },
-          {
-            attachment: { id: attachmentId, ...image, source: 'generated' },
-            servedModel: model.openrouterId,
-            costNanoUsd: result.usage?.costNanoUsd ?? null,
-            generationId: result.generationId,
-          },
-        );
-      } catch (saveError) {
-        saveFailed = true;
-        logger.error('chat.image_not_saved', {
-          requestId: body.requestId,
-          ...errorLogFields(saveError),
-        });
+      // Grava no Storage e depois a resposta; qualquer falha é "não entregue".
+      let delivered = false;
+      let saveFailed = false;
+      const attachmentId = randomUUID();
+      const path = generatedImagePath(uid, slots.conversationId, attachmentId);
+      if (image && result?.image) {
+        try {
+          await images.save(path, result.image.bytes, image.mimeType);
+          delivered = await completeImageRequest(
+            db,
+            { ...holds, now: now() },
+            {
+              attachment: { id: attachmentId, ...image, source: 'generated' },
+              servedModel: model.openrouterId,
+              costNanoUsd: result.usage?.costNanoUsd ?? null,
+              generationId: result.generationId,
+            },
+          );
+        } catch (saveError) {
+          saveFailed = true;
+          logger.error('chat.image_not_saved', {
+            requestId: body.requestId,
+            ...errorLogFields(saveError),
+          });
+        }
+        if (!delivered) {
+          await images.deletePrefix(path).catch((cleanupError: unknown) => {
+            logger.error('chat.image_cleanup_failed', {
+              requestId: body.requestId,
+              ...errorLogFields(cleanupError),
+            });
+          });
+        }
       }
       if (!delivered) {
-        await images.deletePrefix(path).catch((cleanupError: unknown) => {
-          logger.error('chat.image_cleanup_failed', {
+        await failImageRequest(db, { ...holds, now: now() }).catch((failError: unknown) => {
+          logger.error('chat.image_failure_not_saved', {
             requestId: body.requestId,
-            ...errorLogFields(cleanupError),
+            ...errorLogFields(failError),
           });
         });
       }
-    }
-    if (!delivered) {
-      await failImageRequest(db, { ...holds, now: now() }).catch((failError: unknown) => {
-        logger.error('chat.image_failure_not_saved', {
+      // Dinheiro: o caminho pago acerta (ou estorna); a grátis do dia fica com o produto.
+      if (!dailyFree) {
+        await closeImageCost(db, key, { result, model: model.openrouterId, delivered }, now());
+      } else if (delivered) {
+        logger.info('chat.free_image_absorbed', {
           requestId: body.requestId,
-          ...errorLogFields(failError),
+          costNanoUsd: result?.usage?.costNanoUsd ?? null,
         });
-      });
-    }
-    // Dinheiro: o caminho pago acerta (ou estorna); a grátis do dia fica com o produto.
-    if (!dailyFree) {
-      await closeImageCost(db, key, { result, model: model.openrouterId, delivered }, now());
-    } else if (delivered) {
-      logger.info('chat.free_image_absorbed', {
-        requestId: body.requestId,
-        costNanoUsd: result?.usage?.costNanoUsd ?? null,
-      });
-    }
-    clearInterval(heartbeat);
-    if (!res.writableEnded && !res.destroyed) {
-      if (delivered) {
-        writeEvent(res, {
-          type: 'done',
-          emptyResponse: false,
-          image: { attachmentId, dailyFree },
-        });
-      } else {
-        const failure = saveFailed
-          ? {
-              code: 'MESSAGE_NOT_SAVED',
-              message: 'A imagem não pôde ser salva no histórico. Nada foi cobrado. Tente de novo.',
-            }
-          : (error ?? imageNotGeneratedError());
-        writeEvent(res, { type: 'error', code: failure.code, message: failure.message });
       }
-      res.end();
+      if (!res.writableEnded && !res.destroyed) {
+        if (delivered) {
+          writeEvent(res, {
+            type: 'done',
+            emptyResponse: false,
+            image: { attachmentId, dailyFree },
+          });
+        } else {
+          const failure = saveFailed
+            ? {
+                code: 'MESSAGE_NOT_SAVED',
+                message:
+                  'A imagem não pôde ser salva no histórico. Nada foi cobrado. Tente de novo.',
+              }
+            : (error ?? imageNotGeneratedError());
+          writeEvent(res, { type: 'error', code: failure.code, message: failure.message });
+        }
+        res.end();
+      }
+    } finally {
+      clearInterval(heartbeat);
     }
   };
 }
