@@ -2,7 +2,7 @@ import { WriteBatch, type DocumentSnapshot } from 'firebase-admin/firestore';
 import { logger } from 'firebase-functions';
 import { MODELS_TIMEOUT_MS } from '../openrouter/models';
 import { testDb } from '../testing/firestore';
-import { acceptsImages, readModel } from './catalog';
+import { acceptsImages, generatesImages, readModel } from './catalog';
 import { runModelSync, syncModels } from './sync';
 
 const db = testDb();
@@ -105,6 +105,44 @@ describe('syncModels', () => {
     await syncModels(db, { fetch: openrouter(item('openai/gpt-4o-mini', { pricing })) });
 
     expect((await snapshot('gpt-4o-mini')).data()).not.toHaveProperty('imageNanoUsdPerImage');
+  });
+
+  it('sincroniza outputModalities e o preço de saída de imagem do modelo de imagem (#126)', async () => {
+    await models
+      .doc('gemini-3-1-flash-lite-image')
+      .set(curated({ openrouterId: 'google/gemini-3.1-flash-lite-image' }));
+
+    await syncModels(db, {
+      fetch: openrouter(
+        item('google/gemini-3.1-flash-lite-image', {
+          architecture: {
+            input_modalities: ['image', 'text'],
+            output_modalities: ['image', 'text'],
+          },
+          pricing: { prompt: '0.00000025', completion: '0.0000015', image_output: '0.00003' },
+        }),
+      ),
+    });
+
+    expect((await snapshot('gemini-3-1-flash-lite-image')).data()).toMatchObject({
+      outputModalities: ['image', 'text'],
+      imageOutputNanoUsdPerMTokens: 30_000_000_000,
+    });
+    const entry = await readModel(db, 'gemini-3-1-flash-lite-image');
+    expect(generatesImages(entry)).toBe(true);
+    expect(entry.imageOutputNanoUsdPerMTokens).toBe(30_000_000_000);
+  });
+
+  it('remove o preço de saída de imagem que sai da OpenRouter (#126)', async () => {
+    await models
+      .doc('gpt-4o-mini')
+      .set(curated({ outputModalities: ['image'], imageOutputNanoUsdPerMTokens: 1 }));
+
+    await syncModels(db, { fetch: openrouter(item('openai/gpt-4o-mini')) });
+
+    const data = (await snapshot('gpt-4o-mini')).data();
+    expect(data).not.toHaveProperty('imageOutputNanoUsdPerMTokens');
+    expect(data).not.toHaveProperty('outputModalities');
   });
 
   it('não cria modelo novo da OpenRouter: só registra no log', async () => {

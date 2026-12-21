@@ -83,6 +83,10 @@ const modelSchema = priceSchema.extend({
   inputModalities: z.array(z.string().min(1)).optional(),
   /** Preço por imagem de entrada (`pricing.image` da OpenRouter), quando o modelo cobra (#83). */
   imageNanoUsdPerImage: nonNegativeInt.optional(),
+  /** Modalidades de saída (`architecture.output_modalities`, #126). Ausente: só texto. */
+  outputModalities: z.array(z.string().min(1)).optional(),
+  /** Preço por milhão de tokens de saída de imagem (`pricing.image_output`, #126). */
+  imageOutputNanoUsdPerMTokens: nonNegativeInt.optional(),
 });
 
 export type CatalogEntry = z.infer<typeof modelSchema> & { id: string };
@@ -131,6 +135,17 @@ export async function listModels(db: Firestore): Promise<CatalogEntry[]> {
 /** O modelo aceita imagem na entrada; sem `inputModalities`, falha fechado (só texto). */
 export function acceptsImages(model: CatalogEntry): boolean {
   return model.inputModalities?.includes('image') ?? false;
+}
+
+/**
+ * O modelo gera imagem (#126): saída `image` e preço de saída de imagem.
+ * Sem um dos dois, falha fechado: nenhum preço é suposto.
+ */
+export function generatesImages(model: CatalogEntry): boolean {
+  return (
+    (model.outputModalities?.includes('image') ?? false) &&
+    model.imageOutputNanoUsdPerMTokens !== undefined
+  );
 }
 
 /** Preço do modelo no formato do cálculo de pior caso. */

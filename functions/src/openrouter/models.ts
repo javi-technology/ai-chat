@@ -20,8 +20,15 @@ export interface OpenRouterModel {
   promptNanoUsdPerMTokens: number;
   completionNanoUsdPerMTokens: number;
   inputModalities: string[];
+  /** `architecture.output_modalities` (#126); ausente quando o item não traz. */
+  outputModalities?: string[];
   /** Ausente quando o modelo não cobra por imagem (`pricing.image` ausente ou `0`). */
   imageNanoUsdPerImage?: number;
+  /**
+   * Preço por milhão de tokens de saída de imagem (`pricing.image_output`, #126);
+   * ausente quando o item não traz ou traz `0`.
+   */
+  imageOutputNanoUsdPerMTokens?: number;
 }
 
 export type ModelsResult =
@@ -40,11 +47,15 @@ const envelopeSchema = z.object({ data: z.array(z.unknown()) });
 const itemSchema = z.object({
   id: z.string().min(1),
   context_length: z.number().int().positive(),
-  architecture: z.object({ input_modalities: z.array(z.string().min(1)) }),
+  architecture: z.object({
+    input_modalities: z.array(z.string().min(1)),
+    output_modalities: z.array(z.string().min(1)).optional(),
+  }),
   pricing: z.object({
     prompt: z.string(),
     completion: z.string(),
     image: z.string().nullish(),
+    image_output: z.string().nullish(),
   }),
 });
 
@@ -105,14 +116,23 @@ function parseItem(raw: unknown): OpenRouterModel | null {
   const prompt = decimalUsdToNanoUsd(pricing.prompt, PER_MILLION_TOKENS);
   const completion = decimalUsdToNanoUsd(pricing.completion, PER_MILLION_TOKENS);
   const image = pricing.image == null ? 0 : decimalUsdToNanoUsd(pricing.image, 1);
-  if (prompt === null || completion === null || image === null) return null;
+  const imageOutput =
+    pricing.image_output == null
+      ? 0
+      : decimalUsdToNanoUsd(pricing.image_output, PER_MILLION_TOKENS);
+  if (prompt === null || completion === null || image === null || imageOutput === null) {
+    return null;
+  }
+  const outputModalities = architecture.output_modalities;
   return {
     openrouterId: id,
     contextTokens: context_length,
     promptNanoUsdPerMTokens: prompt,
     completionNanoUsdPerMTokens: completion,
     inputModalities: architecture.input_modalities,
+    ...(outputModalities ? { outputModalities } : {}),
     ...(image > 0 ? { imageNanoUsdPerImage: image } : {}),
+    ...(imageOutput > 0 ? { imageOutputNanoUsdPerMTokens: imageOutput } : {}),
   };
 }
 
