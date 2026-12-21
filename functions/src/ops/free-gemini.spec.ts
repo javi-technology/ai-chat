@@ -52,6 +52,9 @@ describe('freeGeminiUpdate (#125)', () => {
   it('recusa sem plans/free ou sem models no plano', () => {
     expect(() => freeGeminiUpdate(undefined, target())).toThrow('plans/free');
     expect(() => freeGeminiUpdate({ maxTokens: 1024 }, target())).toThrow('plans/free');
+    expect(() => freeGeminiUpdate({ models: ['gemini-2-5-flash-lite'] }, target())).toThrow(
+      'plans/free',
+    );
   });
 
   it.each([

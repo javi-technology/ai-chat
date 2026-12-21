@@ -50,4 +50,9 @@ describe('parsePlanPriceArgs', () => {
     });
     expect(() => parsePlanPriceArgs(['--apply'])).toThrow('--project');
   });
+
+  it('recusa um outro argumento no lugar do id do projeto (#125)', () => {
+    expect(() => parsePlanPriceArgs(['--project', '--apply'])).toThrow('--project');
+    expect(() => parsePlanPriceArgs(['--apply', '--project', '--x'])).toThrow('--project');
+  });
 });

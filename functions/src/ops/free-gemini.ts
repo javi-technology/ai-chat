@@ -22,7 +22,7 @@ export function freeGeminiUpdate(
   model: Record<string, unknown> | undefined,
 ): FreeGeminiUpdate | null {
   const models = plan?.['models'];
-  if (typeof models !== 'object' || models === null) {
+  if (typeof models !== 'object' || models === null || Array.isArray(models)) {
     throw new Error('plans/free ausente ou sem models: nada a trocar.');
   }
   const ref = `models/${FREE_GEMINI_MODEL_ID}`;

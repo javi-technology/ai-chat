@@ -43,6 +43,8 @@ export function parsePlanPriceArgs(args: readonly string[]): {
   const apply = args.includes('--apply');
   const index = args.indexOf('--project');
   const projectId = index >= 0 ? (args[index + 1] ?? null) : null;
+  // `--project --apply` não pode virar o projeto "--apply" (#125).
+  if (projectId?.startsWith('--')) throw new Error('--project exige o id do projeto em seguida.');
   if (apply && !projectId) throw new Error('--apply exige --project <id> explícito.');
   return { apply, projectId };
 }
