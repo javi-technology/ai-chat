@@ -18,8 +18,9 @@ const GENERATED: GeneratedImageFile = {
   fileName: 'javi-chat-imagem-20261220-1200.png',
 };
 
-function fakeApi(result: Promise<GeneratedImageFile> = Promise.resolve(GENERATED)) {
-  const generatedImage = vi.fn(() => result);
+/** A promessa nasce na chamada: uma rejeição criada antes ficaria sem tratamento. */
+function fakeApi(result: () => Promise<GeneratedImageFile> = () => Promise.resolve(GENERATED)) {
+  const generatedImage = vi.fn(result);
   return { api: { generatedImage } as unknown as ChatApi, generatedImage };
 }
 
@@ -249,7 +250,7 @@ describe('ChatImage: imagem gerada (#126)', () => {
     const failed = await render(
       inputs,
       fakeData().data,
-      fakeApi(Promise.reject(new Error('x'))).api,
+      fakeApi(() => Promise.reject(new Error('x'))).api,
     );
     await failed.update();
     expect(failed.root.textContent).toContain('Imagem indisponível');
