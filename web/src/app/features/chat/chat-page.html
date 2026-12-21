@@ -608,7 +608,7 @@
             <button
               type="button"
               data-testid="image-mode"
-              class="flex size-11 shrink-0 items-center justify-center rounded-full border shadow-md hover:bg-surface-raised hover:text-text focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus aria-disabled:cursor-not-allowed aria-disabled:opacity-50 sm:size-10"
+              class="relative flex size-11 shrink-0 items-center justify-center rounded-full border shadow-md before:absolute before:-inset-[3px] before:content-[''] hover:bg-surface-raised hover:text-text focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus aria-disabled:cursor-not-allowed aria-disabled:opacity-50 sm:size-10"
               [class.border-primary]="imageMode()"
               [class.bg-primary-soft]="imageMode()"
               [class.text-primary]="imageMode()"
@@ -663,7 +663,7 @@
                 <span aria-hidden="true">✕</span>
               </button>
             </span>
-            <span data-testid="image-cost" class="text-xs text-text-muted">
+            <span data-testid="image-cost" class="min-w-0 grow basis-32 text-xs text-text-muted">
               @if (dailyFreeAvailable()) {
                 <span class="font-medium text-text">1 imagem grátis hoje.</span>
                 Não usa os pontos das suas conversas.
@@ -682,7 +682,10 @@
               (opened)="conversationsOpen.set(false)"
             />
             @if (selectedModel(); as model) {
-              <span data-testid="indicative-cost" class="text-xs text-text-muted">
+              <span
+                data-testid="indicative-cost"
+                class="min-w-0 grow basis-32 text-xs text-text-muted"
+              >
                 {{ costText(model) }}
               </span>
             }
