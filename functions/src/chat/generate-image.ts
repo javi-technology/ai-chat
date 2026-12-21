@@ -144,6 +144,8 @@ async function closeImageCost(
     });
     return;
   }
+  // Imagem entregue sem custo nem geração: a OpenRouter cobrou e não há como reconciliar.
+  if (delivered) logger.warn('chat.released_without_generation', { requestId: key.requestId });
   await releaseReservation(db, { ...key, now });
 }
 

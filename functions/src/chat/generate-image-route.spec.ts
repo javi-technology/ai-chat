@@ -296,6 +296,42 @@ describe('guardrails e estorno (#126)', () => {
     });
   });
 
+  it('imagem entregue sem custo nem geração: libera a reserva e avisa no log', async () => {
+    const ctx = await setup('plus', { topUp: 5_000_000 });
+    const requestId = randomUUID();
+
+    const response = await generate(
+      app(
+        ctx,
+        fakeImages(() => imageResponse({ bytes: fakePng(), usage: false, generationId: null })),
+      ).app,
+      ctx,
+      undefined,
+      requestId,
+    );
+
+    expect(parseEvents(response.text).at(-1)).toMatchObject({ type: 'done' });
+    expect(await reservationOf(ctx.uid, requestId)).toMatchObject({ status: 'released' });
+    expect(logger.warn).toHaveBeenCalledWith('chat.released_without_generation', { requestId });
+  });
+
+  it('falha sem imagem, sem custo nem geração: libera sem o aviso (nada foi entregue)', async () => {
+    const ctx = await setup('plus', { topUp: 5_000_000 });
+
+    await generate(
+      app(
+        ctx,
+        fakeImages(() => new Response('{}', { status: 500 })),
+      ).app,
+      ctx,
+    );
+
+    expect(logger.warn).not.toHaveBeenCalledWith(
+      'chat.released_without_generation',
+      expect.anything(),
+    );
+  });
+
   it('a imagem gerada não passa pelo classificador de texto (não há texto de saída)', async () => {
     const ctx = await setup('plus', { topUp: 5_000_000 });
     const { app: target, classifier } = app(ctx, fakeImages(okImage()), ['allow']);
