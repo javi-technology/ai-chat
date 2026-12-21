@@ -741,9 +741,11 @@ describe.each(VIEWPORTS)('gerar imagem em $width px (#126)', (viewport) => {
     {
       balance = BALANCE,
       generateImage = () => new Promise<void>(() => undefined),
+      sendMessage = () => new Promise<void>(() => undefined),
     }: {
       balance?: number;
       generateImage?: (...args: unknown[]) => Promise<void>;
+      sendMessage?: (...args: unknown[]) => Promise<void>;
     } = {},
   ) {
     const data = new FakeChatData();
@@ -762,7 +764,7 @@ describe.each(VIEWPORTS)('gerar imagem em $width px (#126)', (viewport) => {
                 planId: imageGeneration.onePerConversation ? 'free' : 'plus',
                 imageGeneration,
               }),
-            sendMessage: () => new Promise(() => undefined),
+            sendMessage,
             generateImage,
             generatedImage: () =>
               Promise.resolve({
@@ -794,6 +796,56 @@ describe.each(VIEWPORTS)('gerar imagem em $width px (#126)', (viewport) => {
   describe.each(THEMES)('tema %s', (theme) => {
     beforeEach(async () => {
       await useTheme(theme);
+    });
+
+    it('modo texto: o "Parar" entra e sai sem mudar a altura do compositor', async () => {
+      let finish: () => void = () => undefined;
+      const { root, update } = await renderImage(IMAGE_PAID, {
+        sendMessage: () =>
+          new Promise<void>((resolve) => {
+            finish = resolve;
+          }),
+      });
+      const composer = query(root, 'main > form');
+      const box = query(root, 'textarea') as HTMLTextAreaElement;
+      box.value = 'Oi';
+      box.dispatchEvent(new Event('input'));
+      await update();
+      const before = composer.getBoundingClientRect().height;
+      const layout = () => {
+        expectNoHorizontalOverflow({
+          'coluna do chat': query(root, 'main'),
+          compositor: composer,
+          'ações do compositor': query(root, '[data-testid="composer-actions"]'),
+        });
+        expectInsideViewport({
+          'custo indicativo': query(root, '[data-testid="indicative-cost"]'),
+          'botão Enviar': buttonByText(root, 'Enviar'),
+        });
+      };
+      layout();
+
+      buttonByText(root, 'Enviar').click();
+      await update();
+      const stop = buttonByText(root, 'Parar');
+      expect(
+        Math.abs(composer.getBoundingClientRect().height - before),
+        'salto com o Parar',
+      ).toBeLessThanOrEqual(1);
+      layout();
+      expectInsideViewport({ 'botão Parar': stop });
+
+      finish();
+      await update();
+      expect(
+        Array.from(root.querySelectorAll('button')).some((b) => b.textContent.trim() === 'Parar'),
+        'Parar saiu',
+      ).toBe(false);
+      expect(
+        Math.abs(composer.getBoundingClientRect().height - before),
+        'salto quando o Parar sai',
+      ).toBeLessThanOrEqual(1);
+      layout();
     });
 
     it('ligar o modo troca o modelo pelo chip sem mudar a altura do compositor', async () => {

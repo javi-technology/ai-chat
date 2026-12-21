@@ -671,7 +671,10 @@
                 <span aria-hidden="true">✕</span>
               </button>
             </span>
-            <span data-testid="image-cost" class="min-w-0 grow basis-32 text-xs text-text-muted">
+            <span
+              data-testid="image-cost"
+              class="min-h-8 min-w-0 grow basis-32 text-xs text-text-muted"
+            >
               @if (dailyFreeAvailable()) {
                 <span class="font-medium text-text">1 imagem grátis hoje.</span>
                 Não usa os pontos das suas conversas.
@@ -692,7 +695,7 @@
             @if (selectedModel(); as model) {
               <span
                 data-testid="indicative-cost"
-                class="min-w-0 grow basis-32 text-xs text-text-muted"
+                class="min-h-8 min-w-0 grow basis-32 text-xs text-text-muted"
               >
                 {{ costText(model) }}
               </span>
@@ -710,6 +713,13 @@
               >
                 Parar
               </button>
+            } @else {
+              <!-- Vaga do "Parar" reservada: ele entra e sai sem mudar a altura do compositor. -->
+              <span
+                aria-hidden="true"
+                data-testid="stop-slot"
+                class="invisible rounded-lg border px-3 py-1.5 text-sm before:content-['Parar']"
+              ></span>
             }
             <button
               type="submit"
