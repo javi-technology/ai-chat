@@ -798,6 +798,21 @@ describe.each(VIEWPORTS)('gerar imagem em $width px (#126)', (viewport) => {
       await useTheme(theme);
     });
 
+    it('o custo divide a linha com o Enviar nos dois modos, sem uma linha só para os botões', async () => {
+      const { root, update } = await renderImage(IMAGE_PAID);
+      const sameRow = (label: string, cost: HTMLElement) => {
+        const a = cost.getBoundingClientRect();
+        const b = buttonByText(root, 'Enviar').getBoundingClientRect();
+        expect(a.top < b.bottom && b.top < a.bottom, `${label} na linha do Enviar`).toBe(true);
+      };
+      sameRow('custo indicativo', query(root, '[data-testid="indicative-cost"]'));
+
+      toggle(root).click();
+      await update();
+
+      sameRow('custo da imagem', query(root, '[data-testid="image-cost"]'));
+    });
+
     it('modo texto: o "Parar" entra e sai sem mudar a altura do compositor', async () => {
       let finish: () => void = () => undefined;
       const { root, update } = await renderImage(IMAGE_PAID, {

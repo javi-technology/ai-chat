@@ -673,7 +673,7 @@
             </span>
             <span
               data-testid="image-cost"
-              class="min-h-8 min-w-0 grow basis-32 text-xs text-text-muted"
+              class="min-h-8 min-w-0 grow basis-32 text-xs text-text-muted max-[359px]:min-h-12 max-[359px]:basis-28"
             >
               @if (dailyFreeAvailable()) {
                 <span class="font-medium text-text">1 imagem grátis hoje.</span>
@@ -697,7 +697,7 @@
             @if (selectedModel(); as model) {
               <span
                 data-testid="indicative-cost"
-                class="min-h-8 min-w-0 grow basis-32 text-xs text-text-muted"
+                class="min-h-8 min-w-0 grow basis-32 text-xs text-text-muted max-[359px]:min-h-12 max-[359px]:basis-28"
               >
                 {{ costText(model) }}
               </span>
