@@ -3824,7 +3824,7 @@ describe('ChatPage: gerar imagem (#126)', () => {
 
     const status = query(root, '[data-testid="image-attachment-conflict"]');
     expect(status.getAttribute('role')).toBe('status');
-    expect(text(status)).toBe('Remova a imagem anexada para gerar uma imagem');
+    expect(text(status)).toBe('Remova a imagem anexada para gerar uma imagem.');
     expect(sendButton(root).disabled).toBe(true);
 
     query(root, 'button[aria-label="Remover imagem"]').click();
