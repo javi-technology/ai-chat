@@ -4025,6 +4025,127 @@ describe('ChatPage: gerar imagem (#126)', () => {
     expect((query(root, 'textarea') as HTMLTextAreaElement).value).toBe('');
   });
 
+  describe('Parar depois do start: a resposta chega do Firestore (#126)', () => {
+    async function stopAfterStart(planId: 'free' | 'plus' = 'plus') {
+      const page = await renderImage(planId === 'free' ? FREE : PAID, { planId }, (fake) => {
+        fake.generateImage.mockImplementation(
+          (_id, _request, onEvent, signal) =>
+            new Promise<void>((resolve) => {
+              onEvent({
+                type: 'start',
+                conversationId: 'c9',
+                userMessageId: 'u9',
+                assistantMessageId: 'a9',
+              });
+              signal.addEventListener('abort', () => {
+                resolve();
+              });
+            }),
+        );
+      });
+      const { root, update } = page;
+      toggle(root).click();
+      typeDraft(root, 'Um gato');
+      await update();
+      sendButton(root).click();
+      await update();
+      buttonByText(root, 'Parar').click();
+      await update();
+      expect(root.querySelector('[data-testid="image-stop-notice"]')).not.toBeNull();
+      return page;
+    }
+
+    it('com a imagem: tira o aviso, anuncia "Imagem gerada" e recarrega o catálogo', async () => {
+      const { root, update, data, api } = await stopAfterStart('free');
+      const catalogCalls = api.catalog.mock.calls.length;
+
+      required(data.messages$.get('c9')).next([
+        { id: 'u9', role: 'user', content: 'Um gato', status: 'complete' },
+        {
+          id: 'a9',
+          role: 'assistant',
+          content: '',
+          status: 'complete',
+          attachments: [{ id: 'g9', width: 1024, height: 1024, generated: true }],
+        },
+      ]);
+      await update();
+
+      expect(root.querySelector('[data-testid="image-stop-notice"]')).toBeNull();
+      expect(text(query(root, '[data-testid="image-announcer"]'))).toBe('Imagem gerada');
+      // O Free vê a grátis do dia atualizada.
+      expect(api.catalog.mock.calls.length).toBe(catalogCalls + 1);
+      expect(root.querySelectorAll('[role="log"] app-chat-image')).toHaveLength(1);
+    });
+
+    it('sem imagem (falhou no servidor): tira o aviso, sem anunciar nem recarregar', async () => {
+      const { root, update, data, api } = await stopAfterStart();
+      const catalogCalls = api.catalog.mock.calls.length;
+
+      required(data.messages$.get('c9')).next([
+        { id: 'u9', role: 'user', content: 'Um gato', status: 'complete' },
+        { id: 'a9', role: 'assistant', content: '', status: 'error' },
+      ]);
+      await update();
+
+      expect(root.querySelector('[data-testid="image-stop-notice"]')).toBeNull();
+      expect(text(query(root, '[data-testid="image-announcer"]'))).not.toBe('Imagem gerada');
+      expect(api.catalog.mock.calls.length).toBe(catalogCalls);
+    });
+
+    it('a resposta chegou antes do Parar: o aviso nem fica', async () => {
+      const { root, update, data } = await renderImage(PAID, {}, (fake) => {
+        fake.generateImage.mockImplementation(
+          (_id, _request, onEvent, signal) =>
+            new Promise<void>((resolve) => {
+              onEvent({
+                type: 'start',
+                conversationId: 'c9',
+                userMessageId: 'u9',
+                assistantMessageId: 'a9',
+              });
+              signal.addEventListener('abort', () => {
+                resolve();
+              });
+            }),
+        );
+      });
+      toggle(root).click();
+      typeDraft(root, 'Um gato');
+      await update();
+      sendButton(root).click();
+      await update();
+      required(data.messages$.get('c9')).next([
+        { id: 'u9', role: 'user', content: 'Um gato', status: 'complete' },
+        {
+          id: 'a9',
+          role: 'assistant',
+          content: '',
+          status: 'complete',
+          attachments: [{ id: 'g9', width: 1024, height: 1024, generated: true }],
+        },
+      ]);
+      await update();
+
+      buttonByText(root, 'Parar').click();
+      await update();
+
+      expect(root.querySelector('[data-testid="image-stop-notice"]')).toBeNull();
+      expect(text(query(root, '[data-testid="image-announcer"]'))).toBe('Imagem gerada');
+    });
+
+    it('outra mensagem que não é a resposta pendente: o aviso fica', async () => {
+      const { root, update, data } = await stopAfterStart();
+
+      required(data.messages$.get('c9')).next([
+        { id: 'u9', role: 'user', content: 'Um gato', status: 'complete' },
+      ]);
+      await update();
+
+      expect(root.querySelector('[data-testid="image-stop-notice"]')).not.toBeNull();
+    });
+  });
+
   it('o modo desliga ao abrir outra conversa e no Novo chat', async () => {
     const { root, update, data } = await renderImage(PAID);
     data.conversations$.next([{ id: 'c1', title: 'Bolos', updatedAt: null }]);

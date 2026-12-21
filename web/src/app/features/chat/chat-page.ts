@@ -562,11 +562,30 @@ export class ChatPage {
       .subscribe({
         next: (list) => {
           this.messages.set(list);
+          this.settleStoppedImage(list);
         },
         error: () => {
           this.error.set('Não foi possível carregar as mensagens.');
         },
       });
+  }
+
+  /**
+   * Parar depois do `start` (#126): a geração seguiu no servidor. Quando a
+   * resposta pendente chega do Firestore, o aviso sai; com a imagem, anuncia e
+   * recarrega o catálogo (o Free vê a grátis do dia atualizada).
+   */
+  private settleStoppedImage(list: readonly ChatMessageView[]): void {
+    const pending = this.pending();
+    if (!this.imageStopNotice() || !pending?.image || pending.assistantMessageId === null) return;
+    const reply = list.find((m) => m.id === pending.assistantMessageId);
+    if (!reply) return;
+    this.imageStopNotice.set(false);
+    this.pending.set(null);
+    if (reply.attachments?.some((a) => a.generated === true)) {
+      this.imageAnnouncement.set('Imagem gerada');
+      void this.loadCatalog();
+    }
   }
 
   protected async loadCatalog(): Promise<void> {
@@ -949,6 +968,8 @@ export class ChatPage {
           );
         } else if (!outcome.delivered) {
           this.imageStopNotice.set(true);
+          // A resposta pode já ter chegado do Firestore antes do Parar terminar.
+          this.settleStoppedImage(this.messages());
         }
       }
     } catch (error) {
@@ -973,7 +994,10 @@ export class ChatPage {
       this.imageSlow.set(false);
       this.controller = null;
       this.sending.set(false);
-      if (!outcome.delivered) this.imageAnnouncement.set('');
+      // Sem `done`, sai o "Gerando imagem"; o "Imagem gerada" de uma resposta já chegada fica.
+      if (!outcome.delivered && this.imageAnnouncement() === 'Gerando imagem') {
+        this.imageAnnouncement.set('');
+      }
     }
   }
 
