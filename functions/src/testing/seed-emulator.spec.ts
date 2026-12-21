@@ -8,6 +8,13 @@ import { seedEmulator } from './seed-emulator';
 
 const db = testDb();
 
+/** Roda o seed com a coleção `models` vazia e devolve os ids criados nela. */
+async function seedEmulatorOnFreshModels(): Promise<string[]> {
+  await db.recursiveDelete(db.collection('models'));
+  await seedEmulator(db, { FIRESTORE_EMULATOR_HOST: '127.0.0.1:8080' });
+  return (await db.collection('models').listDocuments()).map((doc) => doc.id);
+}
+
 describe('seedEmulator', () => {
   it('recusa rodar fora do emulador do Firestore', async () => {
     const set = vi.fn();
@@ -76,7 +83,8 @@ describe('seedEmulator', () => {
       free: {
         claude: 'anthropic/claude-haiku-5.5',
         gpt: 'openai/gpt-4.1-nano',
-        gemini: 'google/gemini-2.5-flash-lite',
+        // #125: o 2.5 Flash Lite não tem endpoint ZDR; o Free usa o Gemini do Plus.
+        gemini: 'google/gemini-3.1-flash-lite',
       },
       plus: {
         claude: 'anthropic/claude-haiku-5.5',
@@ -104,7 +112,6 @@ describe('seedEmulator', () => {
       'openai/gpt-4.1-nano': [100_000_000, 400_000_000, undefined],
       'openai/gpt-4.1-mini': [400_000_000, 1_600_000_000, undefined],
       'openai/gpt-6.3-astra': [8_000_000_000, 40_000_000_000, undefined],
-      'google/gemini-2.5-flash-lite': [100_000_000, 400_000_000, 100],
       'google/gemini-3.1-flash-lite': [250_000_000, 1_500_000_000, 250],
       'google/gemini-4-neon': [3_000_000_000, 15_000_000_000, 3000],
     };
@@ -136,6 +143,18 @@ describe('seedEmulator', () => {
       imageOutputNanoUsdPerMTokens: 30_000_000_000,
       outputModalities: ['image', 'text'],
     });
+  });
+
+  it('só cria modelos usados por algum plano (#125), mais o de imagem da #126', async () => {
+    const seeded = await seedEmulatorOnFreshModels();
+
+    const used = new Set<string>();
+    for (const planId of ['free', 'plus', 'pro'] as const) {
+      for (const id of Object.values((await readPlan(db, planId)).models)) used.add(id);
+    }
+    // O modelo de imagem serve todos os planos fora de `plans/{id}.models`.
+    used.add(IMAGE_MODEL_ID);
+    expect(seeded.sort()).toEqual([...used].sort());
   });
 
   it('usa os limites do bloco 3: max_tokens e contexto por plano', async () => {

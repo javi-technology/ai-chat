@@ -3307,6 +3307,284 @@ describe('ChatPage', () => {
         expect(document.activeElement).toBe(box(root));
       });
     });
+
+    describe('(h) chave de idempotência por envio (#123)', () => {
+      const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+      function sent(api: ReturnType<typeof fakeApi>, index: number) {
+        const [conversationId, request] = required(api.sendMessage.mock.calls[index]);
+        return { conversationId, ...request };
+      }
+
+      /** Envia o que está no compositor. */
+      async function sendNow(root: HTMLElement, update: () => Promise<void>) {
+        sendButton(root).click();
+        await update();
+      }
+
+      const RATE_LIMITED = new ApiRequestError('RATE_LIMITED', 'Muitas tentativas.', 429);
+
+      it('cada envio leva uma chave UUID separada do requestId, e o envio aceito renova a chave', async () => {
+        const { api, root, update } = await render();
+        const ctl = controlledSend(api);
+        typeDraft(root, 'Oi');
+        await update();
+        await sendNow(root, update);
+        ctl.emit(START);
+        ctl.emit({ type: 'done', emptyResponse: false });
+        ctl.finish();
+        await update();
+        typeDraft(root, 'Oi');
+        await update();
+        await sendNow(root, update);
+
+        const [first, second] = [sent(api, 0), sent(api, 1)];
+        expect(first.idempotencyKey).toMatch(UUID);
+        expect(first.idempotencyKey).not.toBe(first.requestId);
+        expect(second.idempotencyKey).toMatch(UUID);
+        expect(second.idempotencyKey).not.toBe(first.idempotencyKey);
+      });
+
+      it('reenviar sem editar o rascunho restaurado repete a chave, com requestId novo', async () => {
+        withEncoder();
+        const { api, root, update } = await render();
+        const ctl = controlledSend(api);
+        pasteFile(root);
+        typeDraft(root, 'Minha pergunta');
+        await update();
+        await sendNow(root, update);
+        ctl.fail(RATE_LIMITED);
+        await update();
+
+        await sendNow(root, update);
+
+        const [first, retry] = [sent(api, 0), sent(api, 1)];
+        expect(retry).toMatchObject({
+          content: 'Minha pergunta',
+          images: [{ dataUrl: IMAGE.dataUrl, width: IMAGE.width, height: IMAGE.height }],
+        });
+        expect(retry.idempotencyKey).toBe(first.idempotencyKey);
+        expect(retry.requestId).not.toBe(first.requestId);
+      });
+
+      it('a chave segue a mesma em falhas seguidas antes do start, até uma edição', async () => {
+        const { api, root, update } = await render();
+        const ctl = controlledSend(api);
+        typeDraft(root, 'Oi');
+        await update();
+        await sendNow(root, update);
+        ctl.fail(RATE_LIMITED);
+        await update();
+        await sendNow(root, update);
+        ctl.fail(RATE_LIMITED);
+        await update();
+
+        await sendNow(root, update);
+
+        expect(sent(api, 2).idempotencyKey).toBe(sent(api, 0).idempotencyKey);
+      });
+
+      it('Parar antes do start e reenviar repete a chave', async () => {
+        const { api, root, update } = await render();
+        controlledSend(api);
+        typeDraft(root, 'Oi');
+        await update();
+        await sendNow(root, update);
+        buttonByText(root, 'Parar').click();
+        await update();
+
+        await sendNow(root, update);
+
+        expect(sent(api, 1).idempotencyKey).toBe(sent(api, 0).idempotencyKey);
+      });
+
+      it.each([
+        ['texto alterado', 'Oi, tudo bem?'],
+        ['texto editado e desfeito', 'Oi'],
+      ])('editar o rascunho restaurado gera chave nova (%s)', async (_name, finalText) => {
+        const { api, root, update } = await render();
+        const ctl = controlledSend(api);
+        typeDraft(root, 'Oi');
+        await update();
+        await sendNow(root, update);
+        ctl.fail(RATE_LIMITED);
+        await update();
+
+        typeDraft(root, 'Oi, tudo bem?');
+        await update();
+        typeDraft(root, finalText);
+        await update();
+        await sendNow(root, update);
+
+        expect(sent(api, 1).idempotencyKey).toMatch(UUID);
+        expect(sent(api, 1).idempotencyKey).not.toBe(sent(api, 0).idempotencyKey);
+      });
+
+      it.each([
+        ['removido', 'remove'],
+        ['trocado', 'replace'],
+      ])('anexo restaurado %s gera chave nova', async (_name, action) => {
+        withEncoder(IMAGE, OTHER_IMAGE);
+        const { api, root, update } = await render();
+        const ctl = controlledSend(api);
+        pasteFile(root);
+        typeDraft(root, 'Oi');
+        await update();
+        await sendNow(root, update);
+        ctl.fail(RATE_LIMITED);
+        await update();
+
+        if (action === 'remove') {
+          query(root, 'button[aria-label="Remover imagem"]').click();
+        } else {
+          pasteFile(root);
+        }
+        await update();
+        await update();
+        await sendNow(root, update);
+
+        expect(sent(api, 1).idempotencyKey).not.toBe(sent(api, 0).idempotencyKey);
+      });
+
+      it('trocar de conversa gera chave nova para o mesmo texto', async () => {
+        const { api, data, root, update } = await render();
+        data.conversations$.next([{ id: 'c1', title: 'Viagem', updatedAt: null }]);
+        await update();
+        const ctl = controlledSend(api);
+        typeDraft(root, 'Oi');
+        await update();
+        await sendNow(root, update);
+        ctl.fail(RATE_LIMITED);
+        await update();
+
+        buttonByText(root, 'Viagem').click();
+        await update();
+        await sendNow(root, update);
+
+        expect(sent(api, 1)).toMatchObject({ conversationId: 'c1', content: 'Oi' });
+        expect(sent(api, 1).idempotencyKey).not.toBe(sent(api, 0).idempotencyKey);
+      });
+
+      it('rascunho que não voltou ao campo (havia texto novo) não herda a chave', async () => {
+        const { api, root, update } = await render();
+        const ctl = controlledSend(api);
+        typeDraft(root, 'Primeira');
+        await update();
+        await sendNow(root, update);
+        typeDraft(root, 'Primeira');
+        await update();
+        ctl.fail(RATE_LIMITED);
+        await update();
+
+        await sendNow(root, update);
+
+        expect(sent(api, 1).idempotencyKey).not.toBe(sent(api, 0).idempotencyKey);
+      });
+
+      it('mensagem já gravada (409): abre a conversa, não devolve o texto ao campo e libera o envio', async () => {
+        const { api, data, root, update } = await render();
+        const ctl = controlledSend(api);
+        typeDraft(root, 'Oi');
+        await update();
+        await sendNow(root, update);
+        ctl.fail(new ApiRequestError('NETWORK_ERROR', 'Sem conexão.', 0));
+        await update();
+        await sendNow(root, update);
+
+        ctl.fail(
+          new ApiRequestError('MESSAGE_ALREADY_SENT', 'Esta mensagem já tinha sido enviada.', 409, {
+            conversationId: 'c9',
+          }),
+        );
+        await update();
+
+        expect(data.messages).toHaveBeenCalledWith('c9');
+        expect(box(root).value).toBe('');
+        expect(root.querySelector('[data-testid="chat-error"]')).toBeNull();
+        expect(query(root, '[data-testid="chat-notice"]').textContent.trim()).toBe(
+          'Sua mensagem já tinha sido enviada e está nesta conversa.',
+        );
+        expect(query(root, '[aria-label="Mensagens"]').querySelector('article')).toBeNull();
+        typeDraft(root, 'Próxima');
+        await update();
+        expect(sendButton(root).disabled).toBe(false);
+        await sendNow(root, update);
+        expect(sent(api, 2).conversationId).toBe('c9');
+        expect(sent(api, 2).idempotencyKey).not.toBe(sent(api, 0).idempotencyKey);
+      });
+
+      it.each([
+        ['chat novo', null],
+        ['conversa existente', 'c1'],
+      ])(
+        'mensagem já gravada (409), %s: troca para a conversa devolvida junto com o aviso',
+        async (_name, origin) => {
+          const { api, data, fixture, root, update } = await render();
+          const page = fixture.componentInstance as unknown as {
+            activeId: { set: (id: string | null) => void; (): string | null };
+          };
+          page.activeId.set(origin);
+          await update();
+          const ctl = controlledSend(api);
+          typeDraft(root, 'Oi');
+          await update();
+          await sendNow(root, update);
+
+          ctl.fail(
+            new ApiRequestError('MESSAGE_ALREADY_SENT', 'Já enviada.', 409, {
+              conversationId: origin ?? 'c9',
+            }),
+          );
+          await update();
+
+          expect(page.activeId()).toBe(origin ?? 'c9');
+          expect(data.messages).toHaveBeenCalledWith(origin ?? 'c9');
+          expect(query(root, '[data-testid="chat-notice"]').textContent.trim()).toBe(
+            'Sua mensagem já tinha sido enviada e está nesta conversa.',
+          );
+        },
+      );
+
+      it('mensagem já gravada (409) com outra conversa aberta: não troca nem mostra o aviso', async () => {
+        const { api, fixture, root, update } = await render();
+        const ctl = controlledSend(api);
+        typeDraft(root, 'Oi');
+        await update();
+        await sendNow(root, update);
+        // A navegação fica bloqueada durante o envio; o teste troca direto.
+        const page = fixture.componentInstance as unknown as {
+          activeId: { set: (id: string | null) => void; (): string | null };
+        };
+        page.activeId.set('outra');
+        await update();
+
+        ctl.fail(
+          new ApiRequestError('MESSAGE_ALREADY_SENT', 'Já enviada.', 409, {
+            conversationId: 'c9',
+          }),
+        );
+        await update();
+
+        expect(page.activeId()).toBe('outra');
+        expect(root.querySelector('[data-testid="chat-notice"]')).toBeNull();
+        expect(root.querySelector('[data-testid="chat-error"]')).toBeNull();
+        expect(sendButton(root)).toBeTruthy();
+      });
+
+      it('409 sem a conversa no corpo vira erro comum e devolve o texto', async () => {
+        const { api, root, update } = await render();
+        const ctl = controlledSend(api);
+        typeDraft(root, 'Oi');
+        await update();
+        await sendNow(root, update);
+
+        ctl.fail(new ApiRequestError('MESSAGE_ALREADY_SENT', 'Já enviada.', 409));
+        await update();
+
+        expect(errorText(root)).toContain('Sua mensagem voltou para o campo.');
+        expect(box(root).value).toBe('Oi');
+      });
+    });
   });
 });
 

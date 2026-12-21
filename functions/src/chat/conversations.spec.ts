@@ -1,4 +1,4 @@
-import { appendUserMessage, deleteConversation } from './conversations';
+import { appendUserMessage, deleteConversation, requireUnsentMessage } from './conversations';
 import { testDb, testUid } from '../testing/firestore';
 import { jpegDataUrl } from '../testing/images';
 import { testImageStore } from '../testing/storage';
@@ -159,5 +159,134 @@ describe('anexos de imagem (#83)', () => {
     await deleteConversation(db, testImageStore(), uid, id);
 
     expect((await db.collection(`conversations/${id}/attachments`).get()).empty).toBe(true);
+  });
+});
+
+describe('chave de idempotência do envio (#123)', () => {
+  const KEY = '7d3c1b2a-9e8f-4a6b-8c5d-1e2f3a4b5c6d';
+
+  async function activeUser(): Promise<string> {
+    const uid = testUid();
+    await db.doc(`users/${uid}`).set({ planId: 'free' });
+    return uid;
+  }
+
+  async function userMessagesOf(conversationId: string) {
+    return (await db.collection(`conversations/${conversationId}/messages`).get()).docs;
+  }
+
+  it('em conversa existente, a mesma chave não grava a mensagem duas vezes', async () => {
+    const uid = await activeUser();
+    const conversationId = await existingConversation(uid);
+    const message = { ...MESSAGE, idempotencyKey: KEY };
+    await appendUserMessage(db, uid, conversationId, message, NOW);
+
+    await expect(
+      appendUserMessage(db, uid, conversationId, { ...message, requestId: 'req-2' }, NOW),
+    ).rejects.toMatchObject({
+      status: 409,
+      code: 'MESSAGE_ALREADY_SENT',
+      details: { conversationId },
+    });
+    expect(await userMessagesOf(conversationId)).toHaveLength(1);
+    expect((await db.doc(`conversations/${conversationId}`).get()).get('messageCount')).toBe(2);
+  });
+
+  it('em chat novo, a mesma chave não cria segunda conversa e aponta a primeira', async () => {
+    const uid = await activeUser();
+    const message = { ...MESSAGE, idempotencyKey: KEY };
+    const first = await appendUserMessage(db, uid, null, message, NOW);
+
+    await expect(
+      appendUserMessage(db, uid, null, { ...message, requestId: 'req-2' }, NOW),
+    ).rejects.toMatchObject({
+      code: 'MESSAGE_ALREADY_SENT',
+      details: { conversationId: first.conversationId },
+    });
+    const conversations = await conversationsOf(uid);
+    expect(conversations.map((doc) => doc.id)).toEqual([first.conversationId]);
+    expect(await userMessagesOf(first.conversationId)).toHaveLength(1);
+  });
+
+  it.each([
+    ['chat novo', false],
+    ['conversa existente', true],
+  ])('dois envios concorrentes com a mesma chave gravam uma vez só (%s)', async (_, existing) => {
+    const uid = await activeUser();
+    const conversationId = existing ? await existingConversation(uid) : null;
+    const message = { ...MESSAGE, idempotencyKey: KEY };
+
+    const results = await Promise.allSettled([
+      appendUserMessage(db, uid, conversationId, message, NOW),
+      appendUserMessage(db, uid, conversationId, { ...message, requestId: 'req-2' }, NOW),
+    ]);
+
+    expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
+    const rejected = results.filter((r) => r.status === 'rejected');
+    expect(rejected.map((r) => (r.reason as { code?: unknown }).code)).toEqual([
+      'MESSAGE_ALREADY_SENT',
+    ]);
+    const [conversation, ...others] = await conversationsOf(uid);
+    expect(others).toEqual([]);
+    expect(await userMessagesOf(String(conversation?.id))).toHaveLength(1);
+  });
+
+  it('chaves diferentes gravam mensagens diferentes', async () => {
+    const uid = await activeUser();
+    const conversationId = await existingConversation(uid);
+
+    await appendUserMessage(db, uid, conversationId, { ...MESSAGE, idempotencyKey: KEY }, NOW);
+    await appendUserMessage(
+      db,
+      uid,
+      conversationId,
+      { ...MESSAGE, idempotencyKey: 'aa3c1b2a-9e8f-4a6b-8c5d-1e2f3a4b5c6d' },
+      NOW,
+    );
+
+    expect(await userMessagesOf(conversationId)).toHaveLength(2);
+  });
+
+  it('a mesma chave de outro usuário não colide', async () => {
+    const [a, b] = [await activeUser(), await activeUser()];
+    const message = { ...MESSAGE, idempotencyKey: KEY };
+
+    const first = await appendUserMessage(db, a, null, message, NOW);
+    const second = await appendUserMessage(db, b, null, message, NOW);
+
+    expect(second.conversationId).not.toBe(first.conversationId);
+  });
+
+  describe('requireUnsentMessage', () => {
+    it('passa quando a chave ainda não gravou nada', async () => {
+      const uid = await activeUser();
+      const conversationId = await existingConversation(uid);
+
+      await expect(requireUnsentMessage(db, uid, conversationId, KEY)).resolves.toBeUndefined();
+      await expect(requireUnsentMessage(db, uid, null, KEY)).resolves.toBeUndefined();
+    });
+
+    it('recusa com a conversa quando a chave já gravou (conversa existente e chat novo)', async () => {
+      const uid = await activeUser();
+      const conversationId = await existingConversation(uid);
+      const message = { ...MESSAGE, idempotencyKey: KEY };
+      await appendUserMessage(db, uid, conversationId, message, NOW);
+      const created = await appendUserMessage(db, uid, null, message, NOW);
+
+      await expect(requireUnsentMessage(db, uid, conversationId, KEY)).rejects.toMatchObject({
+        code: 'MESSAGE_ALREADY_SENT',
+        details: { conversationId },
+      });
+      await expect(requireUnsentMessage(db, uid, null, KEY)).rejects.toMatchObject({
+        code: 'MESSAGE_ALREADY_SENT',
+        details: { conversationId: created.conversationId },
+      });
+    });
+
+    it('sem chave (cliente antigo), não confere nada', async () => {
+      const uid = await activeUser();
+
+      await expect(requireUnsentMessage(db, uid, null, undefined)).resolves.toBeUndefined();
+    });
   });
 });

@@ -123,6 +123,13 @@ seção CI/CD).
   `markPendingCost` no abort ou sem `usage`, `releaseReservation` em erro
   antes do stream. Desconexão: `res.on('close')` com `!res.writableEnded`
   aborta a OpenRouter. O cliente gera um `requestId` novo a cada envio.
+  Desde a #123, a `idempotencyKey` do envio é da mensagem, não da requisição:
+  o reenvio do rascunho devolvido intacto ao compositor a repete (com
+  `requestId` novo), e editar o texto, trocar o anexo ou a conversa gera outra.
+  A conversa nova e a mensagem do usuário têm id `sha256(uid:chave)`;
+  `requireUnsentMessage` recusa antes da reserva e o `appendUserMessage`
+  confere de novo na transação que grava, com `409 MESSAGE_ALREADY_SENT` e o
+  `conversationId`, que a web abre sem devolver o texto ao campo.
 - **Catálogo**: `plans/{planId}` e `models/{id}` criados na operação, sem seed
   no código (README, "Documentos criados na operação"); faltando, `503
 PLAN_UNAVAILABLE`/`MODEL_UNAVAILABLE`. No emulador, `npm run seed:emulator
@@ -160,8 +167,11 @@ PLAN_UNAVAILABLE`/`MODEL_UNAVAILABLE`. No emulador, `npm run seed:emulator
   `models/{id}` existentes (por `openrouterId`): preço, `contextTokens`,
   `inputModalities` e `imageNanoUsdPerImage`. Não cria modelo nem mexe em
   `name`, `tier`, `overrides` ou `hidden` manual; modelo ausente vira
-  `hidden` + `hiddenBySync` e volta sozinho. Falha não grava nada e lança
-  (retry do agendador). Preço da OpenRouter (string em USD) vira nano-USD só
+  `hidden` + `hiddenBySync` e volta sozinho; desde a #125, o mesmo vale para
+  modelo fora do `GET /api/v1/endpoints/zdr`
+  (`functions/src/openrouter/zdr.ts`), e falha nessa lista só deixa o `hidden`
+  como está, sem lançar. Falha do catálogo não grava nada e lança (retry do
+  agendador). Preço da OpenRouter (string em USD) vira nano-USD só
   por `decimalUsdToNanoUsd`, arredondando para cima. Nos testes, `fetch`
   simulado; o `sync.spec.ts` limpa a coleção `models` antes de cada teste.
 - **Pacotes de franquia (desde a #91)**: `wallets/{uid}.franchiseLots` guarda

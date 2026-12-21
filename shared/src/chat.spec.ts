@@ -37,6 +37,24 @@ describe('sendMessageRequestSchema', () => {
     expect(sendMessageRequestSchema.safeParse({ ...base, modelId: '' }).success).toBe(false);
   });
 
+  it('aceita a chave de idempotência do envio, separada do requestId (#123)', () => {
+    const idempotencyKey = '7d3c1b2a-9e8f-4a6b-8c5d-1e2f3a4b5c6d';
+    const base = { requestId: REQUEST_ID, modelId: 'm1', content: 'oi' };
+    expect(sendMessageRequestSchema.parse({ ...base, idempotencyKey })).toEqual({
+      ...base,
+      idempotencyKey,
+    });
+    // Sem a chave (aba aberta antes do deploy), o envio segue como antes.
+    expect(sendMessageRequestSchema.parse(base)).toEqual(base);
+  });
+
+  it('rejeita chave de idempotência que não é UUID (#123)', () => {
+    const base = { requestId: REQUEST_ID, modelId: 'm1', content: 'oi' };
+    expect(sendMessageRequestSchema.safeParse({ ...base, idempotencyKey: 'abc' }).success).toBe(
+      false,
+    );
+  });
+
   const image = { dataUrl: 'data:image/jpeg;base64,/9j/', width: 1568, height: 1176 };
 
   it('aceita uma imagem com texto ou sem texto (#83)', () => {

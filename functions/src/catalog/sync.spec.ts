@@ -33,13 +33,49 @@ function item(id: string, overrides: Record<string, unknown> = {}) {
   };
 }
 
+const ZDR_URL = 'https://openrouter.ai/api/v1/endpoints/zdr';
+
+function json(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { 'content-type': 'application/json' },
+  });
+}
+
+/** Endereço pedido ao `fetch` simulado. */
+function urlOf(input: string | URL | Request): string {
+  if (typeof input === 'string') return input;
+  return input instanceof URL ? input.href : input.url;
+}
+
+/** Slugs dos itens do catálogo simulado. */
+function idsOf(data: readonly unknown[]): string[] {
+  return data.flatMap((raw) => {
+    const id = (raw as { id?: unknown }).id;
+    return typeof id === 'string' ? [id] : [];
+  });
+}
+
+/** OpenRouter simulada: o catálogo `data` e, por padrão, todos com endpoint ZDR (#125). */
 function openrouter(...data: unknown[]) {
-  return vi.fn<typeof fetch>().mockResolvedValue(
-    new Response(JSON.stringify({ data }), {
-      status: 200,
-      headers: { 'content-type': 'application/json' },
-    }),
-  );
+  return openrouterWith(data);
+}
+
+/**
+ * OpenRouter simulada com a lista de ZDR à parte: os slugs com endpoint ZDR
+ * ou a resposta (ou falha) do `GET /api/v1/endpoints/zdr`.
+ */
+function openrouterWith(
+  data: readonly unknown[],
+  zdr: readonly string[] | (() => Promise<Response>) = idsOf(data),
+) {
+  return vi.fn<typeof fetch>((url) => {
+    if (urlOf(url) !== ZDR_URL) return Promise.resolve(json({ data }));
+    if (typeof zdr === 'function') return zdr();
+    return Promise.resolve(
+      json({ data: zdr.map((id) => ({ model_id: id, provider_name: 'Google', status: 0 })) }),
+    );
+  });
 }
 
 async function snapshot(id: string): Promise<DocumentSnapshot> {
@@ -339,6 +375,122 @@ describe('syncModels', () => {
         promptNanoUsdPerMTokens: 100_000_000,
       });
     });
+  });
+});
+
+describe('syncModels: endpoint ZDR (#125)', () => {
+  const LITE = 'google/gemini-2.5-flash-lite';
+
+  beforeEach(async () => {
+    await models.doc('gpt-4o-mini').set(curated());
+    await models.doc('lite').set(curated({ openrouterId: LITE }));
+  });
+
+  it('consulta a lista de endpoints ZDR depois do catálogo', async () => {
+    const fakeFetch = openrouter(item('openai/gpt-4o-mini'), item(LITE));
+
+    await syncModels(db, { fetch: fakeFetch });
+
+    expect(fakeFetch.mock.calls.map(([url]) => urlOf(url))).toEqual([
+      'https://openrouter.ai/api/v1/models',
+      ZDR_URL,
+    ]);
+  });
+
+  it('oculta com o marcador da sincronização o modelo presente sem endpoint ZDR, e atualiza o preço', async () => {
+    const result = await syncModels(db, {
+      fetch: openrouterWith([item('openai/gpt-4o-mini'), item(LITE)], ['openai/gpt-4o-mini']),
+    });
+
+    expect(result).toMatchObject({ kind: 'synced', hidden: 1, zdr: 'checked' });
+    expect((await snapshot('lite')).data()).toMatchObject({
+      hidden: true,
+      hiddenBySync: true,
+      promptNanoUsdPerMTokens: 150_000_000,
+    });
+    await expect(readModel(db, 'lite')).rejects.toMatchObject({ code: 'MODEL_UNAVAILABLE' });
+    expect((await snapshot('gpt-4o-mini')).data()).not.toHaveProperty('hidden');
+    expect(logger.warn).toHaveBeenCalledWith('catalog.sync_without_zdr', {
+      count: 1,
+      modelIds: ['lite'],
+    });
+  });
+
+  it('reexibe o modelo quando ele ganha endpoint ZDR', async () => {
+    await models.doc('lite').update({ hidden: true, hiddenBySync: true });
+
+    const result = await syncModels(db, {
+      fetch: openrouter(item('openai/gpt-4o-mini'), item(LITE)),
+    });
+
+    expect(result).toMatchObject({ kind: 'synced', shown: 1 });
+    const data = (await snapshot('lite')).data();
+    expect(data).not.toHaveProperty('hidden');
+    expect(data).not.toHaveProperty('hiddenBySync');
+  });
+
+  it('o hidden manual de modelo sem ZDR não ganha o marcador (não volta sozinho)', async () => {
+    await models.doc('lite').update({ hidden: true });
+
+    const result = await syncModels(db, {
+      fetch: openrouterWith([item('openai/gpt-4o-mini'), item(LITE)], ['openai/gpt-4o-mini']),
+    });
+
+    expect(result).toMatchObject({ kind: 'synced', hidden: 0 });
+    expect((await snapshot('lite')).data()).toMatchObject({ hidden: true });
+    expect((await snapshot('lite')).data()).not.toHaveProperty('hiddenBySync');
+  });
+
+  describe('falha da consulta ZDR: sincroniza o resto e não mexe em nenhum hidden', () => {
+    it.each([
+      [
+        'http',
+        () => Promise.resolve(json({ error: 'fora' }, 503)),
+        { reason: 'http', status: 503 },
+      ],
+      ['network', () => Promise.reject(new TypeError('fetch failed')), { reason: 'network' }],
+      ['invalid_payload', () => Promise.resolve(json({ data: [] })), { reason: 'invalid_payload' }],
+      [
+        'missing_curated',
+        () => Promise.resolve(json({ data: [{ model_id: 'outro/modelo' }] })),
+        { reason: 'missing_curated' },
+      ],
+    ])('%s', async (_caso, zdr, logged) => {
+      await models
+        .doc('sumido')
+        .set(curated({ openrouterId: 'x/sumido', hidden: true, hiddenBySync: true }));
+
+      const result = await runModelSync(db, {
+        fetch: openrouterWith([item('openai/gpt-4o-mini'), item(LITE), item('x/sumido')], zdr),
+      });
+
+      expect(result).toMatchObject({ kind: 'synced', hidden: 0, shown: 0, zdr: 'unavailable' });
+      // Preço sincronizado normalmente.
+      expect((await snapshot('lite')).get('promptNanoUsdPerMTokens')).toBe(150_000_000);
+      // Visível segue visível; oculto pela sincronização segue oculto, mesmo de volta ao catálogo.
+      expect((await snapshot('lite')).data()).not.toHaveProperty('hidden');
+      expect((await snapshot('sumido')).data()).toMatchObject({ hidden: true, hiddenBySync: true });
+      expect(logger.error).toHaveBeenCalledWith('catalog.sync_zdr_failed', logged);
+    });
+  });
+
+  it('modelo que sai da OpenRouter é ocultado mesmo com a consulta ZDR fora', async () => {
+    const result = await syncModels(db, {
+      fetch: openrouterWith([item('openai/gpt-4o-mini')], () =>
+        Promise.reject(new TypeError('fetch failed')),
+      ),
+    });
+
+    expect(result).toMatchObject({ kind: 'synced', hidden: 1, zdr: 'unavailable' });
+    expect((await snapshot('lite')).data()).toMatchObject({ hidden: true, hiddenBySync: true });
+  });
+
+  it('falha do catálogo não chega a consultar a lista de ZDR', async () => {
+    const fakeFetch = vi.fn<typeof fetch>().mockResolvedValue(new Response('', { status: 502 }));
+
+    await syncModels(db, { fetch: fakeFetch });
+
+    expect(fakeFetch).toHaveBeenCalledTimes(1);
   });
 });
 

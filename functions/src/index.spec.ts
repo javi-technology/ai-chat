@@ -133,6 +133,8 @@ describe('sincronizarModelos', () => {
 
   it('roda em uma instância por vez e tenta de novo depois de falha, com intervalo', () => {
     expect(sincronizarModelos.__endpoint).toMatchObject({ maxInstances: 1, concurrency: 1 });
+    // #125: /models e /endpoints/zdr (30 s cada) em sequência, mais o lote do Firestore.
+    expect(sincronizarModelos.__endpoint.timeoutSeconds).toBe(120);
     expect(sincronizarModelos.__endpoint.scheduleTrigger?.retryConfig).toMatchObject({
       retryCount: 3,
       minBackoffSeconds: 600,
