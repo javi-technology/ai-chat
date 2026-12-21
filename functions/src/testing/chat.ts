@@ -81,6 +81,7 @@ export function chatApp(
     gateway = fakeGateway(),
     imageStore = testImageStore(),
     imageModelId,
+    imageTimeoutMs,
   }: {
     fetch?: typeof globalThis.fetch;
     safetyFetch?: typeof globalThis.fetch;
@@ -95,6 +96,8 @@ export function chatApp(
     imageStore?: ImageStore;
     /** `models/{id}` do modelo de imagem (#126); cada teste grava o seu. */
     imageModelId?: string;
+    /** Prazo da geração de imagem (#126), curto nos testes de timeout. */
+    imageTimeoutMs?: number;
   } = {},
 ) {
   return createApp({
@@ -115,6 +118,7 @@ export function chatApp(
     billing: { gateway, enabled: () => billingEnabled, appBaseUrl: 'https://x' },
     imageStore,
     ...(imageModelId ? { imageModelId } : {}),
+    ...(imageTimeoutMs === undefined ? {} : { imageTimeoutMs }),
   });
 }
 

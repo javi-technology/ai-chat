@@ -93,6 +93,7 @@ function app(
   images: { fetch: typeof fetch },
   verdicts: readonly FakeVerdict[] = ['allow'],
   now: () => Date = () => NOW,
+  imageTimeoutMs?: number,
 ) {
   const classifier = fakeClassifier(verdicts);
   return {
@@ -102,6 +103,7 @@ function app(
       now,
       imageModelId: ctx.imageModelId,
       imageStore: store,
+      ...(imageTimeoutMs === undefined ? {} : { imageTimeoutMs }),
     }),
     classifier,
   };
@@ -671,12 +673,121 @@ describe('POST /images: chat novo (#126)', () => {
   });
 });
 
+describe('falhas da OpenRouter depois do start (#126)', () => {
+  /** OpenRouter que só responde quando o prazo da geração aborta a chamada. */
+  function hanging() {
+    return vi.fn<typeof globalThis.fetch>(
+      (_url, init) =>
+        new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener('abort', () => {
+            reject(new DOMException('Abortado.', 'AbortError'));
+          });
+        }),
+    );
+  }
+
+  it('timeout no plano pago: erro IMAGE_GENERATION_TIMEOUT, nada retido nem cobrado', async () => {
+    const ctx = await setup('plus', { topUp: 5_000_000 });
+    const fetch = hanging();
+    const requestId = randomUUID();
+
+    const response = await generate(
+      app(ctx, { fetch }, ['allow'], () => NOW, 50).app,
+      ctx,
+      undefined,
+      requestId,
+    );
+
+    expect(parseEvents(response.text).at(-1)).toMatchObject({
+      type: 'error',
+      code: 'IMAGE_GENERATION_TIMEOUT',
+    });
+    expect(fetch).toHaveBeenCalledOnce();
+    const wallet = await readWallet(db, ctx.uid);
+    expect(wallet.heldMicropoints).toBe(0);
+    expect(await ledgerSum(db, ctx.uid)).toBe(6_000_000);
+    expect(await reservationOf(ctx.uid, requestId)).toMatchObject({ status: 'released' });
+  });
+
+  it('timeout no Free: a grátis do dia e a vaga da conversa voltam', async () => {
+    const ctx = await setup('free');
+    const response = await generate(
+      app(ctx, { fetch: hanging() }, ['allow'], () => NOW, 50).app,
+      ctx,
+    );
+
+    expect(parseEvents(response.text).at(-1)).toMatchObject({
+      type: 'error',
+      code: 'IMAGE_GENERATION_TIMEOUT',
+    });
+    expect((await readWallet(db, ctx.uid)).heldMicropoints).toBe(0);
+    expect((await db.doc(`imageQuotas/${ctx.uid}`).get()).get('status')).toBe('released');
+    const conversation = await db.doc(`conversations/${ctx.conversationId}`).get();
+    expect(conversation.get('imageSlot')).toBeUndefined();
+
+    // As duas cotas seguem livres: outro pedido gera grátis na mesma conversa.
+    const retry = await generate(app(ctx, fakeImages(okImage())).app, ctx);
+    expect(parseEvents(retry.text).at(-1)).toMatchObject({ image: { dailyFree: true } });
+  });
+
+  it('402 da OpenRouter (conta da plataforma sem crédito): SERVICE_UNAVAILABLE, sem cobrar', async () => {
+    const ctx = await setup('plus', { topUp: 5_000_000 });
+    const images = fakeImages(
+      () => new Response('{"error":{"message":"Insufficient credits"}}', { status: 402 }),
+    );
+    const requestId = randomUUID();
+
+    const response = await generate(app(ctx, images).app, ctx, undefined, requestId);
+
+    expect(response.status).toBe(200);
+    const last = parseEvents(response.text).at(-1);
+    expect(last).toMatchObject({ type: 'error', code: 'SERVICE_UNAVAILABLE' });
+    expect(JSON.stringify(last)).not.toContain('Insufficient credits');
+    expect((await readWallet(db, ctx.uid)).heldMicropoints).toBe(0);
+    expect(await ledgerSum(db, ctx.uid)).toBe(6_000_000);
+    expect(await reservationOf(ctx.uid, requestId)).toMatchObject({ status: 'released' });
+  });
+});
+
 describe('GET /conversations/:id/images/:aid (#126)', () => {
   async function generated(ctx: Ctx) {
     const response = await generate(app(ctx, fakeImages(okImage())).app, ctx);
     const done = parseEvents(response.text).at(-1);
     return done?.type === 'done' ? (done.image?.attachmentId ?? '') : '';
   }
+
+  it.each([
+    ['..', '..'],
+    ['%2E%2E', '..'],
+    ['a%2Fb', 'a/b'],
+    ['..%2F..%2Foutro', '../../outro'],
+  ])('aid %s (%s): 400 INVALID_REQUEST antes do Storage', async (aid) => {
+    const ctx = await setup('plus');
+    const read = vi.spyOn(store, 'read');
+
+    const response = await request(app(ctx, fakeImages()).app)
+      .get(`/conversations/${ctx.conversationId}/images/${aid}`)
+      .set('Authorization', ctx.auth)
+      .set('User-Agent', BROWSER_UA);
+
+    expect(response.status).toBe(400);
+    expect(bodyOf(response).code).toBe('INVALID_REQUEST');
+    expect(read).not.toHaveBeenCalled();
+  });
+
+  it('id da conversa com %2F: 400 INVALID_REQUEST antes do Storage', async () => {
+    const ctx = await setup('plus');
+    const read = vi.spyOn(store, 'read');
+
+    const response = await request(app(ctx, fakeImages()).app)
+      .get(`/conversations/${ctx.conversationId}%2F..%2Foutra/images/g1`)
+      .set('Authorization', ctx.auth)
+      .set('User-Agent', BROWSER_UA);
+
+    expect(response.status).toBe(400);
+    expect(bodyOf(response).code).toBe('INVALID_REQUEST');
+    expect(read).not.toHaveBeenCalled();
+  });
 
   it('devolve os bytes ao dono, com o tipo e o nome do download', async () => {
     const ctx = await setup('plus', { topUp: 5_000_000 });

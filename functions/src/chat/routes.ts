@@ -27,6 +27,8 @@ export interface ChatRoutesDeps extends Omit<SendMessageDeps, 'db' | 'now'> {
   images: ImageStore;
   /** `models/{id}` do modelo de imagem (#126); padrão `IMAGE_MODEL_ID`. */
   imageModelId?: string;
+  /** Prazo da geração de imagem na OpenRouter (#126); padrão `IMAGE_TIMEOUT_MS`. */
+  imageTimeoutMs?: number;
   verifyIdToken: VerifyIdToken;
   now: () => Date;
   ipHashSecret: () => string;
@@ -54,6 +56,7 @@ export function chatRoutes({
   reviewAccount,
   images,
   imageModelId = IMAGE_MODEL_ID,
+  imageTimeoutMs,
   ...openrouter
 }: ChatRoutesDeps): Router {
   const router = Router();
@@ -119,7 +122,14 @@ export function chatRoutes({
   const generate = [
     ...reviewedUser,
     rateLimitMessages({ db, ipHashSecret, now, memory }),
-    generateImage({ db, now, images, imageModelId, ...openrouter }),
+    generateImage({
+      db,
+      now,
+      images,
+      imageModelId,
+      ...(imageTimeoutMs === undefined ? {} : { timeoutMs: imageTimeoutMs }),
+      ...openrouter,
+    }),
   ];
   router.post('/images', ...generate);
   router.post('/conversations/:id/images', ...generate);

@@ -42,6 +42,8 @@ export interface AppDeps {
   imageStore?: ImageStore;
   /** `models/{id}` do modelo de imagem (#126); padrão `IMAGE_MODEL_ID`. */
   imageModelId?: string;
+  /** Prazo da geração de imagem na OpenRouter (#126); padrão `IMAGE_TIMEOUT_MS`. */
+  imageTimeoutMs?: number;
   /** Origens liberadas no CORS (site `javi-chat` do Hosting). */
   allowedOrigins?: readonly string[];
   /**
@@ -100,6 +102,7 @@ export function createApp({
   allowedOrigins = [],
   imageStore = bucketImageStore(() => getStorage().bucket()),
   imageModelId,
+  imageTimeoutMs,
   billing = {
     gateway: disabledGateway(),
     enabled: () => false,
@@ -161,6 +164,7 @@ export function createApp({
       reviewAccount: review,
       images: imageStore,
       ...(imageModelId ? { imageModelId } : {}),
+      ...(imageTimeoutMs === undefined ? {} : { imageTimeoutMs }),
     }),
   );
 
