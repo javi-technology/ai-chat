@@ -49,10 +49,16 @@ export type ImageInput = z.infer<typeof imageInputSchema>;
 /**
  * `POST /conversations/:id/messages`: o cliente gera um `requestId` novo a
  * cada envio. Texto opcional quando há imagem (#83).
+ *
+ * `idempotencyKey` (#123) identifica a mensagem, não a requisição: o reenvio
+ * do mesmo rascunho devolvido ao compositor repete a chave, com outro
+ * `requestId` (a reserva é por requisição). Opcional só para a aba aberta
+ * antes do deploy, que segue enviando sem ela.
  */
 export const sendMessageRequestSchema = z
   .object({
     requestId: z.uuid(),
+    idempotencyKey: z.uuid().optional(),
     modelId: z.string().min(1),
     content: z.string().trim(),
     images: z.array(imageInputSchema).max(MAX_IMAGES_PER_MESSAGE).optional(),

@@ -1,9 +1,20 @@
-import { Timestamp, type Firestore, type Transaction } from 'firebase-admin/firestore';
+import { createHash } from 'node:crypto';
+import {
+  Timestamp,
+  type DocumentReference,
+  type Firestore,
+  type Transaction,
+} from 'firebase-admin/firestore';
 import { CONVERSATIONS } from '../account/deletion';
 import { accountDeletionRef } from '../account/deletion-marker';
 import { profileRef } from '../account/profile';
 import { titleFromFirstMessage, type AcceptedImageType } from '@ai-chat/shared';
-import { accountDeletionPendingError, HttpError, profileRequiredError } from '../errors';
+import {
+  accountDeletionPendingError,
+  HttpError,
+  messageAlreadySentError,
+  profileRequiredError,
+} from '../errors';
 
 /**
  * `conversations/{id}` (campo `uid`) e a subcoleção `messages`, no formato
@@ -113,6 +124,49 @@ export async function listMessages(
   return snapshot.docs.map((doc) => doc.data() as StoredMessage);
 }
 
+/**
+ * Id determinístico de um envio com `idempotencyKey` (#123): o da conversa
+ * nova, no chat novo, e o da mensagem do usuário. Inclui o `uid`, para a chave
+ * de um usuário nunca apontar o documento de outro.
+ */
+function idempotentId(uid: string, idempotencyKey: string): string {
+  return createHash('sha256').update(`${uid}:${idempotencyKey}`).digest('hex');
+}
+
+/**
+ * Onde a mensagem com essa chave fica, se já foi gravada: no chat novo, a
+ * existência da conversa basta (ela nasce com a mensagem); na conversa
+ * existente, a mensagem do usuário.
+ */
+function sentMarker(
+  db: Firestore,
+  uid: string,
+  conversationId: string | null,
+  idempotencyKey: string,
+): { ref: DocumentReference; conversationId: string } {
+  const id = idempotentId(uid, idempotencyKey);
+  if (conversationId === null) return { ref: conversationRef(db, id), conversationId: id };
+  return { ref: messagesOf(db, conversationId).doc(id), conversationId };
+}
+
+/**
+ * Recusa, antes de verificar, reservar ou chamar o modelo, o reenvio cuja
+ * mensagem já foi gravada (#123): nada é gravado nem cobrado de novo. A
+ * conferência que vale contra envios concorrentes é a do `appendUserMessage`,
+ * na transação que grava; esta só poupa o trabalho. Sem chave (cliente
+ * antigo), não há o que conferir.
+ */
+export async function requireUnsentMessage(
+  db: Firestore,
+  uid: string,
+  conversationId: string | null,
+  idempotencyKey: string | undefined,
+): Promise<void> {
+  if (idempotencyKey === undefined) return;
+  const marker = sentMarker(db, uid, conversationId, idempotencyKey);
+  if ((await marker.ref.get()).exists) throw messageAlreadySentError(marker.conversationId);
+}
+
 export interface MessageSlots {
   conversationId: string;
   userMessageId: string;
@@ -129,6 +183,10 @@ export interface MessageSlots {
  * Sem `conversationId` (chat novo), a conversa nasce nesta mesma transação,
  * com o título da primeira mensagem: só depois de todas as checagens do envio,
  * então um envio recusado nunca deixa conversa vazia.
+ *
+ * Com `idempotencyKey` (#123), a conversa nova e a mensagem do usuário têm id
+ * derivado da chave, e a transação confere se ele já existe antes de gravar:
+ * dois envios com a mesma chave, mesmo concorrentes, gravam uma vez só.
  */
 export async function appendUserMessage(
   db: Firestore,
@@ -136,16 +194,25 @@ export async function appendUserMessage(
   conversationId: string | null,
   {
     images = [],
+    idempotencyKey,
     ...message
-  }: { content: string; requestId: string; modelId: string; images?: readonly NewAttachment[] },
+  }: {
+    content: string;
+    requestId: string;
+    modelId: string;
+    idempotencyKey?: string;
+    images?: readonly NewAttachment[];
+  },
   now: Date,
 ): Promise<MessageSlots> {
+  const marker =
+    idempotencyKey === undefined ? null : sentMarker(db, uid, conversationId, idempotencyKey);
   const conversation =
     conversationId === null
-      ? db.collection(CONVERSATIONS).doc()
+      ? (marker?.ref ?? db.collection(CONVERSATIONS).doc())
       : conversationRef(db, conversationId);
   const messages = conversation.collection('messages');
-  const user = messages.doc();
+  const user = conversationId !== null && marker ? marker.ref : messages.doc();
   const assistant = messages.doc();
   const at = Timestamp.fromDate(now);
   const attachments = images.map((image) => ({
@@ -154,6 +221,9 @@ export async function appendUserMessage(
   }));
   return db.runTransaction(async (tx) => {
     await requireActiveAccount(tx, db, uid);
+    if (marker && (await tx.get(marker.ref)).exists) {
+      throw messageAlreadySentError(marker.conversationId);
+    }
     let position = 0;
     if (conversationId !== null) {
       const doc = await tx.get(conversation);

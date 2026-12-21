@@ -1,6 +1,11 @@
 import type { ErrorRequestHandler } from 'express';
 import { logger } from 'firebase-functions';
-import { MAX_MESSAGE_CHARS, type ApiError, type InsufficientBalanceError } from '@ai-chat/shared';
+import {
+  MAX_MESSAGE_CHARS,
+  type ApiError,
+  type InsufficientBalanceError,
+  type MessageAlreadySentError,
+} from '@ai-chat/shared';
 import { refusalMessage, type BlockCategory } from './safety/policy';
 
 type Details = Readonly<Record<string, unknown>>;
@@ -47,6 +52,22 @@ export function requestAlreadyProcessedError(): HttpError {
     409,
     'REQUEST_ALREADY_PROCESSED',
     'Esta mensagem já foi processada. Envie de novo para tentar outra vez.',
+  );
+}
+
+/**
+ * Reenvio de uma `idempotencyKey` cuja mensagem já foi gravada (#123): o envio
+ * anterior caiu depois de gravar e antes do `start`. Leva a conversa, para o
+ * cliente abri-la em vez de prender o usuário no erro.
+ */
+export function messageAlreadySentError(
+  conversationId: MessageAlreadySentError['conversationId'],
+): HttpError {
+  return new HttpError(
+    409,
+    'MESSAGE_ALREADY_SENT',
+    'Esta mensagem já tinha sido enviada e está na conversa.',
+    { conversationId },
   );
 }
 

@@ -28,3 +28,15 @@ export const rateLimitedErrorSchema = apiErrorSchema.extend({
 });
 
 export type RateLimitedError = z.infer<typeof rateLimitedErrorSchema>;
+
+/**
+ * `409` quando a mensagem com aquela `idempotencyKey` já foi gravada (#123):
+ * o envio anterior caiu depois de gravar e antes do `start`. Nada é gravado
+ * nem cobrado de novo; o cliente abre a conversa onde a mensagem já está.
+ */
+export const messageAlreadySentErrorSchema = apiErrorSchema.extend({
+  code: z.literal('MESSAGE_ALREADY_SENT'),
+  conversationId: z.string().min(1),
+});
+
+export type MessageAlreadySentError = z.infer<typeof messageAlreadySentErrorSchema>;

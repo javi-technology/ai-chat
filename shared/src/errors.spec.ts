@@ -1,4 +1,9 @@
-import { apiErrorSchema, insufficientBalanceErrorSchema, rateLimitedErrorSchema } from './errors';
+import {
+  apiErrorSchema,
+  insufficientBalanceErrorSchema,
+  messageAlreadySentErrorSchema,
+  rateLimitedErrorSchema,
+} from './errors';
 
 describe('apiErrorSchema', () => {
   it('aceita code e message', () => {
@@ -49,6 +54,24 @@ describe('rateLimitedErrorSchema', () => {
         message: 'x',
         retryAfterSeconds: 1.5,
       }).success,
+    ).toBe(false);
+  });
+});
+
+describe('messageAlreadySentErrorSchema (#123)', () => {
+  it('aceita o 409 com a conversa onde a mensagem já está', () => {
+    const body = {
+      code: 'MESSAGE_ALREADY_SENT',
+      message: 'Esta mensagem já tinha sido enviada.',
+      conversationId: 'c1',
+    };
+    expect(messageAlreadySentErrorSchema.parse(body)).toEqual(body);
+  });
+
+  it('rejeita o erro sem a conversa', () => {
+    expect(
+      messageAlreadySentErrorSchema.safeParse({ code: 'MESSAGE_ALREADY_SENT', message: 'x' })
+        .success,
     ).toBe(false);
   });
 });

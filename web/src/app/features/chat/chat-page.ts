@@ -22,6 +22,7 @@ import {
   estimateContextTokens,
   estimateImageTokens,
   isLongConversation,
+  messageAlreadySentErrorSchema,
   withImageMarkers,
   type CatalogModel,
   type BillingStatus,
@@ -113,6 +114,19 @@ interface UnsentMessage {
   draft: string;
   image: ImageInput | null;
   conversationId: string | null;
+  /** Chave de idempotência do envio (#123), repetida se ele voltar intacto. */
+  idempotencyKey: string;
+}
+
+/** Conversa de um `409 MESSAGE_ALREADY_SENT` (#123); `null` para qualquer outro erro. */
+function alreadySentConversation(error: unknown): string | null {
+  if (!(error instanceof ApiRequestError)) return null;
+  const parsed = messageAlreadySentErrorSchema.safeParse({
+    ...error.details,
+    code: error.code,
+    message: error.message,
+  });
+  return parsed.success ? parsed.data.conversationId : null;
 }
 
 /** Chat: histórico, seleção de modelo por faixa, envio com streaming e saldo. */
@@ -209,6 +223,12 @@ export class ChatPage {
    */
   protected readonly unsentText = signal<string | null>(null);
   private controller: AbortController | null = null;
+  /**
+   * Envio devolvido intacto ao compositor (#121), cuja chave de idempotência
+   * o reenvio repete (#123). Qualquer edição do texto, troca do anexo ou de
+   * conversa o descarta, e o próximo envio leva chave nova.
+   */
+  private restored: UnsentMessage | null = null;
 
   /** Imagem anexada ao próximo envio (#83): uma por mensagem. */
   protected readonly attachment = signal<ImageInput | null>(null);
@@ -358,6 +378,8 @@ export class ChatPage {
     // Cresce com o texto em qualquer navegador (o `field-sizing` não existe no
     // Firefox); o `max-height` do CSS limita e o campo passa a rolar por dentro.
     this.draft.valueChanges.pipe(takeUntilDestroyed()).subscribe(() => {
+      // Texto editado (#123): não é mais o envio devolvido.
+      this.restored = null;
       afterNextRender(
         () => {
           this.fitDraft();
@@ -456,6 +478,7 @@ export class ChatPage {
 
   protected openConversation(id: string): void {
     if (this.sending()) return;
+    this.restored = null;
     this.conversationsOpen.set(false);
     this.following = true;
     this.pending.set(null);
@@ -466,6 +489,7 @@ export class ChatPage {
 
   protected newChat(): void {
     if (this.sending()) return;
+    this.restored = null;
     this.conversationsOpen.set(false);
     this.pending.set(null);
     this.clearFeedback();
@@ -599,6 +623,12 @@ export class ChatPage {
     // Chat novo vai sem conversa: o servidor só a cria se aceitar o envio,
     // e o id chega no evento `start`.
     const conversationId = this.activeId();
+    const unsent: UnsentMessage = {
+      draft,
+      image,
+      conversationId,
+      idempotencyKey: this.idempotencyKeyFor(draft, image, conversationId),
+    };
     this.following = true;
     this.conversationsOpen.set(false);
     this.sending.set(true);
@@ -623,13 +653,14 @@ export class ChatPage {
     // TypeScript estreitaria `started` para sempre falso depois do await.
     let started = false;
     const hasStarted = () => started;
-    const unsent: UnsentMessage = { draft, image, conversationId };
     try {
       await this.api.sendMessage(
         conversationId,
         // Um requestId novo a cada envio: o servidor recusa reenvio do mesmo.
+        // A chave de idempotência é da mensagem, não da requisição (#123).
         {
           requestId: crypto.randomUUID(),
+          idempotencyKey: unsent.idempotencyKey,
           modelId,
           content,
           ...(image === null ? {} : { images: [image] }),
@@ -650,6 +681,11 @@ export class ChatPage {
       }
     } catch (error) {
       this.pending.set(null);
+      const sentTo = hasStarted() ? null : alreadySentConversation(error);
+      if (sentTo !== null) {
+        this.openSentMessage(sentTo, conversationId);
+        return;
+      }
       const message = chatErrorMessage(error, this.modelNames());
       this.error.set(hasStarted() ? message : sentences(message, this.restoreUnsent(unsent)));
       // O conjunto muda quando o saldo acaba (#102): na cota diária valem só os
@@ -664,12 +700,47 @@ export class ChatPage {
   }
 
   /**
+   * Chave de idempotência do envio (#123): a do envio devolvido ao compositor,
+   * se ele sai de novo intacto (mesmo texto, mesmo anexo, mesma conversa);
+   * senão uma nova.
+   */
+  private idempotencyKeyFor(
+    draft: string,
+    image: ImageInput | null,
+    conversationId: string | null,
+  ): string {
+    const restored = this.restored;
+    this.restored = null;
+    if (
+      restored?.draft === draft &&
+      restored.image === image &&
+      restored.conversationId === conversationId
+    ) {
+      return restored.idempotencyKey;
+    }
+    return crypto.randomUUID();
+  }
+
+  /**
+   * A mensagem já estava gravada (#123): um envio anterior caiu depois de
+   * gravar e antes do `start`. Nada volta ao campo (ela está na conversa) e a
+   * conversa abre, inclusive a que nasceu num chat novo. Se outra conversa já
+   * está aberta, não troca nem avisa: o "nesta conversa" ficaria errado.
+   */
+  private openSentMessage(sentTo: string, sentFrom: string | null): void {
+    if (this.activeId() !== sentFrom) return;
+    this.activeId.set(sentTo);
+    this.notice.set('Sua mensagem já tinha sido enviada e está nesta conversa.');
+  }
+
+  /**
    * Devolve ao compositor um envio que não chegou ao `start` (#121), só se o
    * campo está vazio, sem anexo novo (nem em preparo) e na mesma conversa:
    * nunca sobrescreve o que o usuário escreveu depois. Devolve a frase do
    * aviso, que só diz que a mensagem voltou quando ela de fato voltou.
    */
-  private restoreUnsent({ draft, image, conversationId }: UnsentMessage): string {
+  private restoreUnsent(unsent: UnsentMessage): string {
+    const { draft, image, conversationId } = unsent;
     if (this.activeId() !== conversationId) return '';
     const newText = this.draft.value !== '';
     const newImage = this.attachment() !== null || this.attaching();
@@ -682,6 +753,8 @@ export class ChatPage {
     // O `attachmentError` fica: pode ser de um anexo tentado durante o envio.
     this.attachment.set(image);
     this.draft.setValue(draft);
+    // Depois do `setValue`, que descarta o envio devolvido anterior (#123).
+    this.restored = unsent;
     this.fitDraft();
     const box = this.draftBox().nativeElement;
     if (this.focusIsFree(box)) box.focus();
