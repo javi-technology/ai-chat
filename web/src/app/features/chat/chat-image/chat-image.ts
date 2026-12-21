@@ -73,11 +73,15 @@ export class ChatImage {
   private readonly closeButton = viewChild<ElementRef<HTMLButtonElement>>('closeButton');
   private readonly dialog = viewChild<ElementRef<HTMLElement>>('dialog');
 
+  /** "Tentar de novo" da imagem gerada indisponível: cada clique baixa outra vez. */
+  private readonly attempt = signal(0);
+
   private readonly target = computed(() => {
+    const attempt = this.attempt();
     const conversationId = this.conversationId();
     const attachmentId = this.attachmentId();
     if (this.src() !== null || conversationId === null || attachmentId === null) return null;
-    return { conversationId, attachmentId };
+    return { conversationId, attachmentId, attempt };
   });
 
   /** `undefined` enquanto carrega; `null` sem dado. */
@@ -115,6 +119,14 @@ export class ChatImage {
     return `Imagem gerada: ${short}`;
   });
   protected readonly open = signal(false);
+  /**
+   * Largura da imagem gerada (#126): a da miniatura de até 16rem de altura,
+   * fixada antes de a imagem carregar, para ela chegar sem salto.
+   */
+  protected readonly generatedWidth = computed(() => {
+    const ratio = this.width() / this.height();
+    return `min(100%, ${String(16 * ratio)}rem)`;
+  });
 
   constructor() {
     // A URL do blob vive enquanto a imagem está na tela.
@@ -127,6 +139,10 @@ export class ChatImage {
         });
       }
     });
+  }
+
+  protected retry(): void {
+    this.attempt.update((n) => n + 1);
   }
 
   protected download(): void {

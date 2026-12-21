@@ -3696,7 +3696,7 @@ describe('ChatPage: gerar imagem (#126)', () => {
   it('envia a descrição para gerar, desliga o modo e mostra o espaço da imagem até ela chegar', async () => {
     let emit: (event: StreamEvent) => void = () => undefined;
     let finish: () => void = () => undefined;
-    const { root, update, api } = await renderImage(PAID, {}, (fake) => {
+    const { root, update, api, data } = await renderImage(PAID, {}, (fake) => {
       fake.generateImage.mockImplementation((_id, _request, onEvent) => {
         emit = onEvent;
         return new Promise<void>((resolve) => {
@@ -3735,6 +3735,20 @@ describe('ChatPage: gerar imagem (#126)', () => {
     finish();
     await update();
     expect(text(query(root, '[data-testid="image-announcer"]'))).toBe('Imagem gerada');
+    // Sem salto: o espaço fica até a mensagem gravada chegar do Firestore.
+    expect(root.querySelector('[data-testid="image-placeholder"]')).not.toBeNull();
+
+    required(data.messages$.get('c9')).next([
+      { id: 'u9', role: 'user', content: 'Um gato laranja', status: 'complete' },
+      {
+        id: 'a9',
+        role: 'assistant',
+        content: '',
+        status: 'complete',
+        attachments: [{ id: 'g9', width: 1024, height: 1024, generated: true }],
+      },
+    ]);
+    await update();
     expect(root.querySelector('[data-testid="image-placeholder"]')).toBeNull();
   });
 

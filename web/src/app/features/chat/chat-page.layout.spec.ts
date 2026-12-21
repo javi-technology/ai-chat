@@ -878,7 +878,7 @@ describe.each(VIEWPORTS)('gerar imagem em $width px (#126)', (viewport) => {
       expectAaText({ 'texto do aviso': query(notice, 'p'), 'Novo chat do aviso': newChat });
     });
 
-    it('espaço da imagem quadrado, até 20rem, na tela e com texto AA', async () => {
+    it('espaço da imagem quadrado, do tamanho da miniatura (16rem), na tela e com texto AA', async () => {
       const { root, update } = await renderImage(IMAGE_PAID);
       toggle(root).click();
       await update();
@@ -892,12 +892,71 @@ describe.each(VIEWPORTS)('gerar imagem em $width px (#126)', (viewport) => {
       const placeholder = query(root, '[data-testid="image-placeholder"]');
       const { width, height } = placeholder.getBoundingClientRect();
       expect(Math.abs(width - height), 'quadrado').toBeLessThanOrEqual(1);
-      expect(width, 'até 20rem').toBeLessThanOrEqual(320);
+      expect(width, 'até 16rem, como a miniatura').toBeLessThanOrEqual(256);
       expectInsideViewport({ 'espaço da imagem': placeholder });
       expectNoHorizontalOverflow({ mensagens: query(root, '[role="log"]') });
       for (const text of Array.from(placeholder.querySelectorAll('p'))) {
         expectAaText({ [text.textContent.trim()]: text });
       }
+    });
+
+    it('a imagem chega sem salto: espaço, legenda e Baixar reservados desde o envio', async () => {
+      let emit: (event: StreamEvent) => void = () => undefined;
+      let finish: () => void = () => undefined;
+      const { root, update, data } = await renderImage(IMAGE_PAID, {
+        generateImage: (...args: unknown[]) => {
+          emit = args[2] as (event: StreamEvent) => void;
+          return new Promise<void>((resolve) => {
+            finish = resolve;
+          });
+        },
+      });
+      buttonByText(root, LONG_TITLE).click();
+      await update();
+      required(data.messages$.get('c1')).next([]);
+      await update();
+      toggle(root).click();
+      await update();
+      const box = query(root, 'textarea') as HTMLTextAreaElement;
+      box.value = 'Um gato laranja tomando sol';
+      box.dispatchEvent(new Event('input'));
+      await update();
+      buttonByText(root, 'Enviar').click();
+      await update();
+
+      /** Altura ocupada pelas mensagens: do topo da primeira ao fim da última. */
+      const span = () => {
+        const children = Array.from(logContent(query(root, '[role="log"]')).children);
+        const first = required(children.at(0)).getBoundingClientRect();
+        const last = required(children.at(-1)).getBoundingClientRect();
+        return last.bottom - first.top;
+      };
+      const generating = span();
+
+      emit({ type: 'start', conversationId: 'c1', userMessageId: 'u9', assistantMessageId: 'a9' });
+      await update();
+      expect(Math.abs(span() - generating), 'salto no start').toBeLessThanOrEqual(1);
+
+      emit({ type: 'done', emptyResponse: false, image: { attachmentId: 'g9', dailyFree: false } });
+      finish();
+      await update();
+      expect(Math.abs(span() - generating), 'salto no done').toBeLessThanOrEqual(1);
+
+      required(data.messages$.get('c1')).next([
+        message('u9', 'user', 'Um gato laranja tomando sol'),
+        {
+          ...message('a9', 'assistant', ''),
+          attachments: [{ id: 'g9', width: 1024, height: 1024, generated: true }],
+        },
+      ]);
+      await update();
+      expect(Math.abs(span() - generating), 'salto enquanto a imagem carrega').toBeLessThanOrEqual(
+        1,
+      );
+      await update();
+      const image = query(root, '[role="log"] app-chat-image img') as HTMLImageElement;
+      await image.decode();
+      expect(Math.abs(span() - generating), 'salto com a imagem pronta').toBeLessThanOrEqual(1);
     });
 
     it('imagem gerada na conversa: "Baixar imagem" de 44 px e visualizador em tela cheia', async () => {

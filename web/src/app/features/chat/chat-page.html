@@ -356,15 +356,23 @@
             </article>
           }
           @if (reply.image) {
-            @if (showPendingReply() && sending()) {
-              <!-- Espaço da imagem (#126): quadrado, do tamanho da miniatura, sem pular o layout. -->
-              <div
-                data-testid="image-placeholder"
-                class="flex aspect-square w-full max-w-80 animate-pulse flex-col items-center justify-center gap-1 rounded-2xl border border-border-subtle bg-surface-raised p-4 text-center motion-reduce:animate-none"
-              >
-                <p class="font-medium">{{ imageSlow() ? 'Ainda gerando…' : 'Gerando imagem…' }}</p>
-                <p class="text-sm text-text-muted">Pode levar alguns segundos</p>
-              </div>
+            @if (showPendingReply() && (sending() || reply.delivered)) {
+              <!-- Espaço da imagem (#126): do tamanho da miniatura (16rem), com a linha da
+                   legenda e do "Baixar" reservada, para a imagem chegar sem salto. -->
+              <article class="max-w-full min-w-0 px-1 leading-relaxed">
+                <div class="flex w-full max-w-64 flex-col gap-2">
+                  <div
+                    data-testid="image-placeholder"
+                    class="flex aspect-square w-full animate-pulse flex-col items-center justify-center gap-1 rounded-lg border border-border-subtle bg-surface-raised p-4 text-center motion-reduce:animate-none"
+                  >
+                    <p class="font-medium">
+                      {{ imageSlow() ? 'Ainda gerando…' : 'Gerando imagem…' }}
+                    </p>
+                    <p class="text-sm text-text-muted">Pode levar alguns segundos</p>
+                  </div>
+                  <div class="min-h-11" aria-hidden="true"></div>
+                </div>
+              </article>
             }
           } @else if (showPendingReply() && (reply.text !== '' || sending())) {
             <article class="max-w-full min-w-0 px-1 leading-relaxed [overflow-wrap:anywhere]">

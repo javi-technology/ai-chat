@@ -2,7 +2,7 @@ import { TestBed } from '@angular/core/testing';
 import { of, Subject } from 'rxjs';
 import { ChatApi, type GeneratedImageFile } from '../../../core/chat/chat-api';
 import { ChatData } from '../../../core/chat/chat-data';
-import { query } from '../../../../testing/dom';
+import { buttonByText, query } from '../../../../testing/dom';
 import { settle } from '../../../../testing/fake-auth-gateway';
 import { ChatImage, OBJECT_URLS } from './chat-image';
 
@@ -244,6 +244,25 @@ describe('ChatImage: imagem gerada (#126)', () => {
     await update();
     expect(root.querySelector('dialog')).toBeNull();
     expect(document.activeElement).toBe(thumbnail);
+  });
+
+  it('indisponível: "Tentar de novo" baixa outra vez e mostra a imagem', async () => {
+    const generatedImage = vi
+      .fn<() => Promise<GeneratedImageFile>>()
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValueOnce(GENERATED);
+    const { root, update } = await render(inputs, fakeData().data, {
+      generatedImage,
+    } as unknown as ChatApi);
+    await update();
+    expect(root.textContent).toContain('Imagem indisponível');
+
+    buttonByText(root, 'Tentar de novo').click();
+    await update();
+
+    expect(generatedImage).toHaveBeenCalledTimes(2);
+    expect(query(root, 'img').getAttribute('src')).toBe('blob:gerada');
+    expect(root.textContent).not.toContain('Imagem indisponível');
   });
 
   it('falha ao baixar: "Imagem indisponível"; ao destruir, libera a URL do blob', async () => {

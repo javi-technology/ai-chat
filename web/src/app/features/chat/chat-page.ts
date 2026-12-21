@@ -114,6 +114,8 @@ type ImageBlock =
 interface PendingReply {
   /** Geração de imagem (#126): o espaço da imagem no lugar do texto. */
   image: boolean;
+  /** Imagem gerada entregue (#126): o espaço fica até a mensagem chegar, sem salto. */
+  delivered: boolean;
   userContent: string;
   /** Imagem do envio em andamento (#83). */
   userImage: ImageInput | null;
@@ -813,6 +815,7 @@ export class ChatPage {
     this.clearFeedback();
     this.pending.set({
       image: false,
+      delivered: false,
       userContent: content,
       userImage: image,
       userMessageId: null,
@@ -893,6 +896,7 @@ export class ChatPage {
     this.clearFeedback();
     this.pending.set({
       image: true,
+      delivered: false,
       userContent: prompt,
       userImage: null,
       userMessageId: null,
@@ -930,6 +934,7 @@ export class ChatPage {
           if (event.type === 'start') started = event.conversationId;
           if (event.type === 'done' && event.image) {
             outcome.delivered = true;
+            this.pending.update((p) => p && { ...p, delivered: true });
             this.imageDelivered(startedIn() ?? conversationId, event.image.dailyFree);
           }
           this.onEvent(event);
