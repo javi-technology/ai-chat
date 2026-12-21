@@ -246,6 +246,78 @@ describe('ChatImage: imagem gerada (#126)', () => {
     expect(document.activeElement).toBe(thumbnail);
   });
 
+  describe('visualizador: foco preso e devolvido à miniatura', () => {
+    function tab(shiftKey = false): KeyboardEvent {
+      const event = new KeyboardEvent('keydown', {
+        key: 'Tab',
+        shiftKey,
+        bubbles: true,
+        cancelable: true,
+      });
+      (document.activeElement ?? document.body).dispatchEvent(event);
+      return event;
+    }
+
+    async function openViewer() {
+      const { root, update } = await render(inputs);
+      const thumbnail = query(root, 'button[aria-label="Abrir imagem em tamanho real"]');
+      thumbnail.focus();
+      thumbnail.click();
+      await update();
+      const dialog = query(root, 'dialog');
+      return {
+        root,
+        update,
+        thumbnail,
+        download: query(dialog, 'button[data-testid="download-image"]'),
+        close: query(dialog, 'button[aria-label="Fechar imagem"]'),
+      };
+    }
+
+    it('Tab no último ("Fechar") volta ao primeiro ("Baixar imagem"), sem sair do diálogo', async () => {
+      const { download, close } = await openViewer();
+      expect(document.activeElement).toBe(close);
+
+      const event = tab();
+
+      expect(event.defaultPrevented).toBe(true);
+      expect(document.activeElement).toBe(download);
+    });
+
+    it('Shift+Tab no primeiro ("Baixar imagem") vai ao último ("Fechar")', async () => {
+      const { download, close } = await openViewer();
+      download.focus();
+
+      const event = tab(true);
+
+      expect(event.defaultPrevented).toBe(true);
+      expect(document.activeElement).toBe(close);
+    });
+
+    it('com o foco fora do diálogo, Tab volta para ele', async () => {
+      const { download } = await openViewer();
+      const outside = document.createElement('button');
+      document.body.append(outside);
+      outside.focus();
+
+      const event = tab();
+
+      expect(event.defaultPrevented).toBe(true);
+      expect(document.activeElement).toBe(download);
+      outside.remove();
+    });
+
+    it('"Fechar" fecha e devolve o foco à miniatura', async () => {
+      const { root, update, thumbnail, close } = await openViewer();
+
+      close.click();
+      await update();
+
+      expect(root.querySelector('dialog')).toBeNull();
+      expect(document.activeElement).toBe(thumbnail);
+    });
+  });
+
   it('indisponível: "Tentar de novo" baixa outra vez e mostra a imagem', async () => {
     const generatedImage = vi
       .fn<() => Promise<GeneratedImageFile>>()
