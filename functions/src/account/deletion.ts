@@ -13,18 +13,22 @@ import { userImagesPrefix, type ImageStore } from '../storage/image-store';
 export const CONVERSATIONS = 'conversations';
 
 /**
- * `imageQuotas/{uid}`: a imagem grátis do dia do Free (#126). O chat grava
- * (`chat/image-requests.ts`); a exclusão apaga daqui.
+ * `imageQuotas/{uid}`: a imagem grátis do dia do Free (#126), gravada pelo chat
+ * (`chat/image-requests.ts`). Sobrevive à exclusão, como o marcador de
+ * franquia no ledger: o login não é apagado, quem se recadastra volta no mesmo
+ * uid e, sem ela, ganharia outra imagem grátis no mesmo dia. Não tem dado
+ * pessoal (pedido, dia, status e custo).
  */
 export const IMAGE_QUOTAS = 'imageQuotas';
 
 /**
  * Exclusão imediata e definitiva da conta no ai-chat (retenção da #6): apaga
- * `users/{uid}`, a carteira, as conversas, as mensagens e a cota de imagem
- * (#126); o ledger fica, sem conteúdo pessoal. O login **não** é apagado nem as sessões revogadas: o
- * Firebase Auth do `javitech-8797d` é compartilhado com outros apps (decisão
- * da #8), então só o web do ai-chat sai da conta (signOut local), e quem
- * voltar entra como usuário novo do ai-chat.
+ * `users/{uid}`, a carteira, as conversas e as mensagens; o ledger fica, sem
+ * conteúdo pessoal. A cota de imagem (`IMAGE_QUOTAS`) também fica. O login
+ * **não** é apagado nem as sessões revogadas: o Firebase Auth do
+ * `javitech-8797d` é compartilhado com outros apps (decisão da #8), então só o
+ * web do ai-chat sai da conta (signOut local), e quem voltar entra como
+ * usuário novo do ai-chat.
  * Idempotente: repetir depois de uma falha parcial conclui o que faltou, e a
  * rodada agendada (`completePendingDeletions`) faz o mesmo sozinha.
  */
@@ -53,7 +57,7 @@ export async function deleteAccount(
 
 /**
  * Cancela a assinatura, apaga as imagens geradas no Storage (#126), as
- * conversas, a cota de imagem do dia (#126) e, por último, o marcador.
+ * conversas e, por último, o marcador.
  */
 async function finishDeletion(
   db: Firestore,
@@ -67,7 +71,6 @@ async function finishDeletion(
   for (const conversation of conversations.docs) {
     await db.recursiveDelete(conversation.ref);
   }
-  await db.collection(IMAGE_QUOTAS).doc(uid).delete();
   await accountDeletionRef(db, uid).delete();
   logger.info('account.deleted', { uid, conversations: conversations.size });
 }

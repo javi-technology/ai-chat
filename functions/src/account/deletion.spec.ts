@@ -133,20 +133,17 @@ describe('DELETE /me', () => {
     expect(await store.read(theirs)).not.toBeNull();
   });
 
-  it('apaga a cota de imagem do usuário (imageQuotas/{uid}), e só a dele (#126)', async () => {
+  it('mantém a cota de imagem (imageQuotas/{uid}): recadastro no mesmo uid não ganha outra grátis (#126)', async () => {
     const uid = await seedUser();
-    const other = await seedUser();
     const quota = { requestId: 'r1', status: 'used', day: '2026-12-03' };
     await db.doc(`imageQuotas/${uid}`).set(quota);
-    await db.doc(`imageQuotas/${other}`).set(quota);
 
     const response = await request(createApp(deps()))
       .delete('/me')
       .set('Authorization', bearer(uid));
 
     expect(response.status).toBe(204);
-    expect(await exists(`imageQuotas/${uid}`)).toBe(false);
-    expect(await exists(`imageQuotas/${other}`)).toBe(true);
+    expect((await db.doc(`imageQuotas/${uid}`).get()).data()).toEqual(quota);
   });
 
   it('não mexe nos dados de outro usuário', async () => {
@@ -279,13 +276,15 @@ describe('exclusão que falha no meio', () => {
     expect(await store.read(path)).toBeNull();
   });
 
-  it('a rodada agendada também apaga a cota de imagem (#126)', async () => {
+  it('a rodada agendada também mantém a cota de imagem (#126)', async () => {
     const uid = await failedDeletion();
-    await db.doc(`imageQuotas/${uid}`).set({ requestId: 'r1', status: 'used', day: '2026-12-03' });
+    const quota = { requestId: 'r1', status: 'used', day: '2026-12-03' };
+    await db.doc(`imageQuotas/${uid}`).set(quota);
 
     await completePendingDeletions(db, { cancelSubscription: noSubscription, images: store });
 
-    expect(await exists(`imageQuotas/${uid}`)).toBe(false);
+    expect(await exists(`accountDeletions/${uid}`)).toBe(false);
+    expect((await db.doc(`imageQuotas/${uid}`).get()).data()).toEqual(quota);
   });
 
   it('a rodada agendada percorre os marcadores em páginas até o fim', async () => {
