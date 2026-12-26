@@ -1,4 +1,4 @@
-import { WriteBatch, type DocumentSnapshot } from 'firebase-admin/firestore';
+import { Timestamp, WriteBatch, type DocumentSnapshot } from 'firebase-admin/firestore';
 import { logger } from 'firebase-functions';
 import { MODELS_TIMEOUT_MS } from '../openrouter/models';
 import { testDb } from '../testing/firestore';
@@ -8,15 +8,15 @@ import { runModelSync, syncModels } from './sync';
 const db = testDb();
 const models = db.collection('models');
 
-/** Documento curado como a operação o cria (campos editoriais + preço antigo). */
+/** Documento curado como a operação o cria (preço antigo ≈ 7% abaixo do `item()`: entra sozinho). */
 function curated(overrides: Record<string, unknown> = {}) {
   return {
     openrouterId: 'openai/gpt-4o-mini',
     name: 'GPT-4o mini',
     tier: 'basic',
     contextTokens: 64_000,
-    promptNanoUsdPerMTokens: 100_000_000,
-    completionNanoUsdPerMTokens: 400_000_000,
+    promptNanoUsdPerMTokens: 140_000_000,
+    completionNanoUsdPerMTokens: 560_000_000,
     ...overrides,
   };
 }
@@ -372,7 +372,7 @@ describe('syncModels', () => {
       expect((await snapshot('gpt-4o-mini')).data()).toEqual(curated());
       expect((await snapshot('llama')).data()).toMatchObject({
         hidden: true,
-        promptNanoUsdPerMTokens: 100_000_000,
+        promptNanoUsdPerMTokens: 140_000_000,
       });
     });
   });
@@ -589,36 +589,83 @@ describe('syncModels: revisão do PR #88', () => {
   });
 });
 
-describe('syncModels: alerta de variação de preço (#134)', () => {
-  const PRICE_ALERT = 'catalog.sync_price_alert';
+describe('syncModels: alta de preço retida para revisão (#134)', () => {
+  const PENDING = 'pendingPriceIncreases';
   const config = db.doc('config/catalog');
+  const day1 = new Date('2027-01-10T06:00:00Z');
+  const day2 = new Date('2027-01-11T06:00:00Z');
 
-  /** Preços atuais do `curated()`: entrada US$ 0,10 e saída US$ 0,40 por milhão de tokens. */
+  /** Em vigor: entrada US$ 0,10 e saída US$ 0,40 por milhão de tokens. */
+  function stored(overrides: Record<string, unknown> = {}) {
+    return curated({
+      promptNanoUsdPerMTokens: 100_000_000,
+      completionNanoUsdPerMTokens: 400_000_000,
+      ...overrides,
+    });
+  }
+
+  /** Item da OpenRouter com os preços dados (USD por token). */
   function priced(prompt: string, completion = '0.0000004', extra: Record<string, unknown> = {}) {
     return item('openai/gpt-4o-mini', { pricing: { prompt, completion, ...extra } });
+  }
+
+  function sync(now: Date, ...data: unknown[]) {
+    return syncModels(db, { fetch: openrouter(...data), now: () => now });
+  }
+
+  async function model() {
+    return (await snapshot('gpt-4o-mini')).data() ?? {};
+  }
+
+  function pendingPrompt(nextNanoUsd: number, changePercent: number, detectedAt: Date) {
+    return {
+      promptNanoUsdPerMTokens: {
+        previousNanoUsd: 100_000_000,
+        nextNanoUsd,
+        changePercent,
+        detectedAt: Timestamp.fromDate(detectedAt),
+      },
+    };
   }
 
   function priceAlerts(): unknown[] {
     return vi
       .mocked(logger.warn)
-      .mock.calls.filter(([event]) => event === PRICE_ALERT)
+      .mock.calls.filter(([event]) => event === 'catalog.sync_price_alert')
       .map(([, fields]) => fields as unknown);
   }
 
   beforeEach(async () => {
     await config.delete();
+    await models.doc('gpt-4o-mini').set(stored());
   });
 
   afterAll(async () => {
     await config.delete();
   });
 
-  it('alta acima de 20%: registra modelo, preço antigo e novo, e o preço entra sozinho', async () => {
-    await models.doc('gpt-4o-mini').set(curated());
+  it.each([
+    ['abaixo do percentual', '0.000000119', 119_000_000],
+    ['de exatamente 20%', '0.00000012', 120_000_000],
+  ])('alta %s entra sozinha, sem alerta nem pendência', async (_caso, prompt, expected) => {
+    expect(await sync(day1, priced(prompt))).toMatchObject({ updated: 1, pendingReview: 0 });
 
-    const result = await syncModels(db, { fetch: openrouter(priced('0.00000015')) });
+    expect(await model()).toMatchObject({ promptNanoUsdPerMTokens: expected });
+    expect(await model()).not.toHaveProperty(PENDING);
+    expect(priceAlerts()).toEqual([]);
+  });
 
-    expect(result).toMatchObject({ kind: 'synced', updated: 1 });
+  it('alta acima de 20% fica retida: vale o preço anterior, com pendência e alerta', async () => {
+    const result = await sync(day1, priced('0.00000015', '0.00000044'));
+
+    expect(result).toMatchObject({ kind: 'synced', pendingReview: 1 });
+    expect(await model()).toMatchObject({
+      promptNanoUsdPerMTokens: 100_000_000,
+      // Os outros campos do mesmo modelo seguem sincronizados.
+      completionNanoUsdPerMTokens: 440_000_000,
+      contextTokens: 128_000,
+    });
+    expect((await model())[PENDING]).toEqual(pendingPrompt(150_000_000, 50, day1));
     expect(priceAlerts()).toEqual([
       {
         modelId: 'gpt-4o-mini',
@@ -630,97 +677,195 @@ describe('syncModels: alerta de variação de preço (#134)', () => {
             previousNanoUsd: 100_000_000,
             nextNanoUsd: 150_000_000,
             changePercent: 50,
+            held: true,
           },
         ],
       },
     ]);
-    expect((await snapshot('gpt-4o-mini')).get('promptNanoUsdPerMTokens')).toBe(150_000_000);
+    // O documento com pendência continua válido para o chat, no preço anterior.
+    expect((await readModel(db, 'gpt-4o-mini')).promptNanoUsdPerMTokens).toBe(100_000_000);
   });
 
-  it('queda acima de 20%: registra com a variação negativa', async () => {
-    await models.doc('gpt-4o-mini').set(curated());
+  it('pendente que se repete não é aplicado, regravado nem alertado de novo', async () => {
+    await sync(day1, priced('0.00000015'));
+    const before = await snapshot('gpt-4o-mini');
 
-    await syncModels(db, { fetch: openrouter(priced('0.00000007')) });
+    const result = await sync(day2, priced('0.00000015'));
 
-    expect(priceAlerts()).toMatchObject([
-      {
+    expect(result).toMatchObject({ updated: 0, unchanged: 1, pendingReview: 1 });
+    const after = await snapshot('gpt-4o-mini');
+    expect(after.updateTime).toEqual(before.updateTime);
+    expect(after.get('promptNanoUsdPerMTokens')).toBe(100_000_000);
+    expect(priceAlerts()).toHaveLength(1);
+  });
+
+  it('pendente que muda de valor é substituído, com data e alerta novos', async () => {
+    await sync(day1, priced('0.00000015'));
+
+    await sync(day2, priced('0.00000018'));
+
+    expect(await model()).toMatchObject({ promptNanoUsdPerMTokens: 100_000_000 });
+    expect((await model())[PENDING]).toEqual(pendingPrompt(180_000_000, 80, day2));
+    expect(priceAlerts()).toHaveLength(2);
+  });
+
+  describe('aprovação', () => {
+    beforeEach(async () => {
+      await sync(day1, priced('0.00000015'));
+      await models
+        .doc('gpt-4o-mini')
+        .update({ [`${PENDING}.promptNanoUsdPerMTokens.approved`]: true });
+      vi.mocked(logger.warn).mockClear();
+    });
+
+    it('o aprovado entra na sincronização seguinte e a pendência sai', async () => {
+      expect(await sync(day2, priced('0.00000015'))).toMatchObject({
+        updated: 1,
+        pendingReview: 0,
+      });
+
+      expect(await model()).toMatchObject({ promptNanoUsdPerMTokens: 150_000_000 });
+      expect(await model()).not.toHaveProperty(PENDING);
+      expect(priceAlerts()).toEqual([]);
+      expect(logger.info).toHaveBeenCalledWith('catalog.sync_price_approved', {
         modelId: 'gpt-4o-mini',
-        prices: [{ previousNanoUsd: 100_000_000, nextNanoUsd: 70_000_000, changePercent: -30 }],
-      },
-    ]);
+        fields: ['promptNanoUsdPerMTokens'],
+      });
+    });
+
+    it('vale para preço menor que o aprovado', async () => {
+      await sync(day2, priced('0.00000013'));
+
+      expect(await model()).toMatchObject({ promptNanoUsdPerMTokens: 130_000_000 });
+      expect(await model()).not.toHaveProperty(PENDING);
+    });
+
+    it('não vale para preço maior que o aprovado: volta a ficar pendente', async () => {
+      await sync(day2, priced('0.00000018'));
+
+      expect(await model()).toMatchObject({ promptNanoUsdPerMTokens: 100_000_000 });
+      expect((await model())[PENDING]).toEqual(pendingPrompt(180_000_000, 80, day2));
+      expect(priceAlerts()).toHaveLength(1);
+    });
+  });
+
+  it.each(['true', 1, false])('approved: %j não aprova', async (approved) => {
+    await sync(day1, priced('0.00000015'));
+    await models
+      .doc('gpt-4o-mini')
+      .update({ [`${PENDING}.promptNanoUsdPerMTokens.approved`]: approved });
+
+    await sync(day2, priced('0.00000015'));
+
+    expect(await model()).toMatchObject({ promptNanoUsdPerMTokens: 100_000_000 });
+    expect(await model()).toHaveProperty(PENDING);
+  });
+
+  it('queda acima de 20% entra normalmente, com alerta', async () => {
+    await sync(day1, priced('0.00000007'));
+
+    expect(await model()).toMatchObject({ promptNanoUsdPerMTokens: 70_000_000 });
+    expect(await model()).not.toHaveProperty(PENDING);
+    expect(priceAlerts()).toMatchObject([{ prices: [{ changePercent: -30, held: false }] }]);
   });
 
   it.each([
-    ['alta abaixo do percentual', '0.000000119'],
-    ['alta de exatamente 20%', '0.00000012'],
-    ['queda de exatamente 20%', '0.00000008'],
-    ['preço igual', '0.0000001'],
-  ])('não alerta: %s', async (_caso, prompt) => {
-    await models.doc('gpt-4o-mini').set(curated());
+    ['queda', '0.00000009', 90_000_000],
+    ['volta ao preço em vigor', '0.0000001', 100_000_000],
+    ['alta que caiu para dentro do percentual', '0.00000011', 110_000_000],
+  ])('%s descarta a pendência', async (_caso, prompt, expected) => {
+    await sync(day1, priced('0.00000015'));
 
-    expect(await syncModels(db, { fetch: openrouter(priced(prompt)) })).toMatchObject({
-      kind: 'synced',
+    await sync(day2, priced(prompt));
+
+    expect(await model()).toMatchObject({ promptNanoUsdPerMTokens: expected });
+    expect(await model()).not.toHaveProperty(PENDING);
+  });
+
+  describe('preço ausente não é zero', () => {
+    it('sem preço anterior, o novo entra sem pendência nem alerta', async () => {
+      await sync(day1, priced('0.0000001', '0.0000004', { image: '0.000217' }));
+
+      expect(await model()).toMatchObject({ imageNanoUsdPerImage: 217_000 });
+      expect(await model()).not.toHaveProperty(PENDING);
+      expect(priceAlerts()).toEqual([]);
     });
 
-    expect(priceAlerts()).toEqual([]);
-  });
+    it('preço que some da OpenRouter sai com a pendência, sem alerta novo', async () => {
+      await models.doc('gpt-4o-mini').update({ imageNanoUsdPerImage: 100_000 });
+      await sync(day1, priced('0.0000001', '0.0000004', { image: '0.0002' }));
+      expect(await model()).toHaveProperty([PENDING, 'imageNanoUsdPerImage']);
 
-  it.each([
-    ['sem preço antigo no documento', {}, { image: '0.000217' }],
-    ['preço que some da OpenRouter', { imageNanoUsdPerImage: 217_000 }, {}],
-  ])('preço ausente não é zero, não alerta: %s', async (_caso, stored, pricing) => {
-    await models.doc('gpt-4o-mini').set(curated(stored));
+      await sync(day2, priced('0.0000001'));
 
-    await syncModels(db, { fetch: openrouter(priced('0.0000001', '0.0000004', pricing)) });
-
-    expect(priceAlerts()).toEqual([]);
-  });
-
-  it('modelo que deixa de ser gratuito (preço 0) alerta, sem percentual', async () => {
-    await models.doc('gpt-4o-mini').set(curated({ promptNanoUsdPerMTokens: 0 }));
-
-    await syncModels(db, { fetch: openrouter(priced('0.0000001')) });
-
-    expect(priceAlerts()).toMatchObject([
-      { prices: [{ previousNanoUsd: 0, nextNanoUsd: 100_000_000, changePercent: null }] },
-    ]);
-  });
-
-  it('um log por modelo, com todos os preços que passaram do percentual', async () => {
-    await models.doc('a').set(curated({ imageNanoUsdPerImage: 100_000 }));
-    await models.doc('b').set(curated({ openrouterId: 'x/b' }));
-    await models.doc('c').set(curated({ openrouterId: 'x/c' }));
-
-    await syncModels(db, {
-      fetch: openrouter(
-        priced('0.0000002', '0.0000008', { image: '0.0002' }),
-        item('x/b', { pricing: { prompt: '0.0000001', completion: '0.0000006' } }),
-        item('x/c', { pricing: { prompt: '0.0000001', completion: '0.0000004' } }),
-      ),
+      expect(await model()).not.toHaveProperty('imageNanoUsdPerImage');
+      expect(await model()).not.toHaveProperty(PENDING);
+      expect(priceAlerts()).toHaveLength(1);
     });
 
-    expect(priceAlerts()).toMatchObject([
-      {
-        modelId: 'a',
-        prices: [
-          { field: 'promptNanoUsdPerMTokens' },
-          { field: 'completionNanoUsdPerMTokens' },
-          { field: 'imageNanoUsdPerImage' },
-        ],
-      },
-      { modelId: 'b', prices: [{ field: 'completionNanoUsdPerMTokens' }] },
-    ]);
+    it('item inválido da OpenRouter não mexe na pendência', async () => {
+      await models.doc('b').set(stored({ openrouterId: 'x/b' }));
+      await sync(day1, priced('0.00000015'), item('x/b'));
+      const before = await snapshot('gpt-4o-mini');
+
+      await sync(day2, priced('-1', '-1'), item('x/b'));
+
+      expect((await snapshot('gpt-4o-mini')).updateTime).toEqual(before.updateTime);
+    });
+  });
+
+  it('modelo que deixa de ser gratuito (preço 0) fica retido, sem percentual', async () => {
+    await models.doc('gpt-4o-mini').set(stored({ promptNanoUsdPerMTokens: 0 }));
+
+    await sync(day1, priced('0.0000001'));
+
+    expect(await model()).toMatchObject({
+      promptNanoUsdPerMTokens: 0,
+      [PENDING]: { promptNanoUsdPerMTokens: { previousNanoUsd: 0, changePercent: null } },
+    });
+  });
+
+  it('um alerta por modelo, com todos os preços que passaram do percentual', async () => {
+    await models.doc('gpt-4o-mini').update({ imageNanoUsdPerImage: 100_000 });
+    await models.doc('b').set(stored({ openrouterId: 'x/b' }));
+    await models.doc('c').set(stored({ openrouterId: 'x/c' }));
+
+    const result = await sync(
+      day1,
+      priced('0.0000002', '0.0000008', { image: '0.0002' }),
+      item('x/b', { pricing: { prompt: '0.0000001', completion: '0.0000006' } }),
+      item('x/c', { pricing: { prompt: '0.0000001', completion: '0.0000004' } }),
+    );
+
+    expect(result).toMatchObject({ pendingReview: 2 });
+    expect(priceAlerts()).toHaveLength(2);
+    expect(priceAlerts()).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          modelId: 'gpt-4o-mini',
+          prices: [
+            expect.objectContaining({ field: 'promptNanoUsdPerMTokens' }),
+            expect.objectContaining({ field: 'completionNanoUsdPerMTokens' }),
+            expect.objectContaining({ field: 'imageNanoUsdPerImage' }),
+          ],
+        }),
+        expect.objectContaining({
+          modelId: 'b',
+          prices: [expect.objectContaining({ field: 'completionNanoUsdPerMTokens' })],
+        }),
+      ]),
+    );
   });
 
   it('usa o percentual de config/catalog.priceAlertPercent', async () => {
     await config.set({ priceAlertPercent: 60 });
-    await models.doc('gpt-4o-mini').set(curated());
-
-    await syncModels(db, { fetch: openrouter(priced('0.00000015')) });
+    await sync(day1, priced('0.00000015'));
+    expect(await model()).toMatchObject({ promptNanoUsdPerMTokens: 150_000_000 });
     expect(priceAlerts()).toEqual([]);
 
     await config.set({ priceAlertPercent: 5 });
-    await syncModels(db, { fetch: openrouter(priced('0.00000016')) });
+    await sync(day2, priced('0.00000016'));
+    expect(await model()).toMatchObject({ promptNanoUsdPerMTokens: 150_000_000 });
     expect(priceAlerts()).toMatchObject([{ thresholdPercent: 5 }]);
   });
 
@@ -728,24 +873,20 @@ describe('syncModels: alerta de variação de preço (#134)', () => {
     'percentual inválido (%j): avisa e usa o padrão de 20',
     async (priceAlertPercent) => {
       await config.set({ priceAlertPercent });
-      await models.doc('gpt-4o-mini').set(curated());
 
-      await syncModels(db, { fetch: openrouter(priced('0.00000015')) });
+      await sync(day1, priced('0.00000015'));
 
       expect(logger.warn).toHaveBeenCalledWith('catalog.config_default', { reason: 'invalid' });
       expect(priceAlerts()).toMatchObject([{ thresholdPercent: 20 }]);
     },
   );
 
-  it('não alerta quando a gravação falha: o preço novo não entrou', async () => {
-    await models.doc('gpt-4o-mini').set(curated());
+  it('não alerta quando a gravação falha', async () => {
     vi.spyOn(WriteBatch.prototype, 'commit').mockRejectedValue(
       Object.assign(new Error('indisponível'), { code: 14 }),
     );
 
-    expect(await syncModels(db, { fetch: openrouter(priced('0.00000015')) })).toMatchObject({
-      kind: 'failed',
-    });
+    expect(await sync(day1, priced('0.00000015'))).toMatchObject({ kind: 'failed' });
 
     expect(priceAlerts()).toEqual([]);
   });
