@@ -8,7 +8,14 @@ import {
   serviceUnavailableError,
   type HttpError,
 } from '../errors';
-import { knownErrorCode, knownErrorType, knownProvider, knownStatus } from './error-vocabulary';
+import {
+  isSpendLimit,
+  knownErrorCode,
+  knownErrorType,
+  knownLimitSource,
+  knownProvider,
+  knownStatus,
+} from './error-vocabulary';
 import { providerPreference, reasoningPreference, type Tier } from './provider';
 
 const CHAT_URL = 'https://openrouter.ai/api/v1/chat/completions';
@@ -84,11 +91,13 @@ export interface UpstreamErrorDetail {
   provider: string | null;
   errorCode: string | number | null;
   errorType: string | null;
+  /** `metadata.limit_source`: o limite que recusou o pedido (#11). */
+  limitSource: string | null;
 }
 
 interface RawError {
   code?: unknown;
-  metadata?: { error_type?: unknown; provider_name?: unknown } | null;
+  metadata?: { error_type?: unknown; provider_name?: unknown; limit_source?: unknown } | null;
 }
 
 /** Lê só os campos da lista fechada; `raw` é o corpo de erro ou o evento SSE. */
@@ -99,6 +108,7 @@ function toErrorDetail(raw: unknown): UpstreamErrorDetail {
     provider: knownProvider(error?.metadata?.provider_name ?? body?.provider),
     errorCode: knownErrorCode(error?.code),
     errorType: knownErrorType(error?.metadata?.error_type),
+    limitSource: knownLimitSource(error?.metadata?.limit_source),
   };
 }
 
@@ -155,7 +165,21 @@ export function logUpstreamError(
   });
 }
 
-export function upstreamError(status: number): HttpError {
+/**
+ * Erro de negócio para a recusa da OpenRouter. O `403` serve à moderação e ao
+ * limite de gasto; só o `limit_source` do corpo os separa (#11). Sem ele
+ * (corpo ilegível ou valor desconhecido), vale o status.
+ */
+export function upstreamError(
+  status: number,
+  { limitSource }: UpstreamErrorDetail,
+  requestId: string,
+): HttpError {
+  // Limite da chave, do workspace ou do guardrail: derruba todos até virar ou subir.
+  if ((status === 402 || status === 403) && isSpendLimit(limitSource)) {
+    logger.error('openrouter.spend_limit_reached', { requestId, status, limitSource });
+    return serviceUnavailableError();
+  }
   // Moderação da OpenRouter ou do provedor (bloco 6).
   if (status === 403) return contentBlockedError();
   // Crédito da conta da OpenRouter acabou: derruba todos (bloco 8).
@@ -195,7 +219,7 @@ export async function openChatStream(
     const { status } = response;
     const detail = await readErrorDetail(response);
     logUpstreamError({ requestId, phase: 'open', status, model: body.model }, detail);
-    throw upstreamError(status);
+    throw upstreamError(status, detail, requestId);
   }
   return response.body;
 }

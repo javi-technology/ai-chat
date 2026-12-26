@@ -267,6 +267,87 @@ describe('openChatStream', () => {
     expect(failure).toMatchObject({ status, code });
   });
 
+  describe('limite de gasto da OpenRouter (#11)', () => {
+    /** Corpo no formato da doc de limites; a mensagem traz valores que não podem ir ao log. */
+    function limitBody(status: number, limitSource?: unknown) {
+      return JSON.stringify({
+        error: {
+          code: status,
+          message: 'Limit exceeded. $52.00 of $50.00 used',
+          metadata: {
+            ...(limitSource === undefined ? {} : { limit_source: limitSource }),
+            remedy_hint: 'TEXTO',
+            limit_usd: 50,
+            spend_usd: 52,
+          },
+        },
+      });
+    }
+
+    async function refuse(status: number, body: string) {
+      const error = vi.spyOn(logger, 'error');
+      const { failure, logged } = await failWith(new Response(body, { status }));
+      return { failure, logged, errors: error.mock.calls };
+    }
+
+    it.each(
+      [402, 403].flatMap((status) =>
+        ['openrouter_key_limit', 'openrouter_workspace_budget', 'openrouter_guardrail_budget'].map(
+          (source) => [status, source] as const,
+        ),
+      ),
+    )('%i com %s: SERVICE_UNAVAILABLE e log próprio, sem os valores', async (status, source) => {
+      const { failure, logged, errors } = await refuse(status, limitBody(status, source));
+
+      expect(failure).toMatchObject({ status: 503, code: 'SERVICE_UNAVAILABLE' });
+      expect(errors).toEqual([
+        ['openrouter.spend_limit_reached', { requestId: 'req-1', status, limitSource: source }],
+      ]);
+      const text = JSON.stringify([logged, errors]);
+      for (const leaked of ['TEXTO', '52', '$50']) expect(text).not.toContain(leaked);
+    });
+
+    it.each([
+      ['sem limit_source', limitBody(403)],
+      ['com limit_source desconhecido', limitBody(403, 'maria_souza')],
+      ['com corpo ilegível', '<html>erro</html>'],
+      [
+        'de moderação',
+        JSON.stringify({
+          error: {
+            code: 403,
+            message: 'flagged',
+            metadata: { error_type: 'content_policy_violation', reasons: ['x'] },
+          },
+        }),
+      ],
+    ])('403 %s: segue CONTENT_BLOCKED, sem log de limite', async (_name, body) => {
+      const { failure, logged, errors } = await refuse(403, body);
+
+      expect(failure).toMatchObject({ status: 422, code: 'CONTENT_BLOCKED' });
+      expect(errors).toEqual([]);
+      expect(JSON.stringify(logged)).not.toContain('maria_souza');
+    });
+
+    it.each([
+      ['de saldo da conta', limitBody(402, 'openrouter_credits')],
+      ['sem limit_source', limitBody(402)],
+      ['com corpo ilegível', '<html>erro</html>'],
+    ])('402 %s: segue como falta de crédito', async (_name, body) => {
+      const { failure, errors } = await refuse(402, body);
+
+      expect(failure).toMatchObject({ status: 503, code: 'SERVICE_UNAVAILABLE' });
+      expect(errors).toEqual([['openrouter.out_of_credits']]);
+    });
+
+    it('limit_source em outro status não muda o erro', async () => {
+      const { failure, errors } = await refuse(429, limitBody(429, 'openrouter_key_limit'));
+
+      expect(failure).toMatchObject({ code: 'MODEL_UNAVAILABLE' });
+      expect(errors).toEqual([]);
+    });
+  });
+
   it('falha de rede vira 503 MODEL_UNAVAILABLE e loga a causa', async () => {
     const warn = vi.spyOn(logger, 'warn').mockImplementation(() => undefined);
     const fetchFn = vi.fn<typeof fetch>().mockRejectedValue(
@@ -411,6 +492,7 @@ describe('readChatStream', () => {
       provider: 'other',
       errorCode: 'other',
       errorType: 'other',
+      limitSource: null,
     });
   });
 

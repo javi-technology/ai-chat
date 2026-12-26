@@ -213,6 +213,7 @@ Erros do envio (#104), sempre com `requestId`:
 | Evento | Quando | Campos |
 | --- | --- | --- |
 | `openrouter.upstream_error` | a OpenRouter recusou (`phase: 'open'`) ou mandou erro no SSE (`phase: 'stream'`) | `phase`, `status` (HTTP), `model`, `provider`, `errorCode`, `errorType` |
+| `openrouter.spend_limit_reached` (nível `error`, #11) | `402` ou `403` por limite de gasto da chave, do workspace ou do guardrail na OpenRouter; o usuário recebe `SERVICE_UNAVAILABLE`, não `CONTENT_BLOCKED` | `status`, `limitSource` |
 | `openrouter.network_error` | falha de rede ao abrir | `model`, `errorName`, `errorCode` |
 | `chat.open_failed` | outra falha entre a reserva e o início do stream | `errorName`, `errorCode` |
 | `chat.stream_failed` | a leitura do stream quebrou sem o cliente sair | `errorName`, `errorCode` |
