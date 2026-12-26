@@ -160,6 +160,17 @@ PLAN_UNAVAILABLE`/`MODEL_UNAVAILABLE`. No emulador, `npm run seed:emulator
   `web/src/app/features/chat/brand-icon/` (lobe-icons, MIT; ver README).
   Nos testes, o `seedChat` põe o modelo novo como o `gpt` do plano; teste com
   Pro também precisa gravar `plans/plus`, que o emulador guarda entre arquivos.
+- **Modelo reserva (desde a #131)**: o envio manda até 2 alternativas em
+  `models` (`fallbackCandidates`, `functions/src/chat/fallback-models.ts`:
+  ordem e filtros). O `reserve` tira as que não cabem no saldo, bloqueia o mais
+  caro e grava `fallbacks` na reserva; o `settle` absorve a política no preço de
+  quem respondeu. Compare o modelo servido só por `isServedBy`
+  (`functions/src/openrouter/served-model.ts`), porque a OpenRouter acrescenta a
+  data da versão ao slug. A troca vai em `fallback` (marcas) na mensagem e no
+  `done`. Nos testes, dois modelos da mesma faixa no plano já geram `models` e
+  mudam o valor bloqueado. O `402` de orçamento em voo
+  (`openrouter_in_flight_budget`) é `503 SERVICE_BUSY`, nunca
+  `openrouter.out_of_credits`.
 - **Sincronização do catálogo (desde a #86)**: `sincronizarModelos`
   (`onSchedule` às 03:00 de `America/Sao_Paulo`, `maxInstances: 1`) chama
   `runModelSync` (`functions/src/catalog/sync.ts`), que lê o

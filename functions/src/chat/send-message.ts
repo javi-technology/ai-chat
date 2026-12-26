@@ -8,6 +8,7 @@ import {
   MAX_MESSAGE_CHARS,
   sendMessageRequestSchema,
   withImageMarkers,
+  type ModelFallback,
   type SendMessageRequest,
   type StreamEvent,
 } from '@ai-chat/shared';
@@ -45,6 +46,7 @@ import {
   type ChatUsage,
 } from '../openrouter/chat';
 import { allowsReasoning, type Tier } from '../openrouter/provider';
+import { isServedBy } from '../openrouter/served-model';
 import { checkInputUnitLimit } from '../safety/context-limit';
 import { inspectInput, inspectOutput, type SafetyDeps } from '../safety/guard';
 import { GENERATOR_POLICY } from '../safety/policy';
@@ -67,6 +69,7 @@ import {
   type ActiveModels,
 } from './active-models';
 import { ensureAllowance, ensureFreeQuota } from './allowance';
+import { fallbackCandidates } from './fallback-models';
 
 export interface SendMessageDeps extends SafetyDeps {
   db: Firestore;
@@ -217,6 +220,42 @@ function warnReasoningInLowTier(
 }
 
 /**
+ * Troca de modelo a avisar (#131), pela marca em que cada um aparece no
+ * seletor. `null` quando respondeu o pedido ou quando não dá para afirmar a
+ * troca: sem o modelo na resposta, ou com um que não foi mandado (só log).
+ */
+function detectFallback(
+  requestId: string,
+  model: CatalogEntry,
+  fallbacks: readonly CatalogEntry[],
+  active: ActiveModels,
+  servedModel: string | null,
+): ModelFallback | null {
+  if (fallbacks.length === 0 || servedModel === null) return null;
+  if (isServedBy(servedModel, model.openrouterId)) return null;
+  const served = fallbacks.find((entry) => isServedBy(servedModel, entry.openrouterId));
+  if (!served) {
+    logger.warn('openrouter.served_model_unrecognized', {
+      requestId,
+      model: model.openrouterId,
+      servedModel,
+    });
+    return null;
+  }
+  logger.info('openrouter.fallback_used', {
+    requestId,
+    model: model.openrouterId,
+    servedModel: served.openrouterId,
+  });
+  const brandOf = (id: string) => active.models.find((item) => item.id === id)?.brand;
+  const brands = { requested: brandOf(model.id), served: brandOf(served.id) };
+  // Os dois saíram de `active.models`; a checagem é só para o tipo.
+  return brands.requested && brands.served
+    ? { requested: brands.requested, served: brands.served }
+    : null;
+}
+
+/**
  * Fecha o custo da mensagem depois do stream. Com `usage`, acerta na hora;
  * sem ele (abort, erro, stream sem usage), deixa `pending_cost` com o
  * `generationId` para a reconciliação. Sem `generationId` não há o que
@@ -350,26 +389,44 @@ export function sendMessage({
     const input = await inspectInput(safetyDeps, { ...stageRequest, signal: upstream.signal });
     if (input === 'aborted' || clientGone()) return;
 
-    const key = { uid, requestId: body.requestId };
-    await reserve(db, {
-      ...(freeQuota ? { freeQuota } : {}),
-      ...key,
-      planId,
+    // Modelos reserva (#131): a reserva escolhe os que cabem no saldo.
+    const candidates = fallbackCandidates({
+      model,
+      models: await listModels(db),
+      allowedIds: activeModelIds(active),
+      inputTokens,
+      contextTokens: inputTokens + policyTokens,
+      maxTokens: limits.maxTokens,
+      images,
+    });
+    /** Pior caso cobrado do usuário e parte absorvida, no preço do modelo. */
+    const costsOf = (entry: CatalogEntry) => ({
       worstCaseNanoUsd: worstCaseNanoUsd({
         inputTokens,
         maxTokens: limits.maxTokens,
-        models: [modelPrice(model)],
+        models: [modelPrice(entry)],
         images,
       }),
       absorbedNanoUsd: worstCaseNanoUsd({
         inputTokens: policyTokens,
         maxTokens: 0,
-        models: [modelPrice(model)],
+        models: [modelPrice(entry)],
       }),
+    });
+
+    const key = { uid, requestId: body.requestId };
+    const reservation = await reserve(db, {
+      ...(freeQuota ? { freeQuota } : {}),
+      ...key,
+      planId,
+      ...costsOf(model),
+      fallbacks: candidates.map((entry) => ({ model: entry.openrouterId, ...costsOf(entry) })),
       alternatives: () => alternativesFor(db, limits, active, inputTokens, images),
       topupAvailable: billingEnabled(),
       now: now(),
     });
+    const reserved = new Set(reservation.fallbacks?.map((item) => item.model));
+    const fallbacks = candidates.filter((entry) => reserved.has(entry.openrouterId));
     // Ninguém mais ouve: devolve o bloqueio sem gerar custo na OpenRouter.
     if (clientGone()) {
       await releaseReservation(db, { ...key, now: now() });
@@ -382,6 +439,7 @@ export function sendMessage({
       stream = await openChatStream(
         chatCompletionBody({
           model: model.openrouterId,
+          fallbacks: fallbacks.map((entry) => entry.openrouterId),
           tier: model.tier,
           maxTokens: limits.maxTokens,
           messages: [{ role: 'system', content: GENERATOR_POLICY }, ...context],
@@ -513,6 +571,9 @@ export function sendMessage({
           );
     const aborted = outcome.aborted || decision?.kind === 'aborted';
     const deliver = decision?.kind === 'deliver';
+    const fallback = detectFallback(key.requestId, model, fallbacks, active, outcome.servedModel);
+    // O aviso acompanha uma resposta entregue; retida ou vazia, não há o que avisar.
+    const notice = deliver && outcome.text !== '' && fallback ? { fallback } : {};
     const status: StoredMessage['status'] = aborted
       ? 'interrupted'
       : deliver
@@ -531,6 +592,7 @@ export function sendMessage({
           requestId: body.requestId,
           modelId: model.id,
           servedModel: outcome.servedModel,
+          ...notice,
         },
         now(),
       );
@@ -561,6 +623,7 @@ export function sendMessage({
       writeEvent(res, {
         type: 'done',
         emptyResponse: outcome.finishReason === 'length' && outcome.text === '',
+        ...notice,
       });
     }
     res.end();

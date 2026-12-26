@@ -1,4 +1,4 @@
-import type { CatalogModel } from '@ai-chat/shared';
+import { BRAND_LABELS, type CatalogModel, type ModelFallback } from '@ai-chat/shared';
 import { ApiRequestError } from '../../core/api/account-api';
 
 const MICROPOINTS_PER_POINT = 1_000_000;
@@ -98,7 +98,16 @@ export function formatDate(date: Date): string {
   return SAO_PAULO_DATE.format(date);
 }
 
+/** Aviso de que outro modelo respondeu no lugar do escolhido (#131), só pela marca. */
+export function fallbackNotice({ requested, served }: ModelFallback): string {
+  const chosen = BRAND_LABELS[requested];
+  const answer = served === requested ? `de outro modelo ${chosen}` : `do ${BRAND_LABELS[served]}`;
+  return `O modelo que você escolheu (${chosen}) não respondeu. Esta resposta é ${answer} e foi cobrada pelo preço dele.`;
+}
+
 const UNAVAILABLE = 'O chat está indisponível no momento. Tente de novo em alguns minutos.';
+const SERVICE_BUSY =
+  'O chat está com muitos pedidos agora. Espere alguns segundos e tente de novo.';
 const MODEL_UNAVAILABLE = 'Este modelo está indisponível no momento. Escolha outro modelo.';
 const MODEL_NOT_IN_PLAN =
   'Os modelos disponíveis mudaram com o seu saldo. Escolha um e envie de novo.';
@@ -145,6 +154,7 @@ export function chatErrorMessage(error: unknown, modelNames: ReadonlyMap<string,
     return insufficientBalanceText(error, modelNames);
   }
   if (error.code === 'MODEL_UNAVAILABLE') return MODEL_UNAVAILABLE;
+  if (error.code === 'SERVICE_BUSY') return SERVICE_BUSY;
   if (error.code === 'MODEL_NOT_IN_PLAN') return MODEL_NOT_IN_PLAN;
   if (error.code === 'SAFETY_UNAVAILABLE') return SAFETY_UNAVAILABLE;
   if (error.code === 'NETWORK_ERROR' || (error.status >= 400 && error.status < 500)) {

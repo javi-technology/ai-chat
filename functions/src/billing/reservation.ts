@@ -33,6 +33,12 @@ export interface Reservation {
    * do bloqueio e descontado do débito no acerto. Ausente quando zero.
    */
   absorbedNanoUsd?: number;
+  /**
+   * Modelos reserva mandados à OpenRouter, em ordem (#131), com a parte
+   * absorvida no preço de cada um: o acerto usa a do que respondeu. Ausente
+   * sem reserva.
+   */
+  fallbacks?: { model: string; absorbedNanoUsd: number }[];
   conversionRateId: string;
   pointsPerUsd: number;
   status: ReservationStatus;
@@ -71,6 +77,19 @@ export async function readReservationInTransaction(
   return doc.exists ? (doc.data() as Reservation) : null;
 }
 
+/** Modelo reserva candidato (#131). */
+export interface ReservationFallback {
+  /** Slug da OpenRouter. */
+  model: string;
+  /** Pior caso desta mensagem no preço dele, cobrado do usuário. */
+  worstCaseNanoUsd: number;
+  /** Parte absorvida pelo produto no preço dele. */
+  absorbedNanoUsd: number;
+}
+
+/** Modelos reserva por envio, além do pedido (#131). */
+const MAX_FALLBACKS = 2;
+
 export interface Alternative {
   modelId: string;
   worstCaseNanoUsd: number;
@@ -85,6 +104,12 @@ export interface ReservationInput {
   worstCaseNanoUsd: number;
   /** Custo que o produto absorve; não entra no bloqueio (ver `Reservation`). */
   absorbedNanoUsd?: number;
+  /**
+   * Candidatos a modelo reserva, em ordem (#131). Entram os `MAX_FALLBACKS`
+   * primeiros que cabem no saldo; os outros saem da lista, sem `402`. O
+   * bloqueio é o do mais caro entre o pedido e os que entraram.
+   */
+  fallbacks?: readonly ReservationFallback[];
   /**
    * Modelos liberados no plano, para sugerir os que o saldo cobre. Como
    * função, só é chamada no caminho do `402` (fora da transação).
@@ -198,17 +223,31 @@ async function reserveInTransaction(db: Firestore, input: ReservationInput): Pro
     const paid = availableBalance(wallet);
     const quota = Math.max(freeQuotaBalance(wallet), 0);
     const freeQuotaAllowed = input.freeQuota?.modelAllowed === true;
-    if (worstCase > paid + (freeQuotaAllowed ? quota : 0)) {
+    const budget = paid + (freeQuotaAllowed ? quota : 0);
+    if (worstCase > budget) {
       throw new Shortfall(paid, quota, rate.pointsPerUsd);
     }
+    const fallbacks = (input.fallbacks ?? [])
+      .filter((f) => nanoUsdToMicropoints(f.worstCaseNanoUsd, rate.pointsPerUsd) <= budget)
+      .slice(0, MAX_FALLBACKS);
+    const highestNanoUsd = Math.max(
+      input.worstCaseNanoUsd,
+      ...fallbacks.map((f) => f.worstCaseNanoUsd),
+    );
+    const held = nanoUsdToMicropoints(highestNanoUsd, rate.pointsPerUsd);
 
     const reservation: Reservation = {
       uid,
       requestId,
       planId: input.planId,
-      heldMicropoints: worstCase,
-      worstCaseNanoUsd: input.worstCaseNanoUsd,
+      heldMicropoints: held,
+      worstCaseNanoUsd: highestNanoUsd,
       ...(input.absorbedNanoUsd ? { absorbedNanoUsd: input.absorbedNanoUsd } : {}),
+      ...(fallbacks.length > 0
+        ? {
+            fallbacks: fallbacks.map(({ model, absorbedNanoUsd }) => ({ model, absorbedNanoUsd })),
+          }
+        : {}),
       ...rate,
       status: 'open',
       generationId: null,
@@ -223,7 +262,7 @@ async function reserveInTransaction(db: Firestore, input: ReservationInput): Pro
     });
     writeWallet(tx, db, uid, {
       ...wallet,
-      heldMicropoints: wallet.heldMicropoints + worstCase,
+      heldMicropoints: wallet.heldMicropoints + held,
     });
     return reservation;
   });

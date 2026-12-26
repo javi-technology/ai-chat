@@ -54,6 +54,23 @@ describe('toMessage', () => {
   });
 });
 
+describe('toMessage: outro modelo respondeu (#131)', () => {
+  const base = { role: 'assistant', content: 'Oi', status: 'complete' };
+
+  it('lê as marcas do modelo pedido e do que respondeu', () => {
+    const fallback = { requested: 'gpt', served: 'claude' };
+    expect(toMessage('m1', { ...base, fallback })?.fallback).toEqual(fallback);
+  });
+
+  it('fora do formato ou ausente, a mensagem aparece sem o aviso', () => {
+    expect(toMessage('m1', base)).not.toHaveProperty('fallback');
+    expect(toMessage('m1', { ...base, fallback: { requested: 'gpt', served: 'outra' } })).toEqual({
+      id: 'm1',
+      ...base,
+    });
+  });
+});
+
 describe('toMessage: imagem gerada (#126)', () => {
   it('marca o anexo da resposta com source "generated" como imagem gerada', () => {
     expect(

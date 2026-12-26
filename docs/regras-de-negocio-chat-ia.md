@@ -178,8 +178,8 @@ Cada uma tem custo próprio: upload de arquivos e imagens, busca na web, geraç�
 
 - [ ] Saldo da OpenRouter: alerta, recarga automática e o que acontece se zerar (todos os usuários caem juntos).
   - **Decisão:**
-- [ ] Fallback quando um provedor ou modelo fica indisponível.
-  - **Decisão:**
+- [x] Fallback quando um provedor ou modelo fica indisponível.
+  - **Decisão (#131):** a troca de provedor é da OpenRouter. Para o modelo, o envio leva até 2 reservas que o usuário já acessa, da mesma faixa, com contexto e visão quando precisar. A reserva pode custar um pouco mais que o escolhido; o usuário paga o custo do modelo que respondeu, e a tela avisa a troca. Reserva que não cabe no saldo fica de fora, sem recusar a mensagem. Sempre com ZDR e sem coleta de dados.
 - [ ] Mudança de preço dos modelos: como repassar sem quebrar a margem.
   - **Decisão:**
 - [ ] Limite de gasto diário global, como freio de emergência.

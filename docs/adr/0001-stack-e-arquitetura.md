@@ -530,7 +530,8 @@ só se confirma ao criar o site (`firebase hosting:sites:create ai-chat`).
   `flush` por chunk e teste em produção antes de liberar.
 - **Indisponibilidade de modelo:** erro antes do primeiro token libera a
   reserva e devolve `code: 'MODEL_UNAVAILABLE'` com sugestão de outro modelo
-  da mesma faixa; fallback automático depende do bloco 8.
+  da mesma faixa. Desde a #131, antes disso a OpenRouter tenta até 2 modelos
+  reserva (`models`).
 - **Cancelamento na OpenRouter:** nem todo provedor para de gerar ao abortar;
   nesses a OpenRouter cobra a resposta inteira (item 1 de "Decididas mais
   tarde").

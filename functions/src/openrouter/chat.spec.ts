@@ -25,6 +25,16 @@ describe('chatCompletionBody', () => {
     });
   });
 
+  it('leva as alternativas em models, depois do modelo pedido (#131)', () => {
+    const input = { model: 'm', tier: 'basic' as const, maxTokens: 10, messages: [] };
+    expect(chatCompletionBody({ ...input, fallbacks: ['a', 'b'] })).toMatchObject({
+      model: 'm',
+      models: ['a', 'b'],
+      provider: { zdr: true, data_collection: 'deny' },
+    });
+    expect(chatCompletionBody({ ...input, fallbacks: [] })).not.toHaveProperty('models');
+  });
+
   it('mensagem com imagem vira content multimodal (texto + image_url) da OpenRouter (#83)', () => {
     const image = 'data:image/jpeg;base64,/9j/4AAQ';
     const body = chatCompletionBody({
@@ -242,6 +252,60 @@ describe('openChatStream', () => {
     expect(new Headers(init?.headers).get('Authorization')).toBe('Bearer sk-test');
     expect(JSON.parse(init?.body as string)).toEqual(body);
   });
+
+  it('402 de orçamento em voo é passageiro: SERVICE_BUSY e log próprio (#131)', async () => {
+    const warn = vi.spyOn(logger, 'warn').mockImplementation(() => undefined);
+    const error = vi.spyOn(logger, 'error').mockImplementation(() => undefined);
+    const failure: unknown = await openChatStream(body, {
+      apiKey: 'k',
+      requestId: 'req-1',
+      fetch: vi.fn<typeof fetch>().mockResolvedValue(
+        new Response(
+          JSON.stringify({
+            error: {
+              code: 402,
+              message: 'TEXTO',
+              metadata: { limit_source: 'openrouter_in_flight_budget', remedy_hint: 'TEXTO' },
+            },
+          }),
+          { status: 402 },
+        ),
+      ),
+      signal: new AbortController().signal,
+    }).catch((e: unknown) => e);
+
+    expect(failure).toMatchObject({ status: 503, code: 'SERVICE_BUSY' });
+    expect(warn).toHaveBeenCalledWith('openrouter.in_flight_budget', {
+      requestId: 'req-1',
+      status: 402,
+    });
+    expect(error).not.toHaveBeenCalled();
+    expect(JSON.stringify(warn.mock.calls)).not.toContain('TEXTO');
+  });
+
+  it.each(['openrouter_credits', 'valor-novo', undefined])(
+    '402 com limit_source %s segue como falta de crédito',
+    async (limitSource) => {
+      vi.spyOn(logger, 'warn').mockImplementation(() => undefined);
+      const error = vi.spyOn(logger, 'error').mockImplementation(() => undefined);
+      const failure: unknown = await openChatStream(body, {
+        apiKey: 'k',
+        requestId: 'req-1',
+        fetch: vi
+          .fn<typeof fetch>()
+          .mockResolvedValue(
+            new Response(
+              JSON.stringify({ error: { code: 402, metadata: { limit_source: limitSource } } }),
+              { status: 402 },
+            ),
+          ),
+        signal: new AbortController().signal,
+      }).catch((e: unknown) => e);
+
+      expect(failure).toMatchObject({ code: 'SERVICE_UNAVAILABLE' });
+      expect(error).toHaveBeenCalledWith('openrouter.out_of_credits');
+    },
+  );
 
   it.each([
     [403, 422, 'CONTENT_BLOCKED'],
