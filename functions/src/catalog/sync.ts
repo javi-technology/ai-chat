@@ -8,13 +8,7 @@ import {
 import { logger } from 'firebase-functions';
 import { fetchOpenRouterModels, type OpenRouterModel } from '../openrouter/models';
 import { fetchZdrModelIds } from '../openrouter/zdr';
-import {
-  PENDING_PRICES_FIELD,
-  readPriceAlertPercent,
-  reviewPrices,
-  type PriceChange,
-  type PriceReview,
-} from './price-review';
+import { priceChangesAbove, readPriceAlertPercent, type PriceChange } from './price-alert';
 
 /** Campos que a sincronização copia da OpenRouter; o resto do documento é editorial. */
 const SYNCED_FIELDS = [
@@ -38,8 +32,6 @@ export interface SyncSummary {
   unchanged: number;
   /** Curados cujo item veio inválido da OpenRouter (ficam intactos). */
   invalid: number;
-  /** Modelos com alta de preço retida, à espera de revisão (#134). */
-  pendingReview: number;
   /** Modelos da OpenRouter fora da curadoria (só log, nunca criados). */
   uncurated: number;
   /**
@@ -68,8 +60,6 @@ export type SyncResult =
 
 export interface SyncOptions {
   fetch?: typeof fetch;
-  /** Relógio da data da pendência de preço; injetado nos testes. */
-  now?: () => Date;
 }
 
 /**
@@ -87,9 +77,8 @@ export interface SyncOptions {
  * - Qualquer falha da API não grava nada: o catálogo fica como estava e a
  *   próxima execução tenta de novo. A escrita é um lote único, com
  *   precondição de `updateTime`: documento editado no meio derruba o lote.
- * - Alta de preço acima do percentual configurado não entra: fica em
- *   `pendingPriceIncreases` até ser aprovada (`price-review.ts`, #134). Alta
- *   menor e queda entram sozinhas.
+ * - O preço novo entra sozinho; variação acima do percentual configurado gera
+ *   um `catalog.sync_price_alert` por modelo, só depois da gravação (#134).
  */
 export async function syncModels(db: Firestore, options: SyncOptions = {}): Promise<SyncResult> {
   const docs = (await db.collection('models').get()).docs.filter(
@@ -102,7 +91,6 @@ export async function syncModels(db: Firestore, options: SyncOptions = {}): Prom
     shown: 0,
     unchanged: 0,
     invalid: 0,
-    pendingReview: 0,
     uncurated: 0,
     zdr: 'unavailable',
   };
@@ -135,9 +123,7 @@ export async function syncModels(db: Firestore, options: SyncOptions = {}): Prom
   summary.zdr = zdr === null ? 'unavailable' : 'checked';
   const withoutZdr: string[] = [];
   const thresholdPercent = await readPriceAlertPercent(db);
-  const now = options.now?.() ?? new Date();
   const priceAlerts: { modelId: string; openrouterId: string; prices: PriceChange[] }[] = [];
-  const priceApprovals: { modelId: string; fields: string[] }[] = [];
 
   const batch = db.batch();
   let writes = 0;
@@ -152,20 +138,9 @@ export async function syncModels(db: Firestore, options: SyncOptions = {}): Prom
     // `null`: lista de ZDR indisponível; o `hidden` fica como está.
     const hasZdr = zdr === null ? null : zdr.has(openrouterId);
     if (model && hasZdr === false) withoutZdr.push(doc.id);
-    const review = model ? reviewPrices(doc.data(), model, thresholdPercent, now) : null;
-    if (review) {
-      if (review.held.size > 0) summary.pendingReview++;
-      if (review.alerts.length > 0) {
-        priceAlerts.push({ modelId: doc.id, openrouterId, prices: review.alerts });
-      }
-      if (review.approved.length > 0) {
-        priceApprovals.push({ modelId: doc.id, fields: review.approved });
-      }
-    }
-    const changes =
-      model && review
-        ? present(doc.data(), model, review, hasZdr, summary)
-        : hide(doc.data(), summary);
+    const prices = model ? priceChangesAbove(doc.data(), model, thresholdPercent) : [];
+    if (prices.length > 0) priceAlerts.push({ modelId: doc.id, openrouterId, prices });
+    const changes = model ? present(doc.data(), model, hasZdr, summary) : hide(doc.data(), summary);
     if (Object.keys(changes).length === 0) {
       summary.unchanged++;
       continue;
@@ -202,9 +177,6 @@ export async function syncModels(db: Firestore, options: SyncOptions = {}): Prom
   }
   for (const alert of priceAlerts) {
     logger.warn('catalog.sync_price_alert', { ...alert, thresholdPercent });
-  }
-  for (const approval of priceApprovals) {
-    logger.info('catalog.sync_price_approved', approval);
   }
   logger.info('catalog.sync_done', { ...summary });
   return summary;
@@ -253,13 +225,11 @@ async function zdrModelIds(
 function present(
   data: DocumentData,
   model: OpenRouterModel,
-  review: PriceReview,
   hasZdr: boolean | null,
   summary: SyncSummary,
 ) {
   const changes: Record<string, unknown> = {};
   for (const field of SYNCED_FIELDS) {
-    if (review.held.has(field)) continue;
     const next = model[field];
     if (next === undefined) {
       if (field in data) changes[field] = FieldValue.delete();
@@ -268,13 +238,6 @@ function present(
     }
   }
   if (Object.keys(changes).length > 0) summary.updated++;
-  if (Object.keys(review.pending).length > 0) {
-    if (!isDeepStrictEqual(data[PENDING_PRICES_FIELD], review.pending)) {
-      changes[PENDING_PRICES_FIELD] = review.pending;
-    }
-  } else if (PENDING_PRICES_FIELD in data) {
-    changes[PENDING_PRICES_FIELD] = FieldValue.delete();
-  }
   if (hasZdr === false) return { ...changes, ...hide(data, summary) };
   if (hasZdr === true && data['hiddenBySync'] === true) {
     changes['hidden'] = FieldValue.delete();
