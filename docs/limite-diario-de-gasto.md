@@ -42,7 +42,7 @@ documentos 35 dias depois, pelo `expiresAt`.
 | Mensagem ou imagem paga acertada                                                | o custo real inteiro, com a parte absorvida e mesmo se houve estorno   |
 | Interrompida (`pending_cost`)                                                   | o pior caso; a reconciliação o troca pelo custo real                   |
 | Imagem grátis do dia                                                            | o custo real                                                           |
-| Imagem entregue sem dado de custo, ou que passou do prazo de 120 s              | o pior caso, porque o provedor pode ter cobrado                        |
+| Resposta de imagem sem dado de custo, ou que passou do prazo de 120 s              | o pior caso, porque o provedor pode ter cobrado                        |
 | Erro da OpenRouter antes de gerar, ou texto interrompido sem `generationId`     | nada: segue a cobrança, que também libera a reserva                    |
 | Classificador de segurança                                                      | nada: tem chave e teto próprios ([guardrails](guardrails-seguranca.md)) |
 

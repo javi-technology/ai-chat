@@ -114,7 +114,7 @@ async function callOpenRouter(
  * estorno integral quando a imagem não foi entregue); sem ele, com a geração,
  * fica `pending_cost` para a reconciliação (também com o estorno marcado);
  * sem nada, libera. A OpenRouter não cobra geração cancelada ou que falhou; na
- * entregue sem custo e na que passou do prazo, o custo é desconhecido e o pior
+ * resposta sem custo e na que passou do prazo, o custo é desconhecido e o pior
  * caso fica no gasto global do dia (#132).
  */
 async function closeImageCost(
@@ -157,7 +157,7 @@ async function closeImageCost(
   }
   // Imagem entregue sem custo nem geração: a OpenRouter cobrou e não há como reconciliar.
   if (delivered) logger.warn('chat.released_without_generation', { requestId: key.requestId });
-  await releaseReservation(db, { ...key, unknownCost: delivered || timedOut, now });
+  await releaseReservation(db, { ...key, unknownCost: result !== null || timedOut, now });
 }
 
 /**

@@ -226,6 +226,16 @@ describe('gasto contado nas rotas', () => {
   );
 
   it.each(['free', 'plus'] as const)(
+    '%s: resposta sem imagem, custo nem geração conta o pior caso',
+    async (planId) => {
+      const ctx = await setup(planId);
+      const fetch = image({ data: [], usage: false, generationId: null });
+      await post(ctx, '/images', fetch).response;
+      expect(await spendOf(db, DAY)).toBeGreaterThan(2_000_000);
+    },
+  );
+
+  it.each(['free', 'plus'] as const)(
     '%s: imagem que passou do prazo pode ter sido cobrada e conta o pior caso',
     async (planId) => {
       const ctx = await setup(planId);
