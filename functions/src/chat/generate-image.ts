@@ -226,10 +226,10 @@ export function generateImage(deps: GenerateImageDeps): RequestHandler {
     if (conversationId !== null) await requireOwnConversation(db, uid, conversationId);
 
     const { planId, source } = await readPlanAssignment(db, uid);
-    // Limite global de gasto do dia (#132): antes de franquia, cota e classificador.
-    await requireServiceOpen(db, { planId, now: now() });
-    const plan = await readPlan(db, planId);
     const at = now();
+    // Limite global de gasto do dia (#132): antes de franquia, cota e classificador.
+    await requireServiceOpen(db, { planId, now: at });
+    const plan = await readPlan(db, planId);
     await ensureAllowance(db, uid, planId, plan, at, source);
     const model = await readImageModel(db, imageModelId);
     const freePlan = planId === 'free';

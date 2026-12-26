@@ -296,12 +296,13 @@ export function sendMessage({
     await requireUnsentMessage(db, uid, conversationId, body.idempotencyKey);
 
     const { planId, source } = await readPlanAssignment(db, uid);
+    // Mesmo instante no limite do dia (#132), na franquia (baixa dos vencidos,
+    // #91) e no gatilho (#92).
+    const at = now();
     // Limite global de gasto do dia (#132): antes de franquia, cota e reserva.
-    await requireServiceOpen(db, { planId, now: now() });
+    await requireServiceOpen(db, { planId, now: at });
     const plan = await readPlan(db, planId);
     const model: CatalogEntry = await readModel(db, body.modelId);
-    // Mesmo instante na franquia (baixa dos vencidos, #91) e no gatilho (#92).
-    const at = now();
     await ensureAllowance(db, uid, planId, plan, at, source);
     // Só os modelos liberados (#102): os do plano e dos inferiores ou, para o
     // assinante que zerou, os do Free. Depois da franquia, que pode trazer saldo novo, e
