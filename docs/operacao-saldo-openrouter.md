@@ -153,18 +153,23 @@ Com o saldo zerado:
 - **O classificador também para**, porque a chave dele usa o mesmo saldo. Param as
   mensagens marcadas pelo gatilho e todos os pedidos de geração de imagem. Nada
   passa sem a verificação exigida.
-- **Trocar de modelo não ajuda**: o saldo é o mesmo para todos.
+- **Trocar de modelo não ajuda**, nem o modelo reserva da #131: o saldo é o mesmo
+  para todos.
 - **Login, histórico, saldo de pontos e pagamentos seguem funcionando.** Os
   pagamentos pela Stripe não abastecem a OpenRouter.
 - **Não há retomada manual.** O sistema tenta a OpenRouter a cada envio; assim
   que o crédito entra, o envio volta a funcionar, sem deploy. A exceção são os
   contadores do classificador, que não zeram com a recarga (passo 5).
 
-O `402` pode aparecer **antes de o saldo chegar a zero**. Com saldo baixo, a
-OpenRouter limita a soma dos pedidos em andamento a uma fração do saldo e recusa
-o que passar disso ([limites][limits]). O log é o mesmo
-`openrouter.out_of_credits`. Falhas intermitentes com saldo positivo e baixo
-indicam esse caso, e recarregar também o resolve.
+Nem todo `402` da chave principal é saldo zerado. Com saldo baixo, a OpenRouter
+limita a soma dos pedidos em andamento a uma fração do saldo e recusa o que
+passar disso ([limites][limits]). Desde a #131, esse caso tem erro e log
+próprios: `SERVICE_BUSY`, com "O chat está com muitos pedidos agora. Espere alguns
+segundos e tente de novo.", e o log `openrouter.in_flight_budget`. No texto é
+`503`; na imagem, `200` + evento. Não cobra e passa sozinho, mas, se repetir,
+indica saldo baixo: recarregar aumenta essa folga. Já um pedido único, caro
+demais para o saldo que resta, conta como falta de crédito
+(`openrouter.out_of_credits`), mesmo com saldo positivo.
 
 ## Procedimento: o chat parou
 
@@ -172,16 +177,18 @@ indicam esse caso, e recarregar também o resolve.
 
 São duas chaves, com sinais diferentes: a principal (`OPENROUTER_API_KEY`) e a do
 classificador (`OPENROUTER_SAFETY_API_KEY`). No Google Cloud, projeto
-`aichat-a7bbe`, em Logging → Logs Explorer, procure os três eventos:
+`aichat-a7bbe`, em Logging → Logs Explorer, procure estes eventos:
 
 ```
 jsonPayload.message:"openrouter.out_of_credits" OR
 jsonPayload.message:"openrouter.spend_limit_reached" OR
+jsonPayload.message:"openrouter.in_flight_budget" OR
 jsonPayload.message:"safety.classifier_http_error"
 ```
 
 Use `:` (contém), e não `=`: nos logs de erro a mensagem vem com texto em volta.
-Não filtre por `severity=ERROR`: o `safety.classifier_http_error` é um `WARNING`.
+Não filtre por `severity=ERROR`: `openrouter.in_flight_budget` e
+`safety.classifier_http_error` são `WARNING`.
 Depois, confira o saldo em
 [Settings → Credits](https://openrouter.ai/settings/credits).
 
@@ -189,6 +196,7 @@ Depois, confira o saldo em
 | --- | --- |
 | `openrouter.out_of_credits` e saldo zerado, negativo ou baixo | passo 2 |
 | `openrouter.spend_limit_reached` | passo 3, chave principal |
+| `openrouter.in_flight_budget` | isolado, passa sozinho; repetido, conferir o saldo e, se estiver baixo, passo 2 |
 | `safety.classifier_http_error` com `status` `402` ou `403`, **mesmo sozinho** | conferir a chave do classificador, abaixo |
 | `safety.classifier_http_error` com outro `status` | não indica saldo: ver o status da OpenRouter e do Amazon Bedrock |
 | Nenhum deles | saldo e limites são improváveis: ver `openrouter.upstream_error`, `safety.global_budget_exhausted` e o status da OpenRouter |
@@ -333,7 +341,7 @@ marcados como "a confirmar na tela da OpenRouter".
 No repositório: `functions/src/openrouter/chat.ts` (`upstreamError`),
 `functions/src/chat/send-message.ts`, `functions/src/chat/generate-image.ts`,
 `functions/src/safety/classifier.ts`, `functions/src/safety/guard.ts`,
-`functions/src/index.ts` (segredos), `.github/workflows/ci-cd.yml` (deploy),
+`functions/src/errors.ts`, `functions/src/index.ts` (segredos), `.github/workflows/ci-cd.yml` (deploy),
 [guardrails](guardrails-seguranca.md) e as issues #11, #129 (PR), #131 e #132.
 
 [notif]: https://openrouter.ai/docs/guides/features/notifications.md

@@ -255,6 +255,18 @@ disso). Uma fração de saldo que ainda cubra a mensagem com os limites do Free 
 gasta antes; depois entra a cota. Com crédito do plano ou recarga, volta o
 conjunto inteiro. A regra fica em `functions/src/chat/active-models.ts`.
 
+**Modelo reserva (#131).** Todo envio leva em `models` até 2 alternativas, que a
+OpenRouter tenta em ordem quando o modelo escolhido dá erro (fora do ar, limite
+de uso, moderação do provedor). Só entram modelos que o usuário já acessa,
+visíveis, da mesma faixa (`tier`), com contexto suficiente e com visão se houver
+imagem, do mais barato ao mais caro para a mensagem. Elas podem custar mais que
+o escolhido, e o bloqueio é o do mais caro da lista; a alternativa que não cabe
+no saldo sai dela, sem `402`. ZDR e `data_collection: "deny"` valem para todos.
+O acerto e o ledger usam o modelo que respondeu, e a tela avisa, pela marca,
+quando não foi o escolhido. Como o `tier` decide quem substitui quem, confira-o
+ao cadastrar um modelo: sozinho na faixa entre os acessíveis, ele fica sem
+reserva. A geração de imagem e o classificador seguem sem reserva.
+
 **Antes do deploy da #92**, na operação: criar os `models/{id}` dos slugs
 acima com `openrouterId`, `name`, `tier`, preço, `contextTokens` e
 `inputModalities` (todos aceitam `image` hoje), conferir os valores no

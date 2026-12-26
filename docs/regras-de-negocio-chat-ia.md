@@ -185,7 +185,7 @@ Procedimento e configuração em [`operacao-saldo-openrouter.md`](operacao-saldo
   - **Limite do alerta:** ele cobre o saldo da conta, não o limite de cada chave, e a OpenRouter não informa o prazo de envio do e-mail.
   - **Se zerar:** antes do `start` do stream, a API responde `503`: `SERVICE_UNAVAILABLE` no texto, quando a chave principal é recusada, ou `SAFETY_UNAVAILABLE` no texto marcado e na geração de imagem, quando a recusa é na chave do classificador. Depois do `start`, a resposta é `HTTP 200` com um evento `error` no SSE: `SERVICE_UNAVAILABLE` na geração de imagem (chave principal) ou `SAFETY_UNAVAILABLE` na verificação da resposta de texto (classificador). O usuário não é cobrado, com uma exceção: a resposta de texto já gerada e retida porque o classificador falhou na saída segue a cobrança normal (#57). O serviço volta quando o crédito entra, e a equipe segue o procedimento.
 - [x] Fallback quando um provedor ou modelo fica indisponível.
-  - **Decisão (#131, em desenvolvimento):** a troca de provedor é a da própria OpenRouter. A de modelo usa um reserva da mesma faixa, que pode custar um pouco mais, mantendo `zdr: true`, com aviso na tela.
+  - **Decisão (#131):** a troca de provedor é da OpenRouter. Para o modelo, o envio leva até 2 reservas que o usuário já acessa, da mesma faixa, com contexto e visão quando precisar. A reserva pode custar um pouco mais que o escolhido; o usuário paga o custo do modelo que respondeu, e a tela avisa a troca. Reserva que não cabe no saldo fica de fora, sem recusar a mensagem. Sempre com ZDR e sem coleta de dados.
 - [ ] Mudança de preço dos modelos: como repassar sem quebrar a margem.
   - **Decisão:**
 - [x] Limite de gasto diário global, como freio de emergência.

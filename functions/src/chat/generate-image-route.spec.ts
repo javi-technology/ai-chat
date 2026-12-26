@@ -820,6 +820,62 @@ describe('falhas da OpenRouter depois do start (#126)', () => {
     expect(parseEvents(response.text).at(-1)).toMatchObject({ code: 'SERVICE_UNAVAILABLE' });
     expect((await db.doc(`imageQuotas/${ctx.uid}`).get()).get('status')).toBe('released');
   });
+
+  describe.each([
+    ['POST /images', true],
+    ['POST /conversations/:id/images', false],
+  ])('402 de orçamento em voo em %s (#131)', (_route, newChat) => {
+    const inFlight = () =>
+      new Response(
+        JSON.stringify({
+          error: { code: 402, metadata: { limit_source: 'openrouter_in_flight_budget' } },
+        }),
+        { status: 402 },
+      );
+
+    /** Gera com a recusa em voo e confere o evento e os logs, iguais nos dois planos. */
+    async function refuse(ctx: Ctx) {
+      const requestId = randomUUID();
+      const target = { auth: ctx.auth, conversationId: newChat ? null : ctx.conversationId };
+      const response = await generate(
+        app(ctx, fakeImages(inFlight)).app,
+        target,
+        undefined,
+        requestId,
+      );
+
+      const events = parseEvents(response.text);
+      expect(events.at(-1)).toMatchObject({ type: 'error', code: 'SERVICE_BUSY' });
+      expect(logger.warn).toHaveBeenCalledWith('openrouter.in_flight_budget', {
+        requestId,
+        status: 402,
+      });
+      expect(logger.error).not.toHaveBeenCalledWith('openrouter.out_of_credits');
+      const start = events[0];
+      return { requestId, conversationId: start?.type === 'start' ? start.conversationId : '' };
+    }
+
+    it('pago: SERVICE_BUSY, sem alarme de saldo, reserva liberada e nada cobrado', async () => {
+      const ctx = await setup('plus', { topUp: 5_000_000 });
+
+      const { requestId } = await refuse(ctx);
+
+      expect((await readWallet(db, ctx.uid)).heldMicropoints).toBe(0);
+      expect(await ledgerSum(db, ctx.uid)).toBe(6_000_000);
+      expect(await reservationOf(ctx.uid, requestId)).toMatchObject({ status: 'released' });
+    });
+
+    it('Free: SERVICE_BUSY, e a grátis do dia e a vaga da conversa voltam', async () => {
+      const ctx = await setup('free');
+
+      const { conversationId } = await refuse(ctx);
+
+      expect((await db.doc(`imageQuotas/${ctx.uid}`).get()).get('status')).toBe('released');
+      const conversation = await db.doc(`conversations/${conversationId}`).get();
+      expect(conversation.exists).toBe(true);
+      expect(conversation.get('imageSlot')).toBeUndefined();
+    });
+  });
 });
 
 describe('GET /conversations/:id/images/:aid (#126)', () => {

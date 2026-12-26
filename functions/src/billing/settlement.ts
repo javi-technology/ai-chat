@@ -12,7 +12,8 @@ import { applyExpirations } from './expiration';
 import { addDeficit, debitLots, type FranchiseLot } from './lots';
 import { nanoUsdToMicropoints } from './conversion';
 import { createLedgerEntry, type LedgerEntry } from './ledger';
-import { readReservationInTransaction, reservationRef } from './reservation';
+import { isServedBy } from '../openrouter/served-model';
+import { readReservationInTransaction, reservationRef, type Reservation } from './reservation';
 
 export interface SettlementInput {
   uid: string;
@@ -74,6 +75,12 @@ function splitDebit(wallet: Wallet, micropoints: number, freeQuotaAllowed: boole
     : { quota: 0, allowance: fromLots.debited + excess, topUp: fromTopUp, lots };
 }
 
+/** Teto da parte absorvida, no preço do modelo que respondeu (#131). */
+function absorbedLimit(reservation: Reservation, servedModel: string): number {
+  const fallback = reservation.fallbacks?.find(({ model }) => isServedBy(servedModel, model));
+  return fallback?.absorbedNanoUsd ?? reservation.absorbedNanoUsd ?? 0;
+}
+
 /** Parte da cota no lançamento: o campo só aparece quando mexeu nela. */
 function quotaPart(value: number): { freeQuotaMicropoints?: number } {
   return value === 0 ? {} : { freeQuotaMicropoints: value };
@@ -103,7 +110,7 @@ export async function settle(db: Firestore, input: SettlementInput): Promise<voi
 
     // Parte absorvida pelo produto (política do sistema, #57): o ledger guarda
     // o custo real e a parte absorvida; o usuário paga só o resto, com piso zero.
-    const absorbed = Math.min(reservation.absorbedNanoUsd ?? 0, costNanoUsd);
+    const absorbed = Math.min(absorbedLimit(reservation, input.model), costNanoUsd);
     const micropoints = nanoUsdToMicropoints(costNanoUsd - absorbed, reservation.pointsPerUsd);
     const debit = splitDebit(wallet, micropoints, reservation.freeQuotaAllowed === true);
     const base: Omit<
