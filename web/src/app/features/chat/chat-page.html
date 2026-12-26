@@ -450,18 +450,20 @@
       >
         <!--
           Limite diário atingido (#132): fica no compositor, sempre à vista, e
-          explica o Enviar desabilitado. O campo segue editável.
+          explica o Enviar indisponível. O campo segue editável. A região live
+          existe sempre: a que nasce com o texto pronto não é anunciada.
         -->
-        @if (pause(); as current) {
-          <p
-            [id]="pauseId"
-            data-testid="service-pause"
-            role="status"
-            class="mx-2 mt-2 rounded-lg border border-border-subtle bg-surface-raised px-3 py-2 text-sm text-text"
-          >
-            {{ servicePauseText(current) }}
-          </p>
-        }
+        <div data-testid="service-pause-region" role="status">
+          @if (pause(); as current) {
+            <p
+              [id]="pauseId"
+              data-testid="service-pause"
+              class="mx-2 mt-2 rounded-lg border border-border-subtle bg-surface-raised px-3 py-2 text-sm text-text"
+            >
+              {{ servicePauseText(current) }}
+            </p>
+          }
+        </div>
         <!-- Prévia da imagem anexada (#83), com o botão de remover. -->
         @if (attachment(); as image) {
           <div data-testid="attachment-preview" class="relative mx-3.5 mt-3 self-start">
@@ -742,8 +744,10 @@
             }
             <button
               type="submit"
-              class="rounded-lg bg-primary px-4 py-1.5 text-sm font-medium text-on-primary hover:bg-primary-hover disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:bg-primary"
-              [disabled]="!canSend()"
+              class="rounded-lg bg-primary px-4 py-1.5 text-sm font-medium text-on-primary hover:bg-primary-hover disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:bg-primary aria-disabled:cursor-not-allowed aria-disabled:opacity-50 aria-disabled:hover:bg-primary"
+              [disabled]="pause() === null && !canSend()"
+              [attr.aria-disabled]="pause() ? 'true' : null"
+              [attr.aria-describedby]="pause() ? pauseId : null"
             >
               Enviar
             </button>
@@ -754,6 +758,8 @@
       <p data-testid="image-announcer" class="sr-only" aria-live="polite">
         {{ imageAnnouncement() }}
       </p>
+      <!-- Tentativa de envio durante a pausa (#132): repete o motivo para o leitor de tela. -->
+      <p data-testid="pause-announcer" class="sr-only" role="status">{{ pauseAnnouncement() }}</p>
       <p id="draft-hint" class="pointer-events-auto px-1 text-xs text-text-muted">
         Enter para enviar · Shift+Enter para quebrar linha
       </p>

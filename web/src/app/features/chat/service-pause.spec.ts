@@ -36,6 +36,11 @@ const CATALOG: CatalogResponse = {
 
 const HOUR = 3_600_000;
 
+const BACK =
+  'atingiu o limite de uso de hoje e volta a funcionar à meia-noite (horário de Brasília). ' +
+  'Seu texto fica no campo enquanto esta página estiver aberta.';
+const TEXTS = { free: `O plano Free ${BACK}`, all: `O javi-chat ${BACK}` };
+
 function pause(scope: ServicePause['scope'], inMs = HOUR): ServicePause {
   return { scope, resumesAt: new Date(Date.now() + inMs).toISOString() };
 }
@@ -80,6 +85,12 @@ function type(root: HTMLElement, text: string): void {
   box(root).dispatchEvent(new Event('input'));
 }
 
+function pressEnter(root: HTMLElement): void {
+  box(root).dispatchEvent(
+    new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }),
+  );
+}
+
 function banner(root: HTMLElement): string | null {
   const element = root.querySelector('[data-testid="service-pause"]');
   return element?.textContent.replace(/\s+/g, ' ').trim() ?? null;
@@ -91,23 +102,17 @@ describe('ChatPage: limite diário global (#132)', () => {
     expect(banner(root)).toBeNull();
   });
 
-  it.each([
-    ['free', 'O plano Free atingiu o limite de uso de hoje'],
-    ['all', 'O javi-chat atingiu o limite de uso de hoje'],
-  ] as const)(
+  it.each(['free', 'all'] as const)(
     'pausa %s: a faixa diz quando volta, o texto fica no campo e nada é enviado',
-    async (scope, start) => {
+    async (scope) => {
       const { root, api, update } = await render(pause(scope));
-      expect(banner(root)).toContain(start);
-      expect(banner(root)).toContain('Volta à meia-noite (horário de Brasília).');
+      expect(banner(root)).toBe(TEXTS[scope]);
       expect(banner(root)).not.toMatch(/US\$|gasto|saldo|OpenRouter/i);
 
       type(root, 'Minha pergunta');
       await update();
-      expect(send(root).disabled).toBe(true);
-      box(root).dispatchEvent(
-        new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }),
-      );
+      expect(send(root).getAttribute('aria-disabled')).toBe('true');
+      pressEnter(root);
       await update();
       expect(api.sendMessage).not.toHaveBeenCalled();
       expect(box(root).value).toBe('Minha pergunta');
@@ -129,9 +134,69 @@ describe('ChatPage: limite diário global (#132)', () => {
     expect(root.querySelector('[data-testid="image-notice"]')).toBeNull();
   });
 
-  it('a faixa é anunciada pelo leitor de tela', async () => {
-    const { root } = await render(pause('all'));
-    expect(query(root, '[data-testid="service-pause"]').getAttribute('role')).toBe('status');
+  it('a região live já existe vazia, e o corte no envio troca o texto dentro dela', async () => {
+    const { root, api, update } = await render(null);
+    const region = query(root, '[data-testid="service-pause-region"]');
+    expect(region.getAttribute('role')).toBe('status');
+    expect(region.textContent.trim()).toBe('');
+
+    api.sendMessage.mockRejectedValue(pausedError('all'));
+    type(root, 'Minha pergunta');
+    await update();
+    send(root).click();
+    await update();
+
+    expect(query(root, '[data-testid="service-pause-region"]')).toBe(region);
+    expect(region.contains(query(root, '[data-testid="service-pause"]'))).toBe(true);
+    expect(region.textContent.replace(/\s+/g, ' ').trim()).toBe(TEXTS.all);
+  });
+
+  it('Enviar na pausa: aria-disabled, focável, ligado à faixa, e o clique não envia', async () => {
+    const { root, api, update } = await render(pause('all'));
+    type(root, 'Minha pergunta');
+    await update();
+    const button = send(root);
+    expect(button.disabled).toBe(false);
+    expect(button.getAttribute('aria-disabled')).toBe('true');
+    expect(button.getAttribute('aria-describedby')).toBe(
+      query(root, '[data-testid="service-pause"]').id,
+    );
+    button.focus();
+    expect(document.activeElement).toBe(button);
+    button.click();
+    await update();
+    expect(api.sendMessage).not.toHaveBeenCalled();
+    expect(box(root).value).toBe('Minha pergunta');
+  });
+
+  it('sem pausa, o Enviar segue com o disabled comum', async () => {
+    const { root } = await render(null);
+    expect(send(root).disabled).toBe(true);
+    expect(send(root).getAttribute('aria-disabled')).toBeNull();
+    expect(send(root).getAttribute('aria-describedby')).toBeNull();
+  });
+
+  it('Enter na pausa anuncia o motivo, e de novo a cada tentativa', async () => {
+    const { root, api, update } = await render(pause('free'));
+    const announcer = query(root, '[data-testid="pause-announcer"]');
+    expect(announcer.getAttribute('role')).toBe('status');
+    expect(announcer.textContent.trim()).toBe('');
+    type(root, 'Minha pergunta');
+    await update();
+
+    for (let attempt = 0; attempt < 2; attempt++) {
+      pressEnter(root);
+      await update();
+      // Esvazia antes: o mesmo texto não seria lido de novo.
+      expect(announcer.textContent.trim()).toBe('');
+      await vi.waitFor(async () => {
+        await update();
+        expect(announcer.textContent.trim()).toBe(TEXTS.free);
+      });
+    }
+    expect(query(root, '[data-testid="pause-announcer"]')).toBe(announcer);
+    expect(api.sendMessage).not.toHaveBeenCalled();
+    expect(box(root).value).toBe('Minha pergunta');
   });
 
   it('corte no envio: a faixa aparece e o texto volta ao campo, sem erro em vermelho', async () => {
@@ -144,7 +209,7 @@ describe('ChatPage: limite diário global (#132)', () => {
 
     expect(banner(root)).toContain('O javi-chat atingiu o limite de uso de hoje');
     expect(box(root).value).toBe('Minha pergunta');
-    expect(send(root).disabled).toBe(true);
+    expect(send(root).getAttribute('aria-disabled')).toBe('true');
     expect(root.querySelector('[data-testid="chat-error"]')).toBeNull();
     expect(query(root, '[data-testid="chat-notice"]').textContent).toContain(
       'Sua mensagem voltou para o campo.',
@@ -163,7 +228,7 @@ describe('ChatPage: limite diário global (#132)', () => {
     expect(banner(root)).toContain('O javi-chat atingiu o limite de uso de hoje');
     expect(box(root).value).toBe('Um gato');
     expect(toggle(root).getAttribute('aria-pressed')).toBe('true');
-    expect(send(root).disabled).toBe(true);
+    expect(send(root).getAttribute('aria-disabled')).toBe('true');
     expect(root.querySelector('[data-testid="chat-error"]')).toBeNull();
   });
 
@@ -189,6 +254,8 @@ describe('ChatPage: limite diário global (#132)', () => {
       expect(banner(root)).toBeNull();
       expect(box(root).value).toBe('Minha pergunta');
       expect(send(root).disabled).toBe(false);
+      expect(send(root).getAttribute('aria-disabled')).toBeNull();
+      expect(query(root, '[data-testid="service-pause-region"]').textContent.trim()).toBe('');
     });
 
     it('relógio adiantado ou falha de rede: tenta de novo, sem disparar em sequência', async () => {

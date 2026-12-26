@@ -102,7 +102,7 @@ export function formatDate(date: Date): string {
 export function servicePauseText({ scope }: ServicePause): string {
   const who = scope === 'free' ? 'O plano Free' : 'O javi-chat';
   return (
-    `${who} atingiu o limite de uso de hoje. Volta à meia-noite (horário de Brasília). ` +
+    `${who} atingiu o limite de uso de hoje e volta a funcionar à meia-noite (horário de Brasília). ` +
     'Seu texto fica no campo enquanto esta página estiver aberta.'
   );
 }

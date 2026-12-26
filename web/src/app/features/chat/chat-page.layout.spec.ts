@@ -1077,6 +1077,11 @@ describe.each(VIEWPORTS)('limite diário atingido em $width px (#132)', (viewpor
     await useTheme('light');
   });
 
+  it('sem pausa, a região live vazia não ocupa altura no compositor', async () => {
+    const { root } = await render();
+    expect(query(root, '[data-testid="service-pause-region"]').offsetHeight).toBe(0);
+  });
+
   describe.each(THEMES)('tema %s', (theme) => {
     it.each(['free', 'all'] as const)(
       'faixa %s inteira no compositor, legível, sem cobrir a conversa',

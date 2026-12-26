@@ -132,6 +132,9 @@ const PAUSE_RECHECK_MS = 30_000;
 /** Espalha a volta da meia-noite, para as abas abertas não baterem juntas na API. */
 const PAUSE_JITTER_MS = 30_000;
 
+/** Intervalo com o anúncio vazio, para o leitor de tela ler o mesmo texto de novo. */
+const REANNOUNCE_MS = 100;
+
 /** Pausa de um `429 SERVICE_PAUSED` (#132); `null` para qualquer outro erro. */
 function servicePauseOf(error: unknown): ServicePause | null {
   if (!(error instanceof ApiRequestError)) return null;
@@ -210,6 +213,9 @@ export class ChatPage {
   protected readonly servicePauseText = servicePauseText;
   /** ID da faixa da pausa, que explica o "Gerar imagem" indisponível. */
   protected readonly pauseId = `service-pause-${String(++nextPanelId)}`;
+  /** Motivo repetido a cada tentativa de envio durante a pausa (Enter ou Enviar). */
+  protected readonly pauseAnnouncement = signal('');
+  private announceTimer: ReturnType<typeof setTimeout> | undefined;
   /** Avança a cada catálogo pedido, para reagendar a conferência da pausa. */
   private readonly catalogLoads = signal(0);
   /** Status da cobrança (#10), o mesmo de Minha conta; `null` carregando ou sem resposta. */
@@ -521,6 +527,8 @@ export class ChatPage {
       );
       onCleanup(() => {
         clearTimeout(timer);
+        clearTimeout(this.announceTimer);
+        this.pauseAnnouncement.set('');
       });
     });
     afterNextRender(() => {
@@ -662,6 +670,15 @@ export class ChatPage {
   /** Confere se a pausa acabou (#132); sem pausa, não faz nada. */
   protected recheckPause(): void {
     if (this.pause() !== null && document.visibilityState !== 'hidden') void this.loadCatalog();
+  }
+
+  /** Esvazia e preenche a região live: o texto repetido sozinho não seria lido. */
+  private announcePause(pause: ServicePause): void {
+    clearTimeout(this.announceTimer);
+    this.pauseAnnouncement.set('');
+    this.announceTimer = setTimeout(() => {
+      this.pauseAnnouncement.set(servicePauseText(pause));
+    }, REANNOUNCE_MS);
   }
 
   /** Envio recusado pela pausa (#132): a faixa explica, sem erro em vermelho. */
@@ -875,6 +892,11 @@ export class ChatPage {
    * `start` ela já está gravada no servidor e nunca volta.
    */
   protected async send(): Promise<void> {
+    const paused = this.pause();
+    if (paused !== null) {
+      this.announcePause(paused);
+      return;
+    }
     if (!this.canSend()) return;
     if (this.imageMode()) {
       await this.generateImage();

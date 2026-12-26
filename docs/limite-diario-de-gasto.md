@@ -64,8 +64,8 @@ O envio recusado responde `429 SERVICE_PAUSED`, com `scope` (`free` ou `all`),
 do classificador e da reserva: nada é gravado, reservado nem cobrado.
 
 O `GET /catalog` traz a mesma informação em `pause`. A tela mostra uma faixa no
-compositor dizendo que o serviço volta à meia-noite de Brasília, desabilita o
-Enviar e mantém o texto no campo. Na hora da volta, ou quando o usuário retorna
+compositor dizendo que o serviço volta à meia-noite de Brasília, deixa o
+Enviar indisponível e mantém o texto no campo. Na hora da volta, ou quando o usuário retorna
 à aba, ela confere de novo sozinha.
 
 ## Avisos

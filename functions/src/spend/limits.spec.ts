@@ -206,7 +206,7 @@ describe('requireServiceOpen', () => {
   it('a mensagem diz quando volta e não fala de dinheiro', async () => {
     await seedSpend(db, NOW, 30 * USD);
     const { message } = (await attempt('pro')) as HttpError;
-    expect(message).toContain('meia-noite (horário de Brasília)');
+    expect(message).toContain('volta a funcionar à meia-noite (horário de Brasília)');
     expect(message).not.toMatch(/US\$|gasto|OpenRouter|saldo/i);
   });
 });
