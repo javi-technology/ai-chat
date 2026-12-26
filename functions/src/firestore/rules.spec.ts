@@ -100,6 +100,15 @@ describe('firestore.rules', () => {
     },
   );
 
+  it.each(['monthlyParameters/2026-12', 'classifierCosts/2026-12-01_free', 'imageCosts/i1'])(
+    'nega leitura e escrita do cliente em %s (#135)',
+    async (docPath) => {
+      const db = getDb(testEnv.authenticatedContext('ana', { javiChatRole: 'admin' }));
+      await assertFails(getDoc(doc(db, docPath)));
+      await assertFails(setDoc(doc(db, docPath), { costNanoUsd: 0 }));
+    },
+  );
+
   it('deixa o dono listar só as próprias conversas', async () => {
     const db = getDb(testEnv.authenticatedContext('ana'));
     const conversations = collection(db, 'conversations');
