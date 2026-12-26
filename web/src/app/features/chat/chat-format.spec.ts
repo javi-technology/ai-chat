@@ -2,6 +2,7 @@ import type { Brand } from '@ai-chat/shared';
 import { ApiRequestError } from '../../core/api/account-api';
 import {
   chatErrorMessage,
+  fallbackNotice,
   formatDate,
   formatPoints,
   imageErrorMessage,
@@ -68,6 +69,16 @@ describe('chatErrorMessage', () => {
   it('usa a mensagem da API nos 4xx (ex.: RATE_LIMITED)', () => {
     const error = new ApiRequestError('RATE_LIMITED', 'Muitas tentativas em pouco tempo.', 429);
     expect(chatErrorMessage(error, names)).toBe('Muitas tentativas em pouco tempo.');
+  });
+
+  it('muitos pedidos ao mesmo tempo é passageiro: pede para esperar segundos (#131)', () => {
+    const text = 'O chat está com muitos pedidos agora. Espere alguns segundos e tente de novo.';
+    expect(chatErrorMessage(new ApiRequestError('SERVICE_BUSY', 'genérica', 503), names)).toBe(
+      text,
+    );
+    expect(imageErrorMessage(new ApiRequestError('SERVICE_BUSY', 'genérica', 503), names)).toBe(
+      `${text} Nada foi cobrado.`,
+    );
   });
 
   it('indisponibilidade tem mensagem própria em pt-BR', () => {
@@ -228,6 +239,20 @@ describe('mensagens da geração de imagem (#126)', () => {
     ).toBe('Sem imagem. Nada foi cobrado.');
     expect(imageStreamErrorMessage('INTERNAL', 'detalhe interno', names)).not.toContain(
       'detalhe interno',
+    );
+  });
+});
+
+describe('fallbackNotice (#131)', () => {
+  it('marcas diferentes: diz qual não respondeu e de qual é a resposta', () => {
+    expect(fallbackNotice({ requested: 'gpt', served: 'claude' })).toBe(
+      'O modelo que você escolheu (GPT) não respondeu. Esta resposta é do Claude e foi cobrada pelo preço dele.',
+    );
+  });
+
+  it('mesma marca: diz que foi outro modelo dela', () => {
+    expect(fallbackNotice({ requested: 'gpt', served: 'gpt' })).toBe(
+      'O modelo que você escolheu (GPT) não respondeu. Esta resposta é de outro modelo GPT e foi cobrada pelo preço dele.',
     );
   });
 });

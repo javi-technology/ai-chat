@@ -178,8 +178,8 @@ Cada uma tem custo próprio: upload de arquivos e imagens, busca na web, geraç�
 
 - [ ] Saldo da OpenRouter: alerta, recarga automática e o que acontece se zerar (todos os usuários caem juntos).
   - **Decisão:**
-- [ ] Fallback quando um provedor ou modelo fica indisponível.
-  - **Decisão:**
+- [x] Fallback quando um provedor ou modelo fica indisponível.
+  - **Decisão (#131):** a troca de provedor é da OpenRouter. Para o modelo, o envio leva até 2 reservas que o usuário já acessa, da mesma faixa, com contexto e visão quando precisar. A reserva pode custar um pouco mais que o escolhido; o usuário paga o custo do modelo que respondeu, e a tela avisa a troca. Reserva que não cabe no saldo fica de fora, sem recusar a mensagem. Sempre com ZDR e sem coleta de dados.
 - [x] Mudança de preço dos modelos: como repassar sem quebrar a margem.
   - **Decisão (#134, Vinicius, preço do modelo):** o preço novo da OpenRouter, na alta ou na queda, **entra sozinho** na `sincronizarModelos` diária e passa a valer em pontos: a cobrança é pelo custo real, então a mensagem custa mais ou menos pontos e a margem do plano não muda. Não há retenção nem aprovação antes de valer.
   - **Decisão (#134, Vinicius, alerta):** variação **acima de 20%** em qualquer preço do modelo gera um alerta por modelo no log (`catalog.sync_price_alert`, com o preço antigo e o novo) e **revisão** pela equipe. O percentual fica em `config/catalog.priceAlertPercent` e muda sem deploy; sem ele, valem os 20%. Exatamente 20% não alerta, e preço ausente é "sem dado", não zero. Como revisar: README, "Sincronização do catálogo".
