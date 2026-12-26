@@ -1,11 +1,12 @@
 import { FieldValue, Timestamp, type Firestore } from 'firebase-admin/firestore';
 import { logger } from 'firebase-functions';
-import type { PlanId } from '@ai-chat/shared';
+import { planIdSchema, type PlanId } from '@ai-chat/shared';
 import {
   requestAlreadyProcessedError,
   safetyDailyLimitError,
   safetyUnavailableError,
 } from '../errors';
+import { addClassifierCost } from '../reports/cost-records';
 import type { Stage } from './classifier';
 import { safetyDay } from './day';
 
@@ -143,6 +144,7 @@ export interface SafetySettlementInput extends SafetyCallKey {
 /**
  * Acerta a reserva pelo custo real. Sem custo conhecido, o pior caso
  * reservado fica como gasto (nunca zero). Acerto repetido não ajusta de novo.
+ * Soma também no total por dia e plano do relatório mensal (#135).
  */
 export async function settleSafetyBudget(
   db: Firestore,
@@ -162,6 +164,13 @@ export async function settleSafetyBudget(
     tx.update(callRef(db, input), {
       status: 'settled',
       costNanoUsd: known ? input.costNanoUsd : reserved,
+      costKnown: known,
+    });
+    const planId = planIdSchema.safeParse(call.get('planId'));
+    addClassifierCost(tx, db, {
+      day,
+      planId: planId.success ? planId.data : null,
+      costNanoUsd: reserved + delta,
       costKnown: known,
     });
   });

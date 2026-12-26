@@ -1,0 +1,15 @@
+import { monthOf, monthRange } from './month';
+
+describe('mês do relatório em America/Sao_Paulo (#135)', () => {
+  it('vai da meia-noite do dia 1 à meia-noite do dia 1 seguinte', () => {
+    expect(monthRange('2026-12')).toEqual({
+      startMs: Date.parse('2026-12-01T03:00:00Z'),
+      endMs: Date.parse('2027-01-01T03:00:00Z'),
+    });
+  });
+
+  it('o instante antes da meia-noite de São Paulo ainda é do mês anterior', () => {
+    expect(monthOf(Date.parse('2027-01-01T02:59:59Z'))).toBe('2026-12');
+    expect(monthOf(Date.parse('2027-01-01T03:00:00Z'))).toBe('2027-01');
+  });
+});

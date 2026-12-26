@@ -3,6 +3,7 @@ import { logger } from 'firebase-functions';
 import request from 'supertest';
 import { streamEventSchema, type PlanId, type StreamEvent } from '@ai-chat/shared';
 import { creditTopUp, readWallet } from '../billing/credits';
+import * as costRecords from '../reports/cost-records';
 import { conversationImagesPrefix, generatedImagePath } from '../storage/image-store';
 import {
   BROWSER_UA,
@@ -552,6 +553,68 @@ describe('plano Free: 1 imagem grátis por dia e 1 por conversa (#126)', () => {
     const statuses = [a, b].map((r) => (r.status === 200 ? 'ok' : bodyOf(r).code));
     expect(statuses.sort()).toEqual(['INSUFFICIENT_BALANCE', 'ok']);
   }, 30_000);
+});
+
+describe('registro de custo por imagem (#135)', () => {
+  const recorded = async (now: Date) =>
+    (await db.collection('imageCosts').where('createdAt', '==', now).get()).docs.map((doc) => ({
+      planId: doc.get('planId') as unknown,
+      paidBy: doc.get('paidBy') as unknown,
+      costNanoUsd: doc.get('costNanoUsd') as unknown,
+    }));
+  /** Instante próprio de cada teste, para achar só os registros dele. */
+  const instant = (seconds: number) => new Date(NOW.getTime() + 86_400_000 * 40 + seconds * 1000);
+
+  it('grátis do dia: custo do produto, no plano Free', async () => {
+    const now = instant(1);
+    const ctx = await setup('free');
+    const { app: server } = app(ctx, fakeImages(okImage()), ['allow'], () => now);
+    await generate(server, ctx);
+    expect(await recorded(now)).toEqual([
+      { planId: 'free', paidBy: 'product', costNanoUsd: 1_300_000 },
+    ]);
+  });
+
+  it('paga: marcada como do usuário, porque o custo já está no ledger', async () => {
+    const now = instant(2);
+    const ctx = await setup('plus', { topUp: 100_000_000 });
+    const { app: server } = app(ctx, fakeImages(okImage()), ['allow'], () => now);
+    await generate(server, ctx);
+    expect(await recorded(now)).toEqual([
+      { planId: 'plus', paidBy: 'user', costNanoUsd: 1_300_000 },
+    ]);
+  });
+
+  it('grátis cobrada pela OpenRouter e não entregue também conta', async () => {
+    const now = instant(3);
+    const ctx = await setup('free');
+    vi.spyOn(store, 'save').mockRejectedValueOnce(new Error('storage'));
+    const { app: server } = app(ctx, fakeImages(okImage()), ['allow'], () => now);
+    await generate(server, ctx);
+    expect(await recorded(now)).toHaveLength(1);
+  });
+
+  it('falha ao gravar o registro não impede a entrega e fica no log', async () => {
+    const now = instant(4);
+    const ctx = await setup('free');
+    vi.spyOn(costRecords, 'recordImageCost').mockRejectedValueOnce(new Error('firestore'));
+    const { app: server } = app(ctx, fakeImages(okImage()), ['allow'], () => now);
+    const response = await generate(server, ctx);
+    expect(parseEvents(response.text).at(-1)).toMatchObject({ type: 'done' });
+    expect(logger.error).toHaveBeenCalledWith(
+      'chat.image_cost_not_recorded',
+      expect.objectContaining({ errorName: 'Error' }),
+    );
+  });
+
+  it('falha sem imagem nem custo não gera registro', async () => {
+    const now = instant(5);
+    const ctx = await setup('free');
+    const failing = fakeImages(() => new Response('{}', { status: 500 }));
+    const { app: server } = app(ctx, failing, ['allow'], () => now);
+    await generate(server, ctx);
+    expect(await recorded(now)).toEqual([]);
+  });
 });
 
 describe('Parar e desconexão (#126)', () => {

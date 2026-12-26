@@ -20,6 +20,7 @@ import {
   invalidRequestError,
 } from '../errors';
 import { imageGenerationBody, requestImage, type ImageResult } from '../openrouter/images';
+import { recordImageCost } from '../reports/cost-records';
 import { inspectInput, type SafetyDeps } from '../safety/guard';
 import { generatedImagePath, type ImageStore } from '../storage/image-store';
 import { ensureAllowance } from './allowance';
@@ -304,6 +305,22 @@ export function generateImage(deps: GenerateImageDeps): RequestHandler {
         imageGenerationBody({ model: model.openrouterId, prompt: body.prompt }),
         body.requestId,
       );
+      // Custo por imagem para o relatório (#135), antes da entrega: a OpenRouter
+      // cobra mesmo que a imagem não chegue ao usuário.
+      if (result && (result.image || result.usage)) {
+        await recordImageCost(db, {
+          planId,
+          costNanoUsd: result.usage?.costNanoUsd ?? null,
+          paidBy: dailyFree ? 'product' : 'user',
+          model: model.openrouterId,
+          now: now(),
+        }).catch((recordError: unknown) => {
+          logger.error('chat.image_cost_not_recorded', {
+            requestId: body.requestId,
+            ...errorLogFields(recordError),
+          });
+        });
+      }
       const image: GeneratedImage | null = result?.image
         ? validateGeneratedImage(result.image.bytes, result.image.mediaType)
         : null;
