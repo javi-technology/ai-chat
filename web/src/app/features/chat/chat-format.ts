@@ -99,6 +99,8 @@ export function formatDate(date: Date): string {
 }
 
 const UNAVAILABLE = 'O chat está indisponível no momento. Tente de novo em alguns minutos.';
+const SERVICE_BUSY =
+  'O chat está com muitos pedidos agora. Espere alguns segundos e tente de novo.';
 const MODEL_UNAVAILABLE = 'Este modelo está indisponível no momento. Escolha outro modelo.';
 const MODEL_NOT_IN_PLAN =
   'Os modelos disponíveis mudaram com o seu saldo. Escolha um e envie de novo.';
@@ -145,6 +147,7 @@ export function chatErrorMessage(error: unknown, modelNames: ReadonlyMap<string,
     return insufficientBalanceText(error, modelNames);
   }
   if (error.code === 'MODEL_UNAVAILABLE') return MODEL_UNAVAILABLE;
+  if (error.code === 'SERVICE_BUSY') return SERVICE_BUSY;
   if (error.code === 'MODEL_NOT_IN_PLAN') return MODEL_NOT_IN_PLAN;
   if (error.code === 'SAFETY_UNAVAILABLE') return SAFETY_UNAVAILABLE;
   if (error.code === 'NETWORK_ERROR' || (error.status >= 400 && error.status < 500)) {

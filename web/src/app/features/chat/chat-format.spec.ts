@@ -70,6 +70,16 @@ describe('chatErrorMessage', () => {
     expect(chatErrorMessage(error, names)).toBe('Muitas tentativas em pouco tempo.');
   });
 
+  it('muitos pedidos ao mesmo tempo é passageiro: pede para esperar segundos (#131)', () => {
+    const text = 'O chat está com muitos pedidos agora. Espere alguns segundos e tente de novo.';
+    expect(chatErrorMessage(new ApiRequestError('SERVICE_BUSY', 'genérica', 503), names)).toBe(
+      text,
+    );
+    expect(imageErrorMessage(new ApiRequestError('SERVICE_BUSY', 'genérica', 503), names)).toBe(
+      `${text} Nada foi cobrado.`,
+    );
+  });
+
   it('indisponibilidade tem mensagem própria em pt-BR', () => {
     expect(chatErrorMessage(new ApiRequestError('MODEL_UNAVAILABLE', 'x', 503), names)).toBe(
       'Este modelo está indisponível no momento. Escolha outro modelo.',

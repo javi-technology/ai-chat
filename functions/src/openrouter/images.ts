@@ -100,7 +100,7 @@ export async function requestImage(
     const { status } = response;
     const detail = await readErrorDetail(response);
     logUpstreamError({ requestId, phase: 'image', status, model: body.model }, detail);
-    throw upstreamError(status);
+    throw upstreamError(status, detail, requestId);
   }
   const generationId = response.headers.get('X-Generation-Id') || null;
   let raw: RawImageBody | null;

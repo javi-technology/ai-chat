@@ -136,6 +136,22 @@ describe('requestImage (#126)', () => {
     expect(result).toEqual({ image: null, generationId: 'g', usage: null });
   });
 
+  it('402 de orçamento em voo vira SERVICE_BUSY, sem alarme de saldo (#131)', async () => {
+    const warn = vi.spyOn(logger, 'warn').mockImplementation(() => undefined);
+    const error = vi.spyOn(logger, 'error').mockImplementation(() => undefined);
+    const failure: unknown = await call(
+      vi.fn<typeof fetch>().mockResolvedValue(
+        jsonResponse(402, {
+          error: { code: 402, metadata: { limit_source: 'openrouter_in_flight_budget' } },
+        }),
+      ),
+    ).catch((e: unknown) => e);
+
+    expect(failure).toMatchObject({ status: 503, code: 'SERVICE_BUSY' });
+    expect(warn).toHaveBeenCalledWith('openrouter.in_flight_budget', expect.anything());
+    expect(error).not.toHaveBeenCalled();
+  });
+
   it.each([
     [403, 'CONTENT_BLOCKED'],
     [402, 'SERVICE_UNAVAILABLE'],

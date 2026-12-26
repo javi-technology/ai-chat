@@ -64,6 +64,15 @@ const ERROR_TYPES = [
 /** Códigos em texto da mesma doc; no chat o `code` costuma ser o status HTTP. */
 const ERROR_CODES = [...ERROR_TYPES, 'server_error', 'invalid_api_key'] as const;
 
+/** Orçamento em voo da conta: `402` passageiro, com saldo (#131). */
+const IN_FLIGHT_BUDGET = 'openrouter_in_flight_budget';
+
+/**
+ * `limit_source` das recusas por gasto, conferidos em 2026-12-26 contra
+ * https://openrouter.ai/docs/api_reference/limits.md
+ */
+const LIMIT_SOURCES = ['openrouter_credits', IN_FLIGHT_BUDGET] as const;
+
 /** Devolve sempre o item da lista, nunca o valor recebido. */
 function fromList(list: readonly string[], value: unknown): string | null {
   if (value === undefined || value === null) return null;
@@ -84,6 +93,15 @@ export function knownProvider(value: unknown): string | null {
 
 export function knownErrorType(value: unknown): string | null {
   return fromList(ERROR_TYPES, value);
+}
+
+export function knownLimitSource(value: unknown): string | null {
+  return fromList(LIMIT_SOURCES, value);
+}
+
+/** Orçamento em voo cheio: passageiro, não é falta de crédito (#131). */
+export function isInFlightBudget(limitSource: string | null): boolean {
+  return limitSource === IN_FLIGHT_BUDGET;
 }
 
 export function knownErrorCode(value: unknown): string | number | null {
