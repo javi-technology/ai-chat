@@ -246,13 +246,13 @@ describe('mensagens da geração de imagem (#126)', () => {
 describe('fallbackNotice (#131)', () => {
   it('marcas diferentes: diz qual não respondeu e de qual é a resposta', () => {
     expect(fallbackNotice({ requested: 'gpt', served: 'claude' })).toBe(
-      'O modelo que você escolheu (GPT) não respondeu. Esta resposta é do Claude, e o custo é o dele.',
+      'O modelo que você escolheu (GPT) não respondeu. Esta resposta é do Claude e foi cobrada pelo preço dele.',
     );
   });
 
   it('mesma marca: diz que foi outro modelo dela', () => {
     expect(fallbackNotice({ requested: 'gpt', served: 'gpt' })).toBe(
-      'O modelo que você escolheu (GPT) não respondeu. Esta resposta é de outro modelo GPT, e o custo é o dele.',
+      'O modelo que você escolheu (GPT) não respondeu. Esta resposta é de outro modelo GPT e foi cobrada pelo preço dele.',
     );
   });
 });

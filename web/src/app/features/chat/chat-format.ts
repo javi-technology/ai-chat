@@ -102,7 +102,7 @@ export function formatDate(date: Date): string {
 export function fallbackNotice({ requested, served }: ModelFallback): string {
   const chosen = BRAND_LABELS[requested];
   const answer = served === requested ? `de outro modelo ${chosen}` : `do ${BRAND_LABELS[served]}`;
-  return `O modelo que você escolheu (${chosen}) não respondeu. Esta resposta é ${answer}, e o custo é o dele.`;
+  return `O modelo que você escolheu (${chosen}) não respondeu. Esta resposta é ${answer} e foi cobrada pelo preço dele.`;
 }
 
 const UNAVAILABLE = 'O chat está indisponível no momento. Tente de novo em alguns minutos.';
