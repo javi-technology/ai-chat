@@ -11,6 +11,7 @@ import {
 } from '../errors';
 import {
   isInFlightBudget,
+  isSpendLimit,
   knownErrorCode,
   knownErrorType,
   knownLimitSource,
@@ -178,8 +179,10 @@ export function logUpstreamError(
 }
 
 /**
- * Erro de negócio para a recusa da OpenRouter. O `402` do orçamento em voo é
- * passageiro e tem log próprio (#131): não pode soar o alarme de saldo.
+ * Erro de negócio para a recusa da OpenRouter. O `403` serve à moderação e ao
+ * limite de gasto; só o `limit_source` do corpo os separa (#11). Sem ele
+ * (corpo ilegível ou valor desconhecido), vale o status. O `402` do orçamento
+ * em voo é passageiro e tem log próprio (#131): não soa o alarme de saldo.
  */
 export function upstreamError(
   status: number,
@@ -189,6 +192,11 @@ export function upstreamError(
   if (status === 402 && isInFlightBudget(limitSource)) {
     logger.warn('openrouter.in_flight_budget', { requestId, status });
     return serviceBusyError();
+  }
+  // Limite da chave, do workspace ou do guardrail: derruba todos até virar ou subir.
+  if ((status === 402 || status === 403) && isSpendLimit(limitSource)) {
+    logger.error('openrouter.spend_limit_reached', { requestId, status, limitSource });
+    return serviceUnavailableError();
   }
   // Moderação da OpenRouter ou do provedor (bloco 6).
   if (status === 403) return contentBlockedError();

@@ -180,6 +180,28 @@ describe('requestImage (#126)', () => {
     expect(JSON.stringify(warn.mock.calls)).not.toContain('TEXTO DO USUÁRIO');
   });
 
+  it.each([402, 403])(
+    'HTTP %i por limite de gasto: SERVICE_UNAVAILABLE com log próprio (#11)',
+    async (status) => {
+      vi.spyOn(logger, 'warn').mockImplementation(() => undefined);
+      const error = vi.spyOn(logger, 'error').mockImplementation(() => undefined);
+      const failure: unknown = await call(
+        vi.fn<typeof fetch>().mockResolvedValue(
+          jsonResponse(status, {
+            error: { code: status, metadata: { limit_source: 'openrouter_key_limit' } },
+          }),
+        ),
+      ).catch((e: unknown) => e);
+      expect(failure).toMatchObject({ status: 503, code: 'SERVICE_UNAVAILABLE' });
+      expect(error.mock.calls).toEqual([
+        [
+          'openrouter.spend_limit_reached',
+          { requestId: 'req-1', status, limitSource: 'openrouter_key_limit' },
+        ],
+      ]);
+    },
+  );
+
   it('falha de rede vira 503 MODEL_UNAVAILABLE; abort é repassado', async () => {
     vi.spyOn(logger, 'warn').mockImplementation(() => undefined);
     await expect(

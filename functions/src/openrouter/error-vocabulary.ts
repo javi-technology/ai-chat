@@ -66,12 +66,21 @@ const ERROR_CODES = [...ERROR_TYPES, 'server_error', 'invalid_api_key'] as const
 
 /** Orçamento em voo da conta: `402` passageiro, com saldo (#131). */
 const IN_FLIGHT_BUDGET = 'openrouter_in_flight_budget';
+/**
+ * `limit_source` de um limite de gasto configurado por nós na OpenRouter (#11):
+ * da chave, do workspace ou do guardrail. Vem em `402` ou `403`.
+ */
+const SPEND_LIMIT_SOURCES = [
+  'openrouter_key_limit',
+  'openrouter_workspace_budget',
+  'openrouter_guardrail_budget',
+] as const;
 
 /**
  * `limit_source` das recusas por gasto, conferidos em 2026-12-26 contra
  * https://openrouter.ai/docs/api_reference/limits.md
  */
-const LIMIT_SOURCES = ['openrouter_credits', IN_FLIGHT_BUDGET] as const;
+const LIMIT_SOURCES = [...SPEND_LIMIT_SOURCES, 'openrouter_credits', IN_FLIGHT_BUDGET] as const;
 
 /** Devolve sempre o item da lista, nunca o valor recebido. */
 function fromList(list: readonly string[], value: unknown): string | null {
@@ -102,6 +111,11 @@ export function knownLimitSource(value: unknown): string | null {
 /** Orçamento em voo cheio: passageiro, não é falta de crédito (#131). */
 export function isInFlightBudget(limitSource: string | null): boolean {
   return limitSource === IN_FLIGHT_BUDGET;
+}
+
+/** Limite de gasto configurado (chave, workspace ou guardrail), não moderação nem saldo. */
+export function isSpendLimit(limitSource: string | null): boolean {
+  return SPEND_LIMIT_SOURCES.some((source) => source === limitSource);
 }
 
 export function knownErrorCode(value: unknown): string | number | null {

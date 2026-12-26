@@ -71,9 +71,9 @@ function firstImage(data: unknown): ImageResult['image'] {
 
 /**
  * Gera a imagem pela `/api/v1/images`, que responde só no fim (sem stream).
- * Erro HTTP vira `HttpError` (403 da moderação: `CONTENT_BLOCKED`) com o log
- * fechado da #104; abort do `signal` é repassado como está. Resposta fora do
- * formato não lança: vira "sem imagem", e o custo segue pelo `generationId`.
+ * Erro HTTP vira `HttpError` (403 da moderação: `CONTENT_BLOCKED`; limite de
+ * gasto: `SERVICE_UNAVAILABLE`, #11) com o log fechado da #104; abort do
+ * `signal` é repassado como está. Resposta fora do formato não lança: vira "sem imagem", e o custo segue pelo `generationId`.
  */
 export async function requestImage(
   body: ImageGenerationBody,
