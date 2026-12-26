@@ -233,7 +233,7 @@ assinante. O envio recusa modelo de plano superior com
 | Plano | Claude                       | GPT                    | Gemini                         |
 | ----- | ---------------------------- | ---------------------- | ------------------------------ |
 | Free  | `anthropic/claude-haiku-5.5` | `openai/gpt-4.1-nano`  | `google/gemini-3.1-flash-lite` |
-| Plus  | `anthropic/claude-haiku-5.5` | `openai/gpt-4.1-mini`  | `google/gemini-3.1-flash-lite` |
+| Plus  | `anthropic/claude-haiku-5.5` | `openai/gpt-6-luna`    | `google/gemini-3.1-flash-lite` |
 | Pro   | `anthropic/claude-opus-5.5`  | `openai/gpt-6.3-astra` | `google/gemini-4-neon`         |
 
 Desde a #125, o Free usa o mesmo Gemini do Plus (`gemini-3-1-flash-lite`, cerca
@@ -242,6 +242,13 @@ de 2,86 pontos por mensagem típica, dentro da cota de 30 pontos por dia). O
 o envio exige `zdr: true`: a OpenRouter devolvia 404 e o chat,
 `503 MODEL_UNAVAILABLE`. A troca em produção é feita pelo script
 `functions/scripts/update-free-gemini.ts` (abaixo, "Troca do Gemini do Free").
+
+Desde a #146, o GPT do Plus é o `openai/gpt-6-luna` (a OpenRouter desativa o
+`openai/gpt-4.1-mini` em 14/01/2027) e o `tier` do Gemini 3.1 Flash Lite é
+`basic`, o mesmo do Haiku, do Nano e do Luna: na regra de modelo reserva da mesma
+faixa (#131), ele serve de reserva também no Free. A mudança em produção é feita
+pelo script `functions/scripts/update-basic-tier-catalog.ts` (abaixo, "Faixa do
+Gemini e GPT do Plus").
 
 Não há rebaixamento automático: com saldo curto para o modelo escolhido, o
 envio responde `402` com as alternativas acessíveis que cabem. Só quando o
@@ -287,6 +294,40 @@ node functions/scripts/update-free-gemini.ts --apply --project aichat-a7bbe
 O `models/gemini-2-5-flash-lite` não precisa ser apagado: sem plano que o use, o
 envio o recusa com `403 MODEL_NOT_IN_PLAN`, e a `sincronizarModelos` o oculta
 por falta de endpoint ZDR (`hiddenBySync`).
+
+#### Faixa do Gemini e GPT do Plus (#146)
+
+O script `functions/scripts/update-basic-tier-catalog.ts` faz três mudanças em
+produção, num lote só:
+
+- `models/gemini-3-1-flash-lite.tier`: de `standard` para `basic`.
+- `models/gpt-6-luna`: cria o documento na faixa `basic`. Se já existir, corrige
+  `name` e `tier` e completa o que faltar, sem mexer no preço, no contexto e nas
+  modalidades que a `sincronizarModelos` já gravou.
+- `plans/plus.models.gpt`: de `gpt-4-1-mini` para `gpt-6-luna`.
+
+Sem `--apply`, ele só mostra o estado atual e as mudanças previstas. Aborta sem
+gravar nada se o estado não for o esperado (documento ausente, outro slug, modelo
+oculto ou sem imagem, outra faixa no Gemini, outro GPT no Plus, Luna cadastrado
+com outro id) ou se um dos documentos a atualizar for editado depois da leitura.
+Rodar de novo depois da troca não grava nada.
+
+O `--apply` só roda **depois do deploy da #131** e com a confirmação do dono, com
+as credenciais do gcloud de quem opera, num terminal sem
+`FIRESTORE_EMULATOR_HOST`; nunca roda no CI.
+
+```sh
+# 1. Simulação: confira o estado atual e as mudanças previstas.
+node functions/scripts/update-basic-tier-catalog.ts --project aichat-a7bbe
+# 2. Aplicar.
+node functions/scripts/update-basic-tier-catalog.ts --apply --project aichat-a7bbe
+# 3. Conferir: a simulação de novo responde "nada a gravar".
+node functions/scripts/update-basic-tier-catalog.ts --project aichat-a7bbe
+```
+
+O `models/gpt-4-1-mini` fica no banco sem plano que o use: o envio o recusa com
+`403 MODEL_NOT_IN_PLAN`, e a `sincronizarModelos` o oculta quando ele sair da
+OpenRouter.
 
 ### Ícones das marcas
 
