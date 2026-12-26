@@ -228,7 +228,8 @@ mesmo modelo na marca e do mais caro para o mais barato. Todos são pagos pelo
 saldo do plano, pelo custo real, com o `max_tokens` e o contexto do plano do
 assinante. O envio recusa modelo de plano superior com
 `403 MODEL_NOT_IN_PLAN`. O campo antigo `tiers` dos planos é ignorado; o
-`tier` do modelo continua valendo para a regra de raciocínio.
+`tier` do modelo continua valendo para a regra de raciocínio e para a escolha do
+modelo reserva (#131).
 
 | Plano | Claude                       | GPT                    | Gemini                         |
 | ----- | ---------------------------- | ---------------------- | ------------------------------ |
@@ -313,15 +314,17 @@ O script `functions/scripts/update-basic-tier-catalog.ts` faz três mudanças em
 produção, num lote só:
 
 - `models/gemini-3-1-flash-lite.tier`: de `standard` para `basic`.
-- `models/gpt-6-luna`: cria o documento na faixa `basic`. Se já existir, corrige
-  `name` e `tier` e completa o que faltar, sem mexer no preço, no contexto e nas
-  modalidades que a `sincronizarModelos` já gravou.
+- `models/gpt-6-luna`: cria o documento na faixa `basic` (`LUNA_TIER`, em
+  `functions/src/ops/basic-tier-catalog.ts`). Se já existir, corrige só `name` e
+  `tier`; preço, contexto e modalidades seguem com a `sincronizarModelos`.
 - `plans/plus.models.gpt`: de `gpt-4-1-mini` para `gpt-6-luna`.
 
 Sem `--apply`, ele só mostra o estado atual e as mudanças previstas. Aborta sem
 gravar nada se o estado não for o esperado (documento ausente, outro slug, modelo
 oculto ou sem imagem, outra faixa no Gemini, outro GPT no Plus, Luna cadastrado
-com outro id) ou se um dos documentos a atualizar for editado depois da leitura.
+com outro id), se algum dos três documentos, no estado final, não passar no schema
+que o app usa para ler o catálogo (`functions/src/catalog/schemas.ts`) ou se um dos
+documentos a atualizar for editado depois da leitura.
 Rodar de novo depois da troca não grava nada.
 
 O `--apply` só roda **depois do deploy da #131** e com a confirmação do dono, com
