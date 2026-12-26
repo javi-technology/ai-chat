@@ -783,6 +783,43 @@ describe('falhas da OpenRouter depois do start (#126)', () => {
     expect(await ledgerSum(db, ctx.uid)).toBe(6_000_000);
     expect(await reservationOf(ctx.uid, requestId)).toMatchObject({ status: 'released' });
   });
+
+  const spendLimit = () =>
+    new Response(
+      JSON.stringify({
+        error: { code: 403, metadata: { limit_source: 'openrouter_workspace_budget' } },
+      }),
+      { status: 403 },
+    );
+
+  it('403 por limite de gasto: SERVICE_UNAVAILABLE, reserva liberada, sem cobrar (#11)', async () => {
+    const ctx = await setup('plus', { topUp: 5_000_000 });
+    const requestId = randomUUID();
+
+    const response = await generate(
+      app(ctx, fakeImages(spendLimit)).app,
+      ctx,
+      undefined,
+      requestId,
+    );
+
+    expect(parseEvents(response.text).at(-1)).toMatchObject({
+      type: 'error',
+      code: 'SERVICE_UNAVAILABLE',
+    });
+    expect((await readWallet(db, ctx.uid)).heldMicropoints).toBe(0);
+    expect(await ledgerSum(db, ctx.uid)).toBe(6_000_000);
+    expect(await reservationOf(ctx.uid, requestId)).toMatchObject({ status: 'released' });
+  });
+
+  it('403 por limite de gasto no Free: a grátis do dia volta (#11)', async () => {
+    const ctx = await setup('free');
+
+    const response = await generate(app(ctx, fakeImages(spendLimit)).app, ctx);
+
+    expect(parseEvents(response.text).at(-1)).toMatchObject({ code: 'SERVICE_UNAVAILABLE' });
+    expect((await db.doc(`imageQuotas/${ctx.uid}`).get()).get('status')).toBe('released');
+  });
 });
 
 describe('GET /conversations/:id/images/:aid (#126)', () => {
