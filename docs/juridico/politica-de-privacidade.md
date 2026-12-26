@@ -1,6 +1,6 @@
 # Política de privacidade do javi-chat
 
-Versão v2, data 2026-12-11
+Versão v2, data 2026-12-26
 
 Vinicius revisou e aprovou a v1 como proprietário do produto e decidiu
 publicar a v2 com os pontos ainda não confirmados marcados como pendentes.
@@ -9,7 +9,7 @@ não constitui parecer de advogado nem certificação de adequação jurídica.
 A publicação operacional não é declarada por este documento.
 Veja [fontes e pendências](README.md).
 
-**Mudanças da v2 (2026-12-11):** inclui a verificação automática de segurança
+**Mudanças da v2 (2026-12-26):** inclui a verificação automática de segurança
 com classificador externo (§ 6), a linha correspondente na tabela da § 2 e as
 linhas de retenção dessa verificação na tabela da § 4. Também registra, na
 § 2, que respostas parciais deixam de ser gravadas. A v1 é de 2026-12-08.
