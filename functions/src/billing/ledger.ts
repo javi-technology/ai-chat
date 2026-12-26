@@ -1,10 +1,11 @@
 import {
   FieldValue,
   type Firestore,
+  type QueryDocumentSnapshot,
   type Timestamp,
   type Transaction,
 } from 'firebase-admin/firestore';
-import type { PlanId } from '@ai-chat/shared';
+import { planIdSchema, type PlanId } from '@ai-chat/shared';
 
 export type LedgerEntryType =
   | 'allowance'
@@ -100,4 +101,42 @@ export function createLedgerEntry(tx: Transaction, db: Firestore, entry: LedgerE
     ...entry,
     createdAt: FieldValue.serverTimestamp(),
   });
+}
+
+/** Custo de um lançamento, sem usuário nem pedido, para o relatório mensal (#135). */
+export interface UsageCost {
+  type: 'usage' | 'refund';
+  /** `null`: lançamento anterior à gravação do plano (#130). */
+  planId: PlanId | null;
+  costNanoUsd: number;
+  absorbedNanoUsd: number;
+}
+
+/**
+ * Custos lançados no intervalo `[start, end)`, de todos os usuários, pelo
+ * `createdAt` (o instante do acerto). Em fluxo, para o mês não caber inteiro na
+ * memória. Usa o índice de grupo de coleção do `firestore.indexes.json`.
+ */
+export async function* usageCostsBetween(
+  db: Firestore,
+  start: Date,
+  end: Date,
+): AsyncGenerator<UsageCost> {
+  const entries = db
+    .collectionGroup('ledger')
+    .where('createdAt', '>=', start)
+    .where('createdAt', '<', end)
+    .select('type', 'planId', 'costNanoUsd', 'absorbedNanoUsd')
+    .stream() as AsyncIterable<QueryDocumentSnapshot>;
+  for await (const entry of entries) {
+    const { type, planId, costNanoUsd, absorbedNanoUsd } = entry.data() as Partial<LedgerEntry>;
+    if ((type !== 'usage' && type !== 'refund') || typeof costNanoUsd !== 'number') continue;
+    const plan = planIdSchema.safeParse(planId);
+    yield {
+      type,
+      planId: plan.success ? plan.data : null,
+      costNanoUsd,
+      absorbedNanoUsd: absorbedNanoUsd ?? 0,
+    };
+  }
 }
