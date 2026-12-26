@@ -5,6 +5,7 @@ import {
   type Firestore,
   type Transaction,
 } from 'firebase-admin/firestore';
+import type { PlanId } from '@ai-chat/shared';
 import { IMAGE_QUOTAS } from '../account/deletion';
 import { saoPauloDate } from '../billing/period';
 import {
@@ -134,8 +135,11 @@ export interface ImageRequestInput {
   requestId: string;
   prompt: string;
   modelId: string;
-  /** Plano Free: vale o limite de uma imagem por conversa. */
-  freePlan: boolean;
+  /**
+   * Plano do usuário agora. No Free vale o limite de uma imagem por conversa, e
+   * a grátis do dia o guarda junto do custo (#130).
+   */
+  planId: PlanId;
   /** Usa a imagem grátis do dia (só no Free). */
   dailyFree: boolean;
   now: Date;
@@ -151,7 +155,8 @@ export async function claimImageRequest(
   db: Firestore,
   input: ImageRequestInput,
 ): Promise<MessageSlots> {
-  const { uid, requestId, now } = input;
+  const { uid, requestId, planId, now } = input;
+  const freePlan = planId === 'free';
   const hold: Hold = {
     requestId,
     status: 'held',
@@ -164,15 +169,16 @@ export async function claimImageRequest(
     { content: input.prompt, requestId, modelId: input.modelId },
     now,
     async (tx, existing) => {
-      const quota = input.freePlan ? await tx.get(quotaRef(db, uid)) : null;
+      const quota = freePlan ? await tx.get(quotaRef(db, uid)) : null;
       // Na transação, de novo: dois envios simultâneos do mesmo pedido.
       refuseReplay([quota?.data(), slotOf(existing)], requestId, now);
-      if (input.freePlan && occupied(slotOf(existing), now)) {
+      if (freePlan && occupied(slotOf(existing), now)) {
         throw imageLimitPerConversationError();
       }
       if (input.dailyFree && quota && dailyOccupied(quota, now)) throw new DailyFreeTaken();
-      if (input.dailyFree) tx.set(quotaRef(db, uid), { ...hold, day: saoPauloDate(now.getTime()) });
-      return input.freePlan ? { imageSlot: hold } : undefined;
+      if (input.dailyFree)
+        tx.set(quotaRef(db, uid), { ...hold, planId, day: saoPauloDate(now.getTime()) });
+      return freePlan ? { imageSlot: hold } : undefined;
     },
   );
 }

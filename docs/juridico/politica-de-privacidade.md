@@ -1,6 +1,6 @@
 # Política de privacidade do javi-chat
 
-Versão v2, data 2026-12-11
+Versão v2, data 2026-12-26
 
 Vinicius revisou e aprovou a v1 como proprietário do produto e decidiu
 publicar a v2 com os pontos ainda não confirmados marcados como pendentes.
@@ -9,7 +9,7 @@ não constitui parecer de advogado nem certificação de adequação jurídica.
 A publicação operacional não é declarada por este documento.
 Veja [fontes e pendências](README.md).
 
-**Mudanças da v2 (2026-12-11):** inclui a verificação automática de segurança
+**Mudanças da v2 (2026-12-26):** inclui a verificação automática de segurança
 com classificador externo (§ 6), a linha correspondente na tabela da § 2 e as
 linhas de retenção dessa verificação na tabela da § 4. Também registra, na
 § 2, que respostas parciais deixam de ser gravadas. A v1 é de 2026-12-08.
@@ -32,6 +32,9 @@ contato ou entidade é presumido neste texto.
 | Contadores, identificadores e sinais de uso, IP convertido em HMAC e HMAC de e-mail nos fluxos de e-mail | Limitar requisições, detectar automação e prevenir abuso                                  | API, contadores no Firestore e logs de eventos sem conteúdo; IP não registrado em claro pelo módulo de abuso                                                                                                                      |
 | Ledger de consumo, reservas e acertos                                                                    | Apurar consumo, auditar saldo e tratar disputas                                           | Módulo de billing e Firestore; sem texto de conversa, mas com identificadores, modelo, tokens, valores e datas                                                                                                                    |
 | Mensagens e respostas marcadas pela verificação automática de segurança                                  | Verificar, antes da entrega, se o pedido ou a resposta violam a política de uso aceitável | Classificador `openai/gpt-oss-safeguard-20b`, acessado pela OpenRouter e executado no Amazon Bedrock, na região us-east-2 (EUA). A chamada só aceita um endpoint de retenção zero e não passa para outro provedor se esse falhar. |
+
+Os registros de custo (ledger, reservas, verificação de segurança e imagem
+grátis do dia) também guardam o plano da conta no momento do uso.
 
 O histórico pode ser reenviado como contexto em novas mensagens. Respostas
 parciais não vazias (bloco 1) só aparecem no histórico anterior à verificação

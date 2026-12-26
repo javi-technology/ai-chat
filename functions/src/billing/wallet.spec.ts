@@ -38,7 +38,14 @@ describe('readWalletInTransaction com pacotes malformados (#91)', () => {
 
     await expect(readWallet(db, uid)).rejects.toThrow();
     await expect(
-      reserve(db, { uid, requestId: 'req-1', worstCaseNanoUsd: 100, alternatives: [], now: NOW }),
+      reserve(db, {
+        planId: 'free',
+        uid,
+        requestId: 'req-1',
+        worstCaseNanoUsd: 100,
+        alternatives: [],
+        now: NOW,
+      }),
     ).rejects.toThrow();
 
     expect(error).toHaveBeenCalledWith('billing.wallet_invalid_lots', { reason: 'not_array' });
@@ -99,6 +106,7 @@ describe('carteira fora do formato falha fechado em todas as transações (#91)'
       now: START,
     });
     await reserve(db, {
+      planId: 'free',
       uid,
       requestId: 'req-1',
       worstCaseNanoUsd: 400,
@@ -159,6 +167,7 @@ describe('carteira fora do formato falha fechado em todas as transações (#91)'
       'reserve',
       (uid) =>
         reserve(db, {
+          planId: 'free',
           uid,
           requestId: 'req-2',
           worstCaseNanoUsd: 100,

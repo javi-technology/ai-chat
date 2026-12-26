@@ -61,6 +61,7 @@ async function message(
 ): Promise<void> {
   const requestId = randomUUID();
   await reserve(db, {
+    planId: 'free',
     uid,
     requestId,
     worstCaseNanoUsd: worstCase,

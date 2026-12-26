@@ -418,6 +418,7 @@ export function sendMessage({
     const reservation = await reserve(db, {
       ...(freeQuota ? { freeQuota } : {}),
       ...key,
+      planId,
       ...costsOf(model),
       fallbacks: candidates.map((entry) => ({ model: entry.openrouterId, ...costsOf(entry) })),
       alternatives: () => alternativesFor(db, limits, active, inputTokens, images),
