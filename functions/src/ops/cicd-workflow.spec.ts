@@ -4,7 +4,15 @@
 // environment `production` (aprovação do dono), publica o SHA validado e
 // segue a ordem da #48.
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -405,9 +413,24 @@ describe('pipeline de CI/CD', () => {
     });
 
     it('o arquivo gerado não é versionado', () => {
-      const git = (...args: string[]) => spawnSync('git', args, { cwd: ROOT, encoding: 'utf8' });
-      expect(git('ls-files', '--error-unmatch', 'functions/.env.aichat-a7bbe').status).not.toBe(0);
-      expect(git('check-ignore', '-q', 'functions/.env.aichat-a7bbe').status).toBe(0);
+      const file = 'functions/.env.aichat-a7bbe';
+      const git = (cwd: string, ...args: string[]) =>
+        spawnSync('git', args, { cwd, encoding: 'utf8' }).status;
+      // A regra do .gitignore vale também numa cópia do código sem `.git`: é
+      // conferida num repositório vazio com o mesmo arquivo.
+      const empty = mkdtempSync(join(tmpdir(), 'gitignore-'));
+      try {
+        expect(git(empty, 'init', '-q')).toBe(0);
+        copyFileSync(join(ROOT, '.gitignore'), join(empty, '.gitignore'));
+        expect(git(empty, 'check-ignore', '-q', file)).toBe(0);
+      } finally {
+        rmSync(empty, { recursive: true, force: true });
+      }
+      // Já o índice só existe no clone; na CI ele é obrigatório.
+      const cloned = existsSync(join(ROOT, '.git'));
+      if (process.env['CI']) expect(cloned).toBe(true);
+      // 1 é "fora do índice"; outro código seria falha do git.
+      if (cloned) expect(git(ROOT, 'ls-files', '--error-unmatch', file)).toBe(1);
       expect(readFileSync(join(ROOT, '.gitignore'), 'utf8')).toContain(
         'functions/.env.aichat-a7bbe',
       );
