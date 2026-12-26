@@ -94,6 +94,7 @@ padrão `(default)` do projeto `aichat-a7bbe`, a rota correspondente falha fecha
 | `models/{id}`                        | `openrouterId` (slug da OpenRouter), `name`, `tier`, `contextTokens`, `promptNanoUsdPerMTokens` e `completionNanoUsdPerMTokens` (nano-USD por milhão de tokens), opcionais `overrides`, `hidden`, `inputModalities` (cópia de `architecture.input_modalities`; sem `image`, o modelo não aceita imagem), `imageNanoUsdPerImage` (`pricing.image` em nano-USD), `outputModalities` (cópia de `architecture.output_modalities`) e `imageOutputNanoUsdPerMTokens` (`pricing.image_output`, nano-USD por milhão de tokens de imagem gerada, #126), `hiddenBySync` (só a `sincronizarModelos` grava) | o modelo some do catálogo; pedido direto responde `503 MODEL_UNAVAILABLE`           |
 | `models/gemini-3-1-flash-lite-image` | modelo da geração de imagem (#126): `openrouterId` `google/gemini-3.1-flash-lite-image`, `name`, `tier`, `contextTokens`, os preços de texto, `outputModalities` com `image` e `imageOutputNanoUsdPerMTokens`; fica fora de `plans/{id}.models`                                                                                                                                                                                                                                                                                                                                                 | `imageGeneration: null` no catálogo e `503 IMAGE_GENERATION_UNAVAILABLE` na geração |
 | `config/rateLimits`                  | opcional (bloco 6)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              | vale o padrão do código                                                             |
+| `config/catalog`                     | `priceAlertPercent` (inteiro maior que zero), opcional (#134)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   | alerta de preço da sincronização usa 20%                                            |
 | `config/safety`                      | `promptNanoUsdPerMTokens` e `completionNanoUsdPerMTokens` (preço do classificador `gpt-oss-safeguard-20b`), `providerKeyDailyLimitUsd` (limite configurado na chave dedicada, até 10)                                                                                                                                                                                                                                                                                                                                                                                                           | todo envio falha com `503 SAFETY_UNAVAILABLE`, sem reservar (#104)                  |
 
 A franquia de `plans/*` segue a #91 (Free 30 pts/dia, Plus 5.000 pts/mês e
@@ -355,6 +356,22 @@ chave). Código em `functions/src/catalog/sync.ts`,
   marca continuam, e o envio direto com o id oculto responde
   `503 MODEL_UNAVAILABLE` sem reservar saldo. Nada troca o modelo do plano sozinho:
   a operação aponta `plans/{planId}.models.<marca>` para outro modelo.
+- **Alerta de preço (#134):** o preço novo entra sozinho, na alta e na queda.
+  Quando algum preço do modelo (entrada, saída, imagem de entrada ou saída de
+  imagem) varia **mais de 20%** em relação ao gravado, a sincronização registra
+  um aviso `catalog.sync_price_alert` por modelo, com `modelId`, `openrouterId`,
+  `thresholdPercent` e, em `prices`, cada preço que passou do percentual
+  (`field`, `previousNanoUsd`, `nextNanoUsd` e `changePercent`; `null` quando o
+  antigo era `0`). Só sai depois da gravação. Preço ausente de um dos lados não
+  é zero e não alerta. A comparação é com a execução anterior: altas pequenas em
+  dias seguidos não somam. Para mudar o percentual sem deploy, crie
+  `config/catalog` com `priceAlertPercent` (inteiro maior que zero); valor
+  inválido registra `catalog.config_default` e vale o padrão.
+- **Revisão depois do alerta:** confira o preço na página do modelo na
+  OpenRouter, o custo por mensagem no seletor e os `overrides` do documento (a
+  sincronização não os atualiza). Se o modelo ficou caro demais para o plano,
+  aponte `plans/{planId}.models.<marca>` para outro. A regra de repasse está no
+  bloco 8 de `docs/regras-de-negocio-chat-ia.md`.
 - **Item inválido** da OpenRouter (ex.: preço `-1` dos roteadores, contexto
   ausente) é ignorado com aviso `openrouter.models_invalid_item`; se for de um
   modelo curado, o documento fica intacto (`catalog.sync_invalid_model`), sem
