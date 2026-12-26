@@ -467,11 +467,11 @@
       >
         <!--
           Limite diário atingido (#132): fica no compositor, sempre à vista, e
-          explica o Enviar indisponível. O campo segue editável. A região live
+          explica o Enviar indisponível ou, com saldo pago, que a franquia parou. O campo segue editável. A região live
           existe sempre: a que nasce com o texto pronto não é anunciada.
         -->
         <div data-testid="service-pause-region" role="status">
-          @if (pause(); as current) {
+          @if (dailyPause(); as current) {
             <p
               [id]="pauseId"
               data-testid="service-pause"

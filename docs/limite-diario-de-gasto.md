@@ -20,13 +20,12 @@ pacotes que sobraram de um plano pago:
 - **Com saldo pago**, ela é atendida até o nível 2 e paga só com ele. A franquia
   do dia não é usada, nem para completar, e toda imagem é cobrada: a grátis do
   dia fica guardada. Quando o saldo pago não cobre a mensagem, a resposta é o
-  `402` de saldo insuficiente.
+  `402`, que diz que o saldo pago não cobre a mensagem (`paidOnly: true`).
 - **Sem saldo pago**, ela para até a meia-noite. Um resto que não paga nem a
   menor mensagem no modelo mais barato do Free conta como sem saldo.
 
 A reserva feita assim leva a marca `paidOnly`, e o acerto a respeita também
-quando o custo só chega na reconciliação. A tela mostra o saldo total, que pode
-incluir a franquia do dia parada.
+quando o custo só chega na reconciliação.
 
 O assinante que zerou o saldo e usa a cota diária do Free conta como plano pago
 e segue até o nível 2.
@@ -82,6 +81,20 @@ O `GET /catalog` traz a mesma informação em `pause`. A tela mostra uma faixa n
 compositor dizendo que o serviço volta à meia-noite de Brasília, deixa o
 Enviar indisponível e mantém o texto no campo. Na hora da volta, ou quando o usuário retorna
 à aba, ela confere de novo sozinha.
+
+Para a conta Free com saldo pago, a pausa vem com `paidBalance: true` e é só um
+aviso:
+
+- **Faixa:** diz que a franquia parou e que o saldo pago continua. O Enviar segue
+  habilitado. A página aberta antes do corte recebe a mesma pausa no `start` do
+  primeiro envio.
+- **Imagem:** o botão mostra o custo real. O pedido leva `announcedFree`, que diz
+  se a tela a anunciou como grátis. Se anunciou, a API recusa com
+  `429 SERVICE_PAUSED` em vez de cobrar; a descrição volta ao campo, e gerar de
+  novo, com o custo à vista, é a escolha do usuário. Pedido sem o campo é
+  recusado enquanto a grátis do dia não tiver sido usada.
+
+Em qualquer pausa, o saldo mostrado a uma conta Free não inclui a franquia parada.
 
 ## Avisos
 

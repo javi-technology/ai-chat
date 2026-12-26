@@ -273,7 +273,8 @@ PLAN_UNAVAILABLE`/`MODEL_UNAVAILABLE`. No emulador, `npm run seed:emulator
   `recordSpend`. Rota nova que chama a OpenRouter precisa do
   `requireServiceOpen` antes de cota e reserva (`429 SERVICE_PAUSED`). US$ 10
   param o uso grátis do Free (conta Free com saldo pago segue com reserva
-  `paidOnly`) e US$ 30 param todos, ou os valores de `config/spendLimits`. Nos
+  `paidOnly` e recebe a pausa com `paidBalance: true`, que é só aviso) e US$ 30
+  param todos, ou os valores de `config/spendLimits`. Nos
   testes, use um dia só do arquivo e `clearSpend`/`seedSpend`
   (`functions/src/testing/spend.ts`): o contador é um só no emulador.
 - **Imagem no chat (desde a #83)**: `images` opcional no envio (1 por

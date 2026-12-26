@@ -147,7 +147,9 @@ function servicePauseOf(error: unknown): ServicePause | null {
     code: error.code,
     message: error.message,
   });
-  return parsed.success ? { scope: parsed.data.scope, resumesAt: parsed.data.resumesAt } : null;
+  if (!parsed.success) return null;
+  const { scope, paidBalance, resumesAt } = parsed.data;
+  return { scope, resumesAt, ...(paidBalance ? { paidBalance } : {}) };
 }
 
 /** Junta frases de um aviso, sem espaço sobrando quando uma vem vazia. */
@@ -213,8 +215,13 @@ export class ChatPage {
   protected readonly formatDate = formatDate;
 
   protected readonly catalog = signal<CatalogResponse | null>(null);
-  /** Limite diário atingido (#132): o envio para e a faixa diz quando volta. */
-  protected readonly pause = computed(() => this.catalog()?.pause ?? null);
+  /** Limite diário atingido (#132): a faixa diz o que parou e quando volta. */
+  protected readonly dailyPause = computed(() => this.catalog()?.pause ?? null);
+  /** Pausa que bloqueia o envio; com saldo pago, a do Free é só um aviso. */
+  protected readonly pause = computed(() => {
+    const pause = this.dailyPause();
+    return pause?.paidBalance ? null : pause;
+  });
   protected readonly servicePauseText = servicePauseText;
   /** ID da faixa da pausa, que explica o "Gerar imagem" indisponível. */
   protected readonly pauseId = `service-pause-${String(++nextPanelId)}`;
@@ -265,7 +272,15 @@ export class ChatPage {
   /** ID do `<aside>` que o botão Conversas mostra e esconde (`aria-controls`). */
   protected readonly conversationsPanelId = `conversations-panel-${String(++nextPanelId)}`;
   protected readonly messages = signal<ChatMessageView[]>([]);
-  protected readonly balance = signal<BalanceView>({ kind: 'loading' });
+  private readonly totalBalance = signal<BalanceView>({ kind: 'loading' });
+  /** Saldo sem a franquia grátis do Free (#132). */
+  private readonly paidBalance = signal<BalanceView>({ kind: 'loading' });
+  /** Saldo mostrado: na pausa, a franquia parada do Free fica de fora. */
+  protected readonly balance = computed(() =>
+    this.catalog()?.planId === 'free' && this.dailyPause() !== null
+      ? this.paidBalance()
+      : this.totalBalance(),
+  );
   /** O assinante zerou e está na cota diária do Free (bloco 2). */
   protected readonly onFreeQuota = signal(false);
   /**
@@ -373,6 +388,9 @@ export class ChatPage {
   /** Custo e estado da geração de imagem (#126); `null` sem o modelo de imagem. */
   protected readonly imageGeneration = computed<ImageGeneration | null>(() => {
     const generation = this.catalog()?.imageGeneration ?? null;
+    // A grátis do dia está parada (#132): vale o custo real, mesmo com o
+    // catálogo de antes da pausa.
+    if (generation && this.dailyPause() !== null) return { ...generation, dailyFree: null };
     if (generation?.dailyFree === 'available' && this.dailyFreeUsed()) {
       return { ...generation, dailyFree: 'used' };
     }
@@ -523,7 +541,7 @@ export class ChatPage {
     // Pausa (#132): confere o catálogo na hora da volta; se ela continuar ou a
     // consulta falhar, tenta de novo depois da espera mínima.
     effect((onCleanup) => {
-      const pause = this.pause();
+      const pause = this.dailyPause();
       this.catalogLoads();
       if (pause === null) return;
       const untilResume = Date.parse(pause.resumesAt) - Date.now();
@@ -581,19 +599,19 @@ export class ChatPage {
           this.conversationsFailed.set(true);
         },
       });
-    this.data
-      .balance(this.uid)
-      .pipe(takeUntilDestroyed())
-      .subscribe({
+    for (const [micropoints$, view] of [
+      [this.data.balance(this.uid), this.totalBalance],
+      [this.data.paidBalance(this.uid), this.paidBalance],
+    ] as const) {
+      micropoints$.pipe(takeUntilDestroyed()).subscribe({
         next: (micropoints) => {
-          this.balance.set(
-            micropoints === null ? { kind: 'missing' } : { kind: 'value', micropoints },
-          );
+          view.set(micropoints === null ? { kind: 'missing' } : { kind: 'value', micropoints });
         },
         error: () => {
-          this.balance.set({ kind: 'failed' });
+          view.set({ kind: 'failed' });
         },
       });
+    }
     this.data
       .nextExpiration(this.uid)
       .pipe(takeUntilDestroyed())
@@ -677,7 +695,8 @@ export class ChatPage {
 
   /** Confere se a pausa acabou (#132); sem pausa, não faz nada. */
   protected recheckPause(): void {
-    if (this.pause() !== null && document.visibilityState !== 'hidden') void this.loadCatalog();
+    if (this.dailyPause() !== null && document.visibilityState !== 'hidden')
+      void this.loadCatalog();
   }
 
   /** Esvazia e preenche a região live: o texto repetido sozinho não seria lido. */
@@ -689,9 +708,22 @@ export class ChatPage {
     }, REANNOUNCE_MS);
   }
 
+  private showPause(pause: ServicePause): void {
+    this.catalog.update((catalog) => catalog && { ...catalog, pause });
+  }
+
+  /**
+   * `402` com só o saldo pago valendo e o catálogo de antes da pausa (#132):
+   * recarrega, para a faixa e o saldo explicarem a recusa.
+   */
+  private async refreshIfFreePaused(error: unknown): Promise<void> {
+    if (!(error instanceof ApiRequestError) || error.details['paidOnly'] !== true) return;
+    if (this.dailyPause() === null) await this.loadCatalog();
+  }
+
   /** Envio recusado pela pausa (#132): a faixa explica, sem erro em vermelho. */
   private pauseService(pause: ServicePause, restored: string): void {
-    this.catalog.update((catalog) => catalog && { ...catalog, pause });
+    this.showPause(pause);
     this.notice.set(restored === '' ? null : restored);
   }
 
@@ -994,6 +1026,7 @@ export class ChatPage {
       if (error instanceof ApiRequestError && error.code === 'MODEL_NOT_IN_PLAN') {
         await this.loadCatalog();
       }
+      await this.refreshIfFreePaused(error);
     } finally {
       this.controller = null;
       this.sending.set(false);
@@ -1033,6 +1066,8 @@ export class ChatPage {
     const controller = new AbortController();
     this.controller = controller;
     let started: string | null = null;
+    // O que a tela prometeu: na pausa (#132), a API recusa em vez de cobrar.
+    const announcedFree = this.dailyFreeAvailable();
     const startedIn = () => started;
     // Objeto, não `let`: o TypeScript não vê a escrita dentro do callback.
     const outcome = { delivered: false };
@@ -1047,7 +1082,7 @@ export class ChatPage {
     try {
       await this.api.generateImage(
         conversationId,
-        { requestId: crypto.randomUUID(), prompt },
+        { requestId: crypto.randomUUID(), prompt, announcedFree },
         (event) => {
           if (this.controller !== controller) return;
           if (event.type === 'start') started = event.conversationId;
@@ -1076,7 +1111,14 @@ export class ChatPage {
       this.pending.set(null);
       const pause = startedIn() === null ? servicePauseOf(error) : null;
       if (pause !== null) {
-        this.pauseService(pause, this.restoreImagePrompt(unsent));
+        const restored = this.restoreImagePrompt(unsent);
+        // Era a grátis do dia: gerar de novo, com o custo à vista, é escolha do usuário.
+        this.pauseService(
+          pause,
+          pause.paidBalance
+            ? sentences('A imagem não foi gerada e nada foi cobrado.', restored)
+            : restored,
+        );
       } else if (startedIn() !== null) {
         this.error.set(chatErrorMessage(error, this.modelNames()));
       } else {
@@ -1091,6 +1133,7 @@ export class ChatPage {
         this.error.set(
           sentences(imageErrorMessage(error, this.modelNames()), this.restoreImagePrompt(unsent)),
         );
+        await this.refreshIfFreePaused(error);
       }
     } finally {
       clearTimeout(slow);
@@ -1278,6 +1321,8 @@ export class ChatPage {
             },
         );
         if (this.activeId() === null) this.activeId.set(event.conversationId);
+        // A página pode ter sido aberta antes de a franquia parar (#132).
+        if (event.pause) this.showPause(event.pause);
         break;
       case 'delta':
         this.pending.update((p) => p && { ...p, text: p.text + event.text });

@@ -1,12 +1,12 @@
 import { TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
-import type { CatalogResponse, ServicePause } from '@ai-chat/shared';
+import type { CatalogResponse, ServicePause, StreamEvent } from '@ai-chat/shared';
 import { ApiRequestError } from '../../core/api/account-api';
 import { AuthGateway } from '../../core/auth/auth-gateway';
 import { BillingApi } from '../../core/billing/billing-api';
 import { ChatApi } from '../../core/chat/chat-api';
 import { ChatData } from '../../core/chat/chat-data';
-import { buttonByText, query } from '../../../testing/dom';
+import { buttonByText, query, required } from '../../../testing/dom';
 import { FakeAuthGateway, settle } from '../../../testing/fake-auth-gateway';
 import { FakeChatData } from '../../../testing/fake-chat-data';
 import { ChatPage } from './chat-page';
@@ -40,7 +40,10 @@ const BACK =
   'à meia-noite (horário de Brasília). ' +
   'Seu texto fica no campo enquanto esta página estiver aberta.';
 const TEXTS = {
-  free: `O uso grátis do plano Free atingiu o limite de hoje e volta ${BACK}`,
+  free:
+    'O uso grátis do plano Free atingiu o limite de hoje e volta à meia-noite (horário de Brasília). ' +
+    'Com saldo pago você continua usando. ' +
+    'Seu texto fica no campo enquanto esta página estiver aberta.',
   all: `O javi-chat atingiu o limite de uso de hoje e volta a funcionar ${BACK}`,
 };
 
@@ -55,12 +58,12 @@ function pausedError(scope: ServicePause['scope']): ApiRequestError {
   });
 }
 
-async function render(initial: ServicePause | null) {
+async function render(initial: ServicePause | null, base: Partial<CatalogResponse> = {}) {
   const data = new FakeChatData();
   const api = {
-    catalog: vi.fn(() => Promise.resolve<CatalogResponse>({ ...CATALOG, pause: initial })),
-    sendMessage: vi.fn(() => Promise.resolve()),
-    generateImage: vi.fn(() => Promise.resolve()),
+    catalog: vi.fn(() => Promise.resolve<CatalogResponse>({ ...CATALOG, ...base, pause: initial })),
+    sendMessage: vi.fn<ChatApi['sendMessage']>(() => Promise.resolve()),
+    generateImage: vi.fn<ChatApi['generateImage']>(() => Promise.resolve()),
   };
   TestBed.configureTestingModule({
     providers: [
@@ -74,9 +77,10 @@ async function render(initial: ServicePause | null) {
   const fixture = TestBed.createComponent(ChatPage);
   await settle(fixture);
   data.balance$.next(10_000_000);
+  data.paidBalance$.next(4_000_000);
   await settle(fixture);
   const root = fixture.nativeElement as HTMLElement;
-  return { root, api, fixture, update: () => settle(fixture) };
+  return { root, api, data, fixture, update: () => settle(fixture) };
 }
 
 const box = (root: HTMLElement) => query(root, 'textarea') as HTMLTextAreaElement;
@@ -110,7 +114,7 @@ describe('ChatPage: limite diário global (#132)', () => {
     async (scope) => {
       const { root, api, update } = await render(pause(scope));
       expect(banner(root)).toBe(TEXTS[scope]);
-      expect(banner(root)).not.toMatch(/US\$|gasto|saldo|OpenRouter/i);
+      expect(banner(root)).not.toMatch(/US\$|gasto|OpenRouter/i);
 
       type(root, 'Minha pergunta');
       await update();
@@ -233,6 +237,188 @@ describe('ChatPage: limite diário global (#132)', () => {
     expect(toggle(root).getAttribute('aria-pressed')).toBe('true');
     expect(send(root).getAttribute('aria-disabled')).toBe('true');
     expect(root.querySelector('[data-testid="chat-error"]')).toBeNull();
+  });
+
+  describe('franquia do Free parada, com saldo pago', () => {
+    const FREE_PAUSED: ServicePause = { ...pause('free'), paidBalance: true };
+    const INFO =
+      'A franquia grátis do plano Free atingiu o limite de hoje e volta à meia-noite (horário de Brasília). ' +
+      'Seu saldo pago continua funcionando.';
+    const IMAGE = required(CATALOG.imageGeneration);
+    const FREE: Partial<CatalogResponse> = {
+      planId: 'free',
+      imageGeneration: { ...IMAGE, dailyFree: 'available', onePerConversation: true },
+    };
+    const FREE_PAID: Partial<CatalogResponse> = {
+      planId: 'free',
+      imageGeneration: { ...IMAGE, dailyFree: null, onePerConversation: true },
+    };
+    const START: StreamEvent = {
+      type: 'start',
+      conversationId: 'c1',
+      userMessageId: 'u1',
+      assistantMessageId: 'a1',
+      pause: FREE_PAUSED,
+    };
+    const flat = (element: Element) => element.textContent.replace(/\s+/g, ' ').trim();
+    const balanceText = (root: HTMLElement) => flat(query(root, '[data-testid="balance"]'));
+
+    it('avisa na região live e o Enviar segue habilitado', async () => {
+      const { root, api, update } = await render(FREE_PAUSED, FREE_PAID);
+      const region = query(root, '[data-testid="service-pause-region"]');
+      expect(flat(region)).toBe(INFO);
+
+      type(root, 'Minha pergunta');
+      await update();
+      expect(send(root).disabled).toBe(false);
+      expect(send(root).getAttribute('aria-disabled')).toBeNull();
+      expect(send(root).getAttribute('aria-describedby')).toBeNull();
+      send(root).click();
+      await update();
+      expect(api.sendMessage).toHaveBeenCalledTimes(1);
+    });
+
+    it('anuncia uma vez só: enviar e receber o mesmo aviso não mexem na região', async () => {
+      const { root, api, update } = await render(FREE_PAUSED, FREE_PAID);
+      const region = query(root, '[data-testid="service-pause-region"]');
+      const changes: MutationRecord[] = [];
+      const observer = new MutationObserver((records) => changes.push(...records));
+      observer.observe(region, { childList: true, characterData: true, subtree: true });
+      api.sendMessage.mockImplementation((_id, _request, onEvent) => {
+        onEvent({ ...START, pause: { ...FREE_PAUSED } });
+        return Promise.resolve();
+      });
+      type(root, 'Minha pergunta');
+      await update();
+      pressEnter(root);
+      await update();
+      changes.push(...observer.takeRecords());
+      observer.disconnect();
+
+      expect(api.sendMessage).toHaveBeenCalledTimes(1);
+      expect(changes).toEqual([]);
+      expect(flat(query(root, '[data-testid="pause-announcer"]'))).toBe('');
+    });
+
+    it('página aberta antes do corte: o start traz o aviso e o saldo passa a ser o pago', async () => {
+      const { root, api, update } = await render(null, FREE);
+      expect(balanceText(root)).toContain('10 pontos');
+      api.sendMessage.mockImplementation((_id, _request, onEvent) => {
+        onEvent(START);
+        return Promise.resolve();
+      });
+      type(root, 'Minha pergunta');
+      await update();
+      send(root).click();
+      await update();
+
+      expect(banner(root)).toBe(INFO);
+      expect(balanceText(root)).toContain('4 pontos');
+      expect(toggle(root).getAttribute('aria-label')).toBe('Gerar imagem');
+    });
+
+    it('o saldo mostrado é só o pago, também na pausa sem saldo; no plano pago, é o total', async () => {
+      expect(balanceText((await render(FREE_PAUSED, FREE_PAID)).root)).toContain('4 pontos');
+      TestBed.resetTestingModule();
+      expect(balanceText((await render(pause('free'), FREE)).root)).toContain('4 pontos');
+      TestBed.resetTestingModule();
+      expect(balanceText((await render(pause('all'))).root)).toContain('10 pontos');
+    });
+
+    it('a imagem mostra o custo real e o pedido diz que não foi anunciada como grátis', async () => {
+      const { root, api, update } = await render(FREE_PAUSED, FREE_PAID);
+      expect(toggle(root).getAttribute('aria-label')).toBe('Gerar imagem');
+      expect(toggle(root).getAttribute('aria-disabled')).toBeNull();
+      toggle(root).click();
+      type(root, 'Um gato');
+      await update();
+      expect(flat(query(root, '[data-testid="image-cost"]'))).toBe(
+        'até ~2,5 pts por imagem · saldo 4 pts',
+      );
+      send(root).click();
+      await update();
+      expect(required(api.generateImage.mock.calls[0])[1]).toMatchObject({ announcedFree: false });
+    });
+
+    it('imagem anunciada como grátis e recusada: descrição no campo, custo real e nada cobrado', async () => {
+      const { root, api, update } = await render(null, FREE);
+      api.generateImage.mockRejectedValue(
+        new ApiRequestError('SERVICE_PAUSED', 'x', 429, { ...FREE_PAUSED, retryAfterSeconds: 60 }),
+      );
+      toggle(root).click();
+      type(root, 'Um gato');
+      await update();
+      expect(flat(query(root, '[data-testid="image-cost"]'))).toContain('1 imagem grátis hoje');
+      send(root).click();
+      await update();
+
+      expect(required(api.generateImage.mock.calls[0])[1]).toMatchObject({ announcedFree: true });
+      expect(box(root).value).toBe('Um gato');
+      expect(toggle(root).getAttribute('aria-pressed')).toBe('true');
+      expect(banner(root)).toBe(INFO);
+      expect(flat(query(root, '[data-testid="image-cost"]'))).toBe(
+        'até ~2,5 pts por imagem · saldo 4 pts',
+      );
+      expect(flat(query(root, '[data-testid="chat-notice"]'))).toContain(
+        'A imagem não foi gerada e nada foi cobrado.',
+      );
+      expect(root.querySelector('[data-testid="chat-error"]')).toBeNull();
+      expect(send(root).disabled).toBe(false);
+
+      // Gerar de novo é a escolha de pagar.
+      send(root).click();
+      await update();
+      expect(required(api.generateImage.mock.calls[1])[1]).toMatchObject({ announcedFree: false });
+    });
+
+    it('corte sem saldo pago com o modo imagem ligado: a faixa bloqueia e o grátis some', async () => {
+      const { root, api, update } = await render(null, FREE);
+      api.generateImage.mockRejectedValue(pausedError('free'));
+      toggle(root).click();
+      type(root, 'Um gato');
+      await update();
+      send(root).click();
+      await update();
+
+      expect(banner(root)).toBe(TEXTS.free);
+      expect(box(root).value).toBe('Um gato');
+      expect(send(root).getAttribute('aria-disabled')).toBe('true');
+      expect(flat(root)).not.toContain('grátis hoje');
+    });
+
+    it('402 do saldo pago com o catálogo velho: explica e recarrega, para o aviso e o saldo', async () => {
+      const { root, api, update } = await render(null, FREE);
+      api.catalog.mockResolvedValue({ ...CATALOG, ...FREE_PAID, pause: FREE_PAUSED });
+      api.sendMessage.mockRejectedValue(
+        new ApiRequestError('INSUFFICIENT_BALANCE', 'x', 402, {
+          alternativeModels: [],
+          topupAvailable: false,
+          paidOnly: true,
+        }),
+      );
+      type(root, 'Minha pergunta');
+      await update();
+      send(root).click();
+      await update();
+
+      expect(flat(query(root, '[data-testid="chat-error"]'))).toContain(
+        'Seu saldo pago não cobre esta mensagem.',
+      );
+      expect(box(root).value).toBe('Minha pergunta');
+      expect(banner(root)).toBe(INFO);
+      expect(balanceText(root)).toContain('4 pontos');
+    });
+
+    it('o saldo pago acaba: a faixa passa a dizer que o uso parou e bloqueia', async () => {
+      const { root, api, update } = await render(FREE_PAUSED, FREE_PAID);
+      api.sendMessage.mockRejectedValue(pausedError('free'));
+      type(root, 'Minha pergunta');
+      await update();
+      send(root).click();
+      await update();
+      expect(banner(root)).toBe(TEXTS.free);
+      expect(send(root).getAttribute('aria-disabled')).toBe('true');
+    });
   });
 
   describe('volta', () => {

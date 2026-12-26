@@ -104,13 +104,21 @@ export function formatDate(date: Date): string {
 }
 
 /** Faixa da pausa pelo limite diário (#132), sem valor nem motivo interno. */
-export function servicePauseText({ scope }: ServicePause): string {
+export function servicePauseText({ scope, paidBalance }: ServicePause): string {
+  // Só um aviso: a conta Free segue com o saldo pago.
+  if (paidBalance) {
+    return (
+      'A franquia grátis do plano Free atingiu o limite de hoje e volta à meia-noite (horário de Brasília). ' +
+      'Seu saldo pago continua funcionando.'
+    );
+  }
   const paused =
     scope === 'free'
       ? 'O uso grátis do plano Free atingiu o limite de hoje e volta'
       : 'O javi-chat atingiu o limite de uso de hoje e volta a funcionar';
   return (
     `${paused} à meia-noite (horário de Brasília). ` +
+    (scope === 'free' ? 'Com saldo pago você continua usando. ' : '') +
     'Seu texto fica no campo enquanto esta página estiver aberta.'
   );
 }
@@ -152,10 +160,16 @@ function insufficientBalanceText(
   const names = (Array.isArray(ids) ? ids : [])
     .map((id) => (typeof id === 'string' ? modelNames.get(id) : undefined))
     .filter((name) => name !== undefined);
+  const topup = error.details['topupAvailable'] === true;
+  // Franquia do Free parada (#132): só o saldo pago contava.
+  if (error.details['paidOnly'] === true) {
+    const paid = 'Seu saldo pago não cobre esta mensagem.';
+    if (names.length > 0) return `${paid} Escolha um modelo mais barato: ${names.join(', ')}.`;
+    return topup ? `${paid} Faça uma recarga para continuar.` : paid;
+  }
   if (names.length > 0) {
     return `Saldo insuficiente para esta mensagem. Escolha um modelo mais barato: ${names.join(', ')}.`;
   }
-  const topup = error.details['topupAvailable'] === true;
   return topup
     ? 'Nenhum modelo cabe no seu saldo agora. Faça uma recarga para continuar.'
     : 'Nenhum modelo cabe no seu saldo agora.';
@@ -222,7 +236,9 @@ const IMAGE_UNCONFIRMED =
 export function imageErrorMessage(error: unknown, modelNames: ReadonlyMap<string, string>): string {
   if (!(error instanceof ApiRequestError) || error.status === 0) return IMAGE_UNCONFIRMED;
   if (IMAGE_MODERATION_CODES.has(error.code)) return withNothingCharged(IMAGE_MODERATION);
-  if (IMAGE_USER_MESSAGES.has(error.code)) return withNothingCharged(error.message);
+  if (IMAGE_USER_MESSAGES.has(error.code) || error.details['paidOnly'] === true) {
+    return withNothingCharged(error.message);
+  }
   return withNothingCharged(chatErrorMessage(error, modelNames));
 }
 

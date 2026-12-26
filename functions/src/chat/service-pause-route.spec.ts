@@ -358,6 +358,30 @@ describe('conta Free com saldo pago', () => {
     expect((await readWallet(db, ctx.uid)).topupMicropoints).toBe(TOP_UP);
   });
 
+  it('catálogo anuncia a grátis com US$ 9,99 e o gasto chega a US$ 10: só cobra depois de o usuário confirmar', async () => {
+    const ctx = await freeWith(TOP_UP);
+    await seedSpend(db, NOW, 9.99 * USD);
+    const app = chatApp(db, { now: () => NOW, imageModelId: ctx.imageModelId });
+    const catalog = async () =>
+      catalogResponseSchema.parse(
+        (await request(app).get('/catalog').set('Authorization', ctx.auth)).body,
+      ).imageGeneration;
+    expect((await catalog())?.dailyFree).toBe('available');
+    await seedSpend(db, NOW, 0.01 * USD);
+
+    const fetch = image();
+    const refused = await post(ctx, '/images', fetch).response;
+    expect(servicePausedErrorSchema.parse(refused.body).paidBalance).toBe(true);
+    expect(fetch).not.toHaveBeenCalled();
+    expect((await readWallet(db, ctx.uid)).topupMicropoints).toBe(TOP_UP);
+
+    // A tela atualizada mostra o preço, e o novo envio é a confirmação.
+    expect((await catalog())?.dailyFree).toBeNull();
+    const paid = await post(ctx, '/images', fetch, { announcedFree: false }).response;
+    expect(paid.text).toContain('"type":"done"');
+    expect((await readWallet(db, ctx.uid)).topupMicropoints).toBe(TOP_UP - 1_300_000);
+  });
+
   it('abaixo do nível 1, a imagem anunciada como grátis sai grátis', async () => {
     const ctx = await freeWith(TOP_UP);
     await seedSpend(db, NOW, 9 * USD);
