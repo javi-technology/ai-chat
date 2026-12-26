@@ -108,7 +108,8 @@ export interface UsageCost {
   type: 'usage' | 'refund';
   /** `null`: lançamento anterior à gravação do plano (#130). */
   planId: PlanId | null;
-  costNanoUsd: number;
+  /** `null`: lançamento sem custo legível; quem soma decide, nunca vira zero. */
+  costNanoUsd: number | null;
   absorbedNanoUsd: number;
 }
 
@@ -130,12 +131,12 @@ export async function* usageCostsBetween(
     .stream() as AsyncIterable<QueryDocumentSnapshot>;
   for await (const entry of entries) {
     const { type, planId, costNanoUsd, absorbedNanoUsd } = entry.data() as Partial<LedgerEntry>;
-    if ((type !== 'usage' && type !== 'refund') || typeof costNanoUsd !== 'number') continue;
+    if (type !== 'usage' && type !== 'refund') continue;
     const plan = planIdSchema.safeParse(planId);
     yield {
       type,
       planId: plan.success ? plan.data : null,
-      costNanoUsd,
+      costNanoUsd: Number.isSafeInteger(costNanoUsd) ? (costNanoUsd as number) : null,
       absorbedNanoUsd: absorbedNanoUsd ?? 0,
     };
   }

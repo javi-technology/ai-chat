@@ -56,6 +56,7 @@ describe('monthlyReportSchema', () => {
     taxBrlCents: null,
     marginBrlCents: null,
     marginBps: null,
+    marginIncomplete: true,
   };
   const row = { bucket: 'plus', ...total };
   const report = {
@@ -71,6 +72,14 @@ describe('monthlyReportSchema', () => {
   it('representa "sem dado" com null', () => {
     expect(monthlyReportSchema.parse(report)).toEqual(report);
   });
+
+  it.each(['revenueBrlCents', 'usageNanoUsd', 'refundedNanoUsd'])(
+    '%s aceita "sem dado"',
+    (field) => {
+      const rows = [{ ...row, [field]: null }];
+      expect(monthlyReportSchema.safeParse({ ...report, rows }).success).toBe(true);
+    },
+  );
 
   it('recusa valor fracionário', () => {
     const rows = [{ ...row, usageNanoUsd: 0.5 }];

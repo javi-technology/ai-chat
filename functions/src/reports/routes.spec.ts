@@ -1,6 +1,6 @@
 import express from 'express';
 import request from 'supertest';
-import { Timestamp } from 'firebase-admin/firestore';
+import { FieldValue, Timestamp } from 'firebase-admin/firestore';
 import { monthlyReportSchema, type MonthlyReport, type ReportBucket } from '@ai-chat/shared';
 import { errorHandler } from '../errors';
 import { recordPayment, type StripePayment } from '../payments/charges';
@@ -172,6 +172,7 @@ describe('GET /admin/reports/monthly/:month (#135)', () => {
       costNanoUsd: 1_300_000,
       paidBy: 'product',
       model: 'm',
+      reconcilable: true,
       now: MID,
     });
     await recordImageCost(db, {
@@ -179,6 +180,7 @@ describe('GET /admin/reports/monthly/:month (#135)', () => {
       costNanoUsd: 1_300_000,
       paidBy: 'user',
       model: 'm',
+      reconcilable: true,
       now: MID,
     });
     await pay('a');
@@ -209,6 +211,7 @@ describe('GET /admin/reports/monthly/:month (#135)', () => {
       taxBrlCents: 180,
       marginBrlCents: 1_560,
       marginBps: 5_200,
+      marginIncomplete: false,
     });
     expect(rowOf(body, 'free')).toMatchObject({
       revenueBrlCents: 0,
@@ -281,6 +284,148 @@ describe('GET /admin/reports/monthly/:month (#135)', () => {
     expect(body.warnings).toEqual(['cost_not_recorded']);
   });
 
+  describe('dado faltante nunca vira zero: fica sem dado e a margem sai incompleta', () => {
+    const INCOMPLETE = { marginBrlCents: null, marginBps: null, marginIncomplete: true };
+    const freeImage = (costNanoUsd: number | null) =>
+      recordImageCost(db, {
+        planId: 'free',
+        costNanoUsd,
+        paidBy: 'product',
+        model: 'm',
+        reconcilable: false,
+        now: MID,
+      });
+
+    beforeEach(async () => {
+      await db.doc(`monthlyParameters/${MONTH}`).set(FULL);
+      await recordingSinceBefore();
+    });
+
+    it('mês com tudo registrado sai completo', async () => {
+      await ledger('usage', 10, { planId: 'plus' });
+      await freeImage(10);
+      await pay('a');
+      const body = await report();
+      expect([...body.rows, body.total].map((row) => row.marginIncomplete)).not.toContain(true);
+      expect(body.total.marginBrlCents).not.toBeNull();
+      expect(body.warnings).toEqual([]);
+    });
+
+    it('imagem grátis sem custo, mesmo com outra que tem', async () => {
+      await freeImage(1_300_000);
+      await freeImage(null);
+      const body = await report();
+      const missing = { freeImageNanoUsd: null, totalCostNanoUsd: null, totalCostBrlCents: null };
+      expect(rowOf(body, 'free')).toMatchObject({ ...missing, ...INCOMPLETE });
+      expect(body.total).toMatchObject({ ...missing, ...INCOMPLETE });
+      expect(rowOf(body, 'plus')).toMatchObject({ marginBrlCents: 0, marginIncomplete: false });
+      expect(body.warnings).toEqual(['free_image_without_cost']);
+    });
+
+    it.each([
+      ['assinatura', 'plus', {}],
+      ['recarga', 'top_ups', { kind: 'top_up', planId: null, periodStartMs: null }],
+    ] as const)('pagamento de %s sem valor', async (_, bucket, change) => {
+      await pay('ok', change);
+      await pay('sem-valor', { ...change, amountBrlCents: null });
+      const body = await report();
+      const missing = {
+        revenueBrlCents: null,
+        revenueNanoUsd: null,
+        paymentFeeBrlCents: null,
+        taxBrlCents: null,
+      };
+      expect(rowOf(body, bucket)).toMatchObject({ ...missing, ...INCOMPLETE });
+      expect(body.total).toMatchObject({ ...missing, ...INCOMPLETE });
+      expect(rowOf(body, 'pro')).toMatchObject({ revenueBrlCents: 0, marginIncomplete: false });
+      expect(body.warnings).toEqual(['payment_without_amount']);
+    });
+
+    it.each([
+      ['null', { costNanoUsd: null }],
+      ['ausente', { costNanoUsd: FieldValue.delete() }],
+      ['fora do formato', { costNanoUsd: 1.5 }],
+    ])('usage com custo %s', async (_, change) => {
+      await ledger('usage', 10, { planId: 'plus' });
+      await ledger('usage', 10, { planId: 'plus' });
+      const [doc] = (await db.collectionGroup('ledger').where('createdAt', '==', MID).get()).docs;
+      await doc?.ref.update(change);
+      const body = await report();
+      const missing = { usageNanoUsd: null, totalCostNanoUsd: null };
+      expect(rowOf(body, 'plus')).toMatchObject({ ...missing, ...INCOMPLETE });
+      expect(body.total).toMatchObject({ ...missing, ...INCOMPLETE });
+      expect(body.warnings).toEqual(['usage_without_cost']);
+    });
+
+    it('estorno sem custo: só o valor informativo fica sem dado, com aviso próprio', async () => {
+      await ledger('refund', 10, { planId: 'plus', costNanoUsd: null });
+      const body = await report();
+      expect(rowOf(body, 'plus')).toMatchObject({
+        refundedNanoUsd: null,
+        marginBrlCents: 0,
+        marginIncomplete: false,
+      });
+      expect(body.warnings).toEqual(['refund_without_cost']);
+    });
+
+    it('imagem paga sem custo e sem geração para reconciliar: o ledger nunca terá o custo', async () => {
+      const paid = { planId: 'plus', costNanoUsd: null, paidBy: 'user', model: 'm' } as const;
+      await recordImageCost(db, { ...paid, reconcilable: true, now: MID });
+      const pending = await report();
+      expect(rowOf(pending, 'plus')).toMatchObject({ usageNanoUsd: 0, marginIncomplete: false });
+      expect(pending.warnings).toEqual([]);
+
+      await recordImageCost(db, { ...paid, reconcilable: false, now: MID });
+      const lost = await report();
+      expect(rowOf(lost, 'plus')).toMatchObject({ usageNanoUsd: null, ...INCOMPLETE });
+      expect(lost.warnings).toEqual(['paid_image_without_cost']);
+    });
+
+    it('classificador sem custo conta pelo pior caso, e a margem sai marcada', async () => {
+      await classifier('2041-03-10', 'plus', 5, 1);
+      const body = await report();
+      expect(rowOf(body, 'plus')).toMatchObject({
+        classifierNanoUsd: 5,
+        marginBrlCents: -1,
+        marginIncomplete: true,
+      });
+      expect(body.total.marginIncomplete).toBe(true);
+      expect(rowOf(body, 'pro').marginIncomplete).toBe(false);
+      expect(body.warnings).toEqual(['classifier_cost_estimated']);
+    });
+  });
+
+  it('no mês em que o registro começou, o custo anterior a ele falta: sem dado', async () => {
+    await db.doc(`monthlyParameters/${MONTH}`).set(FULL);
+    await classifier('2041-03-10', 'plus', 5);
+    const body = await report();
+    expect(rowOf(body, 'plus')).toMatchObject({
+      classifierNanoUsd: null,
+      freeImageNanoUsd: null,
+      totalCostNanoUsd: null,
+      marginBrlCents: null,
+      marginIncomplete: true,
+    });
+    expect(rowOf(body, 'top_ups').marginIncomplete).toBe(false);
+    expect(body.warnings).toEqual(['cost_partially_recorded']);
+  });
+
+  it('pagamento sem início do período conta pela data do pagamento, em todas as parcelas', async () => {
+    await pay('ano', {
+      planId: 'pro',
+      interval: 'year',
+      periodStartMs: null,
+      paidAtMs: Date.parse('2040-04-15T12:00:00Z'),
+      amountBrlCents: 90_000,
+    });
+    expect(rowOf(await report(), 'pro').revenueBrlCents).toBe(7_500);
+  });
+
+  it('assinatura sem plano gravado fica em "sem plano", sem sumir da receita', async () => {
+    await pay('a', { planId: null });
+    expect(rowOf(await report(), 'no_plan').revenueBrlCents).toBe(3_000);
+  });
+
   it('avisa o que deixa o mês incompleto', async () => {
     await classifier('2041-03-10', 'plus', 5, 1);
     await recordImageCost(db, {
@@ -288,6 +433,7 @@ describe('GET /admin/reports/monthly/:month (#135)', () => {
       costNanoUsd: null,
       paidBy: 'product',
       model: 'm',
+      reconcilable: true,
       now: new Date('2041-03-05T12:00:00Z'),
     });
     await pay('a', { amountBrlCents: null });

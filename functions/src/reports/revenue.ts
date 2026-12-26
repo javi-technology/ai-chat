@@ -1,6 +1,8 @@
 import type { Firestore } from 'firebase-admin/firestore';
+import type { ReportBucket } from '@ai-chat/shared';
 import { addMonths } from '../billing/lots';
 import { STRIPE_PAYMENTS, type StripePayment } from '../payments/charges';
+import { addTo, type BucketTotals } from './bucket-totals';
 import { monthOf, monthRange } from './month';
 
 const MONTHS_PER_YEAR = 12;
@@ -49,38 +51,42 @@ export function recognizedInMonth(payment: StripePayment, month: string): number
 }
 
 export interface MonthlyRevenue {
-  plus: number;
-  pro: number;
-  /** Recargas avulsas: gravadas sem plano, nunca atribuídas a um. */
-  topUps: number;
-  /** Pagamentos do mês sem valor em reais, fora da soma. */
+  /** Por linha; `null` quando algum pagamento dela não tem valor em reais. */
+  byBucket: BucketTotals;
+  /** Pagamentos do mês sem valor em reais. */
   withoutAmount: number;
+}
+
+/** Recarga é gravada sem plano e nunca é atribuída a um. */
+function bucketOfPayment({ kind, planId }: StripePayment): ReportBucket {
+  return kind === 'top_up' ? 'top_ups' : (planId ?? 'no_plan');
 }
 
 /**
  * Soma os pagamentos já gravados pelo webhook em `stripePayments`; nunca chama
- * a Stripe. Três consultas de um campo só (índice automático): períodos que
- * podem ter parcela no mês, pagamentos do mês (recargas) e reversões do mês.
+ * a Stripe. Três consultas de um campo só (índice automático): pagamentos que
+ * podem ter parcela no mês, pelo início do período ou, sem ele, pela data do
+ * pagamento (as mesmas referências de `installments`), e reversões do mês.
  */
 export async function readMonthlyRevenue(db: Firestore, month: string): Promise<MonthlyRevenue> {
   const { startMs, endMs } = monthRange(month);
+  const firstInstallment = addMonths(startMs, -MONTHS_PER_YEAR);
   const payments = db.collection(STRIPE_PAYMENTS);
   const between = (field: string, from: number) =>
     payments.where(field, '>=', from).where(field, '<', endMs).get();
   const snapshots = await Promise.all([
-    between('periodStartMs', addMonths(startMs, -MONTHS_PER_YEAR)),
-    between('paidAtMs', startMs),
+    between('periodStartMs', firstInstallment),
+    between('paidAtMs', firstInstallment),
     between('reversal.atMs', startMs),
   ]);
   const unique = new Map(
     snapshots.flatMap(({ docs }) => docs.map((doc) => [doc.id, doc.data() as StripePayment])),
   );
-  const revenue: MonthlyRevenue = { plus: 0, pro: 0, topUps: 0, withoutAmount: 0 };
+  const revenue: MonthlyRevenue = { byBucket: {}, withoutAmount: 0 };
   for (const payment of unique.values()) {
     const cents = recognizedInMonth(payment, month);
     if (cents === null) revenue.withoutAmount += 1;
-    else if (payment.kind === 'top_up') revenue.topUps += cents;
-    else if (payment.planId !== null) revenue[payment.planId] += cents;
+    addTo(revenue.byBucket, bucketOfPayment(payment), cents);
   }
   return revenue;
 }

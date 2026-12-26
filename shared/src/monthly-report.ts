@@ -52,15 +52,18 @@ const amountOrNoData = amount.nullable();
 
 /** Valores de uma linha; `null` é "sem dado". */
 export const reportAmountsSchema = z.object({
-  /** Receita reconhecida no mês, já com reembolsos e contestações (pode ser negativa). */
-  revenueBrlCents: amount,
+  /**
+   * Receita reconhecida no mês, já com reembolsos e contestações (pode ser
+   * negativa); `null` se algum pagamento da linha não tem valor.
+   */
+  revenueBrlCents: amountOrNoData,
   revenueNanoUsd: amountOrNoData,
   /** Custo real das gerações cobradas pela carteira (lançamentos `usage`). */
-  usageNanoUsd: amount,
+  usageNanoUsd: amountOrNoData,
   /** Parte do `usageNanoUsd` absorvida pelo produto; não soma de novo. */
   absorbedNanoUsd: amount,
   /** Parte do `usageNanoUsd` estornada ao usuário; segue sendo custo. */
-  refundedNanoUsd: amount,
+  refundedNanoUsd: amountOrNoData,
   classifierNanoUsd: amountOrNoData,
   /** Imagens grátis do dia, fora da carteira; as pagas já estão no `usageNanoUsd`. */
   freeImageNanoUsd: amountOrNoData,
@@ -73,6 +76,12 @@ export const reportAmountsSchema = z.object({
   marginBrlCents: amountOrNoData,
   /** Margem sobre a receita, em pontos-base; `null` também sem receita positiva. */
   marginBps: amountOrNoData,
+  /**
+   * Falta registro de custo ou de receita: a margem fica `null` ou, só com o
+   * classificador estimado pelo pior caso, é uma estimativa. Câmbio e taxas por
+   * lançar não contam aqui (ver `parameters`).
+   */
+  marginIncomplete: z.boolean(),
 });
 export type ReportAmounts = z.infer<typeof reportAmountsSchema>;
 
@@ -85,13 +94,19 @@ export const reportWarningSchema = z.enum([
   'month_in_progress',
   /** Mês anterior ao registro de classificador e imagem: custo e margem sem dado. */
   'cost_not_recorded',
-  /** O registro começou no meio deste mês: o custo anterior a ele falta. */
+  /** O registro começou neste mês: falta o custo anterior a ele, sem dado como acima. */
   'cost_partially_recorded',
   /** Há chamada do classificador sem custo informado, contada pelo pior caso. */
   'classifier_cost_estimated',
-  /** Há imagem grátis sem custo informado, fora da soma. */
+  /** Há lançamento de consumo sem custo: `usageNanoUsd` sem dado. */
+  'usage_without_cost',
+  /** Há estorno sem custo: só o `refundedNanoUsd` fica sem dado. */
+  'refund_without_cost',
+  /** Há imagem grátis sem custo informado: `freeImageNanoUsd` sem dado. */
   'free_image_without_cost',
-  /** Há pagamento sem valor em reais, fora da receita. */
+  /** Há imagem paga cujo custo nunca chegará ao ledger: `usageNanoUsd` sem dado. */
+  'paid_image_without_cost',
+  /** Há pagamento sem valor em reais: receita sem dado. */
   'payment_without_amount',
 ]);
 export type ReportWarning = z.infer<typeof reportWarningSchema>;

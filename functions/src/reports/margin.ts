@@ -9,7 +9,10 @@ export type RowInputs = Pick<
   | 'refundedNanoUsd'
   | 'classifierNanoUsd'
   | 'freeImageNanoUsd'
->;
+> & {
+  /** Parte do custo é estimativa (classificador sem custo informado). */
+  estimated: boolean;
+};
 
 const BPS = 10_000n;
 /** R$/US$ em décimos de milésimo × nano-USD → centavos: 10^4 × 10^9 ÷ 10^2. */
@@ -43,8 +46,10 @@ function percentOf(cents: number, bps: number): number {
   return ceilDiv(BigInt(cents) * BigInt(bps), BPS);
 }
 
-function marginBpsOf(margin: number | null, revenue: number): number | null {
-  return margin === null || revenue <= 0 ? null : floorDiv(BigInt(margin) * BPS, BigInt(revenue));
+function marginBpsOf(margin: number | null, revenue: number | null): number | null {
+  return margin === null || revenue === null || revenue <= 0
+    ? null
+    : floorDiv(BigInt(margin) * BPS, BigInt(revenue));
 }
 
 /**
@@ -53,7 +58,10 @@ function marginBpsOf(margin: number | null, revenue: number): number | null {
  * margem nunca aparece maior que a real. Campo sem dado deixa sem dado o que
  * depende dele.
  */
-export function rowAmounts(inputs: RowInputs, parameters: MonthlyParameters): ReportAmounts {
+export function rowAmounts(
+  { estimated, ...inputs }: RowInputs,
+  parameters: MonthlyParameters,
+): ReportAmounts {
   const { revenueBrlCents: revenue, usageNanoUsd, classifierNanoUsd, freeImageNanoUsd } = inputs;
   const { brlPerUsdE4, openrouterFeeBps, paymentFeeBps, taxBps } = parameters;
 
@@ -67,16 +75,16 @@ export function rowAmounts(inputs: RowInputs, parameters: MonthlyParameters): Re
     (cost, rate, fee) =>
       ceilDiv(BigInt(cost) * BigInt(rate) * (BPS + BigInt(fee)), E4_NANO_PER_CENT * BPS),
   );
-  const paymentFeeBrlCents = whenKnown<[number]>([paymentFeeBps], (bps) => percentOf(revenue, bps));
-  const taxBrlCents = whenKnown<[number]>([taxBps], (bps) => percentOf(revenue, bps));
-  const marginBrlCents = whenKnown<[number, number, number]>(
-    [totalCostBrlCents, paymentFeeBrlCents, taxBrlCents],
-    (cost, fee, tax) => revenue - cost - fee - tax,
+  const paymentFeeBrlCents = whenKnown<[number, number]>([revenue, paymentFeeBps], percentOf);
+  const taxBrlCents = whenKnown<[number, number]>([revenue, taxBps], percentOf);
+  const marginBrlCents = whenKnown<[number, number, number, number]>(
+    [revenue, totalCostBrlCents, paymentFeeBrlCents, taxBrlCents],
+    (received, cost, fee, tax) => received - cost - fee - tax,
   );
   return {
     ...inputs,
-    revenueNanoUsd: whenKnown<[number]>([brlPerUsdE4], (rate) =>
-      floorDiv(BigInt(revenue) * E4_NANO_PER_CENT, BigInt(rate)),
+    revenueNanoUsd: whenKnown<[number, number]>([revenue, brlPerUsdE4], (received, rate) =>
+      floorDiv(BigInt(received) * E4_NANO_PER_CENT, BigInt(rate)),
     ),
     totalCostNanoUsd,
     totalCostBrlCents,
@@ -84,6 +92,7 @@ export function rowAmounts(inputs: RowInputs, parameters: MonthlyParameters): Re
     taxBrlCents,
     marginBrlCents,
     marginBps: marginBpsOf(marginBrlCents, revenue),
+    marginIncomplete: estimated || revenue === null || totalCostNanoUsd === null,
   };
 }
 
@@ -93,18 +102,18 @@ function sumOf(values: readonly number[]): number {
 
 /** Soma das linhas já arredondadas: a tabela fecha com o total. */
 export function sumRows(rows: readonly ReportAmounts[]): ReportAmounts {
-  const known = (field: keyof ReportAmounts): number | null => {
+  const known = (field: Exclude<keyof ReportAmounts, 'marginIncomplete'>): number | null => {
     const values = rows.map((row) => row[field]);
     return values.every((value) => value !== null) ? sumOf(values) : null;
   };
-  const revenueBrlCents = sumOf(rows.map((row) => row.revenueBrlCents));
+  const revenueBrlCents = known('revenueBrlCents');
   const marginBrlCents = known('marginBrlCents');
   return {
     revenueBrlCents,
     revenueNanoUsd: known('revenueNanoUsd'),
-    usageNanoUsd: sumOf(rows.map((row) => row.usageNanoUsd)),
+    usageNanoUsd: known('usageNanoUsd'),
     absorbedNanoUsd: sumOf(rows.map((row) => row.absorbedNanoUsd)),
-    refundedNanoUsd: sumOf(rows.map((row) => row.refundedNanoUsd)),
+    refundedNanoUsd: known('refundedNanoUsd'),
     classifierNanoUsd: known('classifierNanoUsd'),
     freeImageNanoUsd: known('freeImageNanoUsd'),
     totalCostNanoUsd: known('totalCostNanoUsd'),
@@ -113,5 +122,6 @@ export function sumRows(rows: readonly ReportAmounts[]): ReportAmounts {
     taxBrlCents: known('taxBrlCents'),
     marginBrlCents,
     marginBps: marginBpsOf(marginBrlCents, revenueBrlCents),
+    marginIncomplete: rows.some((row) => row.marginIncomplete),
   };
 }

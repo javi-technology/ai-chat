@@ -313,6 +313,7 @@ export function generateImage(deps: GenerateImageDeps): RequestHandler {
           costNanoUsd: result.usage?.costNanoUsd ?? null,
           paidBy: dailyFree ? 'product' : 'user',
           model: model.openrouterId,
+          reconcilable: result.generationId !== null,
           now: now(),
         }).catch((recordError: unknown) => {
           logger.error('chat.image_cost_not_recorded', {

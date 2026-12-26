@@ -15,12 +15,15 @@ const INPUTS: RowInputs = {
   refundedNanoUsd: 200,
   classifierNanoUsd: 400_000_000,
   freeImageNanoUsd: 100_000_000,
+  estimated: false,
 };
 
 describe('margem por linha (#135)', () => {
   it('converte com inteiros: custo com a taxa da OpenRouter, taxa da Stripe e imposto', () => {
+    const { estimated, ...recorded } = INPUTS;
     expect(rowAmounts(INPUTS, PARAMETERS)).toEqual({
-      ...INPUTS,
+      ...recorded,
+      marginIncomplete: estimated,
       // R$ 30,00 / 5,40 = US$ 5,555555555 (para baixo).
       revenueNanoUsd: 5_555_555_555,
       totalCostNanoUsd: 2_000_000_000,
@@ -62,6 +65,11 @@ describe('margem por linha (#135)', () => {
         marginBrlCents: null,
       });
     }
+  });
+
+  it('faltando taxa, a margem fica sem dado mas o registro do mês não está incompleto', () => {
+    const row = rowAmounts(INPUTS, { ...PARAMETERS, taxBps: null });
+    expect(row).toMatchObject({ marginBrlCents: null, marginIncomplete: false });
   });
 
   it('sem receita, a margem em reais é o custo negativo e o percentual não existe', () => {

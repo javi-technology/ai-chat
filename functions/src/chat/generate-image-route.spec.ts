@@ -561,6 +561,7 @@ describe('registro de custo por imagem (#135)', () => {
       planId: doc.get('planId') as unknown,
       paidBy: doc.get('paidBy') as unknown,
       costNanoUsd: doc.get('costNanoUsd') as unknown,
+      reconcilable: doc.get('reconcilable') as unknown,
     }));
   /** Instante próprio de cada teste, para achar só os registros dele. */
   const instant = (seconds: number) => new Date(NOW.getTime() + 86_400_000 * 40 + seconds * 1000);
@@ -571,7 +572,7 @@ describe('registro de custo por imagem (#135)', () => {
     const { app: server } = app(ctx, fakeImages(okImage()), ['allow'], () => now);
     await generate(server, ctx);
     expect(await recorded(now)).toEqual([
-      { planId: 'free', paidBy: 'product', costNanoUsd: 1_300_000 },
+      { planId: 'free', paidBy: 'product', costNanoUsd: 1_300_000, reconcilable: true },
     ]);
   });
 
@@ -581,7 +582,7 @@ describe('registro de custo por imagem (#135)', () => {
     const { app: server } = app(ctx, fakeImages(okImage()), ['allow'], () => now);
     await generate(server, ctx);
     expect(await recorded(now)).toEqual([
-      { planId: 'plus', paidBy: 'user', costNanoUsd: 1_300_000 },
+      { planId: 'plus', paidBy: 'user', costNanoUsd: 1_300_000, reconcilable: true },
     ]);
   });
 

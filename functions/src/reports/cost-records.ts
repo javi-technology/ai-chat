@@ -58,6 +58,11 @@ export interface ImageCostInput {
    */
   paidBy: 'product' | 'user';
   model: string;
+  /**
+   * A geração tem id: sem custo na resposta, a reconciliação ainda o lança no
+   * ledger (só vale para a imagem paga).
+   */
+  reconcilable: boolean;
   now: Date;
 }
 

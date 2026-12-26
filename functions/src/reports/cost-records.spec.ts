@@ -70,6 +70,7 @@ describe('registro por imagem (#135)', () => {
       costNanoUsd: null,
       paidBy: 'product',
       model: 'google/x',
+      reconcilable: true,
       now: NOW,
     });
     const [doc] = (await db.collection(IMAGE_COSTS).get()).docs;
@@ -79,6 +80,7 @@ describe('registro por imagem (#135)', () => {
       costNanoUsd: null,
       paidBy: 'product',
       model: 'google/x',
+      reconcilable: true,
       month: '2038-05',
       createdAt: NOW,
     });

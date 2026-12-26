@@ -242,8 +242,7 @@ margem por plano sai um pouco subestimada; a total está certa.
 usuário não reduz o custo), mais o classificador, no plano de quem fez a
 chamada, mais a imagem grátis do dia. A imagem paga já está no `usage`; em
 `images` ela é só informativa. Chamada do classificador sem custo informado
-conta pelo pior caso reservado e gera aviso; imagem grátis sem custo fica fora
-da soma, também com aviso.
+conta pelo pior caso reservado, com aviso e `marginIncomplete`.
 
 **Receita:** o que o webhook gravou em `stripePayments`, sem consultar a Stripe.
 Mensal inteiro no mês em que o período começa; anual em 12 parcelas, com os
@@ -252,6 +251,13 @@ contestação cancela as parcelas seguintes e entra negativo no mês em que
 ocorreu. Reembolso parcial feito no painel da Stripe não é registrado e não
 aparece aqui.
 
+**Dado faltante:** um lançamento sem o valor deixa sem dado (`null`) o que
+depende dele, na linha e no total: consumo, imagem grátis ou paga sem custo, e
+pagamento sem valor. A margem fica `null`, a linha e o total saem com
+`marginIncomplete: true`, e `warnings` traz um código por tipo. O estorno sem
+custo só afeta o valor informativo. Câmbio ou taxa por lançar também deixa a
+margem `null`, mas sem `marginIncomplete`: ali falta digitar, não registrar.
+
 **Arredondamento:** tudo em inteiros. Custo em reais, taxas e impostos para
 cima; receita em dólar e percentual da margem para baixo. O total soma as linhas
 já arredondadas.
@@ -259,7 +265,7 @@ já arredondadas.
 **Limitação:** os totais do classificador (`classifierCosts/{dia}_{plano}`) e o
 registro por imagem (`imageCosts/{id}`) só existem a partir do deploy da #135.
 Meses anteriores saem com custo total e margem "sem dado" (`cost_not_recorded`);
-o mês do deploy sai com `cost_partially_recorded`. Os `safetyCalls` seguem
+o mês do deploy também, com `cost_partially_recorded`. Os `safetyCalls` seguem
 vencendo em 35 dias, por isso o total à parte, sem identificar o usuário.
 
 A consulta do ledger usa um índice de grupo de coleção em `createdAt`

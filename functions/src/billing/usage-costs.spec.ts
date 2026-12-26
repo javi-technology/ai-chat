@@ -20,6 +20,7 @@ describe('custos do ledger por período (#135)', () => {
     await entry('b', 'usage', new Date(END.getTime() - 1), { planId: null });
     await entry('c', 'usage', new Date('2039-03-10T12:00:00Z'), {});
     await entry('d', 'refund', new Date('2039-03-10T12:00:00Z'), { planId: 'pro' });
+    await entry('h', 'usage', new Date('2039-03-10T12:00:00Z'), { costNanoUsd: null });
     await entry('e', 'top_up', new Date('2039-03-10T12:00:00Z'), { costNanoUsd: null });
     await entry('f', 'usage', END, { planId: 'plus' });
     await entry('g', 'usage', new Date(START.getTime() - 1), { planId: 'plus' });
@@ -27,12 +28,14 @@ describe('custos do ledger por período (#135)', () => {
     const found = [];
     for await (const cost of usageCostsBetween(db, START, END)) found.push(cost);
 
-    expect(found).toHaveLength(4);
+    expect(found).toHaveLength(5);
     expect(found).toEqual(
       expect.arrayContaining([
         { type: 'usage', planId: 'plus', costNanoUsd: 100, absorbedNanoUsd: 7 },
         // `null` e ausente são "sem dado", nunca Free suposto.
         { type: 'usage', planId: null, costNanoUsd: 100, absorbedNanoUsd: 0 },
+        // Sem custo não some nem vira zero: quem soma precisa saber.
+        { type: 'usage', planId: null, costNanoUsd: null, absorbedNanoUsd: 0 },
         { type: 'refund', planId: 'pro', costNanoUsd: 100, absorbedNanoUsd: 0 },
       ]),
     );
