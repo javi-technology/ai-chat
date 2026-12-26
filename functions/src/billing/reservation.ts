@@ -1,4 +1,5 @@
 import { FieldValue, Timestamp, type Firestore, type Transaction } from 'firebase-admin/firestore';
+import type { PlanId } from '@ai-chat/shared';
 import {
   insufficientBalanceError,
   requestAlreadyProcessedError,
@@ -26,6 +27,11 @@ export type ReservationStatus = 'open' | 'settled' | 'pending_cost' | 'released'
 export interface Reservation {
   uid: string;
   requestId: string;
+  /**
+   * Plano do usuário no momento da operação, copiado para o ledger no acerto
+   * (#130). Ausente na reserva anterior ao campo: sem dado, nunca Free suposto.
+   */
+  planId?: PlanId;
   heldMicropoints: number;
   worstCaseNanoUsd: number;
   /**
@@ -127,6 +133,8 @@ export interface Alternative {
 export interface ReservationInput {
   uid: string;
   requestId: string;
+  /** Plano do usuário agora, mesmo quando valem os modelos do Free (#130). */
+  planId: PlanId;
   /** Pior caso do pedido cobrado do usuário (ver `worstCaseNanoUsd`). */
   worstCaseNanoUsd: number;
   /** Custo que o produto absorve; não entra no bloqueio (ver `Reservation`). */
@@ -270,6 +278,7 @@ async function reserveInTransaction(db: Firestore, input: ReservationInput): Pro
     const reservation: Reservation = {
       uid,
       requestId,
+      planId: input.planId,
       heldMicropoints: held,
       worstCaseNanoUsd: highestNanoUsd,
       ...(input.absorbedNanoUsd ? { absorbedNanoUsd: input.absorbedNanoUsd } : {}),

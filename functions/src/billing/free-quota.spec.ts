@@ -184,6 +184,7 @@ describe('cota do Free na reserva, no acerto e na renovação', () => {
     for (const freeQuota of [{ modelAllowed: false, alternatives: FREE_ALTERNATIVES }, undefined]) {
       await expect(
         reserve(db, {
+          planId: 'free',
           uid,
           requestId: randomUUID(),
           worstCaseNanoUsd: 1_000,
@@ -206,6 +207,7 @@ describe('cota do Free na reserva, no acerto e na renovação', () => {
     await grantFreeQuota(db, input(uid));
 
     await reserve(db, {
+      planId: 'free',
       uid,
       requestId: 'req-free',
       worstCaseNanoUsd: 300,

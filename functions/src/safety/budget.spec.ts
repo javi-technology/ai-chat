@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { FieldValue } from 'firebase-admin/firestore';
 import { logger } from 'firebase-functions';
 import { HttpError } from '../errors';
 import { testDb, testUid } from '../testing/firestore';
@@ -81,6 +82,36 @@ describe('reserveSafetyBudget e settleSafetyBudget', () => {
       costKnown: true,
       day: key,
     });
+  });
+
+  it.each(['free', 'plus', 'pro'] as const)(
+    'guarda o plano %s do momento da chamada, mantido no acerto (#130)',
+    async (planId) => {
+      const uid = testUid();
+      const { now } = isolatedDay();
+      const call = input(uid, now, 3_000_000, { planId });
+      const record = db.doc(`safetyCalls/${uid}_${call.requestId}_input`);
+
+      await reserveSafetyBudget(db, call);
+      expect((await record.get()).get('planId')).toBe(planId);
+
+      await settleSafetyBudget(db, { ...call, costNanoUsd: 1_200_000 });
+      expect((await record.get()).data()).toMatchObject({ status: 'settled', planId });
+    },
+  );
+
+  it('registro anterior ao plano é acertado sem ganhar plano suposto (#130)', async () => {
+    const uid = testUid();
+    const { now } = isolatedDay();
+    const call = input(uid, now, 3_000_000);
+    const record = db.doc(`safetyCalls/${uid}_${call.requestId}_input`);
+    await reserveSafetyBudget(db, call);
+    await record.update({ planId: FieldValue.delete() });
+
+    await settleSafetyBudget(db, { ...call, costNanoUsd: 1_200_000 });
+
+    expect((await record.get()).data()).toMatchObject({ status: 'settled' });
+    expect((await record.get()).data()).not.toHaveProperty('planId');
   });
 
   it('custo desconhecido mantém o pior caso, nunca zero', async () => {

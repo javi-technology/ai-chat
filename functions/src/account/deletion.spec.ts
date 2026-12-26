@@ -181,6 +181,7 @@ describe('DELETE /me', () => {
   it('recusa com 409 ACCOUNT_DELETION_BLOCKED e não apaga nada com mensagem em andamento', async () => {
     const uid = await seedUser();
     await reserve(db, {
+      planId: 'free',
       uid,
       requestId: 'req-1',
       worstCaseNanoUsd: 600,

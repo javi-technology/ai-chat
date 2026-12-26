@@ -33,6 +33,7 @@ async function open() {
   await creditTopUp(db, { uid: key.uid, eventId: 'evt-1', micropoints: 5_000 });
   await reserve(db, {
     ...key,
+    planId: 'free',
     worstCaseNanoUsd: 600,
     absorbedNanoUsd: 50,
     alternatives: [],

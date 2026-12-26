@@ -270,7 +270,7 @@ export function generateImage(deps: GenerateImageDeps): RequestHandler {
       requestId: body.requestId,
       prompt: body.prompt,
       modelId: model.id,
-      freePlan,
+      planId,
     };
     // No nível 1 (#132), a grátis do dia fica guardada e a imagem sai do saldo pago.
     let dailyFree = freePlan && !paidOnly && (await dailyFreeState(db, uid, now())) === 'available';
@@ -287,6 +287,7 @@ export function generateImage(deps: GenerateImageDeps): RequestHandler {
       try {
         await reserve(db, {
           ...key,
+          planId,
           worstCaseNanoUsd,
           paidOnly,
           alternatives: [],

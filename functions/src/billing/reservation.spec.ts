@@ -25,6 +25,7 @@ describe('reserve', () => {
     const uid = await walletWith(1_000);
 
     const reservation = await reserve(db, {
+      planId: 'free',
       uid,
       requestId: 'req-1',
       worstCaseNanoUsd: 600,
@@ -58,6 +59,7 @@ describe('reserve', () => {
     const uid = await walletWith(1_000);
 
     await reserve(db, {
+      planId: 'free',
       uid,
       requestId: 'req-1',
       worstCaseNanoUsd: 600,
@@ -94,7 +96,14 @@ describe('reserve', () => {
     'recusa o reenvio do mesmo requestId com reserva %s (409 %s), sem bloquear saldo',
     async (status, code, message) => {
       const uid = await walletWith(1_000);
-      const input = { uid, requestId: 'req-1', worstCaseNanoUsd: 600, alternatives: [], now: NOW };
+      const input = {
+        uid,
+        planId: 'free' as const,
+        requestId: 'req-1',
+        worstCaseNanoUsd: 600,
+        alternatives: [],
+        now: NOW,
+      };
       await reserve(db, input);
       if (status === 'pending_cost') {
         await markPendingCost(db, {
@@ -136,7 +145,14 @@ describe('reserve', () => {
     'recusa o reenvio com a reserva open %s (409 %s), sem bloquear saldo',
     async (_label, offsetFromExpirationMs, code) => {
       const uid = await walletWith(1_000);
-      const input = { uid, requestId: 'req-1', worstCaseNanoUsd: 600, alternatives: [], now: NOW };
+      const input = {
+        uid,
+        planId: 'free' as const,
+        requestId: 'req-1',
+        worstCaseNanoUsd: 600,
+        alternatives: [],
+        now: NOW,
+      };
       const reservation = await reserve(db, input);
       const before = await readWallet(db, uid);
       const now = new Date(reservation.expiresAt.toMillis() + offsetFromExpirationMs);
@@ -156,6 +172,7 @@ describe('reserve', () => {
 
     await expect(
       reserve(db, {
+        planId: 'free',
         uid,
         requestId: 'req-1',
         worstCaseNanoUsd: 1_001,
@@ -180,6 +197,7 @@ describe('reserve', () => {
 
     await expect(
       reserve(db, {
+        planId: 'free',
         uid,
         requestId: 'req-topup',
         worstCaseNanoUsd: 1_001,
@@ -199,11 +217,25 @@ describe('reserve', () => {
       ]),
     );
 
-    await reserve(db, { uid, requestId: 'ok', worstCaseNanoUsd: 100, alternatives, now: NOW });
+    await reserve(db, {
+      planId: 'free',
+      uid,
+      requestId: 'ok',
+      worstCaseNanoUsd: 100,
+      alternatives,
+      now: NOW,
+    });
     expect(alternatives).not.toHaveBeenCalled();
 
     await expect(
-      reserve(db, { uid, requestId: 'caro', worstCaseNanoUsd: 5_000, alternatives, now: NOW }),
+      reserve(db, {
+        planId: 'free',
+        uid,
+        requestId: 'caro',
+        worstCaseNanoUsd: 5_000,
+        alternatives,
+        now: NOW,
+      }),
     ).rejects.toMatchObject({
       status: 402,
       details: { alternativeModels: ['standard'], topupAvailable: false },
@@ -214,6 +246,7 @@ describe('reserve', () => {
   it('desconta o que já está reservado do saldo livre', async () => {
     const uid = await walletWith(1_000);
     await reserve(db, {
+      planId: 'free',
       uid,
       requestId: 'req-1',
       worstCaseNanoUsd: 600,
@@ -223,6 +256,7 @@ describe('reserve', () => {
 
     await expect(
       reserve(db, {
+        planId: 'free',
         uid,
         requestId: 'req-2',
         worstCaseNanoUsd: 401,
@@ -237,7 +271,14 @@ describe('reserve', () => {
 
     const results = await Promise.allSettled(
       ['req-a', 'req-b'].map((requestId) =>
-        reserve(db, { uid, requestId, worstCaseNanoUsd: 600, alternatives: [], now: NOW }),
+        reserve(db, {
+          planId: 'free',
+          uid,
+          requestId,
+          worstCaseNanoUsd: 600,
+          alternatives: [],
+          now: NOW,
+        }),
       ),
     );
 
@@ -252,7 +293,13 @@ describe('reserve', () => {
 
   it('recusa a 3ª resposta simultânea com 429 TOO_MANY_STREAMS, sem bloquear nada', async () => {
     const uid = await walletWith(10_000);
-    const input = { uid, worstCaseNanoUsd: 100, alternatives: [], now: NOW };
+    const input = {
+      uid,
+      planId: 'free' as const,
+      worstCaseNanoUsd: 100,
+      alternatives: [],
+      now: NOW,
+    };
     await reserve(db, { ...input, requestId: 'req-a' });
     await reserve(db, { ...input, requestId: 'req-b' });
 
@@ -268,7 +315,7 @@ describe('reserve', () => {
 
   it('não conta reservas vencidas nem as que já saíram de open', async () => {
     const uid = await walletWith(10_000);
-    const input = { uid, worstCaseNanoUsd: 100, alternatives: [] };
+    const input = { uid, planId: 'free' as const, worstCaseNanoUsd: 100, alternatives: [] };
     await reserve(db, { ...input, requestId: 'old', now: new Date('2026-12-01T00:00:00Z') });
     await reserve(db, { ...input, requestId: 'pending', now: NOW });
     await markPendingCost(db, {
@@ -307,6 +354,7 @@ describe('pacotes de franquia vencidos na reserva e na liberação (#91)', () =>
 
     await expect(
       reserve(db, {
+        planId: 'free',
         uid,
         requestId: 'req-1',
         worstCaseNanoUsd: 600,
@@ -322,6 +370,7 @@ describe('pacotes de franquia vencidos na reserva e na liberação (#91)', () =>
     await grant(uid, '2027-01', JAN);
 
     await reserve(db, {
+      planId: 'free',
       uid,
       requestId: 'req-1',
       worstCaseNanoUsd: 600,
@@ -341,6 +390,7 @@ describe('pacotes de franquia vencidos na reserva e na liberação (#91)', () =>
     const uid = testUid();
     await grant(uid, '2026-12', DEC);
     await reserve(db, {
+      planId: 'free',
       uid,
       requestId: 'req-1',
       worstCaseNanoUsd: 600,

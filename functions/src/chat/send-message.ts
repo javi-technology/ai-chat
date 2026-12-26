@@ -423,6 +423,7 @@ export function sendMessage({
       ...(freeQuota ? { freeQuota } : {}),
       paidOnly,
       ...key,
+      planId,
       ...costsOf(model),
       fallbacks: candidates.map((entry) => ({ model: entry.openrouterId, ...costsOf(entry) })),
       alternatives: () => alternativesFor(db, limits, active, inputTokens, images),
