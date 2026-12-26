@@ -311,7 +311,7 @@ por falta de endpoint ZDR (`hiddenBySync`).
 #### Faixa do Gemini e GPT do Plus (#146)
 
 O script `functions/scripts/update-basic-tier-catalog.ts` faz três mudanças em
-produção, num lote só:
+produção, numa transação só:
 
 - `models/gemini-3-1-flash-lite.tier`: de `standard` para `basic`.
 - `models/gpt-6-luna`: cria o documento na faixa `basic` (`LUNA_TIER`, em
@@ -323,8 +323,8 @@ Sem `--apply`, ele só mostra o estado atual e as mudanças previstas. Aborta se
 gravar nada se o estado não for o esperado (documento ausente, outro slug, modelo
 oculto ou sem imagem, outra faixa no Gemini, outro GPT no Plus, Luna cadastrado
 com outro id), se algum dos três documentos, no estado final, não passar no schema
-que o app usa para ler o catálogo (`functions/src/catalog/schemas.ts`) ou se um dos
-documentos a atualizar for editado depois da leitura.
+que o app usa para ler o catálogo (`functions/src/catalog/schemas.ts`) ou se qualquer
+um deles mudar entre a leitura e a gravação, mesmo sem estar entre os alterados.
 Rodar de novo depois da troca não grava nada.
 
 O `--apply` só roda **depois do deploy da #131** e com a confirmação do dono, com

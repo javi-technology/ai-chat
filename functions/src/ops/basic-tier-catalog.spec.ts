@@ -286,15 +286,84 @@ describe(
       expect(output).toContain('--project');
     });
 
-    it('documento editado depois da leitura: o lote inteiro falha', async () => {
+    /** Luna já cadastrado e certo: é lido, mas fica fora das escritas. */
+    const lunaReady = () => db.doc(LUNA).set(LUNA_FIELDS);
+    const geminiReady = () => db.doc(GEMINI).update({ tier: 'basic' });
+    const plusReady = async () => {
+      await lunaReady();
+      await db.doc(PLUS).update({ 'models.gpt': 'gpt-6-luna' });
+    };
+
+    it.each<[string, () => Promise<unknown>, () => Promise<unknown>, string]>([
+      [
+        'Luna fora das escritas fica ilegível',
+        lunaReady,
+        () => db.doc(LUNA).update({ overrides: null }),
+        LUNA,
+      ],
+      [
+        'Luna fora das escritas é ocultado',
+        lunaReady,
+        () => db.doc(LUNA).update({ hidden: true }),
+        LUNA,
+      ],
+      ['Luna fora das escritas é apagado', lunaReady, () => db.doc(LUNA).delete(), LUNA],
+      [
+        'Gemini fora das escritas fica ilegível',
+        geminiReady,
+        () => db.doc(GEMINI).update({ overrides: null }),
+        GEMINI,
+      ],
+      [
+        'Plus fora das escritas volta ao Mini',
+        plusReady,
+        () => db.doc(PLUS).update({ 'models.gpt': 'gpt-4-1-mini' }),
+        PLUS,
+      ],
+      [
+        'Luna é criado por outra pessoa',
+        () => Promise.resolve(),
+        () => db.doc(LUNA).set(LUNA_FIELDS),
+        LUNA,
+      ],
+      [
+        'Luna é cadastrado com outro id',
+        lunaReady,
+        () => db.doc('models/luna').set(LUNA_FIELDS),
+        'models/luna',
+      ],
+      [
+        'Plus a atualizar é editado',
+        () => Promise.resolve(),
+        () => db.doc(PLUS).update({ label: 'Editado' }),
+        PLUS,
+      ],
+    ])(
+      '%s entre a leitura e a gravação: aborta sem escrita parcial',
+      async (_caso, prepare, edit, message) => {
+        await prepare();
+        const read = await readCatalogState(db);
+        expect(catalogChanges(read.state)).not.toEqual([]);
+        await edit();
+        const edited = await snapshot();
+
+        await expect(applyCatalogChanges(db, read)).rejects.toThrow(message);
+
+        expect(await snapshot()).toEqual(edited);
+      },
+    );
+
+    it('Luna fora das escritas e intacto: grava só o Gemini e o Plus', async () => {
+      await lunaReady();
+      const [, lunaBefore] = await snapshot();
       const read = await readCatalogState(db);
-      const changes = catalogChanges(read.state);
-      await db.doc(PLUS).update({ label: 'Plus editado' });
-      const edited = await snapshot();
 
-      await expect(applyCatalogChanges(db, read, changes)).rejects.toThrow();
+      await applyCatalogChanges(db, read);
 
-      expect(await snapshot()).toEqual(edited);
+      const [geminiAfter, lunaAfter, plusAfter] = await snapshot();
+      expect(geminiAfter?.data?.['tier']).toBe('basic');
+      expect(lunaAfter).toEqual(lunaBefore);
+      expect(plusAfter?.data?.['models']).toEqual(plusModels('gpt-6-luna'));
     });
   },
 );

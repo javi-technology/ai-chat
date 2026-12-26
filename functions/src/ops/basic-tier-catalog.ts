@@ -1,4 +1,10 @@
-import type { DocumentSnapshot, Firestore } from 'firebase-admin/firestore';
+import type {
+  DocumentReference,
+  DocumentSnapshot,
+  Firestore,
+  Query,
+  Transaction,
+} from 'firebase-admin/firestore';
 import type { z } from 'zod';
 import type { Tier } from '../../../shared/src/catalog-keys.ts';
 import { modelSchema, planSchema } from '../catalog/schemas.ts';
@@ -177,16 +183,19 @@ export function show(value: unknown): string {
 
 export interface CatalogRead {
   state: CatalogState;
-  /** Documentos lidos, por caminho, para a precondição da gravação. */
+  /** Documentos lidos, por caminho, para detectar edição antes da gravação. */
   docs: ReadonlyMap<string, DocumentSnapshot>;
 }
 
-export async function readCatalogState(db: Firestore): Promise<CatalogRead> {
+/** Lê os documentos da troca; com `tx`, dentro da transação que vai gravar. */
+export async function readCatalogState(db: Firestore, tx?: Transaction): Promise<CatalogRead> {
+  const readDoc = (ref: DocumentReference) => (tx ? tx.get(ref) : ref.get());
+  const readQuery = (query: Query) => (tx ? tx.get(query) : query.get());
   const [gemini, luna, plus, sameSlug] = await Promise.all([
-    db.doc(GEMINI_PATH).get(),
-    db.doc(LUNA_PATH).get(),
-    db.doc(PLUS_PATH).get(),
-    db.collection('models').where('openrouterId', '==', LUNA_EDITORIAL.openrouterId).get(),
+    readDoc(db.doc(GEMINI_PATH)),
+    readDoc(db.doc(LUNA_PATH)),
+    readDoc(db.doc(PLUS_PATH)),
+    readQuery(db.collection('models').where('openrouterId', '==', LUNA_EDITORIAL.openrouterId)),
   ]);
   return {
     state: {
@@ -200,24 +209,28 @@ export async function readCatalogState(db: Firestore): Promise<CatalogRead> {
 }
 
 /**
- * Grava tudo num lote só, com precondição: documento editado ou criado depois
- * da leitura derruba o lote inteiro e nada muda.
+ * Grava as mudanças de `read` numa transação que relê e revalida todos os
+ * documentos, inclusive os que não serão escritos: o Plus não pode apontar para
+ * um Luna que ficou ilegível depois da leitura. Qualquer edição desde então
+ * aborta tudo, para valer só o que foi mostrado a quem opera.
  */
-export async function applyCatalogChanges(
-  db: Firestore,
-  { docs }: CatalogRead,
-  changes: readonly CatalogChange[],
-): Promise<void> {
-  const batch = db.batch();
-  for (const { path, kind, fields } of changes) {
-    if (kind === 'create') {
-      batch.create(db.doc(path), fields);
-      continue;
+export async function applyCatalogChanges(db: Firestore, read: CatalogRead): Promise<void> {
+  await db.runTransaction(async (tx) => {
+    const current = await readCatalogState(db, tx);
+    for (const [path, doc] of current.docs) {
+      if (!sameVersion(doc, read.docs.get(path))) {
+        throw new Error(`${path} mudou depois da leitura; rode a simulação de novo.`);
+      }
     }
-    const lastUpdateTime = docs.get(path)?.updateTime;
-    // `update` só sai de documento lido; sem o updateTime não haveria precondição.
-    if (lastUpdateTime === undefined) throw new Error(`${path} sem updateTime na leitura.`);
-    batch.update(db.doc(path), fields, { lastUpdateTime });
-  }
-  await batch.commit();
+    for (const { path, kind, fields } of catalogChanges(current.state)) {
+      if (kind === 'create') tx.create(db.doc(path), fields);
+      else tx.update(db.doc(path), fields);
+    }
+  });
+}
+
+/** Mesma versão do documento, ou ausente nas duas leituras. */
+function sameVersion(current: DocumentSnapshot, before: DocumentSnapshot | undefined): boolean {
+  if (current.updateTime === undefined) return before?.updateTime === undefined;
+  return before?.updateTime?.isEqual(current.updateTime) ?? false;
 }

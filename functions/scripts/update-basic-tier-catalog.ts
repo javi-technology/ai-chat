@@ -45,7 +45,7 @@ async function main(): Promise<void> {
     console.info('Simulação: nada gravado. Use --apply --project <id> para gravar.');
     return;
   }
-  await applyCatalogChanges(db, read, changes);
+  await applyCatalogChanges(db, read);
   console.info(`Catálogo atualizado em ${projectId}.`);
 }
 
