@@ -36,6 +36,10 @@ contato ou entidade é presumido neste texto.
 Os registros de custo (ledger, reservas, verificação de segurança e imagem
 grátis do dia) também guardam o plano da conta no momento do uso.
 
+Para apurar o custo mensal, o javi-chat guarda, sem prazo e sem identificar a
+conta, o total diário da verificação de segurança por plano e um registro por
+imagem gerada (data, plano, modelo e custo).
+
 O histórico pode ser reenviado como contexto em novas mensagens. Respostas
 parciais não vazias (bloco 1) só aparecem no histórico anterior à verificação
 automática de segurança (§ 6): desde ela, uma resposta interrompida é gravada

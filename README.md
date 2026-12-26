@@ -217,6 +217,56 @@ até 7 dias corridos); a política completa está no bloco 5 de
 `docs/regras-de-negocio-chat-ia.md`. Reembolso feito no painel da Stripe chega
 pelo `charge.refunded` e tem o mesmo efeito.
 
+### Relatório mensal de custo, receita e margem (#135)
+
+Rotas da `api` só para `javiChatRole: admin` (o suporte recebe 403):
+
+- `GET /admin/reports/monthly/:month` (`AAAA-MM`): relatório do mês.
+- `GET` e `PUT /admin/reports/monthly/:month/parameters`: câmbio e taxas,
+  lançados à mão em `monthlyParameters/{AAAA-MM}`, com auditoria em `adminAudit`.
+
+O contrato está em `shared/src/monthly-report.ts`. `null` é sempre "sem dado";
+zero só aparece quando o valor é zero de fato. O mês é o de São Paulo.
+
+**Câmbio e taxas:** `brlPerUsdE4` (R$ 5,40 = `54000`), `openrouterFeeBps` (sobre
+o custo; 5,5% = `550`), `paymentFeeBps` (taxa efetiva da Stripe sobre a receita,
+já com o valor fixo por cobrança) e `taxBps` (impostos sobre a receita). O `PUT`
+leva os quatro; `null` é "sem dado". A margem exige os quatro.
+
+**Linhas:** `free`, `plus`, `pro`, `no_plan` (custo de lançamento sem plano
+gravado, anterior à #130, nunca estimado) e `top_ups` (receita das recargas, que
+não têm plano). O consumo pago com recarga fica no plano do usuário, então a
+margem por plano sai um pouco subestimada; a total está certa.
+
+**Custo:** lançamentos `usage` do ledger, pela data do acerto (o estorno ao
+usuário não reduz o custo), mais o classificador, no plano de quem fez a
+chamada, mais a imagem grátis do dia. A imagem paga já está no `usage`; em
+`images` ela é só informativa. Chamada do classificador sem custo informado
+conta pelo pior caso reservado e gera aviso; imagem grátis sem custo fica fora
+da soma, também com aviso.
+
+**Receita:** o que o webhook gravou em `stripePayments`, sem consultar a Stripe.
+Mensal inteiro no mês em que o período começa; anual em 12 parcelas, com os
+centavos que sobram nas primeiras; recarga no mês do pagamento. Reembolso ou
+contestação cancela as parcelas seguintes e entra negativo no mês em que
+ocorreu. Reembolso parcial feito no painel da Stripe não é registrado e não
+aparece aqui.
+
+**Arredondamento:** tudo em inteiros. Custo em reais, taxas e impostos para
+cima; receita em dólar e percentual da margem para baixo. O total soma as linhas
+já arredondadas.
+
+**Limitação:** os totais do classificador (`classifierCosts/{dia}_{plano}`) e o
+registro por imagem (`imageCosts/{id}`) só existem a partir do deploy da #135.
+Meses anteriores saem com custo total e margem "sem dado" (`cost_not_recorded`);
+o mês do deploy sai com `cost_partially_recorded`. Os `safetyCalls` seguem
+vencendo em 35 dias, por isso o total à parte, sem identificar o usuário.
+
+A consulta do ledger usa um índice de grupo de coleção em `createdAt`
+(`firestore.indexes.json`), publicado pelo deploy (`firestore:indexes`). O
+relatório lê todos os lançamentos do mês: cada consulta custa uma leitura por
+lançamento.
+
 ### Modelos por plano e marcas (#92, #102)
 
 O seletor do chat mostra só marcas (**Claude**, **GPT** e **Gemini**), com o

@@ -204,6 +204,12 @@ PLAN_UNAVAILABLE`/`MODEL_UNAVAILABLE`. No emulador, `npm run seed:emulator
   perfil), em `safetyCalls` e na grátis do dia em `imageQuotas/{uid}`. É o plano
   da assinatura, mesmo quando valem os modelos do Free (`free_quota`). Campo
   ausente ou `null` é registro antigo: "sem dado", nunca Free suposto.
+- **Relatório mensal (desde a #135)**: `functions/src/reports/`, só para o papel
+  `admin` (`requireAdmin`), contrato em `shared/src/monthly-report.ts` e regras no
+  README. `null` é "sem dado". Custo novo pago pelo produto fora do ledger precisa
+  entrar no relatório. `imageCosts` e `classifierCosts` não guardam usuário (ficam
+  depois da exclusão da conta); o ledger entre usuários só é lido por
+  `usageCostsBetween` (`billing/ledger.ts`).
 - **Testes do chat**: a OpenRouter é sempre simulada
   (`functions/src/testing/openrouter.ts` e `testing/chat.ts`); o `createApp`
   recebe `openrouterFetch`. Nunca chamar a API real nos testes.
