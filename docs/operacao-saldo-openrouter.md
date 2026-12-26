@@ -14,16 +14,18 @@ aplicado pelo repositório. As decisões estão no bloco 8 das
 | --- | --- | --- | --- |
 | Alerta de saldo | US$ 50, por e-mail | OpenRouter, Notifications | a configurar |
 | Recarga automática | ligada, junto com o limite diário | OpenRouter, Credits | a configurar, depois da #132 |
-| Limite diário, nível 1 | US$ 10: param só o plano Free e a imagem grátis; a imagem paga e o texto dos planos pagos continuam | nosso sistema | em desenvolvimento (#132) |
+| Limite diário, nível 1 | US$ 10: param só a franquia grátis do Free e a imagem grátis; quem usa pontos pagos continua, inclusive conta do plano Free com saldo pago | nosso sistema | em desenvolvimento (#132) |
 | Limite diário, nível 2 | US$ 30: param todos | nosso sistema | em desenvolvimento (#132) |
-| Limite da chave principal | US$ 40 por dia | OpenRouter, API Keys | a configurar, depois do deploy do PR #129 |
+| Limite da chave principal | US$ 40 por dia | OpenRouter, API Keys | a configurar; já liberado pelo deploy do PR #129 |
 | Limite da chave do classificador | US$ 10 por dia (#57) | OpenRouter, API Keys | ver [guardrails](guardrails-seguranca.md) |
 
-Este documento supõe que as duas chaves são da mesma conta e gastam o mesmo
-saldo; o repositório não registra isso, então **confirme na tela da OpenRouter**.
-Nesse caso, elas somam até cerca de US$ 50 por dia, e o alerta em US$ 50 dá perto
-de um dia para agir. É uma estimativa, não uma garantia: depende de os dois
-limites estarem configurados e de nenhuma outra chave gastar na mesma conta.
+As duas chaves, a principal (chat e imagem) e a do classificador, são da **mesma
+conta** da OpenRouter (confirmado pelo Vinicius em 26/12/2026). O saldo, o alerta
+e a recarga são os mesmos para as duas; só o limite diário é de cada chave.
+
+Juntas, elas gastam até cerca de US$ 50 por dia, e o alerta em US$ 50 dá perto de
+um dia para agir. É uma estimativa, não uma garantia: depende de os dois limites
+estarem configurados e de nenhuma outra chave gastar na mesma conta.
 
 ## Configuração, nesta ordem
 
@@ -40,8 +42,7 @@ O que a documentação da OpenRouter confirma e o que não confirma
 
 | Ponto | Situação |
 | --- | --- |
-| Saldo da conta abaixo de US$ 50 | coberto. O alerta é da conta inteira, então inclui o gasto da chave do classificador, se ela for da mesma conta |
-| Chaves de outra conta | não coberto: cada conta precisa do próprio alerta |
+| Saldo da conta abaixo de US$ 50 | coberto. O alerta é da conta inteira, então vale para o gasto das duas chaves |
 | Limite de uma chave (US$ 40 ou US$ 10) esgotado | não coberto: a chave para mesmo com saldo na conta. O alerta de limite por chave é outro, só nos planos Business e Enterprise |
 | Prazo entre a queda do saldo e o e-mail | **não informado**. Pode haver atraso, e um gasto rápido pode zerar o saldo antes de alguém ler o aviso |
 | Novo aviso com o saldo ainda baixo | não conte com ele. O alerta só rearma depois que o saldo sobe bem acima de US$ 50; quanto acima, a documentação não diz |
@@ -53,11 +54,11 @@ abaixo.
 
 ### 2. Limite de US$ 40 na chave principal (só depois do deploy do PR #129)
 
-**Antes de começar**, confirme que o deploy do
-[PR #129](https://github.com/javi-technology/ai-chat/pull/129) terminou. Ele está
-na `main` desde 26/12/2026 (`feeb17f`), mas merge não é deploy: a publicação
-espera aprovação. Sem ele no ar, o limite esgotado pode aparecer para o usuário
-como recusa de conteúdo, no texto e na imagem, sem log próprio para a equipe.
+O deploy do [PR #129](https://github.com/javi-technology/ai-chat/pull/129)
+(`feeb17f`) terminou em 26/12/2026, então o limite já pode ser configurado. Sem
+ele no ar, por exemplo depois de voltar a uma versão anterior, o limite esgotado
+pode aparecer para o usuário como recusa de conteúdo, no texto e na imagem, sem
+log próprio para a equipe.
 
 1. Abrir [Settings → API Keys](https://openrouter.ai/settings/keys) e entrar na
    chave usada em `OPENROUTER_API_KEY`. Editar a chave existente; criar outra
@@ -79,7 +80,7 @@ Enterprise da OpenRouter ([notificações][notif]). Sem ele, o sinal é o log
 
 Ligar só quando o limite diário da #132 estiver no ar: é ele que impede um erro
 nosso de gastar o cartão sem parar. Até lá, a recarga é manual, ao receber o
-alerta.
+alerta. A recarga é da conta, então uma só abastece as duas chaves.
 
 1. Abrir [Settings → Credits](https://openrouter.ai/settings/credits) e conferir
    o cartão. A recarga automática exige um meio de pagamento que aceite cobrança
@@ -127,8 +128,9 @@ O limite da chave esgotado segue os mesmos caminhos:
 Os limites diários do nosso sistema (#132) ainda não estão no ar; o `code`, o
 status e o log serão definidos lá. Os dois renovam à meia-noite de Brasília:
 
-- **Nível 1, US$ 10:** param só o plano Free e a imagem grátis; a imagem paga
-  e o texto dos planos pagos continuam.
+- **Nível 1, US$ 10:** param só a franquia grátis do Free e a imagem grátis.
+  Quem usa pontos pagos continua no texto e na imagem até o nível 2, inclusive
+  uma conta do plano Free com saldo de pontos pagos.
 - **Nível 2, US$ 30:** param todos.
 
 Nos erros 5xx, a API manda um texto genérico e a interface escolhe o seu pelo
@@ -148,7 +150,7 @@ Com o saldo zerado:
   não a receba ([guardrails](guardrails-seguranca.md)). Pode acontecer se o saldo
   acabar entre a geração e a verificação, ou se só a chave do classificador
   estiver parada.
-- **O classificador também para**, se a chave dele for da mesma conta. Param as
+- **O classificador também para**, porque a chave dele usa o mesmo saldo. Param as
   mensagens marcadas pelo gatilho e todos os pedidos de geração de imagem. Nada
   passa sem a verificação exigida.
 - **Trocar de modelo não ajuda**: o saldo é o mesmo para todos.
@@ -196,8 +198,8 @@ pedido de imagem ou uma mensagem marcada pode ser o primeiro a bater no saldo, e
 ele para antes de chegar à chave principal. O log só traz o `status`, sem dizer
 qual limite recusou; a resposta está nas telas da OpenRouter:
 
-1. Em [Settings → Credits](https://openrouter.ai/settings/credits), na conta dona
-   da chave do classificador: saldo zerado, negativo ou baixo → passo 2.
+1. Em [Settings → Credits](https://openrouter.ai/settings/credits): saldo
+   zerado, negativo ou baixo → passo 2. O saldo é o mesmo das duas chaves.
 2. Com saldo, em [Settings → API Keys](https://openrouter.ai/settings/keys), na
    chave do classificador: limite de US$ 10 esgotado → passo 3.
 3. Com saldo e limite livres: um `402` isolado pode ser o orçamento de pedidos em
