@@ -103,10 +103,10 @@ só pode ser pedido nas primeiras 24 horas ([FAQ][faq]).
 
 As mensagens da tabela são as da tela: nos erros 5xx, a API manda um texto
 genérico e a interface escolhe o seu pelo `code`. Na geração de imagem, o
-`SERVICE_UNAVAILABLE` chega depois que a geração começou e aparece com essa
-mesma frase, sem "Nada foi cobrado.", embora nada seja cobrado. Essa frase só
-acompanha as falhas anteriores ao início da geração, como a do classificador
-(abaixo).
+`SERVICE_UNAVAILABLE` da OpenRouter chega depois que a geração começou e aparece
+com a mesma mensagem do texto. A tela não acrescenta "Nada foi cobrado." nesse
+caso, embora nada seja cobrado; ela só acrescenta o aviso nas falhas anteriores
+ao início da geração, como a do classificador (abaixo).
 
 Com o saldo zerado:
 
