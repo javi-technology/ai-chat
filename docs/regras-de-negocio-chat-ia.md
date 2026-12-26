@@ -182,8 +182,8 @@ Cada uma tem custo próprio: upload de arquivos e imagens, busca na web, geraç�
   - **Decisão:**
 - [ ] Mudança de preço dos modelos: como repassar sem quebrar a margem.
   - **Decisão:**
-- [ ] Limite de gasto diário global, como freio de emergência.
-  - **Decisão:**
+- [x] Limite de gasto diário global, como freio de emergência.
+  - **Decisão (#132):** dois níveis por dia de Brasília. Em US$ 10 para só o plano Free, com a imagem grátis; em US$ 30 param todos. O texto e a imagem dos planos pagos continuam até o nível 2. Avisos em 50%, 80% e 100%, valores em `config/spendLimits`. Mensagens em andamento terminam, então o gasto pode passar um pouco do limite. Ver [limite diário de gasto](limite-diario-de-gasto.md).
 
 ## 9. Jurídico
 

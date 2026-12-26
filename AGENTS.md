@@ -255,6 +255,15 @@ PLAN_UNAVAILABLE`/`MODEL_UNAVAILABLE`. No emulador, `npm run seed:emulator
   o `chatApp` sem simulação falha fechado. O custo do classificador fica em
   `safetyBudget`/`safetyCalls`, nunca na carteira ou no ledger. O limite de
   32 mil tokens fica só em `safety/context-limit.ts`.
+- **Limite diário global (desde a #132)**: `functions/src/spend/` (ver
+  `docs/limite-diario-de-gasto.md`). O gasto da chave principal soma em
+  `globalSpend/{dia}_{parte}` na transação do `settle`, do `markPendingCost`
+  (pior caso provisório) e do `releaseReservation`; custo fora de reserva usa
+  `recordSpend`. Rota nova que chama a OpenRouter precisa do
+  `requireServiceOpen` antes de cota e reserva (`429 SERVICE_PAUSED`). US$ 10
+  param o Free e US$ 30 param todos, ou os valores de `config/spendLimits`. Nos
+  testes, use um dia só do arquivo e `clearSpend`/`seedSpend`
+  (`functions/src/testing/spend.ts`): o contador é um só no emulador.
 - **Imagem no chat (desde a #83)**: `images` opcional no envio (1 por
   mensagem, data URL); a API confere formato pelos bytes e tamanho
   (`functions/src/chat/images.ts`) antes do schema, recusa modelo sem `image`
