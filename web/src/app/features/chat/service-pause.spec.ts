@@ -253,7 +253,7 @@ describe('ChatPage: limite diário global (#132)', () => {
       planId: 'free',
       imageGeneration: { ...IMAGE, dailyFree: null, onePerConversation: true },
     };
-    const START: StreamEvent = {
+    const START: Extract<StreamEvent, { type: 'start' }> = {
       type: 'start',
       conversationId: 'c1',
       userMessageId: 'u1',
@@ -407,6 +407,86 @@ describe('ChatPage: limite diário global (#132)', () => {
       expect(box(root).value).toBe('Minha pergunta');
       expect(banner(root)).toBe(INFO);
       expect(balanceText(root)).toContain('4 pontos');
+    });
+
+    const CHARGED =
+      'Esta resposta foi cobrada do seu saldo pago, porque a franquia grátis do plano Free atingiu o limite de hoje.';
+    const charged = (root: HTMLElement) =>
+      Array.from(root.querySelectorAll('[data-testid="paid-notice"]')).map(flat);
+
+    async function ask(
+      page: Awaited<ReturnType<typeof render>>,
+      id: string,
+      events: StreamEvent[],
+    ): Promise<void> {
+      page.api.sendMessage.mockImplementation((_id, _request, onEvent) => {
+        onEvent({ ...START, userMessageId: `u${id}`, assistantMessageId: `a${id}` });
+        for (const event of events) onEvent(event);
+        return Promise.resolve();
+      });
+      type(page.root, 'Minha pergunta');
+      await page.update();
+      send(page.root).click();
+      await page.update();
+    }
+    const DONE: StreamEvent = { type: 'done', emptyResponse: false };
+    const REPLY: StreamEvent[] = [{ type: 'delta', text: 'Olá' }, DONE];
+
+    it('página aberta antes do corte: a resposta diz que saiu do saldo pago, abaixo do texto', async () => {
+      const page = await render(null, FREE);
+      await ask(page, '1', REPLY);
+
+      expect(charged(page.root)).toEqual([CHARGED]);
+      const notice = query(page.root, '[data-testid="paid-notice"]');
+      const text = required(
+        required(notice.closest('article')).querySelector('[data-testid="message-text"]'),
+      );
+      expect(text.compareDocumentPosition(notice) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      // O log é a região viva; um papel próprio anunciaria duas vezes.
+      expect(notice.hasAttribute('role')).toBe(false);
+
+      // Continua na mensagem gravada, e a seguinte, já com a faixa à vista, não repete.
+      required(page.data.messages$.get('c1')).next([
+        { id: 'u1', role: 'user', content: 'Minha pergunta', status: 'complete' },
+        { id: 'a1', role: 'assistant', content: 'Olá', status: 'complete' },
+      ]);
+      await page.update();
+      expect(charged(page.root)).toEqual([CHARGED]);
+      await ask(page, '2', REPLY);
+      expect(charged(page.root)).toEqual([CHARGED]);
+    });
+
+    it('com a faixa já à vista no envio, a resposta não repete o aviso', async () => {
+      const page = await render(FREE_PAUSED, FREE_PAID);
+      await ask(page, '1', REPLY);
+      expect(charged(page.root)).toEqual([]);
+    });
+
+    it('resposta vazia (estornada) ou com erro não diz que foi cobrada', async () => {
+      const empty = await render(null, FREE);
+      await ask(empty, '1', [{ type: 'done', emptyResponse: true }]);
+      expect(charged(empty.root)).toEqual([]);
+      TestBed.resetTestingModule();
+      const failed = await render(null, FREE);
+      await ask(failed, '1', [{ type: 'error', code: 'MODEL_UNAVAILABLE', message: 'x' }]);
+      expect(charged(failed.root)).toEqual([]);
+    });
+
+    it('o aviso da imagem recusada entra numa região role="status" que já existia', async () => {
+      const { root, api, update } = await render(null, FREE);
+      const region = query(root, '[data-testid="chat-notice-region"]');
+      expect(region.getAttribute('role')).toBe('status');
+      expect(flat(region)).toBe('');
+      api.generateImage.mockRejectedValue(
+        new ApiRequestError('SERVICE_PAUSED', 'x', 429, { ...FREE_PAUSED, retryAfterSeconds: 60 }),
+      );
+      toggle(root).click();
+      type(root, 'Um gato');
+      await update();
+      send(root).click();
+      await update();
+      expect(query(root, '[data-testid="chat-notice-region"]')).toBe(region);
+      expect(flat(region)).toContain('A imagem não foi gerada e nada foi cobrado.');
     });
 
     it('o saldo pago acaba: a faixa passa a dizer que o uso parou e bloqueia', async () => {

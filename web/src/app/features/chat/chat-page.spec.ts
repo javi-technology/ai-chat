@@ -2063,7 +2063,7 @@ describe('ChatPage', () => {
       expect(others).toEqual([]);
     });
 
-    it('o aviso de estorno também é anunciado só pelo log', async () => {
+    it('o aviso de estorno é anunciado pela região de status, dentro do log (#132)', async () => {
       const { api, root, update } = await render();
       api.sendMessage.mockImplementation((_id, _request, onEvent) => {
         onEvent({
@@ -2080,9 +2080,16 @@ describe('ChatPage', () => {
       pressKey(root, { key: 'Enter' });
       await update();
 
-      expect(liveRegionsOf(query(root, '[data-testid="chat-notice"]'))).toEqual([
+      // A mais próxima é quem anuncia; nenhuma fora do log repete o texto.
+      const notice = query(root, '[data-testid="chat-notice"]');
+      expect(liveRegionsOf(notice)).toEqual([
+        query(root, '[data-testid="chat-notice-region"]'),
         query(root, '[aria-label="Mensagens"]'),
       ]);
+      const others = Array.from(
+        root.querySelectorAll('[aria-live], [role="alert"], [role="status"]'),
+      ).filter((el) => !el.contains(notice) && el.textContent.includes(notice.textContent.trim()));
+      expect(others).toEqual([]);
     });
 
     it('um erro novo fecha a lista de conversas no celular (B3)', async () => {

@@ -56,6 +56,7 @@ import { ModelPicker } from './model-picker/model-picker';
 import {
   chatErrorMessage,
   fallbackNotice,
+  PAID_REPLY_NOTICE,
   formatDate,
   formatPoints,
   imageErrorMessage,
@@ -127,6 +128,10 @@ interface PendingReply {
   userMessageId: string | null;
   assistantMessageId: string | null;
   text: string;
+  /** Enviada sem a faixa da pausa à vista (#132). */
+  unaware?: boolean;
+  /** Saiu do saldo pago sem a pessoa saber (#132); o aviso entra no `done`. */
+  paidUnaware?: boolean;
   /** Outro modelo respondeu (#131); chega no `done`. */
   fallback?: ModelFallback;
 }
@@ -212,6 +217,7 @@ export class ChatPage {
   protected readonly appVersion = versionLabel(inject(APP_VERSION));
   protected readonly formatPoints = formatPoints;
   protected readonly fallbackNotice = fallbackNotice;
+  protected readonly paidReplyNotice = PAID_REPLY_NOTICE;
   protected readonly formatDate = formatDate;
 
   protected readonly catalog = signal<CatalogResponse | null>(null);
@@ -223,6 +229,11 @@ export class ChatPage {
     return pause?.paidBalance ? null : pause;
   });
   protected readonly servicePauseText = servicePauseText;
+  /**
+   * Respostas cobradas do saldo pago sem a pessoa saber que a franquia parou
+   * (#132): a faixa ainda não estava à vista no envio.
+   */
+  protected readonly paidReplies = signal<ReadonlySet<string>>(new Set());
   /** ID da faixa da pausa, que explica o "Gerar imagem" indisponível. */
   protected readonly pauseId = `service-pause-${String(++nextPanelId)}`;
   /** Motivo repetido a cada tentativa de envio durante a pausa (Enter ou Enviar). */
@@ -567,6 +578,7 @@ export class ChatPage {
       this.pending();
       this.error();
       this.notice();
+      this.paidReplies();
       if (this.following) this.scrollToEnd();
     });
     // Cresce com o texto em qualquer navegador (o `field-sizing` não existe no
@@ -967,6 +979,7 @@ export class ChatPage {
       userMessageId: null,
       assistantMessageId: null,
       text: '',
+      unaware: this.dailyPause() === null,
     });
     // Tudo antes do primeiro await: o campo volta à altura mínima no mesmo
     // quadro e o foco não cai no body quando o Enviar fica desabilitado.
@@ -1318,6 +1331,7 @@ export class ChatPage {
               ...p,
               userMessageId: event.userMessageId,
               assistantMessageId: event.assistantMessageId,
+              paidUnaware: p.unaware === true && event.pause?.paidBalance === true,
             },
         );
         if (this.activeId() === null) this.activeId.set(event.conversationId);
@@ -1332,7 +1346,11 @@ export class ChatPage {
         if (fallback) this.pending.update((p) => p && { ...p, fallback });
         if (event.emptyResponse) {
           this.notice.set('O modelo não gerou resposta; o consumo foi estornado.');
+          break;
         }
+        const pending = this.pending();
+        const id = pending?.assistantMessageId;
+        if (pending?.paidUnaware && id) this.paidReplies.update((ids) => new Set([...ids, id]));
         break;
       }
       case 'error':

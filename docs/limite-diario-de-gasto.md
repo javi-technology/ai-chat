@@ -88,6 +88,9 @@ aviso:
 - **Faixa:** diz que a franquia parou e que o saldo pago continua. O Enviar segue
   habilitado. A página aberta antes do corte recebe a mesma pausa no `start` do
   primeiro envio.
+- **Página aberta antes do corte:** a primeira mensagem de texto sai do saldo pago
+  sem aviso prévio. A resposta traz, abaixo do texto, que foi cobrada do saldo
+  pago e por quê. As seguintes não repetem, porque a faixa já está à vista.
 - **Imagem:** o botão mostra o custo real. O pedido leva `announcedFree`, que diz
   se a tela a anunciou como grátis. Se anunciou, a API recusa com
   `429 SERVICE_PAUSED` em vez de cobrar; a descrição volta ao campo, e gerar de

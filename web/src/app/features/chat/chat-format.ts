@@ -130,6 +130,10 @@ export function fallbackNotice({ requested, served }: ModelFallback): string {
   return `O modelo que você escolheu (${chosen}) não respondeu. Esta resposta é ${answer} e foi cobrada pelo preço dele.`;
 }
 
+/** Resposta de uma página aberta antes de a franquia do Free parar (#132). */
+export const PAID_REPLY_NOTICE =
+  'Esta resposta foi cobrada do seu saldo pago, porque a franquia grátis do plano Free atingiu o limite de hoje.';
+
 const UNAVAILABLE = 'O chat está indisponível no momento. Tente de novo em alguns minutos.';
 const SERVICE_BUSY =
   'O chat está com muitos pedidos agora. Espere alguns segundos e tente de novo.';

@@ -1146,6 +1146,95 @@ describe.each(VIEWPORTS)('limite diário atingido em $width px (#132)', (viewpor
   });
 
   describe.each(THEMES)('tema %s', (theme) => {
+    const pause = {
+      scope: 'free',
+      paidBalance: true,
+      resumesAt: new Date(Date.now() + 3_600_000).toISOString(),
+    } as const;
+
+    async function sendFromOpenPage() {
+      await useTheme(theme);
+      const ctl = controlledSend();
+      const page = await render(FREE_BILLING, undefined, undefined, ctl.sendMessage);
+      buttonByText(page.root, LONG_TITLE).click();
+      await page.update();
+      const box = query(page.root, 'textarea') as HTMLTextAreaElement;
+      box.value = 'Oi';
+      box.dispatchEvent(new Event('input'));
+      await page.update();
+      buttonByText(page.root, 'Enviar').click();
+      await page.update();
+      return { ...page, ctl };
+    }
+
+    it('aviso do envio recusado: contraste AA, na largura, e a região vazia não ocupa lugar', async () => {
+      const { root, update, ctl } = await sendFromOpenPage();
+      const region = query(root, '[data-testid="chat-notice-region"]');
+      const above = required(region.previousElementSibling);
+      expect(region.offsetHeight).toBe(0);
+      expect(
+        region.getBoundingClientRect().bottom - above.getBoundingClientRect().bottom,
+        'espaço da região vazia',
+      ).toBeLessThanOrEqual(0.5);
+
+      ctl.fail(
+        new ApiRequestError('SERVICE_PAUSED', 'x', 429, { ...pause, retryAfterSeconds: 60 }),
+      );
+      await update();
+      const notice = query(root, '[data-testid="chat-notice"]');
+      expect(notice.textContent).toContain('voltou para o campo');
+      expectAaText({ aviso: notice });
+      expectNoHorizontalOverflow({ aviso: notice });
+      expectInsideViewport({ aviso: notice });
+    });
+
+    it('aviso de resposta cobrada do saldo pago: contraste AA, na largura, sem mover o texto', async () => {
+      const { data, root, update, ctl } = await sendFromOpenPage();
+      ctl.emit({
+        type: 'start',
+        conversationId: 'c1',
+        userMessageId: 'u1',
+        assistantMessageId: 'a1',
+        pause,
+      });
+      await update();
+      // A faixa entra no `start`, antes do texto; a folga do log segue a altura
+      // do compositor pelo ResizeObserver, que é assíncrono.
+      const log = query(root, '[role="log"]');
+      await expect
+        .poll(async () => {
+          await update();
+          return parseFloat(getComputedStyle(logContent(log)).paddingBottom);
+        })
+        .toBeGreaterThanOrEqual(query(root, 'main > form').offsetHeight);
+      ctl.emit({ type: 'delta', text: 'Olá, tudo bem?' });
+      await update();
+      // Posição dentro do conteúdo: na tela baixa, quem acompanha o fim rola até
+      // o aviso, e essa rolagem não é salto de layout.
+      const top = () =>
+        query(root, 'app-markdown-view[data-testid="message-text"]').getBoundingClientRect().top +
+        log.scrollTop;
+      const toEnd = () => log.scrollHeight - log.scrollTop - log.clientHeight;
+      const before = top();
+      ctl.emit({ type: 'done', emptyResponse: false });
+      await update();
+      const notice = () => query(root, '[data-testid="paid-notice"]');
+      expect(notice().getBoundingClientRect().top + log.scrollTop).toBeGreaterThan(before);
+      expect(toEnd(), 'fim da conversa à vista no done').toBeLessThanOrEqual(1);
+      expect(Math.abs(top() - before), 'salto no done').toBeLessThanOrEqual(1);
+      expectAaText({ aviso: notice() });
+      expectNoHorizontalOverflow({ aviso: notice() });
+      expectInsideViewport({ aviso: notice() });
+
+      required(data.messages$.get('c1')).next([
+        message('u1', 'user', 'Oi'),
+        message('a1', 'assistant', 'Olá, tudo bem?'),
+      ]);
+      await update();
+      expect(root.querySelectorAll('[data-testid="paid-notice"]')).toHaveLength(1);
+      expect(Math.abs(top() - before), 'salto na mensagem gravada').toBeLessThanOrEqual(1);
+    });
+
     it.each(['free', 'all'] as const)(
       'faixa %s inteira no compositor, legível, sem cobrir a conversa',
       async (scope) => {
