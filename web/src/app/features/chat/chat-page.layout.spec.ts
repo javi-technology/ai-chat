@@ -33,6 +33,7 @@ const CATALOG: CatalogResponse = {
   balance: { availableMicropoints: BALANCE, nextExpiration: null },
   freeModels: null,
   imageGeneration: null,
+  pause: null,
   models: (['claude', 'gpt', 'gemini'] as const).flatMap((brand) =>
     [1_234_560_000, 20_500_000, 350_000].map((indicativeMicropoints, index) => ({
       id: `${brand}-${String(index)}`,
@@ -1063,5 +1064,56 @@ describe.each(VIEWPORTS)('gerar imagem em $width px (#126)', (viewport) => {
       expectTouchTarget('Fechar', close);
       expectAaText({ 'legenda Gerada por IA': required(dialog.querySelector('p')) });
     });
+  });
+});
+
+describe.each(VIEWPORTS)('limite diário atingido em $width px (#132)', (viewport) => {
+  beforeEach(async () => {
+    localStorage.clear();
+    await useViewport(viewport);
+  });
+  afterEach(async () => {
+    localStorage.clear();
+    await useTheme('light');
+  });
+
+  describe.each(THEMES)('tema %s', (theme) => {
+    it.each(['free', 'all'] as const)(
+      'faixa %s inteira no compositor, legível, sem cobrir a conversa',
+      async (scope) => {
+        await useTheme(theme);
+        const pause = { scope, resumesAt: new Date(Date.now() + 3_600_000).toISOString() };
+        const { data, root, update } = await render(BILLING, undefined, () =>
+          Promise.resolve({ ...CATALOG, pause }),
+        );
+        buttonByText(root, LONG_TITLE).click();
+        await update();
+        required(data.messages$.get('c1')).next(LONG_CONVERSATION);
+        const box = query(root, 'textarea') as HTMLTextAreaElement;
+        box.value = 'Uma pergunta que fica esperando a volta do serviço.';
+        box.dispatchEvent(new Event('input'));
+        await update();
+
+        const banner = query(root, '[data-testid="service-pause"]');
+        expectNoHorizontalOverflow({ ...containers(root), faixa: banner });
+        expectInsideViewport({ ...controls(root), faixa: banner });
+        expectAaText({ faixa: banner });
+
+        const log = query(root, '[role="log"]');
+        const composer = query(root, 'main > form').getBoundingClientRect();
+        expect(composer.top, 'compositor abaixo do cabeçalho').toBeGreaterThan(
+          query(root, 'main > header').getBoundingClientRect().bottom,
+        );
+        expect(composer.bottom, 'compositor na tela').toBeLessThanOrEqual(window.innerHeight + 0.5);
+        const last = required(logContent(log).lastElementChild);
+        // A folga do log segue a altura medida pelo ResizeObserver, que é assíncrona.
+        await expect
+          .poll(async () => {
+            await update();
+            return last.getBoundingClientRect().bottom;
+          })
+          .toBeLessThanOrEqual(composer.top + 0.5);
+      },
+    );
   });
 });

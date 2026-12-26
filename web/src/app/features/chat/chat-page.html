@@ -448,6 +448,20 @@
       <div
         class="pointer-events-auto flex flex-col rounded-2xl border border-border-subtle bg-surface shadow-lg focus-within:border-focus focus-within:outline-2 focus-within:outline-focus"
       >
+        <!--
+          Limite diário atingido (#132): fica no compositor, sempre à vista, e
+          explica o Enviar desabilitado. O campo segue editável.
+        -->
+        @if (pause(); as current) {
+          <p
+            [id]="pauseId"
+            data-testid="service-pause"
+            role="status"
+            class="mx-2 mt-2 rounded-lg border border-border-subtle bg-surface-raised px-3 py-2 text-sm text-text"
+          >
+            {{ servicePauseText(current) }}
+          </p>
+        }
         <!-- Prévia da imagem anexada (#83), com o botão de remover. -->
         @if (attachment(); as image) {
           <div data-testid="attachment-preview" class="relative mx-3.5 mt-3 self-start">
@@ -626,7 +640,10 @@
               [attr.aria-label]="imageToggleLabel()"
               [title]="imageToggleLabel()"
               [attr.aria-pressed]="imageMode()"
-              [attr.aria-disabled]="imageBlock() !== null && !imageMode() ? 'true' : null"
+              [attr.aria-disabled]="
+                (imageBlock() !== null || pause() !== null) && !imageMode() ? 'true' : null
+              "
+              [attr.aria-describedby]="pause() ? pauseId : null"
               (click)="toggleImageMode()"
             >
               <svg

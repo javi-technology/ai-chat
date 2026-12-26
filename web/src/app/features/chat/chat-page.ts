@@ -25,12 +25,14 @@ import {
   isLongConversation,
   MAX_IMAGE_PROMPT_CHARS,
   messageAlreadySentErrorSchema,
+  servicePausedErrorSchema,
   withImageMarkers,
   type CatalogModel,
   type BillingStatus,
   type CatalogResponse,
   type ImageGeneration,
   type ImageInput,
+  type ServicePause,
   type StreamEvent,
 } from '@ai-chat/shared';
 import { APP_VERSION, versionLabel } from '../../core/app-version';
@@ -58,6 +60,7 @@ import {
   imageStreamErrorMessage,
   optionLabels,
   saoPauloDay,
+  servicePauseText,
   streamErrorMessage,
 } from './chat-format';
 
@@ -124,6 +127,22 @@ interface PendingReply {
   text: string;
 }
 
+/** Espera mínima entre conferências da pausa (#132): relógio adiantado ou falha de rede. */
+const PAUSE_RECHECK_MS = 30_000;
+/** Espalha a volta da meia-noite, para as abas abertas não baterem juntas na API. */
+const PAUSE_JITTER_MS = 30_000;
+
+/** Pausa de um `429 SERVICE_PAUSED` (#132); `null` para qualquer outro erro. */
+function servicePauseOf(error: unknown): ServicePause | null {
+  if (!(error instanceof ApiRequestError)) return null;
+  const parsed = servicePausedErrorSchema.safeParse({
+    ...error.details,
+    code: error.code,
+    message: error.message,
+  });
+  return parsed.success ? { scope: parsed.data.scope, resumesAt: parsed.data.resumesAt } : null;
+}
+
 /** Junta frases de um aviso, sem espaço sobrando quando uma vem vazia. */
 function sentences(...parts: string[]): string {
   return parts.filter((part) => part !== '').join(' ');
@@ -170,6 +189,8 @@ function alreadySentConversation(error: unknown): string | null {
     // Detalhe da expiração (#91): Esc de qualquer ponto e clique fora fecham.
     '(document:keydown.escape)': 'closeExpiration()',
     '(document:click)': 'closeExpirationOutside($event)',
+    // Voltar para a aba durante a pausa (#132): o timer pode ter dormido.
+    '(document:visibilitychange)': 'recheckPause()',
   },
 })
 export class ChatPage {
@@ -184,6 +205,13 @@ export class ChatPage {
   protected readonly formatDate = formatDate;
 
   protected readonly catalog = signal<CatalogResponse | null>(null);
+  /** Limite diário atingido (#132): o envio para e a faixa diz quando volta. */
+  protected readonly pause = computed(() => this.catalog()?.pause ?? null);
+  protected readonly servicePauseText = servicePauseText;
+  /** ID da faixa da pausa, que explica o "Gerar imagem" indisponível. */
+  protected readonly pauseId = `service-pause-${String(++nextPanelId)}`;
+  /** Avança a cada catálogo pedido, para reagendar a conferência da pausa. */
+  private readonly catalogLoads = signal(0);
   /** Status da cobrança (#10), o mesmo de Minha conta; `null` carregando ou sem resposta. */
   private readonly billing = signal<BillingStatus | null>(null);
   /** O status da cobrança ainda não respondeu (nem com erro). */
@@ -378,6 +406,7 @@ export class ChatPage {
   });
 
   protected readonly imageToggleLabel = computed(() => {
+    if (this.pause()) return 'Gerar imagem (pausado até a meia-noite)';
     if (this.imageBlock()?.kind === 'conversation') {
       return 'Gerar imagem (limite de 1 por conversa no Free)';
     }
@@ -385,7 +414,11 @@ export class ChatPage {
   });
 
   protected readonly imageNoticeVisible = computed(
-    () => this.imageBlock() !== null && (this.imageMode() || this.imageBlockShown()),
+    () =>
+      // Na pausa (#132), a faixa já explica.
+      this.pause() === null &&
+      this.imageBlock() !== null &&
+      (this.imageMode() || this.imageBlockShown()),
   );
 
   /** Imagem anexada com o modo imagem ligado: a geração usa só a descrição. */
@@ -472,6 +505,23 @@ export class ChatPage {
     // mesmo que as mensagens gravadas tenham chegado antes do evento final.
     effect(() => {
       if (this.notice() !== null) this.following = true;
+    });
+    // Pausa (#132): confere o catálogo na hora da volta; se ela continuar ou a
+    // consulta falhar, tenta de novo depois da espera mínima.
+    effect((onCleanup) => {
+      const pause = this.pause();
+      this.catalogLoads();
+      if (pause === null) return;
+      const untilResume = Date.parse(pause.resumesAt) - Date.now();
+      const timer = setTimeout(
+        () => {
+          this.recheckPause();
+        },
+        Math.max(untilResume, PAUSE_RECHECK_MS) + Math.random() * PAUSE_JITTER_MS,
+      );
+      onCleanup(() => {
+        clearTimeout(timer);
+      });
     });
     afterNextRender(() => {
       this.observeComposer();
@@ -604,7 +654,20 @@ export class ChatPage {
       this.modelId.setValue(next?.id ?? '');
     } catch {
       this.catalogFailed.set(true);
+    } finally {
+      this.catalogLoads.update((loads) => loads + 1);
     }
+  }
+
+  /** Confere se a pausa acabou (#132); sem pausa, não faz nada. */
+  protected recheckPause(): void {
+    if (this.pause() !== null && document.visibilityState !== 'hidden') void this.loadCatalog();
+  }
+
+  /** Envio recusado pela pausa (#132): a faixa explica, sem erro em vermelho. */
+  private pauseService(pause: ServicePause, restored: string): void {
+    this.catalog.update((catalog) => catalog && { ...catalog, pause });
+    this.notice.set(restored === '' ? null : restored);
   }
 
   protected openConversation(id: string): void {
@@ -646,6 +709,7 @@ export class ChatPage {
       this.setImageMode(false);
       return;
     }
+    if (this.pause() !== null) return;
     if (this.imageBlock() !== null) {
       this.imageBlockShown.set(true);
       return;
@@ -709,6 +773,7 @@ export class ChatPage {
   }
 
   protected canSend(): boolean {
+    if (this.pause() !== null) return false;
     if (this.imageMode()) {
       const prompt = this.draft.value.trim();
       return (
@@ -887,6 +952,11 @@ export class ChatPage {
         this.openSentMessage(sentTo, conversationId);
         return;
       }
+      const pause = hasStarted() ? null : servicePauseOf(error);
+      if (pause !== null) {
+        this.pauseService(pause, this.restoreUnsent(unsent));
+        return;
+      }
       const message = chatErrorMessage(error, this.modelNames());
       this.error.set(hasStarted() ? message : sentences(message, this.restoreUnsent(unsent)));
       // O conjunto muda quando o saldo acaba (#102): na cota diária valem só os
@@ -974,7 +1044,10 @@ export class ChatPage {
       }
     } catch (error) {
       this.pending.set(null);
-      if (startedIn() !== null) {
+      const pause = startedIn() === null ? servicePauseOf(error) : null;
+      if (pause !== null) {
+        this.pauseService(pause, this.restoreImagePrompt(unsent));
+      } else if (startedIn() !== null) {
         this.error.set(chatErrorMessage(error, this.modelNames()));
       } else {
         if (

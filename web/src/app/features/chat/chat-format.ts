@@ -1,4 +1,4 @@
-import type { CatalogModel } from '@ai-chat/shared';
+import type { CatalogModel, ServicePause } from '@ai-chat/shared';
 import { ApiRequestError } from '../../core/api/account-api';
 
 const MICROPOINTS_PER_POINT = 1_000_000;
@@ -96,6 +96,15 @@ const SAO_PAULO_DATE = new Intl.DateTimeFormat('pt-BR', {
 /** Data `dd/mm/aaaa` em America/Sao_Paulo (validade dos pacotes, #91). */
 export function formatDate(date: Date): string {
   return SAO_PAULO_DATE.format(date);
+}
+
+/** Faixa da pausa pelo limite diário (#132), sem valor nem motivo interno. */
+export function servicePauseText({ scope }: ServicePause): string {
+  const who = scope === 'free' ? 'O plano Free' : 'O javi-chat';
+  return (
+    `${who} atingiu o limite de uso de hoje. Volta à meia-noite (horário de Brasília). ` +
+    'Seu texto fica no campo enquanto esta página estiver aberta.'
+  );
 }
 
 const UNAVAILABLE = 'O chat está indisponível no momento. Tente de novo em alguns minutos.';
