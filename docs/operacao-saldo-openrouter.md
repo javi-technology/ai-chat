@@ -16,7 +16,7 @@ aplicado pelo repositório. As decisões estão no bloco 8 das
 | Recarga automática | ligada, junto com o limite diário | OpenRouter, Credits | a configurar, depois da #132 |
 | Limite diário, nível 1 | US$ 10: param só o plano Free e a imagem grátis; a imagem paga e o texto dos planos pagos continuam | nosso sistema | em desenvolvimento (#132) |
 | Limite diário, nível 2 | US$ 30: param todos | nosso sistema | em desenvolvimento (#132) |
-| Limite da chave principal | US$ 40 por dia | OpenRouter, API Keys | a configurar, depois do PR #129 |
+| Limite da chave principal | US$ 40 por dia | OpenRouter, API Keys | a configurar, depois do deploy do PR #129 |
 | Limite da chave do classificador | US$ 10 por dia (#57) | OpenRouter, API Keys | ver [guardrails](guardrails-seguranca.md) |
 
 Este documento supõe que as duas chaves são da mesma conta e gastam o mesmo
@@ -51,13 +51,13 @@ O que a documentação da OpenRouter confirma e o que não confirma
 O alerta, portanto, não substitui conferir o saldo nem os logs do procedimento
 abaixo.
 
-### 2. Limite de US$ 40 na chave principal (só depois do PR #129)
+### 2. Limite de US$ 40 na chave principal (só depois do deploy do PR #129)
 
-**Antes de começar**, confirme que o
-[PR #129](https://github.com/javi-technology/ai-chat/pull/129) foi mergeado e
-que o deploy dele terminou. Sem ele, o limite esgotado aparece para o usuário
-como recusa de conteúdo, no texto e na imagem, e a equipe não recebe um log
-próprio.
+**Antes de começar**, confirme que o deploy do
+[PR #129](https://github.com/javi-technology/ai-chat/pull/129) terminou. Ele está
+na `main` desde 26/12/2026 (`feeb17f`), mas merge não é deploy: a publicação
+espera aprovação. Sem ele no ar, o limite esgotado pode aparecer para o usuário
+como recusa de conteúdo, no texto e na imagem, sem log próprio para a equipe.
 
 1. Abrir [Settings → API Keys](https://openrouter.ai/settings/keys) e entrar na
    chave usada em `OPENROUTER_API_KEY`. Editar a chave existente; criar outra
@@ -119,7 +119,7 @@ responde com o status HTTP do erro. **Depois do `start`**, a resposta já é
 
 O limite da chave esgotado segue os mesmos caminhos:
 
-| Chave | Com o PR #129 | Sem o PR #129 | Quando volta |
+| Chave | Com o PR #129 no ar | Antes do deploy do PR #129 | Quando volta |
 | --- | --- | --- | --- |
 | Principal, `402` ou `403` | `SERVICE_UNAVAILABLE`, como na tabela acima, com o log `openrouter.spend_limit_reached` e `limitSource: openrouter_key_limit` | `402`: igual ao saldo zerado. `403`: no texto, `422 CONTENT_BLOCKED`, "Sua mensagem foi bloqueada pela moderação do provedor. Reformule e tente de novo."; na imagem, `200` + evento `IMAGE_NOT_GENERATED`, "Não foi possível gerar esta imagem. Tente descrever de outro jeito. Nada foi cobrado."; sem log próprio | 21h de Brasília, ou ao subir o limite |
 | Classificador, `402` ou `403` | `SAFETY_UNAVAILABLE`, como na tabela acima | igual | 21h de Brasília |
