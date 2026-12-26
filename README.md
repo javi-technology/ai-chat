@@ -105,7 +105,9 @@ slug fica em `openrouterId`. A curadoria (quais modelos existem, `name`,
 e `IP_HASH_SECRET` ficam no Secret Manager. A `OPENROUTER_SAFETY_API_KEY` é uma
 chave da OpenRouter **só do classificador**, com limite de crédito de US$ 10 por
 dia configurado no provedor (ver [guardrails](docs/guardrails-seguranca.md)).
-Nunca use a chave sem limite de desenvolvimento em produção.
+Nunca use a chave sem limite de desenvolvimento em produção. Alerta de saldo,
+recarga, limite da chave principal e o que fazer com o saldo zerado estão em
+[docs/operacao-saldo-openrouter.md](docs/operacao-saldo-openrouter.md).
 
 ### Cobrança pela Stripe (#10)
 
