@@ -1000,6 +1000,79 @@ describe('ChatPage', () => {
       expect(texts.map((p) => p.textContent)).toEqual(['Oi']);
     });
 
+    it('o done avisa da troca de modelo antes de a mensagem gravada chegar (#131)', async () => {
+      const { api, root, update } = await render();
+      api.sendMessage.mockImplementation((_id, _request, onEvent) => {
+        onEvent({
+          type: 'start',
+          conversationId: 'c1',
+          userMessageId: 'u',
+          assistantMessageId: 'a',
+        });
+        onEvent({ type: 'delta', text: 'Olá' });
+        onEvent({
+          type: 'done',
+          emptyResponse: false,
+          fallback: { requested: 'claude', served: 'gemini' },
+        });
+        return Promise.resolve();
+      });
+
+      typeDraft(root, 'Oi');
+      await update();
+      sendButton(root).click();
+      await update();
+
+      const notice = query(root, '[data-testid="fallback-notice"]');
+      expect(notice.textContent).toContain('Esta resposta é do Gemini');
+      const article = required(notice.closest('article'));
+      const text = required(article.querySelector('[data-testid="message-text"]'));
+      expect(text.compareDocumentPosition(notice) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    });
+
+    it('outro modelo respondeu: o seletor segue no modelo que a pessoa escolheu (#131)', async () => {
+      const { api, data, root, update } = await render();
+      query(root, '[role="combobox"]').click();
+      await update();
+      required(
+        Array.from(root.querySelectorAll<HTMLElement>('[role="option"]')).find((o) =>
+          o.textContent.includes('GPT'),
+        ),
+      ).click();
+      await update();
+      const fallback = { requested: 'gpt', served: 'claude' } as const;
+      api.sendMessage.mockImplementation((_id, _request, onEvent) => {
+        onEvent({
+          type: 'start',
+          conversationId: 'c1',
+          userMessageId: 'u',
+          assistantMessageId: 'a',
+        });
+        onEvent({ type: 'delta', text: 'Olá' });
+        onEvent({ type: 'done', emptyResponse: false, fallback });
+        return Promise.resolve();
+      });
+
+      typeDraft(root, 'Oi');
+      await update();
+      sendButton(root).click();
+      await update();
+      required(data.messages$.get('c1')).next([
+        { id: 'u', role: 'user', content: 'Oi', status: 'complete' },
+        { id: 'a', role: 'assistant', content: 'Olá', status: 'complete', fallback },
+      ]);
+      await update();
+
+      const combobox = query(root, '[role="combobox"]');
+      expect(combobox.textContent).toContain('GPT');
+      expect(combobox.textContent).not.toContain('Claude');
+      typeDraft(root, 'De novo');
+      await update();
+      sendButton(root).click();
+      await update();
+      expect(required(api.sendMessage.mock.calls[1])[1]).toMatchObject({ modelId: 'm0' });
+    });
+
     it('resposta vazia avisa que o consumo foi estornado', async () => {
       const { api, root, update } = await render();
       api.sendMessage.mockImplementation((_id, _request, onEvent) => {
@@ -1132,6 +1205,41 @@ describe('ChatPage', () => {
       expect(data.messages).toHaveBeenCalledWith('c1');
       expect(root.textContent).toContain('Olá');
       expect(root.textContent).toContain('Resposta interrompida');
+    });
+
+    it('avisa, na própria resposta, quando outro modelo respondeu (#131)', async () => {
+      const { data, root, update } = await render();
+      data.conversations$.next(LIST);
+      await update();
+      buttonByText(root, 'Receitas').click();
+      await update();
+      required(data.messages$.get('c1')).next([
+        { id: 'm1', role: 'user', content: 'Oi', status: 'complete' },
+        {
+          id: 'm2',
+          role: 'assistant',
+          content: 'Olá',
+          status: 'complete',
+          fallback: { requested: 'gpt', served: 'claude' },
+        },
+        { id: 'm3', role: 'user', content: 'E agora?', status: 'complete' },
+        { id: 'm4', role: 'assistant', content: 'Sigo aqui', status: 'complete' },
+      ]);
+      await update();
+
+      const notices = root.querySelectorAll('[data-testid="fallback-notice"]');
+      expect(notices).toHaveLength(1);
+      const notice = required(notices[0] as HTMLElement | undefined);
+      expect(notice.textContent.trim()).toBe(
+        'O modelo que você escolheu (GPT) não respondeu. Esta resposta é do Claude e foi cobrada pelo preço dele.',
+      );
+      const article = required(notice.closest('article'));
+      expect(article.textContent).toContain('Olá');
+      // Depois do texto: não o empurra, e é acréscimo no fim do log.
+      const text = required(article.querySelector('[data-testid="message-text"]'));
+      expect(text.compareDocumentPosition(notice) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      // O log é a região viva; um papel próprio anunciaria duas vezes.
+      expect(notice.hasAttribute('role')).toBe(false);
     });
 
     it('resposta com erro (inclusive retida na verificação) aparece como não entregue', async () => {

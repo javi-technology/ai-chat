@@ -1,8 +1,10 @@
 import type { Observable } from 'rxjs';
 import {
+  modelFallbackSchema,
   parseWallet,
   summarizeBalance,
   WalletFormatError,
+  type ModelFallback,
   type ParsedWallet,
 } from '@ai-chat/shared';
 
@@ -30,6 +32,8 @@ export interface ChatMessageView {
   status: MessageStatus;
   /** Só nas mensagens com imagem. */
   attachments?: AttachmentView[];
+  /** Outro modelo respondeu no lugar do escolhido (#131). */
+  fallback?: ModelFallback;
 }
 
 type Data = Readonly<Record<string, unknown>>;
@@ -69,6 +73,7 @@ function toAttachment(value: unknown): AttachmentView | null {
 /** Mensagem gravada pelas Functions; fora do formato, `null` (não aparece). */
 export function toMessage(id: string, data: Data): ChatMessageView | null {
   const { role, content, status, attachments } = data;
+  const fallback = modelFallbackSchema.safeParse(data['fallback']);
   if (role !== 'user' && role !== 'assistant') return null;
   if (typeof content !== 'string') return null;
   const images = Array.isArray(attachments)
@@ -83,6 +88,7 @@ export function toMessage(id: string, data: Data): ChatMessageView | null {
         ? (status as MessageStatus)
         : 'complete',
     ...(images.length > 0 ? { attachments: images } : {}),
+    ...(fallback.success ? { fallback: fallback.data } : {}),
   };
 }
 
