@@ -1,0 +1,202 @@
+import type { DocumentSnapshot, Firestore } from 'firebase-admin/firestore';
+
+type Fields = Record<string, unknown>;
+
+const GEMINI_ID = 'gemini-3-1-flash-lite';
+const LUNA_ID = 'gpt-6-luna';
+const MINI_ID = 'gpt-4-1-mini';
+const GEMINI_PATH = `models/${GEMINI_ID}`;
+const LUNA_PATH = `models/${LUNA_ID}`;
+const PLUS_PATH = 'plans/plus';
+
+/** Campos editoriais do Luna: a `sincronizarModelos` nunca os muda. */
+const LUNA_EDITORIAL: Fields & { openrouterId: string } = {
+  openrouterId: 'openai/gpt-6-luna',
+  name: 'GPT-6 Luna',
+  // 350 µUSD por mensagem típica, abaixo do teto de 1.000 da faixa (bloco 3).
+  tier: 'basic',
+};
+
+/**
+ * Campos do Luna que a `sincronizarModelos` mantém, conferidos em
+ * GET /api/v1/models: só são gravados quando faltam no documento.
+ */
+const LUNA_SYNCED: Fields = {
+  contextTokens: 1_050_000,
+  promptNanoUsdPerMTokens: 100_000_000,
+  completionNanoUsdPerMTokens: 500_000_000,
+  inputModalities: ['file', 'image', 'text'],
+};
+
+/** Documentos que a troca lê; `undefined` quando não existem. */
+export interface CatalogState {
+  gemini: Fields | undefined;
+  luna: Fields | undefined;
+  plus: Fields | undefined;
+  /** Ids de `models` que já apontam para o slug do Luna. */
+  lunaIds: string[];
+}
+
+export interface CatalogChange {
+  path: string;
+  kind: 'create' | 'update';
+  /** Valores atuais dos campos alterados (sem os ausentes). */
+  from: Fields;
+  /** Campos a gravar (caminho pontuado no plano). */
+  fields: Fields;
+}
+
+/**
+ * Mudanças da #146: o Gemini 3.1 Flash Lite passa para a faixa `basic` (reserva
+ * no Free, #131) e o GPT-6 Luna entra no Plus no lugar do GPT-4.1 Mini, que a
+ * OpenRouter desativa em 14/01/2027. Lança se o estado não for o anterior nem o
+ * posterior à troca; já aplicada, devolve lista vazia.
+ */
+export function catalogChanges({ gemini, luna, plus, lunaIds }: CatalogState): CatalogChange[] {
+  const changes = [geminiChange(gemini), lunaChange(luna, lunaIds), plusChange(plus, luna)];
+  return changes.filter((change) => change !== null);
+}
+
+/** `Array.isArray` sem o `any[]`. */
+function isList(value: unknown): value is readonly unknown[] {
+  return Array.isArray(value);
+}
+
+function geminiChange(model: Fields | undefined): CatalogChange | null {
+  if (model === undefined) throw new Error(`${GEMINI_PATH} não existe.`);
+  requireUsable(GEMINI_PATH, model, 'google/gemini-3.1-flash-lite');
+  const tier = model['tier'];
+  if (tier === 'basic') return null;
+  if (tier !== 'standard') {
+    throw new Error(`${GEMINI_PATH} está com tier ${show(tier)}; esperado "standard" ou "basic".`);
+  }
+  return { path: GEMINI_PATH, kind: 'update', from: { tier }, fields: { tier: 'basic' } };
+}
+
+function lunaChange(model: Fields | undefined, lunaIds: readonly string[]): CatalogChange | null {
+  const other = lunaIds.find((id) => id !== LUNA_ID);
+  if (other !== undefined) {
+    throw new Error(`models/${other} já aponta para ${LUNA_EDITORIAL.openrouterId}.`);
+  }
+  if (model === undefined) {
+    return {
+      path: LUNA_PATH,
+      kind: 'create',
+      from: {},
+      fields: { ...LUNA_EDITORIAL, ...LUNA_SYNCED },
+    };
+  }
+
+  const missing = Object.entries(LUNA_SYNCED).filter(([field]) => model[field] === undefined);
+  requireUsable(
+    LUNA_PATH,
+    { ...model, ...Object.fromEntries(missing) },
+    LUNA_EDITORIAL.openrouterId,
+  );
+  const edited = Object.entries(LUNA_EDITORIAL).filter(([field, value]) => model[field] !== value);
+  const fields = Object.fromEntries([...edited, ...missing]);
+  if (Object.keys(fields).length === 0) return null;
+  const from = Object.fromEntries(
+    Object.keys(fields)
+      .filter((field) => model[field] !== undefined)
+      .map((field) => [field, model[field]]),
+  );
+  return { path: LUNA_PATH, kind: 'update', from, fields };
+}
+
+function plusChange(plan: Fields | undefined, luna: Fields | undefined): CatalogChange | null {
+  const models = plan?.['models'];
+  if (typeof models !== 'object' || models === null || isList(models)) {
+    throw new Error(`${PLUS_PATH} ausente ou sem models.`);
+  }
+  const gpt = (models as Fields)['gpt'];
+  if (gpt === LUNA_ID) {
+    if (luna === undefined) throw new Error(`${PLUS_PATH} já usa ${LUNA_PATH}, que não existe.`);
+    return null;
+  }
+  if (gpt !== MINI_ID) {
+    throw new Error(
+      `${PLUS_PATH} está com models.gpt ${show(gpt)}; esperado "${MINI_ID}" ou "${LUNA_ID}".`,
+    );
+  }
+  return {
+    path: PLUS_PATH,
+    kind: 'update',
+    from: { 'models.gpt': gpt },
+    fields: { 'models.gpt': LUNA_ID },
+  };
+}
+
+/** Recusa modelo que o chat não conseguiria usar nos planos. */
+function requireUsable(path: string, model: Fields, openrouterId: string): void {
+  if (model['openrouterId'] !== openrouterId) {
+    throw new Error(`${path} não aponta para ${openrouterId}.`);
+  }
+  if (model['hidden'] === true) throw new Error(`${path} está oculto.`);
+  const context = model['contextTokens'];
+  if (!Number.isInteger(context) || (context as number) <= 0) {
+    throw new Error(`${path} está com contextTokens inválido: ${show(context)}.`);
+  }
+  for (const field of ['promptNanoUsdPerMTokens', 'completionNanoUsdPerMTokens']) {
+    const price = model[field];
+    if (!Number.isInteger(price) || (price as number) < 0) {
+      throw new Error(`${path} está com ${field} inválido: ${show(price)}.`);
+    }
+  }
+  const modalities = model['inputModalities'];
+  if (!isList(modalities) || !modalities.includes('image')) {
+    throw new Error(`${path} não aceita imagem.`);
+  }
+}
+
+/** Valor para o terminal: JSON, ou `(ausente)`. */
+export function show(value: unknown): string {
+  return value === undefined ? '(ausente)' : JSON.stringify(value);
+}
+
+export interface CatalogRead {
+  state: CatalogState;
+  /** Documentos lidos, por caminho, para a precondição da gravação. */
+  docs: ReadonlyMap<string, DocumentSnapshot>;
+}
+
+export async function readCatalogState(db: Firestore): Promise<CatalogRead> {
+  const [gemini, luna, plus, sameSlug] = await Promise.all([
+    db.doc(GEMINI_PATH).get(),
+    db.doc(LUNA_PATH).get(),
+    db.doc(PLUS_PATH).get(),
+    db.collection('models').where('openrouterId', '==', LUNA_EDITORIAL.openrouterId).get(),
+  ]);
+  return {
+    state: {
+      gemini: gemini.data(),
+      luna: luna.data(),
+      plus: plus.data(),
+      lunaIds: sameSlug.docs.map((doc) => doc.id),
+    },
+    docs: new Map([gemini, luna, plus].map((doc) => [doc.ref.path, doc])),
+  };
+}
+
+/**
+ * Grava tudo num lote só, com precondição: documento editado ou criado depois
+ * da leitura derruba o lote inteiro e nada muda.
+ */
+export async function applyCatalogChanges(
+  db: Firestore,
+  { docs }: CatalogRead,
+  changes: readonly CatalogChange[],
+): Promise<void> {
+  const batch = db.batch();
+  for (const { path, kind, fields } of changes) {
+    if (kind === 'create') {
+      batch.create(db.doc(path), fields);
+      continue;
+    }
+    const lastUpdateTime = docs.get(path)?.updateTime;
+    // `update` só sai de documento lido; sem o updateTime não haveria precondição.
+    if (lastUpdateTime === undefined) throw new Error(`${path} sem updateTime na leitura.`);
+    batch.update(db.doc(path), fields, { lastUpdateTime });
+  }
+  await batch.commit();
+}
