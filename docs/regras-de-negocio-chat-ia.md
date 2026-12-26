@@ -176,14 +176,19 @@ Cada uma tem custo próprio: upload de arquivos e imagens, busca na web, geraç�
 
 ## 8. Operação e risco
 
-- [ ] Saldo da OpenRouter: alerta, recarga automática e o que acontece se zerar (todos os usuários caem juntos).
-  - **Decisão:**
-- [ ] Fallback quando um provedor ou modelo fica indisponível.
-  - **Decisão:**
+Procedimento e configuração em [`operacao-saldo-openrouter.md`](operacao-saldo-openrouter.md).
+
+- [x] Saldo da OpenRouter: alerta, recarga automática e o que acontece se zerar (todos os usuários caem juntos).
+  - **Decisão (#133, alerta):** e-mail nativo da OpenRouter quando o saldo chegar a **US$ 50**.
+  - **Decisão (#133, recarga):** recarga automática ligada na OpenRouter, junto com o limite diário, que impede um erro nosso de gastar o cartão sem parar. Saldo de disparo e valor de cada recarga ainda não definidos; os mínimos estão a confirmar na tela da OpenRouter.
+  - **Se zerar:** o envio responde `503 SERVICE_UNAVAILABLE`, sem cobrar o usuário, e volta sozinho quando o crédito entra. A equipe segue o procedimento.
+- [x] Fallback quando um provedor ou modelo fica indisponível.
+  - **Decisão (#131, em desenvolvimento):** a troca de provedor é a da própria OpenRouter. A de modelo usa um reserva da mesma faixa, que pode custar um pouco mais, mantendo `zdr: true`, com aviso na tela.
 - [ ] Mudança de preço dos modelos: como repassar sem quebrar a margem.
   - **Decisão:**
-- [ ] Limite de gasto diário global, como freio de emergência.
-  - **Decisão:**
+- [x] Limite de gasto diário global, como freio de emergência.
+  - **Decisão (#132, em desenvolvimento):** dois níveis por dia. Em **US$ 10** param o Free e a imagem grátis; em **US$ 30** param todos.
+  - **Decisão (#133, chave):** limite de **US$ 40 por dia** na chave principal da OpenRouter, como última barreira. Só depois do merge e do deploy do PR #129, que separa o limite de gasto da moderação.
 
 ## 9. Jurídico
 
