@@ -40,6 +40,11 @@ export interface Reservation {
    * sem o campo (anterior à cota) nunca toca a cota.
    */
   freeQuotaAllowed?: boolean;
+  /**
+   * Pior caso somado ao gasto global do dia enquanto o custo real não chega
+   * (#132); o acerto o troca pelo custo real. Ausente fora de `pending_cost`.
+   */
+  provisionalSpendNanoUsd?: number;
   attempts: number;
   expiresAt: Timestamp;
 }
@@ -50,6 +55,21 @@ const CHAT_TIMEOUT_MS = 900_000;
 const EXPIRATION_MARGIN_MS = 120_000;
 /** Respostas simultâneas por usuário (ADR 0001): reservas `open` no prazo. */
 export const MAX_OPEN_STREAMS = 2;
+
+/**
+ * Instante da reserva: o gasto global (#132) conta no dia em que a mensagem
+ * começou, também quando o custo só chega na reconciliação do dia seguinte.
+ */
+export function reservedAt({ expiresAt }: Pick<Reservation, 'expiresAt'>): Date {
+  return new Date(expiresAt.toMillis() - CHAT_TIMEOUT_MS - EXPIRATION_MARGIN_MS);
+}
+
+/** Pior caso do que a OpenRouter pode cobrar: a parte do usuário e a absorvida. */
+export function worstCaseSpendNanoUsd(
+  reservation: Pick<Reservation, 'worstCaseNanoUsd' | 'absorbedNanoUsd'>,
+): number {
+  return reservation.worstCaseNanoUsd + (reservation.absorbedNanoUsd ?? 0);
+}
 
 export function reservationRef(db: Firestore, uid: string, requestId: string) {
   return db.doc(`reservations/${uid}_${requestId}`);

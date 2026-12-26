@@ -13,6 +13,7 @@ import { invalidRequestError } from '../errors';
 import { ensureAllowance } from './allowance';
 import { resolveActiveModels } from './active-models';
 import { buildCatalog } from './catalog-response';
+import { readServicePause } from '../spend/limits';
 import { sendMessage, type SendMessageDeps } from './send-message';
 import { deleteConversation, renameConversation } from './conversations';
 import { generateImage } from './generate-image';
@@ -73,10 +74,11 @@ export function chatRoutes({
     const plan = await readPlan(db, planId);
     // A franquia entra antes de a tela ler o saldo, não só no primeiro envio.
     await ensureAllowance(db, uid, planId, plan, now(), source);
-    const [models, { pointsPerUsd }, wallet] = await Promise.all([
+    const [models, { pointsPerUsd }, wallet, pause] = await Promise.all([
       listModels(db),
       db.runTransaction((tx) => readCurrentConversionRate(tx, db), { readOnly: true }),
       readWallet(db, uid),
+      readServicePause(db, { planId, now: now() }),
     ]);
     const at = now();
     // Mesma carteira e mesmo instante no saldo da tela (#91) e no gatilho (#92).
@@ -94,6 +96,7 @@ export function chatRoutes({
     res.json({
       ...buildCatalog(planId, plan, models, pointsPerUsd, active, balance),
       imageGeneration: imageGenerationCatalog(imageModel, pointsPerUsd, planId, dailyFree),
+      pause,
     });
   });
 

@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { planIdSchema } from './account';
 import { balanceSummarySchema } from './balance';
 import { generatedImageEventSchema, imageGenerationSchema } from './image-generation';
+import { servicePauseSchema } from './service-pause';
 
 /** Faixas de modelo do catálogo (bloco 1): Básico, Padrão, Avançado e Premium. */
 export const tierSchema = z.enum(['basic', 'standard', 'advanced', 'premium']);
@@ -204,6 +205,11 @@ export const catalogResponseSchema = z.object({
   balance: balanceSummarySchema,
   /** Geração de imagem (#126), em todos os planos; `null` com o modelo indisponível. */
   imageGeneration: imageGenerationSchema.nullable(),
+  /**
+   * Pausa pelo limite diário (#132); `null` sem pausa. O padrão cobre a web nova
+   * falando com a API anterior durante o deploy.
+   */
+  pause: servicePauseSchema.nullable().default(null),
 });
 
 export type CatalogResponse = z.infer<typeof catalogResponseSchema>;

@@ -48,6 +48,7 @@ import { allowsReasoning, type Tier } from '../openrouter/provider';
 import { checkInputUnitLimit } from '../safety/context-limit';
 import { inspectInput, inspectOutput, type SafetyDeps } from '../safety/guard';
 import { GENERATOR_POLICY } from '../safety/policy';
+import { requireServiceOpen } from '../spend/limits';
 import { effectiveContextTokens } from './catalog-response';
 import {
   appendUserMessage,
@@ -295,6 +296,8 @@ export function sendMessage({
     await requireUnsentMessage(db, uid, conversationId, body.idempotencyKey);
 
     const { planId, source } = await readPlanAssignment(db, uid);
+    // Limite global de gasto do dia (#132): antes de franquia, cota e reserva.
+    await requireServiceOpen(db, { planId, now: now() });
     const plan = await readPlan(db, planId);
     const model: CatalogEntry = await readModel(db, body.modelId);
     // Mesmo instante na franquia (baixa dos vencidos, #91) e no gatilho (#92).

@@ -12,6 +12,7 @@ const CATALOG = {
   balance: { availableMicropoints: 0, nextExpiration: null },
   freeModels: null,
   imageGeneration: null,
+  pause: null,
   models: [
     {
       id: 'm1',

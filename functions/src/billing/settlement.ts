@@ -12,7 +12,8 @@ import { applyExpirations } from './expiration';
 import { addDeficit, debitLots, type FranchiseLot } from './lots';
 import { nanoUsdToMicropoints } from './conversion';
 import { createLedgerEntry, type LedgerEntry } from './ledger';
-import { readReservationInTransaction, reservationRef } from './reservation';
+import { addSpend } from '../spend/counter';
+import { readReservationInTransaction, reservationRef, reservedAt } from './reservation';
 
 export interface SettlementInput {
   uid: string;
@@ -164,6 +165,10 @@ export async function settle(db: Firestore, input: SettlementInput): Promise<voi
     };
     // Regra (a): com o bloqueio liberado, o pacote vencido dá baixa na sobra.
     writeWallet(tx, db, uid, applyExpirations(tx, db, uid, released, now) ?? released);
+    // Gasto global (#132): o custo real inteiro, mesmo estornado ou absorvido,
+    // no lugar do pior caso provisório da mensagem interrompida.
+    const provisional = reservation.provisionalSpendNanoUsd ?? 0;
+    addSpend(tx, db, reservedAt(reservation), costNanoUsd - provisional);
     tx.update(reservationRef(db, uid, requestId), {
       status: 'settled',
       costNanoUsd,

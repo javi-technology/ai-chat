@@ -184,6 +184,7 @@ describe('catalogResponseSchema', () => {
       planId: 'free',
       freeModels: null,
       imageGeneration: null,
+      pause: null,
       models: [model('claude'), model('gpt'), model('gemini')],
       balance: {
         availableMicropoints: 5_000_000_000,

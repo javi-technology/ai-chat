@@ -5,6 +5,7 @@ import {
   type ApiError,
   type InsufficientBalanceError,
   type MessageAlreadySentError,
+  type ServicePause,
 } from '@ai-chat/shared';
 import { refusalMessage, type BlockCategory } from './safety/policy';
 
@@ -276,6 +277,23 @@ export function serviceUnavailableError(): HttpError {
     'SERVICE_UNAVAILABLE',
     'O serviço de IA está indisponível no momento. Tente de novo em alguns minutos.',
   );
+}
+
+const PAUSE_MESSAGES: Record<ServicePause['scope'], string> = {
+  free: 'O plano Free atingiu o limite de uso de hoje e volta à meia-noite (horário de Brasília).',
+  all: 'O javi-chat atingiu o limite de uso de hoje e volta à meia-noite (horário de Brasília).',
+};
+
+/**
+ * Limite global de gasto diário atingido (#132). `429`, como o limite diário da
+ * verificação de segurança: a mensagem chega ao usuário e o `Retry-After` diz
+ * quando volta. O valor gasto não sai daqui.
+ */
+export function servicePausedError(pause: ServicePause, retryAfterSeconds: number): HttpError {
+  return new HttpError(429, 'SERVICE_PAUSED', PAUSE_MESSAGES[pause.scope], {
+    ...pause,
+    retryAfterSeconds,
+  });
 }
 
 /**

@@ -4,7 +4,14 @@ import type { GenerationResult } from '../openrouter/generation';
 import { settle } from './settlement';
 import { applyExpirations } from './expiration';
 import { writeWallet, readWalletInTransaction, type Wallet } from './wallet';
-import { readReservationInTransaction, reservationRef, type Reservation } from './reservation';
+import { addSpend } from '../spend/counter';
+import {
+  readReservationInTransaction,
+  reservationRef,
+  reservedAt,
+  worstCaseSpendNanoUsd,
+  type Reservation,
+} from './reservation';
 
 interface ReservationKey {
   uid: string;
@@ -19,6 +26,7 @@ function reservationNotFound(): Error {
  * Abort ou desconexão: o stream não trouxe `usage`. A reserva fica
  * `pending_cost` com o `generationId` para a reconciliação acertar pelo
  * `GET /generation`; não se acerta na requisição (a CPU pode ser estrangulada).
+ * Até lá, o pior caso entra no gasto global do dia (#132).
  */
 export async function markPendingCost(
   db: Firestore,
@@ -34,8 +42,11 @@ export async function markPendingCost(
     const reservation = await readReservationInTransaction(tx, db, uid, requestId);
     if (!reservation) throw reservationNotFound();
     if (reservation.status !== 'open') return;
+    const provisionalSpendNanoUsd = worstCaseSpendNanoUsd(reservation);
+    addSpend(tx, db, reservedAt(reservation), provisionalSpendNanoUsd);
     tx.update(reservationRef(db, uid, requestId), {
       status: 'pending_cost',
+      provisionalSpendNanoUsd,
       generationId: input.generationId,
       deliveredText: input.deliveredText,
       ...(input.refund ? { refundOnSettle: true } : {}),
@@ -64,10 +75,18 @@ export async function recordGenerationId(
 /**
  * Devolve o bloqueio de uma reserva sem custo (a chamada nem gerou nada). O
  * saldo que o bloqueio retinha em pacote vencido recebe a baixa (#91).
+ *
+ * `unknownCost`: o usuário não paga, mas a OpenRouter pode ter cobrado e não há
+ * como consultar; o pior caso fica no gasto global do dia (#132).
  */
 export async function releaseReservation(
   db: Firestore,
-  { uid, requestId, now = new Date() }: ReservationKey & { now?: Date },
+  {
+    uid,
+    requestId,
+    unknownCost = false,
+    now = new Date(),
+  }: ReservationKey & { unknownCost?: boolean; now?: Date },
 ): Promise<void> {
   await db.runTransaction(async (tx) => {
     const wallet = await readWalletInTransaction(tx, db, uid);
@@ -79,6 +98,9 @@ export async function releaseReservation(
       heldMicropoints: wallet.heldMicropoints - reservation.heldMicropoints,
     };
     writeWallet(tx, db, uid, applyExpirations(tx, db, uid, released, now) ?? released);
+    const spend = unknownCost ? worstCaseSpendNanoUsd(reservation) : 0;
+    const provisional = reservation.provisionalSpendNanoUsd ?? 0;
+    addSpend(tx, db, reservedAt(reservation), spend - provisional);
     tx.update(reservationRef(db, uid, requestId), {
       status: 'released',
       releasedAt: FieldValue.serverTimestamp(),
