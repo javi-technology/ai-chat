@@ -19,9 +19,11 @@ aplicado pelo repositório. As decisões estão no bloco 8 das
 | Limite da chave principal | US$ 40 por dia | OpenRouter, API Keys | a configurar, depois do PR #129 |
 | Limite da chave do classificador | US$ 10 por dia (#57) | OpenRouter, API Keys | ver [guardrails](guardrails-seguranca.md) |
 
-As duas chaves somadas gastam no máximo cerca de US$ 50 por dia. O alerta em
-US$ 50 dá, portanto, cerca de um dia de folga no pior caso, desde que os dois
-limites estejam configurados e nenhuma outra chave use a mesma conta.
+Este documento supõe que as duas chaves são da mesma conta e gastam o mesmo
+saldo; o repositório não registra isso, então **confirme na tela da OpenRouter**.
+Nesse caso, elas somam até cerca de US$ 50 por dia, e o alerta em US$ 50 dá perto
+de um dia para agir. É uma estimativa, não uma garantia: depende de os dois
+limites estarem configurados e de nenhuma outra chave gastar na mesma conta.
 
 ## Configuração, nesta ordem
 
@@ -33,10 +35,21 @@ limites estejam configurados e nenhuma outra chave use a mesma conta.
    seja lido todos os dias.
 4. Salvar.
 
-O aviso sai uma vez, quando o saldo cai abaixo de US$ 50. Ele só volta a
-disparar depois que o saldo subir bem acima desse valor: uma recarga pequena,
-que deixe o saldo perto de US$ 50, pode não rearmar o alerta. Este alerta só
-existe por e-mail, sem Slack nem webhook ([notificações][notif]).
+O que a documentação da OpenRouter confirma e o que não confirma
+([notificações][notif]):
+
+| Ponto | Situação |
+| --- | --- |
+| Saldo da conta abaixo de US$ 50 | coberto. O alerta é da conta inteira, então inclui o gasto da chave do classificador, se ela for da mesma conta |
+| Chaves de outra conta | não coberto: cada conta precisa do próprio alerta |
+| Limite de uma chave (US$ 40 ou US$ 10) esgotado | não coberto: a chave para mesmo com saldo na conta. O alerta de limite por chave é outro, só nos planos Business e Enterprise |
+| Prazo entre a queda do saldo e o e-mail | **não informado**. Pode haver atraso, e um gasto rápido pode zerar o saldo antes de alguém ler o aviso |
+| Novo aviso com o saldo ainda baixo | não conte com ele. O alerta só rearma depois que o saldo sobe bem acima de US$ 50; quanto acima, a documentação não diz |
+| Falha da recarga automática | aviso próprio **não informado** |
+| Outros canais | não há: este alerta é só por e-mail, para um endereço, sem Slack nem webhook |
+
+O alerta, portanto, não substitui conferir o saldo nem os logs do procedimento
+abaixo.
 
 ### 2. Limite de US$ 40 na chave principal (só depois do PR #129)
 
@@ -84,7 +97,7 @@ alerta.
 
 **Sugestão, ainda não decidida:** disparar a recarga acima de US$ 50, por
 exemplo em US$ 75. Assim o saldo normalmente não chega ao alerta, e receber o
-e-mail significa que a recarga falhou. Com o disparo abaixo de US$ 50, o e-mail
+e-mail indica que a recarga falhou ou não acompanhou o gasto. Com o disparo abaixo de US$ 50, o e-mail
 chega antes de cada recarga e vira rotina.
 
 Cada compra no cartão tem taxa de 5,5% (mínimo de US$ 0,80), somada ao valor
@@ -93,36 +106,57 @@ só pode ser pedido nas primeiras 24 horas ([FAQ][faq]).
 
 ## Como o sistema se comporta
 
-| Situação | O que o usuário vê | Log (nível `error`) | Quando volta |
-| --- | --- | --- | --- |
-| Saldo zerado (`402`) | "O chat está indisponível no momento. Tente de novo em alguns minutos." (`503 SERVICE_UNAVAILABLE`) | `openrouter.out_of_credits` | quando o crédito entra na conta |
-| Limite da chave esgotado (`402` ou `403`), com o PR #129 | a mesma mensagem | `openrouter.spend_limit_reached`, `limitSource: openrouter_key_limit` | 21h de Brasília, ou ao subir o limite |
-| Limite da chave esgotado por `403`, **sem** o PR #129 | no texto, "Sua mensagem foi bloqueada pela moderação do provedor. Reformule e tente de novo." (`CONTENT_BLOCKED`); na geração de imagem, "Não foi possível gerar esta imagem. Tente descrever de outro jeito. Nada foi cobrado." (`IMAGE_NOT_GENERATED`) | nenhum próprio | idem |
-| Nível 1, US$ 10 (#132, ainda não no ar) | aviso na tela para o plano Free e para a geração de imagem, inclusive a paga; o texto dos planos pagos continua | a definir na #132 | meia-noite de Brasília |
-| Nível 2, US$ 30 (#132, ainda não no ar) | aviso na tela para todos | a definir na #132 | meia-noite de Brasília |
+O formato do erro depende do momento. **Antes do `start`** do stream, a API
+responde com o status HTTP do erro. **Depois do `start`**, a resposta já é
+`HTTP 200`, e a falha chega como um evento `error` no SSE, com o mesmo `code`.
 
-As mensagens da tabela são as da tela: nos erros 5xx, a API manda um texto
-genérico e a interface escolhe o seu pelo `code`. Na geração de imagem, o
-`SERVICE_UNAVAILABLE` da OpenRouter chega depois que a geração começou e aparece
-com a mesma mensagem do texto. A tela não acrescenta "Nada foi cobrado." nesse
-caso, embora nada seja cobrado; ela só acrescenta o aviso nas falhas anteriores
-ao início da geração, como a do classificador (abaixo).
+| O que falhou | Quando | Resposta | O que a tela mostra | Log |
+| --- | --- | --- | --- | --- |
+| Texto, chave principal sem saldo (`402`) | antes do `start` | `503 SERVICE_UNAVAILABLE` | "O chat está indisponível no momento. Tente de novo em alguns minutos." | `openrouter.out_of_credits` |
+| Imagem, chave principal sem saldo (`402`) | depois do `start` | `200` + evento `SERVICE_UNAVAILABLE` | a mesma mensagem | `openrouter.out_of_credits` |
+| Classificador na entrada (texto marcado e toda geração de imagem) | antes do `start` | `503 SAFETY_UNAVAILABLE` | "Não foi possível verificar esta mensagem agora. Tente de novo em alguns minutos."; na imagem, também "Nada foi cobrado." | `safety.classifier_http_error`, com `status` |
+| Classificador na saída (resposta marcada ou mensagem com imagem anexada) | depois do `start` | `200` + evento `SAFETY_UNAVAILABLE` | "Não foi possível verificar esta mensagem agora. Tente de novo em alguns minutos." | `safety.classifier_http_error`, com `status` |
+
+O limite da chave esgotado segue os mesmos caminhos:
+
+| Chave | Com o PR #129 | Sem o PR #129 | Quando volta |
+| --- | --- | --- | --- |
+| Principal, `402` ou `403` | `SERVICE_UNAVAILABLE`, como na tabela acima, com o log `openrouter.spend_limit_reached` e `limitSource: openrouter_key_limit` | `402`: igual ao saldo zerado. `403`: no texto, `422 CONTENT_BLOCKED`, "Sua mensagem foi bloqueada pela moderação do provedor. Reformule e tente de novo."; na imagem, `200` + evento `IMAGE_NOT_GENERATED`, "Não foi possível gerar esta imagem. Tente descrever de outro jeito. Nada foi cobrado."; sem log próprio | 21h de Brasília, ou ao subir o limite |
+| Classificador, `402` ou `403` | `SAFETY_UNAVAILABLE`, como na tabela acima | igual | 21h de Brasília |
+
+Os limites diários do nosso sistema (#132) ainda não estão no ar; o `code`, o
+status e o log serão definidos lá. Os dois renovam à meia-noite de Brasília:
+
+- **Nível 1, US$ 10:** param o plano Free e a geração de imagem, inclusive a
+  paga; o texto dos planos pagos continua.
+- **Nível 2, US$ 30:** param todos.
+
+Nos erros 5xx, a API manda um texto genérico e a interface escolhe o seu pelo
+`code`. Na imagem, a tela acrescenta "Nada foi cobrado." às falhas anteriores ao
+`start`; no `SERVICE_UNAVAILABLE`, que vem depois, ela não acrescenta, embora
+nada seja cobrado.
 
 Com o saldo zerado:
 
-- **O usuário não é cobrado.** No texto, a reserva de pontos é liberada, a
-  mensagem não é gravada e volta ao campo de digitação. Na imagem, a reserva ou
-  a imagem grátis do dia é devolvida.
-- **O classificador de segurança também para**, porque usa a mesma conta. As
-  mensagens marcadas pelo gatilho e todos os pedidos de imagem falham antes de
-  chegar ao modelo, com `503 SAFETY_UNAVAILABLE`: "Não foi possível verificar
-  esta mensagem agora. Tente de novo em alguns minutos.", seguido de "Nada foi
-  cobrado." na imagem. Nada passa sem verificação.
+- **Recusa da chave principal não cobra o usuário.** No texto, a reserva de
+  pontos é liberada, a mensagem não é gravada e volta ao campo de digitação. Na
+  imagem, a reserva ou a imagem grátis do dia é devolvida.
+- **Falha do classificador na entrada também não cobra**: acontece antes da
+  reserva.
+- **Falha do classificador na saída cobra a resposta retida.** Ela já foi gerada
+  e paga à OpenRouter, então vale a regra normal de cobrança, embora o usuário
+  não a receba ([guardrails](guardrails-seguranca.md)). Pode acontecer se o saldo
+  acabar entre a geração e a verificação, ou se só a chave do classificador
+  estiver parada.
+- **O classificador também para**, se a chave dele for da mesma conta. Param as
+  mensagens marcadas pelo gatilho e todos os pedidos de geração de imagem. Nada
+  passa sem a verificação exigida.
 - **Trocar de modelo não ajuda**: o saldo é o mesmo para todos.
 - **Login, histórico, saldo de pontos e pagamentos seguem funcionando.** Os
   pagamentos pela Stripe não abastecem a OpenRouter.
 - **Não há retomada manual.** O sistema tenta a OpenRouter a cada envio; assim
-  que o crédito entra, o próximo envio já funciona, sem deploy.
+  que o crédito entra, o envio volta a funcionar, sem deploy. A exceção são os
+  contadores do classificador, que não zeram com a recarga (passo 5).
 
 O `402` pode aparecer **antes de o saldo chegar a zero**. Com saldo baixo, a
 OpenRouter limita a soma dos pedidos em andamento a uma fração do saldo e recusa
@@ -134,22 +168,41 @@ indicam esse caso, e recarregar também o resolve.
 
 ### 1. Confirmar a causa
 
-No Google Cloud, projeto `aichat-a7bbe`, em Logging → Logs Explorer:
+São duas chaves, com sinais diferentes: a principal (`OPENROUTER_API_KEY`) e a do
+classificador (`OPENROUTER_SAFETY_API_KEY`). No Google Cloud, projeto
+`aichat-a7bbe`, em Logging → Logs Explorer, procure os três eventos:
 
 ```
 jsonPayload.message:"openrouter.out_of_credits" OR
-jsonPayload.message:"openrouter.spend_limit_reached"
+jsonPayload.message:"openrouter.spend_limit_reached" OR
+jsonPayload.message:"safety.classifier_http_error"
 ```
 
 Use `:` (contém), e não `=`: nos logs de erro a mensagem vem com texto em volta.
+Não filtre por `severity=ERROR`: o `safety.classifier_http_error` é um `WARNING`.
 Depois, confira o saldo em
 [Settings → Credits](https://openrouter.ai/settings/credits).
 
 | O que apareceu | Ir para |
 | --- | --- |
-| `out_of_credits` e saldo zerado, negativo ou baixo | passo 2 |
-| `spend_limit_reached` | passo 3 |
-| Nenhum dos dois | não é saldo: ver `openrouter.upstream_error` e o status da OpenRouter |
+| `openrouter.out_of_credits` e saldo zerado, negativo ou baixo | passo 2 |
+| `openrouter.spend_limit_reached` | passo 3, chave principal |
+| `safety.classifier_http_error` com `status` `402` ou `403`, **mesmo sozinho** | conferir a chave do classificador, abaixo |
+| `safety.classifier_http_error` com outro `status` | não indica saldo: ver o status da OpenRouter e do Amazon Bedrock |
+| Nenhum deles | saldo e limites são improváveis: ver `openrouter.upstream_error`, `safety.global_budget_exhausted` e o status da OpenRouter |
+
+**Só o classificador falhando não descarta saldo zerado.** Com pouco tráfego, um
+pedido de imagem ou uma mensagem marcada pode ser o primeiro a bater no saldo, e
+ele para antes de chegar à chave principal. O log só traz o `status`, sem dizer
+qual limite recusou; a resposta está nas telas da OpenRouter:
+
+1. Em [Settings → Credits](https://openrouter.ai/settings/credits), na conta dona
+   da chave do classificador: saldo zerado, negativo ou baixo → passo 2.
+2. Com saldo, em [Settings → API Keys](https://openrouter.ai/settings/keys), na
+   chave do classificador: limite de US$ 10 esgotado → passo 3.
+3. Com saldo e limite livres: um `402` isolado pode ser o orçamento de pedidos em
+   andamento, que passa sozinho. Já o `403` não é falta de saldo; conferir se a
+   chave está ativa e se há orçamento de workspace ou guardrail esgotado.
 
 ### 2. Saldo zerado
 
@@ -171,12 +224,17 @@ Depois, confira o saldo em
 
 ### 3. Limite da chave atingido
 
-1. Conferir o gasto por modelo e por chave em
+1. Identificar a chave: `openrouter.spend_limit_reached` é a principal (US$ 40);
+   `safety.classifier_http_error` é a do classificador (US$ 10).
+2. Conferir o gasto por modelo e por chave em
    [Activity](https://openrouter.ai/activity).
-2. **Gasto anormal:** manter o limite e seguir o passo 4.
-3. **Uso legítimo:** esperar a renovação, às 21h de Brasília, ou o Vinicius
-   decidir subir o limite na página da chave. Se subir, registrar o motivo e
-   rever também os limites de US$ 10 e US$ 30 e o alerta de US$ 50.
+3. **Gasto anormal:** manter o limite e seguir o passo 4.
+4. **Uso legítimo da chave principal:** esperar a renovação, às 21h de Brasília,
+   ou o Vinicius decidir subir o limite na página da chave. Se subir, registrar
+   o motivo e rever também os limites de US$ 10 e US$ 30 e o alerta de US$ 50.
+5. **Uso legítimo da chave do classificador:** esperar a renovação, às 21h de
+   Brasília. O teto de US$ 10 também está no código e em `config/safety`; subir
+   só o limite da chave não aumenta o teto e exige nova decisão (#57).
 
 Se o `limitSource` for `openrouter_workspace_budget` ou
 `openrouter_guardrail_budget`, o limite atingido não é o da chave, e sim um
@@ -186,20 +244,66 @@ dois: descubra quem o criou antes de mudar.
 ### 4. Gasto anormal
 
 1. Desligar a recarga automática, para o prejuízo não passar do saldo atual.
-2. Se o gasto continuar, desativar a chave em
-   [Settings → API Keys](https://openrouter.ai/settings/keys). Isso para o chat
-   para todos, mas é reversível; **apagar a chave não é**
-   ([auditoria de chaves][audit]).
-3. Se houver suspeita de vazamento, criar outra chave com o mesmo limite de
-   US$ 40 por dia, gravar em `OPENROUTER_API_KEY` no Secret Manager e publicar
-   de novo as Functions, que fixam a versão do segredo no deploy.
-4. Só recarregar e religar a recarga automática depois de achar a causa.
+2. Na página [Activity](https://openrouter.ai/activity), ver **qual chave** está
+   gastando.
+3. Se o gasto continuar, desativar só essa chave em
+   [Settings → API Keys](https://openrouter.ai/settings/keys). Desativar é
+   reversível; **apagar não é** ([auditoria de chaves][audit]).
+   - **Principal:** param o texto e a geração de imagem para todos.
+   - **Classificador:** param a geração de imagem e as mensagens que exigem
+     verificação; o resto do texto continua.
+4. Se houver suspeita de vazamento, trocar a chave afetada (abaixo).
+5. Só recarregar e religar a recarga automática depois de achar a causa.
+
+#### Trocar a chave afetada
+
+| | Principal | Classificador |
+| --- | --- | --- |
+| Segredo no Secret Manager (`aichat-a7bbe`) | `OPENROUTER_API_KEY` | `OPENROUTER_SAFETY_API_KEY` |
+| Limite da chave nova | US$ 40 por dia, **só com o PR #129 no ar** | US$ 10 por dia, igual ao `providerKeyDailyLimitUsd` de `config/safety` |
+| Functions que usam | `api` e `reconcileReservations` | `api` |
+
+O valor da chave nunca vai para chat, issue, PR, log, captura de tela, arquivo ou
+argumento de comando.
+
+1. Com vazamento confirmado, desativar a chave antiga já, mesmo parando o
+   serviço. Só com suspeita e sem gasto anormal, dá para desativá-la só no
+   item 5 desta lista e evitar a parada.
+2. Criar a chave nova na OpenRouter, na mesma conta, com o limite da tabela.
+3. Gravar o valor como **nova versão** do segredo afetado, pelo console do Secret
+   Manager ou pelo comando interativo, que pede o valor sem recebê-lo como
+   argumento:
+
+   ```sh
+   npx --no-install firebase functions:secrets:set <NOME_DO_SEGREDO> --project aichat-a7bbe
+   ```
+
+   Se o comando oferecer republicar as Functions, responda **não**: a publicação
+   sai pela pipeline.
+4. **Publicar de novo as Functions.** Gravar o segredo não basta: cada Function
+   fica presa à versão que existia no deploy dela. Em Actions, na última execução
+   de `CI/CD` da `main`, refazer o job `Deploy to Firebase` e aprová-lo no
+   environment `production`. O job só publica se aquele commit ainda for a ponta
+   da `main`, e usa artefatos guardados por 30 dias. Fora disso, é preciso um
+   novo push na `main`, por PR.
+5. Conferir a volta (passo 5 do procedimento) e, na Activity, que o gasto já
+   aparece na chave nova. Só então desativar a chave antiga, se ainda estiver
+   ativa, e a versão antiga do segredo. Apagar fica para depois, sem pressa.
 
 ### 5. Confirmar a volta e registrar
 
-1. Enviar uma mensagem de texto no javi-chat e receber a resposta.
-2. Conferir que os logs do passo 1 pararam de aparecer.
-3. Registrar numa issue: início e fim da parada, causa, valor recarregado e o
+1. Enviar uma mensagem de texto no javi-chat e receber a resposta. Isso confere a
+   chave principal.
+2. Gerar uma imagem. O pedido sempre passa pelo classificador, então confere as
+   duas chaves; tem custo, como qualquer imagem.
+3. Conferir que os logs do passo 1 pararam de aparecer.
+4. Se o saldo voltou e o classificador ainda recusa, ver os contadores dele, que
+   a recarga não zera ([guardrails](guardrails-seguranca.md)). Cada falha conta no
+   limite de recusas do usuário (5 em 10 minutos ou 20 no dia,
+   `429 TOO_MANY_REFUSALS`) e entra pelo pior caso nos tetos diários de segurança
+   (`429 SAFETY_DAILY_LIMIT` por usuário; `safety.global_budget_exhausted` para
+   todos), que renovam à meia-noite de Brasília.
+5. Registrar numa issue: início e fim da parada, causa, valor recarregado e o
    que muda para não repetir. Sem dados de cartão, chave ou usuário.
 
 ## Revisão
@@ -213,6 +317,7 @@ um dia das duas chaves somadas.
 Documentação pública da OpenRouter, consultada em 26/12/2026:
 
 - [Notificações][notif]: alerta de saldo baixo, valor padrão, destino e planos.
+  Não informa o prazo de envio nem um aviso para falha da recarga.
 - [Limites][limits]: `402` e `403`, `limit_source`, limite por chave, horário de
   renovação e orçamento de pedidos em andamento.
 - [FAQ][faq]: taxas, recarga automática, prazo do crédito, validade e reembolso.
@@ -225,6 +330,8 @@ marcados como "a confirmar na tela da OpenRouter".
 
 No repositório: `functions/src/openrouter/chat.ts` (`upstreamError`),
 `functions/src/chat/send-message.ts`, `functions/src/chat/generate-image.ts`,
+`functions/src/safety/classifier.ts`, `functions/src/safety/guard.ts`,
+`functions/src/index.ts` (segredos), `.github/workflows/ci-cd.yml` (deploy),
 [guardrails](guardrails-seguranca.md) e as issues #11, #129 (PR), #131 e #132.
 
 [notif]: https://openrouter.ai/docs/guides/features/notifications.md
