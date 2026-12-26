@@ -1,4 +1,9 @@
-import { catalogResponseSchema, servicePausedErrorSchema, servicePauseSchema } from './index';
+import {
+  catalogResponseSchema,
+  servicePausedErrorSchema,
+  servicePauseSchema,
+  streamEventSchema,
+} from './index';
 
 const RESUMES_AT = '2031-03-11T03:00:00.000Z';
 
@@ -8,6 +13,24 @@ describe('pausa do serviço pelo limite diário (#132)', () => {
       scope,
       resumesAt: RESUMES_AT,
     });
+  });
+
+  it('marca a conta Free que segue com o saldo pago', () => {
+    const pause = { scope: 'free', paidBalance: true, resumesAt: RESUMES_AT };
+    expect(servicePauseSchema.parse(pause)).toEqual(pause);
+    expect(servicePauseSchema.safeParse({ ...pause, paidBalance: 'sim' }).success).toBe(false);
+  });
+
+  it('o start leva a pausa quando a mensagem sai só do saldo pago', () => {
+    const start = {
+      type: 'start',
+      conversationId: 'c1',
+      userMessageId: 'u1',
+      assistantMessageId: 'a1',
+    };
+    const pause = { scope: 'free', paidBalance: true, resumesAt: RESUMES_AT };
+    expect(streamEventSchema.parse(start)).toEqual(start);
+    expect(streamEventSchema.parse({ ...start, pause })).toEqual({ ...start, pause });
   });
 
   it('recusa alcance desconhecido e hora inválida', () => {

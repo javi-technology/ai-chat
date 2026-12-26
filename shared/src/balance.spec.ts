@@ -3,6 +3,55 @@ import { balanceSummarySchema, summarizeBalance } from './balance';
 const NOW = Date.parse('2026-12-14T15:00:00Z');
 const DAY = 86_400_000;
 
+describe('saldo com a franquia grátis parada (#132)', () => {
+  const paid = (wallet: Parameters<typeof summarizeBalance>[0]) =>
+    summarizeBalance(wallet, NOW, { freePaused: true }).availableMicropoints;
+  const daily = { kind: 'daily', micropoints: 1_000, expiresAtMs: NOW + DAY };
+  const monthly = { kind: 'monthly', micropoints: 300, expiresAtMs: NOW + 30 * DAY };
+
+  it('só recarga e pacote de plano pago contam; franquia do dia e cota do Free, não', () => {
+    const wallet = {
+      franchiseMicropoints: 1_300,
+      topupMicropoints: 500,
+      heldMicropoints: 0,
+      freeQuotaMicropoints: 40,
+      franchiseLots: [daily, monthly],
+    };
+    expect(paid(wallet)).toBe(800);
+    expect(summarizeBalance(wallet, NOW).availableMicropoints).toBe(1_840);
+  });
+
+  it('desconta o reservado, mas a reserva coberta pela franquia não deixa o saldo negativo', () => {
+    const wallet = { franchiseMicropoints: 1_000, franchiseLots: [daily] };
+    expect(paid({ ...wallet, topupMicropoints: 500, heldMicropoints: 200 })).toBe(300);
+    expect(paid({ ...wallet, topupMicropoints: 0, heldMicropoints: 200 })).toBe(0);
+  });
+
+  it('pacote pago vencido e sem baixa não conta', () => {
+    expect(
+      paid({
+        franchiseMicropoints: 1_300,
+        topupMicropoints: 500,
+        heldMicropoints: 0,
+        franchiseLots: [daily, { ...monthly, expiresAtMs: NOW - 1 }],
+      }),
+    ).toBe(500);
+  });
+
+  it('saldo sem validade é franquia do Free: positivo não conta, déficit desconta', () => {
+    const wallet = { topupMicropoints: 500, heldMicropoints: 0 };
+    const legacy = (micropoints: number) => ({
+      ...wallet,
+      franchiseMicropoints: micropoints,
+      franchiseLots: [{ kind: 'legacy', micropoints, expiresAtMs: null }],
+    });
+    expect(paid(legacy(200))).toBe(500);
+    expect(paid(legacy(-100))).toBe(400);
+    // Carteira anterior à #91, sem pacotes.
+    expect(paid({ ...wallet, franchiseMicropoints: 200 })).toBe(500);
+  });
+});
+
 describe('summarizeBalance (#91)', () => {
   it('saldo total disponível: franquia + recarga + cota do Free − reservado', () => {
     expect(

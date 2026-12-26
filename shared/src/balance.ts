@@ -35,7 +35,7 @@ export interface WalletBalance {
  * o reservado cai nos pacotes em FIFO (sem validade primeiro, depois quem
  * vence antes), e o pacote vencido só retém a parte coberta.
  */
-function expiredUnheld(wallet: WalletBalance, nowMs: number): number {
+function expiredUnheld(wallet: WalletBalance, nowMs: number, onlyMonthly: boolean): number {
   const lots = [...(wallet.franchiseLots ?? [])].sort(
     (a, b) => (a.expiresAtMs ?? -Infinity) - (b.expiresAtMs ?? -Infinity),
   );
@@ -44,7 +44,12 @@ function expiredUnheld(wallet: WalletBalance, nowMs: number): number {
   for (const lot of lots) {
     const covered = Math.min(unattributed, Math.max(lot.micropoints, 0));
     unattributed -= covered;
-    if (lot.expiresAtMs !== null && lot.expiresAtMs <= nowMs && lot.micropoints > 0) {
+    if (
+      lot.expiresAtMs !== null &&
+      lot.expiresAtMs <= nowMs &&
+      lot.micropoints > 0 &&
+      (!onlyMonthly || lot.kind === 'monthly')
+    ) {
       unavailable += lot.micropoints - covered;
     }
   }
@@ -76,17 +81,41 @@ function assertWalletBalance(wallet: WalletBalance): void {
 }
 
 /**
- * Só pacote mensal entra na próxima expiração: a franquia do dia do Free
- * vence todo dia e o saldo sem validade (`legacy`) não tem data.
+ * Saldo de uma conta Free com a franquia grátis parada pelo limite diário
+ * (#132): recarga e pacotes que sobraram de um plano pago, menos o reservado e
+ * o déficit (como o `paidBalance` das Functions). A reserva feita antes da
+ * pausa pode estar coberta pela franquia: ela nunca deixa o saldo negativo.
  */
-export function summarizeBalance(wallet: WalletBalance, nowMs: number): BalanceSummary {
+function paidMicropoints(wallet: WalletBalance, nowMs: number): number {
+  const lots = wallet.franchiseLots ?? [
+    { kind: 'legacy', micropoints: wallet.franchiseMicropoints },
+  ];
+  const franchise = lots.reduce(
+    (sum, lot) => sum + (lot.kind === 'monthly' ? lot.micropoints : Math.min(lot.micropoints, 0)),
+    0,
+  );
+  const paid = franchise + wallet.topupMicropoints - expiredUnheld(wallet, nowMs, true);
+  return Math.max(paid - wallet.heldMicropoints, Math.min(paid, 0));
+}
+
+/**
+ * Só pacote mensal entra na próxima expiração: a franquia do dia do Free
+ * vence todo dia e o saldo sem validade (`legacy`) não tem data. `freePaused`
+ * tira a franquia grátis do saldo enquanto ela está parada (#132).
+ */
+export function summarizeBalance(
+  wallet: WalletBalance,
+  nowMs: number,
+  { freePaused = false }: { freePaused?: boolean } = {},
+): BalanceSummary {
   assertWalletBalance(wallet);
-  const availableMicropoints =
-    wallet.franchiseMicropoints +
-    wallet.topupMicropoints +
-    (wallet.freeQuotaMicropoints ?? 0) -
-    wallet.heldMicropoints -
-    expiredUnheld(wallet, nowMs);
+  const availableMicropoints = freePaused
+    ? paidMicropoints(wallet, nowMs)
+    : wallet.franchiseMicropoints +
+      wallet.topupMicropoints +
+      (wallet.freeQuotaMicropoints ?? 0) -
+      wallet.heldMicropoints -
+      expiredUnheld(wallet, nowMs, false);
   const live = (wallet.franchiseLots ?? []).filter(
     (lot): lot is { kind: string; micropoints: number; expiresAtMs: number } =>
       lot.kind === 'monthly' &&

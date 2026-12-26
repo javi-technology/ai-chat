@@ -15,6 +15,7 @@ import {
   HttpError,
   imageGenerationTimeoutError,
   imageNotGeneratedError,
+  freeImagePausedError,
   insufficientImageBalanceError,
   imageGenerationUnavailableError,
   invalidRequestError,
@@ -22,6 +23,7 @@ import {
 import { imageGenerationBody, requestImage, type ImageResult } from '../openrouter/images';
 import { inspectInput, type SafetyDeps } from '../safety/guard';
 import { recordSpend } from '../spend/counter';
+import { safetyDay } from '../safety/day';
 import { requireServiceOpen } from './service-gate';
 import { generatedImagePath, type ImageStore } from '../storage/image-store';
 import { ensureAllowance } from './allowance';
@@ -232,7 +234,13 @@ export function generateImage(deps: GenerateImageDeps): RequestHandler {
     const at = now();
     const plan = await readPlan(db, planId);
     // Limite global de gasto do dia (#132): antes de franquia, cota e classificador.
-    const { paidOnly } = await requireServiceOpen(db, { uid, planId, plan, now: at });
+    const { paidOnly, pause } = await requireServiceOpen(db, { uid, planId, plan, now: at });
+    // A tela aberta antes da pausa ainda anuncia a grátis do dia: recusa, para
+    // não cobrar o saldo pago em silêncio. Sem o campo, vale o estado do dia.
+    if (pause !== null) {
+      const announced = body.announcedFree ?? (await dailyFreeState(db, uid, at)) === 'available';
+      if (announced) throw freeImagePausedError(pause, safetyDay(at).secondsUntilReset);
+    }
     await ensureAllowance(db, uid, planId, plan, at, source);
     const model = await readImageModel(db, imageModelId);
     const freePlan = planId === 'free';
@@ -287,7 +295,7 @@ export function generateImage(deps: GenerateImageDeps): RequestHandler {
         });
       } catch (error) {
         if (error instanceof HttpError && error.code === 'INSUFFICIENT_BALANCE') {
-          throw insufficientImageBalanceError(billingEnabled());
+          throw insufficientImageBalanceError(billingEnabled(), paidOnly);
         }
         throw error;
       }
@@ -327,6 +335,7 @@ export function generateImage(deps: GenerateImageDeps): RequestHandler {
       conversationId: slots.conversationId,
       userMessageId: slots.userMessageId,
       assistantMessageId: slots.assistantMessageId,
+      ...(pause ? { pause } : {}),
     });
 
     // Mantém a conexão viva durante a geração; para quando o cliente sai ou a resposta termina.

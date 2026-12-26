@@ -85,14 +85,17 @@ export function chatRoutes({
     // Mesma carteira e mesmo instante no saldo da tela (#91) e no gatilho (#92).
     const catalog = { models, pointsPerUsd, wallet };
     const active = await resolveActiveModels(db, { uid, planId, plan, now: at, catalog });
-    // Limite do dia (#132): no nível 1, o Free com saldo pago não está em pausa.
+    // Limite do dia (#132): no nível 1, o Free com saldo pago só perde a franquia.
     const { pause, paidOnly } = await resolveServiceGate(db, planPause, {
       uid,
       plan,
       now: at,
       catalog,
     });
-    const balance = summarizeBalance(wallet, at.getTime());
+    const balance = summarizeBalance(wallet, at.getTime(), {
+      // A franquia do Free parada não é saldo que ele possa usar.
+      freePaused: planId === 'free' && planPause !== null,
+    });
     // Geração de imagem (#126): o mesmo catálogo já lido, e a grátis do dia no Free.
     const imageModel = asImageModel(models.find((model) => model.id === imageModelId));
     const dailyFree = planId === 'free' && !paidOnly ? await dailyFreeState(db, uid, at) : null;

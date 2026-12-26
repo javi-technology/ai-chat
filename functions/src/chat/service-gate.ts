@@ -23,7 +23,7 @@ interface CatalogReads {
 }
 
 export interface ServiceGate {
-  /** Pausa em vigor para a conta; `null` quando ela é atendida. */
+  /** Pausa em vigor; com `paidBalance`, a conta é atendida com o saldo pago. */
   pause: ServicePause | null;
   /**
    * Conta Free atendida no nível 1 só com o saldo pago: a franquia e a imagem
@@ -66,13 +66,14 @@ export async function resolveServiceGate(
   if (minimum === null || paidBalance(withLots(wallet, lots)) < minimum) {
     return { pause, paidOnly: false };
   }
-  return { pause: null, paidOnly: true };
+  return { pause: { ...pause, paidBalance: true }, paidOnly: true };
 }
 
 /**
  * Recusa o envio com a pausa em vigor (`429 SERVICE_PAUSED`). Chamada antes de
  * franquia, cota, classificador e reserva: não há o que devolver ao usuário.
- * Devolve `paidOnly`, que quem chama repassa à reserva.
+ * Devolve `paidOnly`, que quem chama repassa à reserva, e a pausa que o `start`
+ * leva para a tela avisar que a franquia parou.
  *
  * Mensagens já em andamento terminam, e as que passaram por aqui ao mesmo
  * tempo só entram no contador no acerto. Por isso o gasto do dia pode passar
@@ -81,12 +82,14 @@ export async function resolveServiceGate(
 export async function requireServiceOpen(
   db: Firestore,
   { uid, planId, plan, now }: { uid: string; planId: PlanId; plan: Plan; now: Date },
-): Promise<{ paidOnly: boolean }> {
-  const { pause, paidOnly } = await resolveServiceGate(
-    db,
-    await readServicePause(db, { planId, now }),
-    { uid, plan, now },
-  );
-  if (pause !== null) throw servicePausedError(pause, safetyDay(now).secondsUntilReset);
-  return { paidOnly };
+): Promise<ServiceGate> {
+  const gate = await resolveServiceGate(db, await readServicePause(db, { planId, now }), {
+    uid,
+    plan,
+    now,
+  });
+  if (gate.pause !== null && !gate.paidOnly) {
+    throw servicePausedError(gate.pause, safetyDay(now).secondsUntilReset);
+  }
+  return gate;
 }

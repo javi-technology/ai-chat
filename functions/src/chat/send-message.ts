@@ -340,7 +340,7 @@ export function sendMessage({
     const at = now();
     const plan = await readPlan(db, planId);
     // Limite global de gasto do dia (#132): antes de franquia, cota e reserva.
-    const { paidOnly } = await requireServiceOpen(db, { uid, planId, plan, now: at });
+    const { paidOnly, pause } = await requireServiceOpen(db, { uid, planId, plan, now: at });
     const model: CatalogEntry = await readModel(db, body.modelId);
     await ensureAllowance(db, uid, planId, plan, at, source);
     // Só os modelos liberados (#102): os do plano e dos inferiores ou, para o
@@ -490,6 +490,7 @@ export function sendMessage({
       conversationId: slots.conversationId,
       userMessageId: slots.userMessageId,
       assistantMessageId: slots.assistantMessageId,
+      ...(pause ? { pause } : {}),
     });
     // Mantém a conexão viva durante a geração retida e a verificação da saída.
     const heartbeat = setInterval(() => res.write(': keep-alive\n\n'), heartbeatMs);

@@ -216,6 +216,7 @@ export async function reserve(db: Firestore, input: ReservationInput): Promise<R
     throw insufficientBalanceError({
       alternativeModels,
       topupAvailable: input.topupAvailable ?? false,
+      ...(input.paidOnly === true ? { paidOnly: true } : {}),
     });
   }
 }

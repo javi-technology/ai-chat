@@ -1,7 +1,13 @@
 import { randomUUID } from 'node:crypto';
 import { logger } from 'firebase-functions';
 import request from 'supertest';
-import { catalogResponseSchema, servicePausedErrorSchema, type PlanId } from '@ai-chat/shared';
+import {
+  catalogResponseSchema,
+  insufficientBalanceErrorSchema,
+  servicePausedErrorSchema,
+  streamEventSchema,
+  type PlanId,
+} from '@ai-chat/shared';
 import { creditAllowance, creditTopUp, readWallet } from '../billing/credits';
 import {
   BROWSER_UA,
@@ -62,10 +68,10 @@ function post(
   ctx: Ctx,
   path: '/messages' | '/images',
   fetch: typeof globalThis.fetch,
-  options: { now?: Date; imageTimeoutMs?: number } = {},
+  options: { now?: Date; imageTimeoutMs?: number; announcedFree?: boolean; content?: string } = {},
 ) {
   const classifier = fakeClassifier(['allow']);
-  const { now = NOW, imageTimeoutMs } = options;
+  const { now = NOW, imageTimeoutMs, announcedFree, content = 'Olá' } = options;
   const response = request(
     chatApp(db, {
       fetch,
@@ -80,8 +86,12 @@ function post(
     .set('User-Agent', BROWSER_UA)
     .send(
       path === '/images'
-        ? { requestId: randomUUID(), prompt: 'Um gato' }
-        : { requestId: randomUUID(), modelId: ctx.modelId, content: 'Olá' },
+        ? {
+            requestId: randomUUID(),
+            prompt: 'Um gato',
+            ...(announcedFree === undefined ? {} : { announcedFree }),
+          }
+        : { requestId: randomUUID(), modelId: ctx.modelId, content },
     );
   return { response, classifier };
 }
@@ -238,7 +248,7 @@ describe('conta Free com saldo pago', () => {
     async (usd) => {
       const ctx = await freeWith(TOP_UP);
       await seedSpend(db, NOW, usd * USD);
-      const result = await post(ctx, '/images', image()).response;
+      const result = await post(ctx, '/images', image(), { announcedFree: false }).response;
 
       expect(result.text).toContain('"dailyFree":false');
       expect(await readWallet(db, ctx.uid)).toMatchObject({
@@ -291,10 +301,92 @@ describe('conta Free com saldo pago', () => {
     // O pior caso da imagem (~2 milhões) caberia no pago mais a franquia.
     const ctx = await freeWith(1_500_000);
     await seedSpend(db, NOW, 10 * USD);
-    const result = await post(ctx, '/images', vi.fn<typeof globalThis.fetch>()).response;
+    const result = await post(ctx, '/images', vi.fn<typeof globalThis.fetch>(), {
+      announcedFree: false,
+    }).response;
     expect(result.status).toBe(402);
+    expect(result.body).toMatchObject({
+      code: 'INSUFFICIENT_BALANCE',
+      paidOnly: true,
+      message: 'Seu saldo pago não cobre esta imagem. Recarregue para gerar.',
+    });
     expect(await traces(ctx.uid)).toEqual(UNTOUCHED);
   });
+
+  it('no nível 1, saldo pago que não cobre a mensagem: 402 diz que é o saldo pago', async () => {
+    // Cobre a menor mensagem, mas não esta, que caberia com a franquia do dia.
+    const ctx = await freeWith(250);
+    await seedSpend(db, NOW, 10 * USD);
+    const result = await post(ctx, '/messages', vi.fn<typeof globalThis.fetch>(), {
+      content: 'palavra '.repeat(100),
+    }).response;
+    expect(result.status).toBe(402);
+    expect(insufficientBalanceErrorSchema.parse(result.body)).toMatchObject({
+      paidOnly: true,
+      message: 'Seu saldo pago não cobre esta mensagem.',
+    });
+    expect(await traces(ctx.uid)).toEqual(UNTOUCHED);
+  });
+
+  it.each([
+    ['anunciada como grátis', true],
+    ['sem dizer o que a tela anunciou, com a grátis do dia guardada', undefined],
+  ])('no nível 1, imagem %s: recusa em vez de cobrar', async (_name, announcedFree) => {
+    const ctx = await freeWith(TOP_UP);
+    await seedSpend(db, NOW, 10 * USD);
+    const fetch = vi.fn<typeof globalThis.fetch>();
+    const { response, classifier } = post(
+      ctx,
+      '/images',
+      fetch,
+      announcedFree === undefined ? {} : { announcedFree },
+    );
+    const result = await response;
+
+    expect(result.status).toBe(429);
+    expect(servicePausedErrorSchema.parse(result.body)).toMatchObject({
+      scope: 'free',
+      paidBalance: true,
+      resumesAt: RESETS_AT,
+      message:
+        'A imagem grátis do plano Free atingiu o limite de hoje e volta à meia-noite (horário de Brasília). Nada foi cobrado.',
+    });
+    expect(result.get('Retry-After')).toBe(String(9 * 3600));
+    expect(fetch).not.toHaveBeenCalled();
+    expect(classifier.fetch).not.toHaveBeenCalled();
+    expect(await traces(ctx.uid)).toEqual(UNTOUCHED);
+    expect((await readWallet(db, ctx.uid)).topupMicropoints).toBe(TOP_UP);
+  });
+
+  it('abaixo do nível 1, a imagem anunciada como grátis sai grátis', async () => {
+    const ctx = await freeWith(TOP_UP);
+    await seedSpend(db, NOW, 9 * USD);
+    const result = await post(ctx, '/images', image(), { announcedFree: true }).response;
+    expect(result.text).toContain('"dailyFree":true');
+    expect((await readWallet(db, ctx.uid)).topupMicropoints).toBe(TOP_UP);
+  });
+
+  it.each([
+    ['/messages', 10, true],
+    ['/images', 10, true],
+    ['/messages', 9, false],
+    ['/images', 9, false],
+  ] as const)(
+    '%s com US$ %d gastos: o start avisa da franquia parada: %s',
+    async (path, usd, warns) => {
+      const ctx = await freeWith(TOP_UP);
+      await seedSpend(db, NOW, usd * USD);
+      const fetch = path === '/images' ? image() : reply();
+      const result = await post(ctx, path, fetch, { announcedFree: false }).response;
+      const start = streamEventSchema.parse(
+        JSON.parse((/^data: (.*"type":"start".*)$/m.exec(result.text) ?? [])[1] ?? '{}'),
+      );
+      expect(start).toMatchObject({ type: 'start' });
+      expect('pause' in start ? start.pause : undefined).toEqual(
+        warns ? { scope: 'free', paidBalance: true, resumesAt: RESETS_AT } : undefined,
+      );
+    },
+  );
 
   it.each(['/messages', '/images'] as const)('no nível 2, %s para mesmo assim', async (path) => {
     const ctx = await freeWith(TOP_UP);
@@ -445,9 +537,10 @@ describe('GET /catalog', () => {
     expect((await catalog(planId, usd)).pause).toEqual(expected);
   });
 
-  it('Free com saldo pago no nível 1: sem pausa e sem anunciar a imagem grátis', async () => {
-    const { pause, imageGeneration } = await catalog('free', 10, 50_000_000);
-    expect(pause).toBeNull();
+  it('Free com saldo pago no nível 1: avisa a franquia parada, sem ela no saldo nem imagem grátis', async () => {
+    const { pause, imageGeneration, balance } = await catalog('free', 10, 50_000_000);
+    expect(pause).toEqual({ scope: 'free', paidBalance: true, resumesAt: RESETS_AT });
+    expect(balance.availableMicropoints).toBe(50_000_000);
     expect(imageGeneration).toMatchObject({ dailyFree: null, onePerConversation: true });
   });
 
@@ -455,7 +548,20 @@ describe('GET /catalog', () => {
     expect((await catalog('free', 9.99, 50_000_000)).imageGeneration?.dailyFree).toBe('available');
   });
 
-  it('Free com saldo pago no nível 2: pausa de todos', async () => {
-    expect((await catalog('free', 30, 50_000_000)).pause?.scope).toBe('all');
+  it('Free com saldo pago no nível 2: pausa de todos, com a franquia ainda fora do saldo', async () => {
+    const { pause, balance } = await catalog('free', 30, 50_000_000);
+    expect(pause).toEqual({ scope: 'all', resumesAt: RESETS_AT });
+    expect(balance.availableMicropoints).toBe(50_000_000);
+  });
+
+  it('Free sem saldo pago no nível 1: a franquia parada sai do saldo', async () => {
+    expect((await catalog('free', 10)).balance.availableMicropoints).toBe(0);
+    await clearSpend(db, DAY);
+    expect((await catalog('free', 0)).balance.availableMicropoints).toBe(1_000_000);
+  });
+
+  it('plano pago em pausa mantém a franquia no saldo', async () => {
+    const { balance } = await catalog('plus', 30);
+    expect(balance.availableMicropoints).toBe(50_000_000 + TEST_PLAN.allowanceNanoUsd);
   });
 });

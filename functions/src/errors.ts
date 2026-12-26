@@ -28,12 +28,14 @@ export class HttpError extends Error {
 }
 
 export function insufficientBalanceError(
-  alternatives: Pick<InsufficientBalanceError, 'alternativeModels' | 'topupAvailable'>,
+  alternatives: Pick<InsufficientBalanceError, 'alternativeModels' | 'topupAvailable' | 'paidOnly'>,
 ): HttpError {
   return new HttpError(
     402,
     'INSUFFICIENT_BALANCE',
-    'Saldo insuficiente para esta mensagem. Escolha um modelo mais barato.',
+    alternatives.paidOnly
+      ? 'Seu saldo pago não cobre esta mensagem.'
+      : 'Saldo insuficiente para esta mensagem. Escolha um modelo mais barato.',
     alternatives,
   );
 }
@@ -309,6 +311,20 @@ export function serviceBusyError(): HttpError {
 }
 
 /**
+ * Imagem que a tela anunciou como grátis, com a grátis do Free parada (#132):
+ * recusa em vez de cobrar o saldo pago. A pausa leva `paidBalance`, porque o
+ * envio pago segue.
+ */
+export function freeImagePausedError(pause: ServicePause, retryAfterSeconds: number): HttpError {
+  return new HttpError(
+    429,
+    'SERVICE_PAUSED',
+    'A imagem grátis do plano Free atingiu o limite de hoje e volta à meia-noite (horário de Brasília). Nada foi cobrado.',
+    { ...pause, retryAfterSeconds },
+  );
+}
+
+/**
  * Pedido ou resposta recusados pela verificação de segurança (#52, #57). A
  * mensagem é a recusa fixa (ou a de apoio, em suicídio); a categoria não vai
  * ao cliente.
@@ -489,12 +505,17 @@ export function imageLimitPerConversationError(): HttpError {
 }
 
 /** Saldo livre não cobre a reserva de pior caso da imagem (#126); nada foi cobrado. */
-export function insufficientImageBalanceError(topupAvailable: boolean): HttpError {
+export function insufficientImageBalanceError(
+  topupAvailable: boolean,
+  paidOnly: boolean,
+): HttpError {
   return new HttpError(
     402,
     'INSUFFICIENT_BALANCE',
-    'Saldo insuficiente para gerar uma imagem. Recarregue para gerar.',
-    { alternativeModels: [], topupAvailable },
+    paidOnly
+      ? 'Seu saldo pago não cobre esta imagem. Recarregue para gerar.'
+      : 'Saldo insuficiente para gerar uma imagem. Recarregue para gerar.',
+    { alternativeModels: [], topupAvailable, ...(paidOnly ? { paidOnly } : {}) },
   );
 }
 
