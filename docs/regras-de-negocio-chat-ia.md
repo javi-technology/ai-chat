@@ -185,7 +185,7 @@ Cada uma tem custo próprio: upload de arquivos e imagens, busca na web, geraç�
   - **Registro e alerta (#134):** a alta retida fica no próprio modelo (`models/{id}.pendingPriceIncreases`), com o preço antigo, o novo, o percentual e a data, e gera um alerta no log (`catalog.sync_price_alert`). Para aprovar, a equipe grava `approved: true` na pendência, no console do Firestore, e a sincronização seguinte aplica o preço (passo a passo no README, "Sincronização do catálogo"). O percentual fica em `config/catalog.priceAlertPercent` e muda sem deploy; sem ele, valem os 20%. Exatamente 20% não fica retido, e preço ausente é "sem dado", não zero.
   - **Limite da retenção (#134):** ela segura o custo indicativo, a conferência de saldo e a reserva. O débito final continua pelo **custo real** da OpenRouter (bloco 1), que já traz a alta, então a margem não é corroída, mas a mensagem pode custar mais que o indicado até a revisão.
   - **Decisão (#134, Vinicius, plano e franquia):** o preço do plano e a franquia só mudam com **30 dias de aviso** ao assinante; no **plano anual, só na renovação**.
-  - **Pendente (revisão jurídica, #12, não decidido):** o prazo de 30 dias e a forma do aviso ainda passam pela revisão jurídica. O envio do aviso ao assinante também não está implementado.
+  - **Pendente (revisão jurídica, #12, não decidido):** o prazo de 30 dias e a forma do aviso ainda passam pela revisão jurídica. O aviso ao assinante ainda não está implementado: vira issue própria (Vinicius), fora da #134.
 - [ ] Limite de gasto diário global, como freio de emergência.
   - **Decisão:**
 
