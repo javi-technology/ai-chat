@@ -1,4 +1,11 @@
-import { knownErrorCode, knownErrorType, knownProvider, knownStatus } from './error-vocabulary';
+import {
+  isSpendLimit,
+  knownErrorCode,
+  knownErrorType,
+  knownLimitSource,
+  knownProvider,
+  knownStatus,
+} from './error-vocabulary';
 
 /** Nomes herdados de `Object`: uma busca em objeto simples os aceitaria. */
 const INHERITED = ['constructor', '__proto__', 'toString'];
@@ -18,6 +25,7 @@ describe('vocabulário fechado do erro da OpenRouter (#104)', () => {
   it.each([undefined, null])('%s é ausência de dado: null', (value) => {
     expect(knownProvider(value)).toBeNull();
     expect(knownErrorType(value)).toBeNull();
+    expect(knownLimitSource(value)).toBeNull();
     expect(knownErrorCode(value)).toBeNull();
   });
 
@@ -26,6 +34,7 @@ describe('vocabulário fechado do erro da OpenRouter (#104)', () => {
     (value) => {
       expect(knownProvider(value)).toBe('other');
       expect(knownErrorType(value)).toBe('other');
+      expect(knownLimitSource(value)).toBe('other');
       expect(knownErrorCode(value)).toBe('other');
     },
   );
@@ -37,6 +46,26 @@ describe('vocabulário fechado do erro da OpenRouter (#104)', () => {
       expect(knownStatus(value)).toBeNull();
     },
   );
+
+  it.each(['openrouter_key_limit', 'openrouter_workspace_budget', 'openrouter_guardrail_budget'])(
+    '%s é limite de gasto configurado (#11)',
+    (source) => {
+      expect(knownLimitSource(source)).toBe(source);
+      expect(isSpendLimit(source)).toBe(true);
+    },
+  );
+
+  it.each(['openrouter_credits', 'openrouter_in_flight_budget'])(
+    '%s é conhecido, mas não é limite de gasto configurado (#11)',
+    (source) => {
+      expect(knownLimitSource(source)).toBe(source);
+      expect(isSpendLimit(source)).toBe(false);
+    },
+  );
+
+  it.each([null, 'other'])('origem %s não é limite de gasto (#11)', (source) => {
+    expect(isSpendLimit(source)).toBe(false);
+  });
 
   it('status HTTP de 100 a 599 passa', () => {
     expect([100, 200, 599].map(knownStatus)).toEqual([100, 200, 599]);
