@@ -686,6 +686,69 @@ describe('syncModels: alerta de variação de preço (#134)', () => {
     ]);
   });
 
+  it.each([-100_000_000, NaN, 100_000_000.5])(
+    'preço anterior inválido (%s): log próprio, sem alerta, e o preço é corrigido',
+    async (previous) => {
+      await models.doc('gpt-4o-mini').set(curated({ promptNanoUsdPerMTokens: previous }));
+
+      await syncModels(db, { fetch: openrouter(priced('0.00000015')) });
+
+      expect(priceAlerts()).toEqual([]);
+      expect(logger.warn).toHaveBeenCalledWith('catalog.sync_invalid_price', {
+        modelId: 'gpt-4o-mini',
+        openrouterId: 'openai/gpt-4o-mini',
+        prices: [{ field: 'promptNanoUsdPerMTokens', side: 'previous' }],
+      });
+      expect((await snapshot('gpt-4o-mini')).get('promptNanoUsdPerMTokens')).toBe(150_000_000);
+    },
+  );
+
+  describe('preço de imagem com zero explícito', () => {
+    it.each([
+      ['image', '0.000217', 'imageNanoUsdPerImage', 217_000],
+      ['image_output', '0.00003', 'imageOutputNanoUsdPerMTokens', 30_000_000_000],
+    ])('%s: alerta de positivo para 0 e de 0 para positivo', async (key, usd, field, nanoUsd) => {
+      await models.doc('gpt-4o-mini').set(curated({ [field]: nanoUsd }));
+      const run = (price: string) =>
+        syncModels(db, {
+          fetch: openrouter(priced('0.0000001', '0.0000004', { [key]: price })),
+        });
+
+      await run('0');
+
+      expect(priceAlerts()).toMatchObject([
+        { prices: [{ field, previousNanoUsd: nanoUsd, nextNanoUsd: 0, changePercent: -100 }] },
+      ]);
+      // O campo de preço continua saindo do documento: 0 não vira preço gravado.
+      expect((await snapshot('gpt-4o-mini')).data()).not.toHaveProperty(field);
+
+      // Zero que se repete não alerta nem regrava.
+      expect(await run('0')).toMatchObject({ unchanged: 1 });
+      expect(priceAlerts()).toHaveLength(1);
+
+      await run(usd);
+
+      expect(priceAlerts()).toHaveLength(2);
+      expect(priceAlerts()[1]).toMatchObject({
+        prices: [{ field, previousNanoUsd: 0, nextNanoUsd: nanoUsd, changePercent: null }],
+      });
+      expect((await snapshot('gpt-4o-mini')).data()).toMatchObject({ [field]: nanoUsd });
+      expect((await snapshot('gpt-4o-mini')).data()).not.toHaveProperty('zeroPriceFields');
+    });
+
+    it('zero que vira ausente e depois volta positivo é sem dado: não alerta', async () => {
+      await models.doc('gpt-4o-mini').set(curated());
+      const extras = [{ image: '0' }, {}, { image: '0.000217' }];
+      for (const extra of extras) {
+        await syncModels(db, {
+          fetch: openrouter(priced('0.0000001', '0.0000004', extra)),
+        });
+      }
+
+      expect(priceAlerts()).toEqual([]);
+    });
+  });
+
   it('um log por modelo, com todos os preços que passaram do percentual', async () => {
     await models.doc('a').set(curated({ imageNanoUsdPerImage: 100_000 }));
     await models.doc('b').set(curated({ openrouterId: 'x/b' }));
