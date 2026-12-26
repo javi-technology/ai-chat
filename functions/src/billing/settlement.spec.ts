@@ -33,6 +33,7 @@ async function prepareReservation({
     await creditTopUp(db, { uid, eventId: 'evt-1', micropoints: topUp });
   }
   await reserve(db, {
+    planId: 'free',
     uid,
     requestId: 'req-1',
     worstCaseNanoUsd: reservation,
@@ -275,7 +276,14 @@ describe('settle', () => {
     const costs = [250, 600, 90, 1_300];
     for (const [i, cost] of costs.entries()) {
       const requestId = `req-${String(i)}`;
-      await reserve(db, { uid, requestId, worstCaseNanoUsd: 600, alternatives: [], now: NOW });
+      await reserve(db, {
+        planId: 'free',
+        uid,
+        requestId,
+        worstCaseNanoUsd: 600,
+        alternatives: [],
+        now: NOW,
+      });
       await settle(db, {
         ...settlement(uid, { costNanoUsd: cost }),
         requestId,
@@ -325,7 +333,14 @@ describe('settle com pacotes de franquia (#91)', () => {
   }
 
   async function reserveAt(uid: string, worstCase: number, now: Date, requestId = 'req-1') {
-    await reserve(db, { uid, requestId, worstCaseNanoUsd: worstCase, alternatives: [], now });
+    await reserve(db, {
+      planId: 'free',
+      uid,
+      requestId,
+      worstCaseNanoUsd: worstCase,
+      alternatives: [],
+      now,
+    });
   }
 
   it('FIFO: consome primeiro o pacote que vence antes, depois o seguinte', async () => {

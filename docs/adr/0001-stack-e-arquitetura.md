@@ -177,13 +177,15 @@ Todos no banco padrão `(default)`; escritos **só pelo Admin SDK** nas Function
   com sinal), `costNanoUsd` (inteiro, nano-USD; _atualização pós-spike #3_,
   antes `costMicroUsd`), `conversionRateId`, `requestId`, `model` (o modelo
   **efetivamente servido**, do campo `model` do stream, não o pedido),
-  `tokensIn`, `tokensOut`, `createdAt`. O id determinístico garante
+  `tokensIn`, `tokensOut`, `planId` (plano do usuário na operação, só em
+  `usage` e `refund`, copiado da reserva; ausente ou `null` é "sem dado",
+  nunca Free suposto, #130), `createdAt`. O id determinístico garante
   idempotência: o mesmo acerto não entra duas vezes. Ficar sob `users/{uid}`
   evita colisão de `requestId` entre usuários; auditoria geral usa
   `collectionGroup('ledger')`.
 - **`reservations/{uid}_{requestId}`**: `heldPoints`, `status` (`open` |
   `settled` | `pending_cost` | `released`), `generationId` da OpenRouter,
-  `expiresAt`, `attempts`. Reserva não é lançamento: é bloqueio temporário de
+  `expiresAt`, `attempts`, `planId` (#130). Reserva não é lançamento: é bloqueio temporário de
   saldo; o ledger só recebe o consumo real.
 - **`conversionRates/{id}`**: fator pontos/USD versionado (revisão mensal do
   bloco 1); cada lançamento aponta para o fator usado.

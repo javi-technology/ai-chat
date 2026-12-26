@@ -249,6 +249,7 @@ describe('creditAllowance com pacotes (#91)', () => {
     await paid(uid, '2027-02', new Date('2027-02-01T15:00:00Z'));
     const spentAt = new Date('2027-02-02T15:00:00Z');
     await reserve(db, {
+      planId: 'free',
       uid,
       requestId: 'gasto',
       worstCaseNanoUsd: 5_000,

@@ -354,6 +354,7 @@ export function sendMessage({
     await reserve(db, {
       ...(freeQuota ? { freeQuota } : {}),
       ...key,
+      planId,
       worstCaseNanoUsd: worstCaseNanoUsd({
         inputTokens,
         maxTokens: limits.maxTokens,

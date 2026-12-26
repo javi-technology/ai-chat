@@ -187,6 +187,12 @@ PLAN_UNAVAILABLE`/`MODEL_UNAVAILABLE`. No emulador, `npm run seed:emulator
   lida só por `parseWallet` (`@ai-chat/shared`), que falha fechado em valor
   fora do formato (ver ADR); fixture de teste precisa gravar carteira e
   pacotes completos, e só o pacote `legacy` pode ser negativo.
+- **Plano no custo (desde a #130)**: o `planId` do usuário no momento da
+  operação fica na reserva (`reserve` o exige), nos lançamentos `usage` e
+  `refund` (copiado da reserva no acerto e na reconciliação, nunca relido do
+  perfil), em `safetyCalls` e na grátis do dia em `imageQuotas/{uid}`. É o plano
+  da assinatura, mesmo quando valem os modelos do Free (`free_quota`). Campo
+  ausente ou `null` é registro antigo: "sem dado", nunca Free suposto.
 - **Testes do chat**: a OpenRouter é sempre simulada
   (`functions/src/testing/openrouter.ts` e `testing/chat.ts`); o `createApp`
   recebe `openrouterFetch`. Nunca chamar a API real nos testes.

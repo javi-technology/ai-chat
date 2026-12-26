@@ -112,6 +112,8 @@ export async function settle(db: Firestore, input: SettlementInput): Promise<voi
     > = {
       uid,
       requestId,
+      // Da reserva, não do perfil: o plano pode ter mudado desde a operação.
+      planId: reservation.planId ?? null,
       costNanoUsd,
       conversionRateId: reservation.conversionRateId,
       pointsPerUsd: reservation.pointsPerUsd,

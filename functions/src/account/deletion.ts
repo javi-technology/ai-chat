@@ -17,7 +17,7 @@ export const CONVERSATIONS = 'conversations';
  * (`chat/image-requests.ts`). Sobrevive à exclusão, como o marcador de
  * franquia no ledger: o login não é apagado, quem se recadastra volta no mesmo
  * uid e, sem ela, ganharia outra imagem grátis no mesmo dia. Não tem dado
- * pessoal (pedido, dia, status e custo).
+ * pessoal (pedido, dia, status, plano e custo).
  */
 export const IMAGE_QUOTAS = 'imageQuotas';
 

@@ -4,6 +4,7 @@ import {
   type Timestamp,
   type Transaction,
 } from 'firebase-admin/firestore';
+import type { PlanId } from '@ai-chat/shared';
 
 export type LedgerEntryType =
   | 'allowance'
@@ -25,6 +26,12 @@ export interface LedgerEntry {
   uid: string;
   type: LedgerEntryType;
   requestId: string;
+  /**
+   * Plano do usuário no momento da operação, só em `usage` e `refund` (#130).
+   * `null` (reserva anterior ao campo) ou ausente (lançamento anterior) é "sem
+   * dado": nunca supor Free.
+   */
+  planId?: PlanId | null;
   /**
    * Origem do `allowance`: franquia do plano (`plan`) ou cota diária do Free
    * dada ao assinante que zerou (`free_quota`). No `top_up` (#10): pagamento

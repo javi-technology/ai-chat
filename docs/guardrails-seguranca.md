@@ -120,7 +120,8 @@ O **produto absorve** todo o custo do classificador (decisão do dono): nada é
 debitado do usuário, nem em recusa, falha ou aprovação. O custo fica em
 `safetyBudget` e `safetyCalls`, separado da carteira e do ledger; a geração
 principal mantém a regra de cobrança e conciliação de sempre (resposta retida
-na saída é cobrada como gerada).
+na saída é cobrada como gerada). Cada `safetyCalls` guarda o `planId` do usuário
+no momento da chamada (#130); registro anterior sem o campo é "sem dado".
 
 **Tokens da política do gerador (decisão do dono)**: a `GENERATOR_POLICY`
 (459 tokens estimados, medidos com `estimateContextTokens`) é absorvida pelo produto. Ela fica **fora** da

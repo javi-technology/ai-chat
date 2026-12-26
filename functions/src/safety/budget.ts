@@ -38,6 +38,7 @@ export interface SafetyCallKey {
 }
 
 export interface SafetyReservationInput extends SafetyCallKey {
+  /** Plano no momento da chamada: define o teto e fica no registro de custo (#130). */
   planId: PlanId;
   /** Pior caso da chamada: payload real mais o teto de saída, ao preço configurado. */
   worstCaseNanoUsd: number;
@@ -114,6 +115,7 @@ export async function reserveSafetyBudget(
         uid: input.uid,
         requestId: input.requestId,
         stage: input.stage,
+        planId: input.planId,
         day: day.key,
         reservedNanoUsd: input.worstCaseNanoUsd,
         status: 'reserved',
