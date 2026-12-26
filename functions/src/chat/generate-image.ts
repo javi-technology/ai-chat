@@ -95,7 +95,10 @@ async function callOpenRouter(
       // Moderação do provedor (403) é imagem não gerada: estorno e a mesma recusa.
       if (error.code === 'CONTENT_BLOCKED')
         return { result: null, error: imageNotGeneratedError() };
-      if (error.code === 'SERVICE_UNAVAILABLE') return { result: null, error };
+      // Conta da OpenRouter sem crédito ou no limite, ou orçamento em voo cheio (#131).
+      if (error.code === 'SERVICE_UNAVAILABLE' || error.code === 'SERVICE_BUSY') {
+        return { result: null, error };
+      }
       return { result: null, error: imageGenerationUnavailableError() };
     }
     logger.error('chat.image_failed', { requestId, ...errorLogFields(error) });

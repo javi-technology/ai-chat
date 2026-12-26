@@ -159,6 +159,14 @@ export const BRAND_LABELS: Record<Brand, string> = {
   gemini: 'Gemini',
 };
 
+/**
+ * Outro modelo respondeu no lugar do pedido (#131), pela marca. As duas são
+ * iguais quando a troca foi entre modelos da mesma marca.
+ */
+export const modelFallbackSchema = z.object({ requested: brandSchema, served: brandSchema });
+
+export type ModelFallback = z.infer<typeof modelFallbackSchema>;
+
 export const catalogModelSchema = z.object({
   /** Id do `models/{id}`: vai no envio, nunca aparece na tela. */
   id: z.string().min(1),
@@ -221,11 +229,13 @@ export const streamEventSchema = z.discriminatedUnion('type', [
   /**
    * `emptyResponse`: o raciocínio consumiu tudo e nada foi entregue (consumo
    * estornado). `image`: a imagem gerada (#126), já gravada na resposta.
+   * `fallback`: outro modelo respondeu (#131); ausente quando foi o pedido.
    */
   z.object({
     type: z.literal('done'),
     emptyResponse: z.boolean(),
     image: generatedImageEventSchema.optional(),
+    fallback: modelFallbackSchema.optional(),
   }),
   z.object({ type: z.literal('error'), code: z.string().min(1), message: z.string().min(1) }),
 ]);

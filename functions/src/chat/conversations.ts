@@ -9,7 +9,7 @@ import {
 import { CONVERSATIONS } from '../account/deletion';
 import { accountDeletionRef } from '../account/deletion-marker';
 import { profileRef } from '../account/profile';
-import { titleFromFirstMessage, type AcceptedImageType } from '@ai-chat/shared';
+import { titleFromFirstMessage, type AcceptedImageType, type ModelFallback } from '@ai-chat/shared';
 import {
   accountDeletionPendingError,
   HttpError,
@@ -316,6 +316,8 @@ export interface AssistantMessage {
   modelId: string;
   /** Modelo efetivamente servido, quando o stream informou. */
   servedModel: string | null;
+  /** Outro modelo respondeu no lugar do pedido (#131): a tela avisa. */
+  fallback?: ModelFallback;
   /** Imagem gerada (#126), gravada como anexo da resposta. */
   attachments?: StoredAttachment[];
 }
