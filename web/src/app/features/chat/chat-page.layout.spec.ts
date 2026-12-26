@@ -229,6 +229,69 @@ describe.each(VIEWPORTS)('chat em $width px', (viewport) => {
     });
   });
 
+  it.each(THEMES)(
+    'aviso de outro modelo cabe na largura e tem contraste AA, no tema %s (#131)',
+    async (theme) => {
+      await useTheme(theme);
+      const { root, update, data } = await render();
+      buttonByText(root, LONG_TITLE).click();
+      await update();
+      required(data.messages$.get('c1')).next([
+        message('u1', 'user', 'Oi'),
+        { ...message('a1', 'assistant', 'Olá'), fallback: { requested: 'gpt', served: 'gpt' } },
+      ]);
+      await update();
+
+      const notice = query(root, '[data-testid="fallback-notice"]');
+      expectNoHorizontalOverflow({ aviso: notice });
+      expectInsideViewport({ aviso: notice });
+      const { color, backgroundColor } = getComputedStyle(notice);
+      expect(contrastRatio(color, backgroundColor), 'contraste').toBeGreaterThanOrEqual(4.5);
+    },
+  );
+
+  it.each(THEMES)(
+    'o aviso de outro modelo não move o texto da resposta, no tema %s (#131)',
+    async (theme) => {
+      await useTheme(theme);
+      const ctl = controlledSend();
+      const { root, update, data } = await render(undefined, undefined, undefined, ctl.sendMessage);
+      const draft = query(root, 'textarea') as HTMLTextAreaElement;
+      draft.value = 'Oi';
+      draft.dispatchEvent(new Event('input'));
+      await update();
+      buttonByText(root, 'Enviar').click();
+      await update();
+      ctl.emit({
+        type: 'start',
+        conversationId: 'c1',
+        userMessageId: 'u1',
+        assistantMessageId: 'a1',
+      });
+      ctl.emit({ type: 'delta', text: 'Olá, tudo bem?' });
+      await update();
+      const top = () =>
+        query(root, 'app-markdown-view[data-testid="message-text"]').getBoundingClientRect().top;
+      const before = top();
+
+      const fallback = { requested: 'gpt', served: 'claude' } as const;
+      ctl.emit({ type: 'done', emptyResponse: false, fallback });
+      await update();
+      const notice = query(root, '[data-testid="fallback-notice"]');
+      expect(notice.getBoundingClientRect().top).toBeGreaterThan(before);
+      expect(Math.abs(top() - before), 'salto no done').toBeLessThanOrEqual(1);
+
+      // A mensagem gravada substitui a provisória sem mover o texto.
+      required(data.messages$.get('c1')).next([
+        message('u1', 'user', 'Oi'),
+        { ...message('a1', 'assistant', 'Olá, tudo bem?'), fallback },
+      ]);
+      await update();
+      expect(root.querySelectorAll('[data-testid="fallback-notice"]')).toHaveLength(1);
+      expect(Math.abs(top() - before), 'salto na mensagem gravada').toBeLessThanOrEqual(1);
+    },
+  );
+
   it('seletor de modelos aberto cabe inteiro na largura', async () => {
     const { root, update } = await render();
     query(root, '[role="combobox"]').click();

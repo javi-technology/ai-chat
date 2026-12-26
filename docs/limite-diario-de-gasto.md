@@ -7,10 +7,10 @@ saldo da OpenRouter, que é um só para toda a plataforma.
 
 O dia é o de Brasília. Os dois limites renovam à meia-noite.
 
-| Nível | Gasto do dia | O que para                                                                               |
-| ----- | ------------ | ---------------------------------------------------------------------------------------- |
-| 1 | US$ 10 | o uso grátis do Free: a franquia do dia e a imagem grátis. O saldo pago segue, em qualquer plano |
-| 2     | US$ 30       | todos os planos                                                                          |
+| Nível | Gasto do dia | O que para                                                                                       |
+| ----- | ------------ | ------------------------------------------------------------------------------------------------ |
+| 1     | US$ 10       | o uso grátis do Free: a franquia do dia e a imagem grátis. O saldo pago segue, em qualquer plano |
+| 2     | US$ 30       | todos os planos                                                                                  |
 
 O texto e a imagem dos planos pagos continuam até o nível 2.
 

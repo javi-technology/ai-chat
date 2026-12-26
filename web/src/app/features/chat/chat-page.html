@@ -330,6 +330,15 @@
                 <app-markdown-view data-testid="message-text" [text]="message.content" />
               }
             }
+            <!-- Outro modelo respondeu (#131): depois do texto, para não o empurrar; quem anuncia é o log. -->
+            @if (message.fallback; as fallback) {
+              <p
+                data-testid="fallback-notice"
+                class="mt-3 rounded-lg border border-border-subtle bg-surface-raised px-3 py-2 text-sm text-text-muted"
+              >
+                {{ fallbackNotice(fallback) }}
+              </p>
+            }
             @if (message.status === 'interrupted') {
               <p class="mt-2 text-xs text-text-muted first:mt-0">Resposta interrompida.</p>
             } @else if (message.status === 'error') {
@@ -378,6 +387,14 @@
             <article class="max-w-full min-w-0 px-1 leading-relaxed [overflow-wrap:anywhere]">
               @if (reply.text !== '') {
                 <app-markdown-view data-testid="message-text" [text]="reply.text" />
+              }
+              @if (reply.fallback; as fallback) {
+                <p
+                  data-testid="fallback-notice"
+                  class="mt-3 rounded-lg border border-border-subtle bg-surface-raised px-3 py-2 text-sm text-text-muted"
+                >
+                  {{ fallbackNotice(fallback) }}
+                </p>
               }
               @if (sending() && reply.text === '') {
                 <span class="text-text-muted">Gerando e verificando a resposta…</span>

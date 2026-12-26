@@ -289,4 +289,13 @@ describe('streamEventSchema', () => {
     ).toBe(false);
     expect(streamEventSchema.safeParse({ type: 'outro' }).success).toBe(false);
   });
+
+  it('o done diz, pela marca, quando outro modelo respondeu (#131)', () => {
+    const done = { type: 'done', emptyResponse: false };
+    const fallback = { requested: 'gpt', served: 'claude' };
+    expect(streamEventSchema.parse({ ...done, fallback })).toEqual({ ...done, fallback });
+    expect(streamEventSchema.safeParse({ ...done, fallback: { requested: 'gpt' } }).success).toBe(
+      false,
+    );
+  });
 });

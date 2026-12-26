@@ -32,6 +32,7 @@ import {
   type CatalogResponse,
   type ImageGeneration,
   type ImageInput,
+  type ModelFallback,
   type ServicePause,
   type StreamEvent,
 } from '@ai-chat/shared';
@@ -54,6 +55,7 @@ import { MarkdownView } from './markdown/markdown-view';
 import { ModelPicker } from './model-picker/model-picker';
 import {
   chatErrorMessage,
+  fallbackNotice,
   formatDate,
   formatPoints,
   imageErrorMessage,
@@ -125,6 +127,8 @@ interface PendingReply {
   userMessageId: string | null;
   assistantMessageId: string | null;
   text: string;
+  /** Outro modelo respondeu (#131); chega no `done`. */
+  fallback?: ModelFallback;
 }
 
 /** Espera mínima entre conferências da pausa (#132): relógio adiantado ou falha de rede. */
@@ -205,6 +209,7 @@ export class ChatPage {
   /** Versão no ar, no rodapé do painel de conversas (#66). */
   protected readonly appVersion = versionLabel(inject(APP_VERSION));
   protected readonly formatPoints = formatPoints;
+  protected readonly fallbackNotice = fallbackNotice;
   protected readonly formatDate = formatDate;
 
   protected readonly catalog = signal<CatalogResponse | null>(null);
@@ -1277,11 +1282,14 @@ export class ChatPage {
       case 'delta':
         this.pending.update((p) => p && { ...p, text: p.text + event.text });
         break;
-      case 'done':
+      case 'done': {
+        const { fallback } = event;
+        if (fallback) this.pending.update((p) => p && { ...p, fallback });
         if (event.emptyResponse) {
           this.notice.set('O modelo não gerou resposta; o consumo foi estornado.');
         }
         break;
+      }
       case 'error':
         if (this.pending()?.image) {
           this.errorIsAlert.set(true);

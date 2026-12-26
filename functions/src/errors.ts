@@ -297,6 +297,18 @@ export function servicePausedError(pause: ServicePause, retryAfterSeconds: numbe
 }
 
 /**
+ * Orçamento em voo da conta da OpenRouter cheio (#131): passageiro, some
+ * quando as respostas em andamento terminam. Não é falta de crédito.
+ */
+export function serviceBusyError(): HttpError {
+  return new HttpError(
+    503,
+    'SERVICE_BUSY',
+    'Há muitos pedidos ao mesmo tempo agora. Espere alguns segundos e tente de novo.',
+  );
+}
+
+/**
  * Pedido ou resposta recusados pela verificação de segurança (#52, #57). A
  * mensagem é a recusa fixa (ou a de apoio, em suicídio); a categoria não vai
  * ao cliente.
