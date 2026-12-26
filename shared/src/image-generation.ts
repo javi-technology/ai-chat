@@ -40,7 +40,8 @@ export const imageGenerationSchema = z.object({
   /**
    * Imagem grátis do dia, só no Free (decisão do dono): `available` ainda não
    * usada hoje (renova à meia-noite de São Paulo, com a franquia diária),
-   * `used` já usada. `null` nos planos pagos, que pagam toda imagem.
+   * `used` já usada. `null` nos planos pagos, que pagam toda imagem, e
+   * no Free com ela parada pelo limite diário (#132).
    */
   dailyFree: z.enum(['available', 'used']).nullable(),
   /** No Free, cada conversa gera uma imagem só (decisão do dono). */

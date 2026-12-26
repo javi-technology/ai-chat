@@ -2,10 +2,11 @@ import { z } from 'zod';
 import { apiErrorSchema } from './errors';
 
 /**
- * Pausa pelo limite global de gasto diário (#132), já resolvida para o plano
- * de quem pergunta. Não diz o valor gasto nem o motivo interno.
+ * Pausa pelo limite global de gasto diário (#132), já resolvida para a
+ * conta de quem pergunta. Não diz o valor gasto nem o motivo interno.
  *
- * - `free`: o plano Free está parado, texto e imagem; os planos pagos seguem.
+ * - `free`: o uso grátis do Free está parado, texto e imagem, e a conta não tem
+ *   saldo pago; quem tem segue com ele, e os planos pagos também.
  * - `all`: todos os planos estão parados.
  */
 export const servicePauseSchema = z.object({

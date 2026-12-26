@@ -3,7 +3,6 @@ import { logger } from 'firebase-functions';
 import { z } from 'zod';
 import type { PlanId, ServicePause } from '@ai-chat/shared';
 import { errorLogFields } from '../error-log';
-import { servicePausedError } from '../errors';
 import { safetyDay } from '../safety/day';
 import { spendExpiresAt, spendRef, spendRefs } from './counter';
 
@@ -13,7 +12,7 @@ const DEFAULT_ALERT_PERCENTS = [50, 80, 100];
 
 const spendLimitsSchema = z
   .object({
-    /** Para o plano Free, com a imagem grátis; texto e imagem pagos seguem. */
+    /** Para a franquia e a imagem grátis do Free; o saldo pago segue. */
     level1Usd: z.number().positive(),
     /** Param todos os planos. */
     level2Usd: z.number().positive(),
@@ -25,8 +24,8 @@ const spendLimitsSchema = z
 export type SpendLimits = z.infer<typeof spendLimitsSchema>;
 
 /**
- * Decisões do dono (#132): em US$ 10 por dia para só o plano Free, e em US$ 30
- * param todos, com avisos em 50%, 80% e 100% de cada nível.
+ * Decisões do dono (#132): em US$ 10 por dia para só o uso grátis do Free, e em
+ * US$ 30 param todos, com avisos em 50%, 80% e 100% de cada nível.
  */
 export const DEFAULT_SPEND_LIMITS: SpendLimits = {
   level1Usd: 10,
@@ -89,7 +88,8 @@ async function raiseAlerts(db: Firestore, now: Date, reached: SpendAlert[]): Pro
 
 /**
  * Pausa em vigor para o plano, pelo gasto do dia de Brasília; `null` sem
- * pausa. Os avisos de 50%, 80% e 100% saem daqui, na primeira leitura
+ * pausa. A do nível 1 ainda depende do saldo pago da conta
+ * (`resolveServiceGate`). Os avisos de 50%, 80% e 100% saem daqui, na primeira leitura
  * (catálogo ou envio) depois de o gasto alcançar cada um.
  */
 export async function readServicePause(
@@ -121,20 +121,4 @@ export async function readServicePause(
     return { scope: 'free', resumesAt };
   }
   return null;
-}
-
-/**
- * Recusa o envio com a pausa em vigor (`429 SERVICE_PAUSED`). Chamada antes de
- * franquia, cota, classificador e reserva: não há o que devolver ao usuário.
- *
- * Mensagens já em andamento terminam, e as que passaram por aqui ao mesmo
- * tempo só entram no contador no acerto. Por isso o gasto do dia pode passar
- * um pouco do limite.
- */
-export async function requireServiceOpen(
-  db: Firestore,
-  { planId, now }: { planId: PlanId; now: Date },
-): Promise<void> {
-  const pause = await readServicePause(db, { planId, now });
-  if (pause !== null) throw servicePausedError(pause, safetyDay(now).secondsUntilReset);
 }

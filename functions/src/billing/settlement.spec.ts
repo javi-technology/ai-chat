@@ -511,3 +511,105 @@ describe('settle com pacotes de franquia (#91)', () => {
     });
   });
 });
+
+/** Conta Free no nível 1 do limite diário (#132): só o saldo pago conta. */
+describe('reserva só com o saldo pago', () => {
+  const reservePaidOnly = (uid: string, worstCaseNanoUsd: number) =>
+    reserve(db, {
+      uid,
+      requestId: 'req-1',
+      worstCaseNanoUsd,
+      paidOnly: true,
+      alternatives: [],
+      now: NOW,
+    });
+
+  async function freeWallet({ topUp = 0, monthly = 0 }: { topUp?: number; monthly?: number }) {
+    const uid = testUid();
+    if (monthly > 0) {
+      await creditAllowance(db, {
+        uid,
+        periodId: '2026-11',
+        allowanceNanoUsd: monthly,
+        accumulation: { validityMonths: 3, capMultiplier: 2 },
+        now: new Date('2026-11-10T12:00:00Z'),
+      });
+    }
+    await creditAllowance(db, {
+      uid,
+      periodId: '2026-12-02',
+      allowanceNanoUsd: 1_000,
+      now: NOW,
+    });
+    if (topUp > 0) await creditTopUp(db, { uid, eventId: 'evt-1', micropoints: topUp });
+    return uid;
+  }
+
+  const lotsOf = async (uid: string) =>
+    Object.fromEntries(
+      ((await readWallet(db, uid)).franchiseLots ?? []).map((lot) => [lot.id, lot.micropoints]),
+    );
+
+  it('debita a recarga e deixa a franquia do dia intacta', async () => {
+    const uid = await freeWallet({ topUp: 1_000 });
+    await reservePaidOnly(uid, 600);
+    await settle(db, settlement(uid, { now: NOW }));
+
+    expect(await readWallet(db, uid)).toMatchObject({ topupMicropoints: 600, heldMicropoints: 0 });
+    expect(await lotsOf(uid)).toEqual({ '2026-12-02': 1_000 });
+    expect((await db.doc(`users/${uid}/ledger/req-1_usage`).get()).data()).toMatchObject({
+      franchiseMicropoints: 0,
+      topupMicropoints: -400,
+    });
+  });
+
+  it('gasta o pacote que sobrou do plano pago antes da recarga, nunca a franquia do dia', async () => {
+    const uid = await freeWallet({ topUp: 1_000, monthly: 300 });
+    await reservePaidOnly(uid, 600);
+    await settle(db, settlement(uid, { now: NOW }));
+
+    expect(await lotsOf(uid)).toEqual({ '2026-11': 0, '2026-12-02': 1_000 });
+    expect((await readWallet(db, uid)).topupMicropoints).toBe(900);
+  });
+
+  it('a franquia do dia não cobre a reserva: 402 sem bloquear nada', async () => {
+    const uid = await freeWallet({ topUp: 500 });
+    await expect(reservePaidOnly(uid, 600)).rejects.toMatchObject({
+      status: 402,
+      code: 'INSUFFICIENT_BALANCE',
+    });
+    expect((await readWallet(db, uid)).heldMicropoints).toBe(0);
+  });
+
+  it('o reservado por outra mensagem não conta como saldo pago livre', async () => {
+    const uid = await freeWallet({ topUp: 1_000 });
+    await reserve(db, {
+      uid,
+      requestId: 'outra',
+      worstCaseNanoUsd: 500,
+      paidOnly: true,
+      alternatives: [],
+      now: NOW,
+    });
+    await expect(reservePaidOnly(uid, 600)).rejects.toMatchObject({ status: 402 });
+  });
+
+  it('custo acima da reserva e do saldo pago vira déficit, sem tocar a franquia do dia', async () => {
+    const uid = await freeWallet({ topUp: 600 });
+    await reservePaidOnly(uid, 600);
+    await settle(db, settlement(uid, { costNanoUsd: 700, now: NOW }));
+
+    const wallet = await readWallet(db, uid);
+    expect(wallet.topupMicropoints).toBe(0);
+    expect(await lotsOf(uid)).toEqual({ '2026-12-02': 1_000, legacy: -100 });
+    expect(await ledgerSum(db, uid)).toBe(wallet.franchiseMicropoints + wallet.topupMicropoints);
+  });
+
+  it('estorno integral devolve tudo ao saldo pago', async () => {
+    const uid = await freeWallet({ topUp: 1_000 });
+    await reservePaidOnly(uid, 600);
+    await settle(db, settlement(uid, { refund: true, now: NOW }));
+    expect((await readWallet(db, uid)).topupMicropoints).toBe(1_000);
+    expect(await lotsOf(uid)).toEqual({ '2026-12-02': 1_000 });
+  });
+});

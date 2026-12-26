@@ -280,7 +280,7 @@ export function serviceUnavailableError(): HttpError {
 }
 
 const PAUSE_MESSAGES: Record<ServicePause['scope'], string> = {
-  free: 'O plano Free atingiu o limite de uso de hoje e volta a funcionar à meia-noite (horário de Brasília).',
+  free: 'O uso grátis do plano Free atingiu o limite de hoje e volta à meia-noite (horário de Brasília).',
   all: 'O javi-chat atingiu o limite de uso de hoje e volta a funcionar à meia-noite (horário de Brasília).',
 };
 

@@ -100,9 +100,12 @@ export function formatDate(date: Date): string {
 
 /** Faixa da pausa pelo limite diário (#132), sem valor nem motivo interno. */
 export function servicePauseText({ scope }: ServicePause): string {
-  const who = scope === 'free' ? 'O plano Free' : 'O javi-chat';
+  const paused =
+    scope === 'free'
+      ? 'O uso grátis do plano Free atingiu o limite de hoje e volta'
+      : 'O javi-chat atingiu o limite de uso de hoje e volta a funcionar';
   return (
-    `${who} atingiu o limite de uso de hoje e volta a funcionar à meia-noite (horário de Brasília). ` +
+    `${paused} à meia-noite (horário de Brasília). ` +
     'Seu texto fica no campo enquanto esta página estiver aberta.'
   );
 }

@@ -48,7 +48,7 @@ import { allowsReasoning, type Tier } from '../openrouter/provider';
 import { checkInputUnitLimit } from '../safety/context-limit';
 import { inspectInput, inspectOutput, type SafetyDeps } from '../safety/guard';
 import { GENERATOR_POLICY } from '../safety/policy';
-import { requireServiceOpen } from '../spend/limits';
+import { requireServiceOpen } from './service-gate';
 import { effectiveContextTokens } from './catalog-response';
 import {
   appendUserMessage,
@@ -299,9 +299,9 @@ export function sendMessage({
     // Mesmo instante no limite do dia (#132), na franquia (baixa dos vencidos,
     // #91) e no gatilho (#92).
     const at = now();
-    // Limite global de gasto do dia (#132): antes de franquia, cota e reserva.
-    await requireServiceOpen(db, { planId, now: at });
     const plan = await readPlan(db, planId);
+    // Limite global de gasto do dia (#132): antes de franquia, cota e reserva.
+    const { paidOnly } = await requireServiceOpen(db, { uid, planId, plan, now: at });
     const model: CatalogEntry = await readModel(db, body.modelId);
     await ensureAllowance(db, uid, planId, plan, at, source);
     // Só os modelos liberados (#102): os do plano e dos inferiores ou, para o
@@ -357,6 +357,7 @@ export function sendMessage({
     const key = { uid, requestId: body.requestId };
     await reserve(db, {
       ...(freeQuota ? { freeQuota } : {}),
+      paidOnly,
       ...key,
       worstCaseNanoUsd: worstCaseNanoUsd({
         inputTokens,

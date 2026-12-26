@@ -405,10 +405,13 @@ export class ChatPage {
     if (!generation) return null;
     const free = this.dailyFreeAvailable();
     if (generation.onePerConversation && this.conversationHasImage()) {
-      return { kind: 'conversation', exhausted: !free && this.imageUnaffordable() };
+      return {
+        kind: 'conversation',
+        exhausted: generation.dailyFree === 'used' && this.imageUnaffordable(),
+      };
     }
     if (free || !this.imageUnaffordable()) return null;
-    return generation.onePerConversation ? { kind: 'free-used' } : { kind: 'balance' };
+    return generation.dailyFree === 'used' ? { kind: 'free-used' } : { kind: 'balance' };
   });
 
   protected readonly imageToggleLabel = computed(() => {

@@ -37,9 +37,12 @@ const CATALOG: CatalogResponse = {
 const HOUR = 3_600_000;
 
 const BACK =
-  'atingiu o limite de uso de hoje e volta a funcionar à meia-noite (horário de Brasília). ' +
+  'à meia-noite (horário de Brasília). ' +
   'Seu texto fica no campo enquanto esta página estiver aberta.';
-const TEXTS = { free: `O plano Free ${BACK}`, all: `O javi-chat ${BACK}` };
+const TEXTS = {
+  free: `O uso grátis do plano Free atingiu o limite de hoje e volta ${BACK}`,
+  all: `O javi-chat atingiu o limite de uso de hoje e volta a funcionar ${BACK}`,
+};
 
 function pause(scope: ServicePause['scope'], inMs = HOUR): ServicePause {
   return { scope, resumesAt: new Date(Date.now() + inMs).toISOString() };

@@ -3908,6 +3908,32 @@ describe('ChatPage: gerar imagem (#126)', () => {
     expect(text(query(notice, 'a'))).toBe('Ver recarga');
   });
 
+  it('Free com a imagem grátis pausada (#132) e sem saldo: não diz que a grátis já foi usada', async () => {
+    const { root, update } = await renderImage(
+      { ...FREE, dailyFree: null },
+      { planId: 'free', balance: 1_000_000 },
+    );
+    const button = toggle(root);
+    expect(button.getAttribute('aria-label')).toBe('Gerar imagem');
+    button.click();
+    await update();
+
+    const notice = text(query(root, '[data-testid="image-notice"]'));
+    expect(notice).toContain('Saldo insuficiente para gerar uma imagem');
+    expect(notice).not.toContain('Você já usou a imagem grátis');
+  });
+
+  it('conversa com imagem, a grátis pausada (#132) e sem saldo: não diz que a de hoje já foi usada', async () => {
+    const page = await renderImage({ ...FREE, dailyFree: null }, { planId: 'free', balance: 0 });
+    await openWithImage(page);
+    toggle(page.root).click();
+    await page.update();
+
+    const notice = text(query(page.root, '[data-testid="image-notice"]'));
+    expect(notice).toContain('No plano Free, cada conversa gera uma imagem.');
+    expect(notice).not.toContain('a de hoje já foi usada');
+  });
+
   it('saldo que cai a zero com o modo ligado aparece como "saldo 0 pts" (zero é dado)', async () => {
     const { root, update, data } = await renderImage(PAID);
     toggle(root).click();

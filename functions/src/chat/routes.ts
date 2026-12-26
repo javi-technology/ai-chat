@@ -14,6 +14,7 @@ import { ensureAllowance } from './allowance';
 import { resolveActiveModels } from './active-models';
 import { buildCatalog } from './catalog-response';
 import { readServicePause } from '../spend/limits';
+import { resolveServiceGate } from './service-gate';
 import { sendMessage, type SendMessageDeps } from './send-message';
 import { deleteConversation, renameConversation } from './conversations';
 import { generateImage } from './generate-image';
@@ -74,7 +75,7 @@ export function chatRoutes({
     const plan = await readPlan(db, planId);
     // A franquia entra antes de a tela ler o saldo, não só no primeiro envio.
     await ensureAllowance(db, uid, planId, plan, now(), source);
-    const [models, { pointsPerUsd }, wallet, pause] = await Promise.all([
+    const [models, { pointsPerUsd }, wallet, planPause] = await Promise.all([
       listModels(db),
       db.runTransaction((tx) => readCurrentConversionRate(tx, db), { readOnly: true }),
       readWallet(db, uid),
@@ -82,17 +83,19 @@ export function chatRoutes({
     ]);
     const at = now();
     // Mesma carteira e mesmo instante no saldo da tela (#91) e no gatilho (#92).
-    const active = await resolveActiveModels(db, {
+    const catalog = { models, pointsPerUsd, wallet };
+    const active = await resolveActiveModels(db, { uid, planId, plan, now: at, catalog });
+    // Limite do dia (#132): no nível 1, o Free com saldo pago não está em pausa.
+    const { pause, paidOnly } = await resolveServiceGate(db, planPause, {
       uid,
-      planId,
       plan,
       now: at,
-      catalog: { models, pointsPerUsd, wallet },
+      catalog,
     });
     const balance = summarizeBalance(wallet, at.getTime());
     // Geração de imagem (#126): o mesmo catálogo já lido, e a grátis do dia no Free.
     const imageModel = asImageModel(models.find((model) => model.id === imageModelId));
-    const dailyFree = planId === 'free' ? await dailyFreeState(db, uid, at) : 'used';
+    const dailyFree = planId === 'free' && !paidOnly ? await dailyFreeState(db, uid, at) : null;
     res.json({
       ...buildCatalog(planId, plan, models, pointsPerUsd, active, balance),
       imageGeneration: imageGenerationCatalog(imageModel, pointsPerUsd, planId, dailyFree),

@@ -1,13 +1,7 @@
 import { logger } from 'firebase-functions';
-import { HttpError } from '../errors';
 import { testDb } from '../testing/firestore';
 import { clearSpend, seedSpend, spendOf } from '../testing/spend';
-import {
-  DEFAULT_SPEND_LIMITS,
-  readServicePause,
-  readSpendLimits,
-  requireServiceOpen,
-} from './limits';
+import { DEFAULT_SPEND_LIMITS, readServicePause, readSpendLimits } from './limits';
 
 const db = testDb();
 // 15h em Brasília; dia só deste arquivo.
@@ -177,36 +171,4 @@ describe('avisos de gasto', () => {
     await Promise.all([pauseFor('pro'), pauseFor('pro'), pauseFor('pro')]);
     expect(alertsOf(warn)).toHaveLength(1);
   }, 15_000);
-});
-
-describe('requireServiceOpen', () => {
-  beforeEach(() => {
-    vi.spyOn(logger, 'warn').mockImplementation(() => undefined);
-    vi.spyOn(logger, 'error').mockImplementation(() => undefined);
-  });
-
-  const attempt = (planId: 'free' | 'pro') =>
-    requireServiceOpen(db, { planId, now: NOW }).then(
-      () => null,
-      (error: unknown) => error,
-    );
-
-  it('no nível 1, recusa o Free e deixa o plano pago passar', async () => {
-    await seedSpend(db, NOW, 10 * USD);
-    expect(await attempt('pro')).toBeNull();
-    const error = await attempt('free');
-    expect(error).toBeInstanceOf(HttpError);
-    expect(error).toMatchObject({
-      status: 429,
-      code: 'SERVICE_PAUSED',
-      details: { scope: 'free', resumesAt: RESETS_AT, retryAfterSeconds: 9 * 3600 },
-    });
-  });
-
-  it('a mensagem diz quando volta e não fala de dinheiro', async () => {
-    await seedSpend(db, NOW, 30 * USD);
-    const { message } = (await attempt('pro')) as HttpError;
-    expect(message).toContain('volta a funcionar à meia-noite (horário de Brasília)');
-    expect(message).not.toMatch(/US\$|gasto|OpenRouter|saldo/i);
-  });
 });

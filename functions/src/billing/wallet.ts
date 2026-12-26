@@ -117,6 +117,26 @@ export function availableBalance(wallet: Wallet): number {
   return wallet.franchiseMicropoints + wallet.topupMicropoints - wallet.heldMicropoints;
 }
 
+/**
+ * Pacote da franquia grátis do Free. O `legacy` entra: em conta Free, o saldo
+ * sem validade é franquia de antes da #91 (ver `creditAllowance`).
+ */
+export function isFreeAllowanceLot({ kind }: Pick<FranchiseLot, 'kind'>): boolean {
+  return kind !== 'monthly';
+}
+
+/**
+ * Saldo pago livre de uma conta Free (#132): recarga e pacotes que sobraram de
+ * um plano pago, sem a franquia grátis. Todo o reservado e o déficit contam
+ * contra ele, o que é conservador.
+ */
+export function paidBalance(wallet: Wallet): number {
+  const lots = walletLots(wallet).map((lot) =>
+    isFreeAllowanceLot(lot) ? { ...lot, micropoints: Math.min(lot.micropoints, 0) } : lot,
+  );
+  return availableBalance(withLots(wallet, lots));
+}
+
 /** Saldo da cota do Free (só para modelos do Free). */
 export function freeQuotaBalance(wallet: Wallet): number {
   return wallet.freeQuotaMicropoints ?? 0;

@@ -55,7 +55,7 @@ async function readLowerPlan(db: Firestore, planId: PlanId): Promise<Plan | null
 }
 
 /** Modelos dos planos por marca, sem repetir o mesmo modelo dentro dela. */
-function modelsOf(plans: readonly Plan[]): ActiveModel[] {
+export function planModels(plans: readonly Plan[]): ActiveModel[] {
   return BRANDS.flatMap((brand) => {
     const ids = plans.map((plan) => plan.models[brand]).filter((id) => id !== undefined);
     return [...new Set(ids)].map((id) => ({ brand, id }));
@@ -88,9 +88,9 @@ export async function resolveActiveModels(
     catalog?: { models: readonly CatalogEntry[]; pointsPerUsd: number; wallet: Wallet };
   },
 ): Promise<ActiveModels> {
-  if (planId === 'free') return { mode: 'plan', models: modelsOf([plan]) };
+  if (planId === 'free') return { mode: 'plan', models: planModels([plan]) };
   const lower = await Promise.all(LOWER_PLANS[planId].map((id) => readLowerPlan(db, id)));
-  const models = modelsOf([plan, ...lower.filter((item) => item !== null)]);
+  const models = planModels([plan, ...lower.filter((item) => item !== null)]);
   // O Free é sempre o último dos inferiores.
   const free = lower.at(-1) ?? null;
   if (free === null) return { mode: 'unknown', models };
@@ -107,7 +107,7 @@ export async function resolveActiveModels(
   ]);
   const minimum = minimumMessageMicropoints(entries, models, plan.maxTokens, pointsPerUsd);
   if (minimum !== null && paidAvailableMicropoints(wallet, now) < minimum) {
-    return { mode: 'free_quota', models: modelsOf([free]), free };
+    return { mode: 'free_quota', models: planModels([free]), free };
   }
   return { mode: 'plan', models };
 }
@@ -130,7 +130,7 @@ const MINIMUM_INPUT_TOKENS = estimateContextTokens(['.']);
  * Pior caso da menor mensagem no mais barato dos modelos, com o `max_tokens`
  * dado, em micropontos; `null` sem modelo visível.
  */
-function minimumMessageMicropoints(
+export function minimumMessageMicropoints(
   entries: readonly CatalogEntry[],
   models: readonly ActiveModel[],
   maxTokens: number,

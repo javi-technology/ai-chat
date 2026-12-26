@@ -6,7 +6,13 @@ import {
   tooManyStreamsError,
   planUnavailableError,
 } from '../errors';
-import { writeWallet, readWalletInTransaction, availableBalance, freeQuotaBalance } from './wallet';
+import {
+  writeWallet,
+  readWalletInTransaction,
+  availableBalance,
+  freeQuotaBalance,
+  paidBalance,
+} from './wallet';
 import { nanoUsdToMicropoints } from './conversion';
 import { readCurrentConversionRate } from './conversion-rate';
 import { applyExpirations } from './expiration';
@@ -40,6 +46,11 @@ export interface Reservation {
    * sem o campo (anterior à cota) nunca toca a cota.
    */
   freeQuotaAllowed?: boolean;
+  /**
+   * Conta Free atendida no nível 1 do limite diário (#132): o acerto só debita
+   * saldo pago, nunca a franquia grátis. Ausente fora desse caso.
+   */
+  paidOnly?: boolean;
   /**
    * Pior caso somado ao gasto global do dia enquanto o custo real não chega
    * (#132); o acerto o troca pelo custo real. Ausente fora de `pending_cost`.
@@ -116,6 +127,8 @@ export interface ReservationInput {
      */
     eligibilityUnknown?: boolean;
   };
+  /** Só o saldo pago cobre e paga a mensagem, sem a franquia grátis (#132). */
+  paidOnly?: boolean;
   /** Recarga à venda (`BILLING_ENABLED`, #10): o `402` avisa que ela existe. */
   topupAvailable?: boolean;
   now: Date;
@@ -207,7 +220,8 @@ async function reserveInTransaction(db: Firestore, input: ReservationInput): Pro
     const worstCase = nanoUsdToMicropoints(input.worstCaseNanoUsd, rate.pointsPerUsd);
     // A cota do Free só entra para modelo do Free: modelo de fora dele usa só
     // o saldo pago, com ou sem marca e em qualquer dia.
-    const paid = availableBalance(wallet);
+    const paidOnly = input.paidOnly === true;
+    const paid = paidOnly ? paidBalance(wallet) : availableBalance(wallet);
     const quota = Math.max(freeQuotaBalance(wallet), 0);
     const freeQuotaAllowed = input.freeQuota?.modelAllowed === true;
     if (worstCase > paid + (freeQuotaAllowed ? quota : 0)) {
@@ -225,6 +239,7 @@ async function reserveInTransaction(db: Firestore, input: ReservationInput): Pro
       generationId: null,
       deliveredText: null,
       freeQuotaAllowed,
+      ...(paidOnly ? { paidOnly } : {}),
       attempts: 0,
       expiresAt: Timestamp.fromMillis(now.getTime() + CHAT_TIMEOUT_MS + EXPIRATION_MARGIN_MS),
     };

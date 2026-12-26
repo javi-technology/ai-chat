@@ -9,12 +9,27 @@ O dia é o de Brasília. Os dois limites renovam à meia-noite.
 
 | Nível | Gasto do dia | O que para                                                                               |
 | ----- | ------------ | ---------------------------------------------------------------------------------------- |
-| 1     | US$ 10       | o plano Free inteiro: texto e imagem, com a grátis do dia. Os planos pagos seguem iguais |
+| 1 | US$ 10 | o uso grátis do Free: a franquia do dia e a imagem grátis. O saldo pago segue, em qualquer plano |
 | 2     | US$ 30       | todos os planos                                                                          |
 
-O texto e a imagem dos planos pagos continuam até o nível 2. Vale o plano do
-usuário: assinante que zerou o saldo e usa a cota diária do Free conta como
-plano pago, e conta do plano Free com recarga conta como Free.
+O texto e a imagem dos planos pagos continuam até o nível 2.
+
+No nível 1, a conta do plano Free depende do saldo pago, que é a recarga mais os
+pacotes que sobraram de um plano pago:
+
+- **Com saldo pago**, ela é atendida até o nível 2 e paga só com ele. A franquia
+  do dia não é usada, nem para completar, e toda imagem é cobrada: a grátis do
+  dia fica guardada. Quando o saldo pago não cobre a mensagem, a resposta é o
+  `402` de saldo insuficiente.
+- **Sem saldo pago**, ela para até a meia-noite. Um resto que não paga nem a
+  menor mensagem no modelo mais barato do Free conta como sem saldo.
+
+A reserva feita assim leva a marca `paidOnly`, e o acerto a respeita também
+quando o custo só chega na reconciliação. A tela mostra o saldo total, que pode
+incluir a franquia do dia parada.
+
+O assinante que zerou o saldo e usa a cota diária do Free conta como plano pago
+e segue até o nível 2.
 
 ## Configuração (`config/spendLimits`)
 
