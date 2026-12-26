@@ -25,6 +25,16 @@ describe('chatCompletionBody', () => {
     });
   });
 
+  it('leva as alternativas em models, depois do modelo pedido (#131)', () => {
+    const input = { model: 'm', tier: 'basic' as const, maxTokens: 10, messages: [] };
+    expect(chatCompletionBody({ ...input, fallbacks: ['a', 'b'] })).toMatchObject({
+      model: 'm',
+      models: ['a', 'b'],
+      provider: { zdr: true, data_collection: 'deny' },
+    });
+    expect(chatCompletionBody({ ...input, fallbacks: [] })).not.toHaveProperty('models');
+  });
+
   it('mensagem com imagem vira content multimodal (texto + image_url) da OpenRouter (#83)', () => {
     const image = 'data:image/jpeg;base64,/9j/4AAQ';
     const body = chatCompletionBody({

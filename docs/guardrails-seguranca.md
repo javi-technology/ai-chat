@@ -212,6 +212,9 @@ Erros do envio (#104), sempre com `requestId`:
 | Evento | Quando | Campos |
 | --- | --- | --- |
 | `openrouter.upstream_error` | a OpenRouter recusou (`phase: 'open'`) ou mandou erro no SSE (`phase: 'stream'`) | `phase`, `status` (HTTP), `model`, `provider`, `errorCode`, `errorType` |
+| `openrouter.in_flight_budget` (nível `warn`, #131) | `402` do orçamento em voo da conta da OpenRouter: passageiro, com saldo; o usuário recebe `SERVICE_BUSY` e o `openrouter.out_of_credits` não é gravado | `requestId`, `status` |
+| `openrouter.fallback_used` (nível `info`, #131) | outro modelo respondeu no lugar do escolhido | `model`, `servedModel` |
+| `openrouter.served_model_unrecognized` (#131) | a resposta veio de um modelo que não foi mandado; a tela não avisa troca | `model`, `servedModel` |
 | `openrouter.network_error` | falha de rede ao abrir | `model`, `errorName`, `errorCode` |
 | `chat.open_failed` | outra falha entre a reserva e o início do stream | `errorName`, `errorCode` |
 | `chat.stream_failed` | a leitura do stream quebrou sem o cliente sair | `errorName`, `errorCode` |

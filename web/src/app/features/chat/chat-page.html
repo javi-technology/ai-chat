@@ -322,6 +322,15 @@
                 [prompt]="promptBefore(messageIndex)"
               />
             }
+            <!-- Outro modelo respondeu (#131): antes do texto; quem anuncia é o log. -->
+            @if (message.fallback; as fallback) {
+              <p
+                data-testid="fallback-notice"
+                class="mb-3 rounded-lg border border-border-subtle bg-surface-raised px-3 py-2 text-sm text-text-muted"
+              >
+                {{ fallbackNotice(fallback) }}
+              </p>
+            }
             <!-- Só a resposta do assistente vira Markdown; o texto do usuário fica literal. -->
             @if (message.content !== '') {
               @if (message.role === 'user') {
@@ -376,6 +385,14 @@
             }
           } @else if (showPendingReply() && (reply.text !== '' || sending())) {
             <article class="max-w-full min-w-0 px-1 leading-relaxed [overflow-wrap:anywhere]">
+              @if (reply.fallback; as fallback) {
+                <p
+                  data-testid="fallback-notice"
+                  class="mb-3 rounded-lg border border-border-subtle bg-surface-raised px-3 py-2 text-sm text-text-muted"
+                >
+                  {{ fallbackNotice(fallback) }}
+                </p>
+              }
               @if (reply.text !== '') {
                 <app-markdown-view data-testid="message-text" [text]="reply.text" />
               }

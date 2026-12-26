@@ -49,6 +49,8 @@ function toWireMessage({ role, content, images = [] }: ChatMessage): WireMessage
 export interface ChatCompletionInput {
   /** Slug do modelo na OpenRouter. */
   model: string;
+  /** Slugs dos modelos reserva, em ordem de tentativa (#131). */
+  fallbacks?: readonly string[];
   tier: Tier;
   /** `max_tokens` do plano; inclui os tokens de raciocínio. */
   maxTokens: number;
@@ -61,11 +63,20 @@ export interface ChatCompletionInput {
  * que cancelam no abort (bloco 1). Os slugs foram conferidos contra
  * `GET /api/v1/providers` em 2026-12-03 (inclusive `xai`). Em Básico e
  * Padrão o raciocínio vai desligado (bloco 1). Mensagem com imagem vira
- * `content` multimodal (#83).
+ * `content` multimodal (#83). Com `fallbacks`, a OpenRouter tenta `model` e
+ * depois os de `models`, em ordem, quando ele falha (#131); `provider` e o
+ * `max_tokens` valem para todos.
  */
-export function chatCompletionBody({ model, tier, maxTokens, messages }: ChatCompletionInput) {
+export function chatCompletionBody({
+  model,
+  fallbacks = [],
+  tier,
+  maxTokens,
+  messages,
+}: ChatCompletionInput) {
   return {
     model,
+    ...(fallbacks.length > 0 ? { models: [...fallbacks] } : {}),
     messages: messages.map(toWireMessage),
     stream: true,
     max_tokens: maxTokens,

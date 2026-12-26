@@ -1,4 +1,4 @@
-import type { CatalogModel } from '@ai-chat/shared';
+import { BRAND_LABELS, type CatalogModel, type ModelFallback } from '@ai-chat/shared';
 import { ApiRequestError } from '../../core/api/account-api';
 
 const MICROPOINTS_PER_POINT = 1_000_000;
@@ -96,6 +96,13 @@ const SAO_PAULO_DATE = new Intl.DateTimeFormat('pt-BR', {
 /** Data `dd/mm/aaaa` em America/Sao_Paulo (validade dos pacotes, #91). */
 export function formatDate(date: Date): string {
   return SAO_PAULO_DATE.format(date);
+}
+
+/** Aviso de que outro modelo respondeu no lugar do escolhido (#131), só pela marca. */
+export function fallbackNotice({ requested, served }: ModelFallback): string {
+  const chosen = BRAND_LABELS[requested];
+  const answer = served === requested ? `de outro modelo ${chosen}` : `do ${BRAND_LABELS[served]}`;
+  return `O modelo que você escolheu (${chosen}) não respondeu. Esta resposta é ${answer}, e o custo é o dele.`;
 }
 
 const UNAVAILABLE = 'O chat está indisponível no momento. Tente de novo em alguns minutos.';

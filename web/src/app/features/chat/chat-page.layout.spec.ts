@@ -228,6 +228,27 @@ describe.each(VIEWPORTS)('chat em $width px', (viewport) => {
     });
   });
 
+  it.each(THEMES)(
+    'aviso de outro modelo cabe na largura e tem contraste AA, no tema %s (#131)',
+    async (theme) => {
+      await useTheme(theme);
+      const { root, update, data } = await render();
+      buttonByText(root, LONG_TITLE).click();
+      await update();
+      required(data.messages$.get('c1')).next([
+        message('u1', 'user', 'Oi'),
+        { ...message('a1', 'assistant', 'Olá'), fallback: { requested: 'gpt', served: 'gpt' } },
+      ]);
+      await update();
+
+      const notice = query(root, '[data-testid="fallback-notice"]');
+      expectNoHorizontalOverflow({ aviso: notice });
+      expectInsideViewport({ aviso: notice });
+      const { color, backgroundColor } = getComputedStyle(notice);
+      expect(contrastRatio(color, backgroundColor), 'contraste').toBeGreaterThanOrEqual(4.5);
+    },
+  );
+
   it('seletor de modelos aberto cabe inteiro na largura', async () => {
     const { root, update } = await render();
     query(root, '[role="combobox"]').click();
