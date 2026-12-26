@@ -14,7 +14,7 @@ aplicado pelo repositório. As decisões estão no bloco 8 das
 | --- | --- | --- | --- |
 | Alerta de saldo | US$ 50, por e-mail | OpenRouter, Notifications | a configurar |
 | Recarga automática | ligada, junto com o limite diário | OpenRouter, Credits | a configurar, depois da #132 |
-| Limite diário, nível 1 | US$ 10: param o plano Free e a geração de imagem, inclusive a paga; o texto dos planos pagos continua | nosso sistema | em desenvolvimento (#132) |
+| Limite diário, nível 1 | US$ 10: param só o plano Free e a imagem grátis; a imagem paga e o texto dos planos pagos continuam | nosso sistema | em desenvolvimento (#132) |
 | Limite diário, nível 2 | US$ 30: param todos | nosso sistema | em desenvolvimento (#132) |
 | Limite da chave principal | US$ 40 por dia | OpenRouter, API Keys | a configurar, depois do PR #129 |
 | Limite da chave do classificador | US$ 10 por dia (#57) | OpenRouter, API Keys | ver [guardrails](guardrails-seguranca.md) |
@@ -127,8 +127,8 @@ O limite da chave esgotado segue os mesmos caminhos:
 Os limites diários do nosso sistema (#132) ainda não estão no ar; o `code`, o
 status e o log serão definidos lá. Os dois renovam à meia-noite de Brasília:
 
-- **Nível 1, US$ 10:** param o plano Free e a geração de imagem, inclusive a
-  paga; o texto dos planos pagos continua.
+- **Nível 1, US$ 10:** param só o plano Free e a imagem grátis; a imagem paga
+  e o texto dos planos pagos continuam.
 - **Nível 2, US$ 30:** param todos.
 
 Nos erros 5xx, a API manda um texto genérico e a interface escolhe o seu pelo

@@ -188,7 +188,7 @@ Procedimento e configuração em [`operacao-saldo-openrouter.md`](operacao-saldo
 - [ ] Mudança de preço dos modelos: como repassar sem quebrar a margem.
   - **Decisão:**
 - [x] Limite de gasto diário global, como freio de emergência.
-  - **Decisão (#132, em desenvolvimento):** dois níveis por dia. Em **US$ 10** param o plano Free e a geração de imagem, inclusive a paga; o texto dos planos pagos continua. Em **US$ 30** param todos.
+  - **Decisão (#132, em desenvolvimento):** dois níveis por dia. Em **US$ 10** param só o plano Free e a imagem grátis; a imagem paga e o texto dos planos pagos continuam. Em **US$ 30** param todos.
   - **Decisão (#133, chave):** limite de **US$ 40 por dia** na chave principal da OpenRouter, como última barreira. Só depois do merge e do deploy do PR #129, que separa o limite de gasto da moderação.
 
 ## 9. Jurídico
