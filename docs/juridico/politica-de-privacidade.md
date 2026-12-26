@@ -33,6 +33,9 @@ contato ou entidade é presumido neste texto.
 | Ledger de consumo, reservas e acertos                                                                    | Apurar consumo, auditar saldo e tratar disputas                                           | Módulo de billing e Firestore; sem texto de conversa, mas com identificadores, modelo, tokens, valores e datas                                                                                                                    |
 | Mensagens e respostas marcadas pela verificação automática de segurança                                  | Verificar, antes da entrega, se o pedido ou a resposta violam a política de uso aceitável | Classificador `openai/gpt-oss-safeguard-20b`, acessado pela OpenRouter e executado no Amazon Bedrock, na região us-east-2 (EUA). A chamada só aceita um endpoint de retenção zero e não passa para outro provedor se esse falhar. |
 
+Os registros de custo (ledger, reservas, verificação de segurança e imagem
+grátis do dia) também guardam o plano da conta no momento do uso.
+
 O histórico pode ser reenviado como contexto em novas mensagens. Respostas
 parciais não vazias (bloco 1) só aparecem no histórico anterior à verificação
 automática de segurança (§ 6): desde ela, uma resposta interrompida é gravada
