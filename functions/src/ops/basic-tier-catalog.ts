@@ -1,4 +1,7 @@
 import type { DocumentSnapshot, Firestore } from 'firebase-admin/firestore';
+import type { z } from 'zod';
+import type { Tier } from '../../../shared/src/catalog-keys.ts';
+import { modelSchema, planSchema } from '../catalog/schemas.ts';
 
 type Fields = Record<string, unknown>;
 
@@ -9,17 +12,22 @@ const GEMINI_PATH = `models/${GEMINI_ID}`;
 const LUNA_PATH = `models/${LUNA_ID}`;
 const PLUS_PATH = 'plans/plus';
 
+/**
+ * Faixa do GPT-6 Luna: ponto único, usado também pelo seed do emulador. Custa
+ * 350 µUSD por mensagem típica, abaixo do teto de 1.000 da básica (bloco 3).
+ */
+export const LUNA_TIER: Tier = 'basic';
+
 /** Campos editoriais do Luna: a `sincronizarModelos` nunca os muda. */
 const LUNA_EDITORIAL: Fields & { openrouterId: string } = {
   openrouterId: 'openai/gpt-6-luna',
   name: 'GPT-6 Luna',
-  // 350 µUSD por mensagem típica, abaixo do teto de 1.000 da faixa (bloco 3).
-  tier: 'basic',
+  tier: LUNA_TIER,
 };
 
 /**
  * Campos do Luna que a `sincronizarModelos` mantém, conferidos em
- * GET /api/v1/models: só são gravados quando faltam no documento.
+ * GET /api/v1/models: só são gravados na criação do documento.
  */
 const LUNA_SYNCED: Fields = {
   contextTokens: 1_050_000,
@@ -50,11 +58,38 @@ export interface CatalogChange {
  * Mudanças da #146: o Gemini 3.1 Flash Lite passa para a faixa `basic` (reserva
  * no Free, #131) e o GPT-6 Luna entra no Plus no lugar do GPT-4.1 Mini, que a
  * OpenRouter desativa em 14/01/2027. Lança se o estado não for o anterior nem o
- * posterior à troca; já aplicada, devolve lista vazia.
+ * posterior à troca, ou se algum documento, no estado final, não puder ser lido
+ * pelo schema do catálogo; já aplicada, devolve lista vazia.
  */
 export function catalogChanges({ gemini, luna, plus, lunaIds }: CatalogState): CatalogChange[] {
-  const changes = [geminiChange(gemini), lunaChange(luna, lunaIds), plusChange(plus, luna)];
-  return changes.filter((change) => change !== null);
+  const geminiUpdate = geminiChange(gemini);
+  const lunaUpdate = lunaChange(luna, lunaIds);
+  const plusUpdate = plusChange(plus, luna);
+  // Também sem mudança: um documento ilegível não pode passar por "já atualizado".
+  requireReadable(GEMINI_PATH, modelSchema, finalState(gemini, geminiUpdate));
+  requireReadable(LUNA_PATH, modelSchema, finalState(luna, lunaUpdate));
+  requireReadable(PLUS_PATH, planSchema, finalState(plus, plusUpdate));
+  return [geminiUpdate, lunaUpdate, plusUpdate].filter((change) => change !== null);
+}
+
+/** Documento como ficaria depois da gravação (campos com caminho pontuado). */
+function finalState(current: Fields | undefined, change: CatalogChange | null): Fields {
+  const final = structuredClone(current ?? {});
+  for (const [path, value] of Object.entries(change?.fields ?? {})) {
+    const keys = path.split('.');
+    const last = keys.pop() ?? path;
+    const parent = keys.reduce((node, key) => node[key] as Fields, final);
+    parent[last] = value;
+  }
+  return final;
+}
+
+/** Recusa documento que o app não conseguiria ler, com os campos inválidos. */
+function requireReadable(path: string, schema: z.ZodType, data: Fields): void {
+  const parsed = schema.safeParse(data);
+  if (parsed.success) return;
+  const issues = parsed.error.issues.map((issue) => `${issue.path.join('.')} (${issue.message})`);
+  throw new Error(`${path} ilegível pelo catálogo: ${issues.join('; ')}.`);
 }
 
 /** `Array.isArray` sem o `any[]`. */
@@ -87,21 +122,17 @@ function lunaChange(model: Fields | undefined, lunaIds: readonly string[]): Cata
     };
   }
 
-  const missing = Object.entries(LUNA_SYNCED).filter(([field]) => model[field] === undefined);
-  requireUsable(
-    LUNA_PATH,
-    { ...model, ...Object.fromEntries(missing) },
-    LUNA_EDITORIAL.openrouterId,
-  );
+  requireUsable(LUNA_PATH, model, LUNA_EDITORIAL.openrouterId);
+  // Só corrige documento já legível: preço ou contexto ausente não é suposto.
+  requireReadable(LUNA_PATH, modelSchema, model);
   const edited = Object.entries(LUNA_EDITORIAL).filter(([field, value]) => model[field] !== value);
-  const fields = Object.fromEntries([...edited, ...missing]);
-  if (Object.keys(fields).length === 0) return null;
-  const from = Object.fromEntries(
-    Object.keys(fields)
-      .filter((field) => model[field] !== undefined)
-      .map((field) => [field, model[field]]),
-  );
-  return { path: LUNA_PATH, kind: 'update', from, fields };
+  if (edited.length === 0) return null;
+  return {
+    path: LUNA_PATH,
+    kind: 'update',
+    from: Object.fromEntries(edited.map(([field]) => [field, model[field]])),
+    fields: Object.fromEntries(edited),
+  };
 }
 
 function plusChange(plan: Fields | undefined, luna: Fields | undefined): CatalogChange | null {
@@ -133,16 +164,6 @@ function requireUsable(path: string, model: Fields, openrouterId: string): void 
     throw new Error(`${path} não aponta para ${openrouterId}.`);
   }
   if (model['hidden'] === true) throw new Error(`${path} está oculto.`);
-  const context = model['contextTokens'];
-  if (!Number.isInteger(context) || (context as number) <= 0) {
-    throw new Error(`${path} está com contextTokens inválido: ${show(context)}.`);
-  }
-  for (const field of ['promptNanoUsdPerMTokens', 'completionNanoUsdPerMTokens']) {
-    const price = model[field];
-    if (!Number.isInteger(price) || (price as number) < 0) {
-      throw new Error(`${path} está com ${field} inválido: ${show(price)}.`);
-    }
-  }
   const modalities = model['inputModalities'];
   if (!isList(modalities) || !modalities.includes('image')) {
     throw new Error(`${path} não aceita imagem.`);

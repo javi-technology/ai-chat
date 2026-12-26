@@ -1,4 +1,5 @@
 import type { Firestore } from 'firebase-admin/firestore';
+import { LUNA_TIER } from '../ops/basic-tier-catalog.ts';
 
 /**
  * Documentos que a operação cria em produção, com valores **só para
@@ -92,7 +93,7 @@ const DOCUMENTS: Readonly<Record<string, Record<string, unknown>>> = {
   'models/gpt-6-luna': {
     openrouterId: 'openai/gpt-6-luna',
     name: 'GPT-6 Luna',
-    tier: 'basic',
+    tier: LUNA_TIER,
     contextTokens: 1_050_000,
     promptNanoUsdPerMTokens: 100_000_000,
     completionNanoUsdPerMTokens: 500_000_000,

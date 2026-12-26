@@ -1,50 +1,10 @@
 import type { DocumentSnapshot, Firestore } from 'firebase-admin/firestore';
 import { logger } from 'firebase-functions';
-import { z } from 'zod';
-import {
-  brandSchema,
-  PLAN_DEFINITIONS,
-  planAccumulationSchema,
-  tierSchema,
-  type PlanAccumulation,
-  type PlanId,
-} from '@ai-chat/shared';
+import type { z } from 'zod';
+import { PLAN_DEFINITIONS, type PlanAccumulation, type PlanId } from '@ai-chat/shared';
 import { worstCaseNanoUsd, type ModelPrice } from '../billing/worst-case';
 import { modelUnavailableError, planUnavailableError } from '../errors';
-
-const positiveInt = z.number().int().positive();
-const nonNegativeInt = z.number().int().nonnegative();
-
-/**
- * `plans/{planId}` (bloco 3), criado na operação: os valores (`max_tokens`,
- * contexto, franquia) e os modelos do plano ficam no documento, não no código.
- * O campo antigo `tiers` é ignorado (#92). Rótulo, preços de exibição e acúmulo
- * (#91, #10) vêm de `PLAN_DEFINITIONS` quando o documento não os traz.
- */
-const planSchema = z.object({
-  maxTokens: positiveInt,
-  contextTokens: positiveInt,
-  /** Franquia do período em US$ de inferência (diária no Free, mensal nos pagos). */
-  allowanceNanoUsd: nonNegativeInt,
-  /**
-   * Modelos do plano (#92): no máximo um por marca, pelo id do `models/{id}`.
-   * É o que o seletor mostra e o que o envio aceita.
-   */
-  models: z
-    .partialRecord(brandSchema, z.string().min(1))
-    .refine((models) => Object.keys(models).length > 0),
-  label: z.string().min(1).optional(),
-  priceBrlCents: nonNegativeInt.optional(),
-  annualPriceBrlCents: nonNegativeInt.optional(),
-  accumulation: planAccumulationSchema.nullable().optional(),
-  /**
-   * Preços cadastrados na Stripe por intervalo (#10), criados na operação.
-   * Sem o do intervalo pedido, o checkout falha fechado.
-   */
-  stripePriceIds: z
-    .object({ month: z.string().min(1).optional(), year: z.string().min(1).optional() })
-    .optional(),
-});
+import { modelSchema, planSchema } from './schemas';
 
 export type Plan = Omit<
   z.infer<typeof planSchema>,
@@ -58,36 +18,6 @@ export type Plan = Omit<
   /** Validade e teto dos pacotes mensais; `null` sem acúmulo (Free). */
   accumulation: PlanAccumulation | null;
 };
-
-const priceSchema = z.object({
-  promptNanoUsdPerMTokens: nonNegativeInt,
-  completionNanoUsdPerMTokens: nonNegativeInt,
-});
-
-/**
- * `models/{id}` (bloco 3): criado e curado na operação; preço, contexto e
- * modalidades atualizados pela `sincronizarModelos` (#86, `catalog/sync.ts`).
- */
-const modelSchema = priceSchema.extend({
-  /** Slug da OpenRouter (ex.: `openai/gpt-4o-mini`); o id do documento não aceita `/`. */
-  openrouterId: z.string().min(1),
-  name: z.string().min(1),
-  tier: tierSchema,
-  contextTokens: positiveInt,
-  overrides: z.array(priceSchema.extend({ minPromptTokens: nonNegativeInt })).optional(),
-  hidden: z.boolean().optional(),
-  /**
-   * Modalidades de entrada (cópia de `architecture.input_modalities` da
-   * OpenRouter), criado na operação (#83). Ausente: só texto.
-   */
-  inputModalities: z.array(z.string().min(1)).optional(),
-  /** Preço por imagem de entrada (`pricing.image` da OpenRouter), quando o modelo cobra (#83). */
-  imageNanoUsdPerImage: nonNegativeInt.optional(),
-  /** Modalidades de saída (`architecture.output_modalities`, #126). Ausente: só texto. */
-  outputModalities: z.array(z.string().min(1)).optional(),
-  /** Preço por milhão de tokens de saída de imagem (`pricing.image_output`, #126). */
-  imageOutputNanoUsdPerMTokens: nonNegativeInt.optional(),
-});
 
 export type CatalogEntry = z.infer<typeof modelSchema> & { id: string };
 

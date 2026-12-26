@@ -45,12 +45,22 @@ function plusModels(gpt: unknown = 'gpt-4-1-mini') {
   return { claude: 'claude-haiku-5-5', gpt, gemini: 'gemini-3-1-flash-lite' };
 }
 
+function plusPlan(gpt?: unknown, overrides: Record<string, unknown> = {}) {
+  return {
+    maxTokens: 2048,
+    contextTokens: 16_000,
+    allowanceNanoUsd: 1_750_087_505,
+    models: plusModels(gpt),
+    ...overrides,
+  };
+}
+
 /** Estado anterior à #146, como a operação o gravou em produção. */
 function before(overrides: Partial<CatalogState> = {}): CatalogState {
   return {
     gemini: gemini(),
     luna: undefined,
-    plus: { maxTokens: 2048, models: plusModels() },
+    plus: plusPlan(),
     lunaIds: [],
     ...overrides,
   };
@@ -60,7 +70,7 @@ function after(luna: Record<string, unknown> = LUNA_FIELDS): CatalogState {
   return {
     gemini: gemini({ tier: 'basic' }),
     luna,
-    plus: { maxTokens: 2048, models: plusModels('gpt-6-luna') },
+    plus: plusPlan('gpt-6-luna'),
     lunaIds: ['gpt-6-luna'],
   };
 }
@@ -83,10 +93,10 @@ describe('catalogChanges (#146)', () => {
     expect(catalogChanges(after())).toEqual([]);
   });
 
-  it('completa o Luna existente sem desfazer o que a sincronizarModelos gravou', () => {
+  it('corrige nome e faixa do Luna existente sem desfazer o que a sincronizarModelos gravou', () => {
     const luna = {
       ...LUNA_FIELDS,
-      contextTokens: undefined,
+      name: 'Luna',
       tier: 'standard',
       promptNanoUsdPerMTokens: 120_000_000,
     };
@@ -95,10 +105,16 @@ describe('catalogChanges (#146)', () => {
       {
         path: LUNA,
         kind: 'update',
-        from: { tier: 'standard' },
-        fields: { tier: 'basic', contextTokens: 1_050_000 },
+        from: { name: 'Luna', tier: 'standard' },
+        fields: { name: 'GPT-6 Luna', tier: 'basic' },
       },
     ]);
+  });
+
+  it('já aplicado, mas com o Luna ilegível: recusa em vez de dizer que está tudo certo', () => {
+    expect(() => catalogChanges(after({ ...LUNA_FIELDS, overrides: null }))).toThrow(
+      `${LUNA} ilegível pelo catálogo: overrides`,
+    );
   });
 
   it.each<[string, Partial<CatalogState>, string]>([
@@ -112,6 +128,12 @@ describe('catalogChanges (#146)', () => {
     ['Luna sem imagem', { luna: { ...LUNA_FIELDS, inputModalities: ['text'] } }, LUNA],
     ['Luna com preço inválido', { luna: { ...LUNA_FIELDS, promptNanoUsdPerMTokens: '1' } }, LUNA],
     ['Luna com contexto zero', { luna: { ...LUNA_FIELDS, contextTokens: 0 } }, LUNA],
+    ['Luna com overrides nulo', { luna: { ...LUNA_FIELDS, overrides: null } }, 'overrides'],
+    ['Luna sem nome', { luna: { ...LUNA_FIELDS, name: undefined } }, 'name'],
+    ['Luna sem contexto', { luna: { ...LUNA_FIELDS, contextTokens: undefined } }, 'contextTokens'],
+    ['Gemini com overrides nulo', { gemini: gemini({ overrides: null }) }, 'overrides'],
+    ['Plus sem maxTokens', { plus: plusPlan(undefined, { maxTokens: undefined }) }, 'maxTokens'],
+    ['Plus com accumulation inválido', { plus: plusPlan(undefined, { accumulation: {} }) }, PLUS],
     ['Luna cadastrado com outro id', { lunaIds: ['luna'] }, 'models/luna'],
     ['Plus ausente', { plus: undefined }, PLUS],
     ['Plus sem models', { plus: { maxTokens: 2048 } }, PLUS],
@@ -213,6 +235,38 @@ describe(
       expect(code).toBe(1);
       expect(output).toContain('Abortado, nada gravado: plans/plus');
       expect(output).toContain('gpt-6-3-astra');
+      expect(await snapshot()).toEqual(initial);
+    });
+
+    it.each<[string, () => Promise<unknown>, string]>([
+      [
+        'Luna existente com overrides nulo',
+        () => db.doc(LUNA).set({ ...LUNA_FIELDS, overrides: null }),
+        `${LUNA} ilegível pelo catálogo: overrides`,
+      ],
+      [
+        'Luna existente sem campo obrigatório',
+        () => {
+          const { contextTokens, ...partial } = LUNA_FIELDS;
+          expect(contextTokens).toBeDefined();
+          return db.doc(LUNA).set(partial);
+        },
+        `${LUNA} ilegível pelo catálogo: contextTokens`,
+      ],
+      [
+        'plano com formato inválido',
+        () => db.doc(PLUS).update({ maxTokens: 'muito' }),
+        `${PLUS} ilegível pelo catálogo: maxTokens`,
+      ],
+    ])('%s: aborta sem nenhuma escrita', async (_caso, prepare, message) => {
+      await prepare();
+      const initial = await snapshot();
+
+      const { code, output } = await apply();
+
+      expect(code, output).toBe(1);
+      expect(output).toContain('Abortado, nada gravado');
+      expect(output).toContain(message);
       expect(await snapshot()).toEqual(initial);
     });
 

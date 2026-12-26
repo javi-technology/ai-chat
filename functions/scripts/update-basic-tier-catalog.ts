@@ -1,7 +1,8 @@
 // Catálogo da #146: passa o models/gemini-3-1-flash-lite para a faixa basic
-// (reserva no Free, #131), cria ou completa o models/gpt-6-luna e troca o
+// (reserva no Free, #131), cria ou corrige o models/gpt-6-luna e troca o
 // gpt-4-1-mini por ele em plans/plus.models.gpt (a OpenRouter desativa o
-// GPT-4.1 Mini em 14/01/2027). Aborta se o estado atual não for o esperado.
+// GPT-4.1 Mini em 14/01/2027). Aborta se o estado atual não for o
+// esperado ou se o app não conseguir ler algum dos documentos no estado final.
 // Simulação (mostra o estado atual e o que mudaria; lê o projeto informado):
 //   node functions/scripts/update-basic-tier-catalog.ts --project aichat-a7bbe
 // Aplicar (credenciais do gcloud de quem opera; nunca roda no CI; só depois do
