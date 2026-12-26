@@ -14,7 +14,7 @@ aplicado pelo repositório. As decisões estão no bloco 8 das
 | --- | --- | --- | --- |
 | Alerta de saldo | US$ 50, por e-mail | OpenRouter, Notifications | a configurar |
 | Recarga automática | ligada, junto com o limite diário | OpenRouter, Credits | a configurar, depois da #132 |
-| Limite diário, nível 1 | US$ 10: param o Free e a imagem grátis | nosso sistema | em desenvolvimento (#132) |
+| Limite diário, nível 1 | US$ 10: param o plano Free e a geração de imagem, inclusive a paga; o texto dos planos pagos continua | nosso sistema | em desenvolvimento (#132) |
 | Limite diário, nível 2 | US$ 30: param todos | nosso sistema | em desenvolvimento (#132) |
 | Limite da chave principal | US$ 40 por dia | OpenRouter, API Keys | a configurar, depois do PR #129 |
 | Limite da chave do classificador | US$ 10 por dia (#57) | OpenRouter, API Keys | ver [guardrails](guardrails-seguranca.md) |
@@ -43,7 +43,8 @@ existe por e-mail, sem Slack nem webhook ([notificações][notif]).
 **Antes de começar**, confirme que o
 [PR #129](https://github.com/javi-technology/ai-chat/pull/129) foi mergeado e
 que o deploy dele terminou. Sem ele, o limite esgotado aparece para o usuário
-como "conteúdo bloqueado" e a equipe não recebe um log próprio.
+como recusa de conteúdo, no texto e na imagem, e a equipe não recebe um log
+próprio.
 
 1. Abrir [Settings → API Keys](https://openrouter.ai/settings/keys) e entrar na
    chave usada em `OPENROUTER_API_KEY`. Editar a chave existente; criar outra
@@ -94,11 +95,18 @@ só pode ser pedido nas primeiras 24 horas ([FAQ][faq]).
 
 | Situação | O que o usuário vê | Log (nível `error`) | Quando volta |
 | --- | --- | --- | --- |
-| Saldo zerado (`402`) | "O serviço de IA está indisponível no momento. Tente de novo em alguns minutos." (`503 SERVICE_UNAVAILABLE`) | `openrouter.out_of_credits` | quando o crédito entra na conta |
+| Saldo zerado (`402`) | "O chat está indisponível no momento. Tente de novo em alguns minutos." (`503 SERVICE_UNAVAILABLE`) | `openrouter.out_of_credits` | quando o crédito entra na conta |
 | Limite da chave esgotado (`402` ou `403`), com o PR #129 | a mesma mensagem | `openrouter.spend_limit_reached`, `limitSource: openrouter_key_limit` | 21h de Brasília, ou ao subir o limite |
-| Limite da chave esgotado por `403`, **sem** o PR #129 | "conteúdo bloqueado" (`CONTENT_BLOCKED`) | nenhum próprio | idem |
-| Nível 1, US$ 10 (#132, ainda não no ar) | aviso na tela para o Free e a imagem grátis | a definir na #132 | meia-noite de Brasília |
+| Limite da chave esgotado por `403`, **sem** o PR #129 | no texto, "Sua mensagem foi bloqueada pela moderação do provedor. Reformule e tente de novo." (`CONTENT_BLOCKED`); na geração de imagem, "Não foi possível gerar esta imagem. Tente descrever de outro jeito. Nada foi cobrado." (`IMAGE_NOT_GENERATED`) | nenhum próprio | idem |
+| Nível 1, US$ 10 (#132, ainda não no ar) | aviso na tela para o plano Free e para a geração de imagem, inclusive a paga; o texto dos planos pagos continua | a definir na #132 | meia-noite de Brasília |
 | Nível 2, US$ 30 (#132, ainda não no ar) | aviso na tela para todos | a definir na #132 | meia-noite de Brasília |
+
+As mensagens da tabela são as da tela: nos erros 5xx, a API manda um texto
+genérico e a interface escolhe o seu pelo `code`. Na geração de imagem, o
+`SERVICE_UNAVAILABLE` chega depois que a geração começou e aparece com essa
+mesma frase, sem "Nada foi cobrado.", embora nada seja cobrado. Essa frase só
+acompanha as falhas anteriores ao início da geração, como a do classificador
+(abaixo).
 
 Com o saldo zerado:
 
@@ -107,7 +115,9 @@ Com o saldo zerado:
   a imagem grátis do dia é devolvida.
 - **O classificador de segurança também para**, porque usa a mesma conta. As
   mensagens marcadas pelo gatilho e todos os pedidos de imagem falham antes de
-  chegar ao modelo, com `503 SAFETY_UNAVAILABLE`. Nada passa sem verificação.
+  chegar ao modelo, com `503 SAFETY_UNAVAILABLE`: "Não foi possível verificar
+  esta mensagem agora. Tente de novo em alguns minutos.", seguido de "Nada foi
+  cobrado." na imagem. Nada passa sem verificação.
 - **Trocar de modelo não ajuda**: o saldo é o mesmo para todos.
 - **Login, histórico, saldo de pontos e pagamentos seguem funcionando.** Os
   pagamentos pela Stripe não abastecem a OpenRouter.
