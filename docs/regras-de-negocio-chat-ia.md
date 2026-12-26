@@ -184,7 +184,7 @@ Cada uma tem custo próprio: upload de arquivos e imagens, busca na web, geraç�
   - **Decisão (#134, Vinicius, preço do modelo):** o preço novo da OpenRouter, na alta ou na queda, **entra sozinho** na `sincronizarModelos` diária e passa a valer em pontos: a cobrança é pelo custo real, então a mensagem custa mais ou menos pontos e a margem do plano não muda. Não há retenção nem aprovação antes de valer.
   - **Decisão (#134, Vinicius, alerta):** variação **acima de 20%** em qualquer preço do modelo gera um alerta por modelo no log (`catalog.sync_price_alert`, com o preço antigo e o novo) e **revisão** pela equipe. O percentual fica em `config/catalog.priceAlertPercent` e muda sem deploy; sem ele, valem os 20%. Exatamente 20% não alerta, e preço ausente é "sem dado", não zero. Como revisar: README, "Sincronização do catálogo".
   - **Decisão (#134, Vinicius, plano e franquia):** o preço do plano e a franquia só mudam com **30 dias de aviso** ao assinante; no **plano anual, só na renovação**.
-  - **Pendente (revisão jurídica, #12, não decidido):** o prazo de 30 dias e a forma do aviso ainda passam pela revisão jurídica. O envio do aviso ao assinante também não está implementado.
+  - **Pendente (revisão jurídica, #12, não decidido):** o prazo de 30 dias e a forma do aviso ainda passam pela revisão jurídica. O aviso ao assinante ainda não está implementado: fica na #140, fora da #134.
 - [ ] Limite de gasto diário global, como freio de emergência.
   - **Decisão:**
 
