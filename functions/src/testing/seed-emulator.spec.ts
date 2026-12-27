@@ -88,7 +88,8 @@ describe('seedEmulator', () => {
       },
       plus: {
         claude: 'anthropic/claude-haiku-5.5',
-        gpt: 'openai/gpt-4.1-mini',
+        // #146: a OpenRouter desativa o GPT-4.1 Mini em 14/01/2027.
+        gpt: 'openai/gpt-6-luna',
         gemini: 'google/gemini-3.1-flash-lite',
       },
       // Decisão do Vinicius: o GPT-6.3 Astra no lugar do 6.2, com o mesmo preço.
@@ -110,7 +111,7 @@ describe('seedEmulator', () => {
       'anthropic/claude-haiku-5.5': [100_000_000, 500_000_000, undefined],
       'anthropic/claude-opus-5.5': [4_000_000_000, 20_000_000_000, undefined],
       'openai/gpt-4.1-nano': [100_000_000, 400_000_000, undefined],
-      'openai/gpt-4.1-mini': [400_000_000, 1_600_000_000, undefined],
+      'openai/gpt-6-luna': [100_000_000, 500_000_000, undefined],
       'openai/gpt-6.3-astra': [8_000_000_000, 40_000_000_000, undefined],
       'google/gemini-3.1-flash-lite': [250_000_000, 1_500_000_000, 250],
       'google/gemini-4-neon': [3_000_000_000, 15_000_000_000, 3000],
@@ -128,6 +129,16 @@ describe('seedEmulator', () => {
         ],
         slug,
       ).toEqual([prompt, completion, image]);
+    }
+  });
+
+  it('todos os modelos do Free e do Plus ficam na faixa básica (#146)', async () => {
+    await seedEmulator(db, { FIRESTORE_EMULATOR_HOST: '127.0.0.1:8080' });
+
+    for (const planId of ['free', 'plus'] as const) {
+      for (const id of Object.values((await readPlan(db, planId)).models)) {
+        expect((await readModel(db, id)).tier, id).toBe('basic');
+      }
     }
   });
 
