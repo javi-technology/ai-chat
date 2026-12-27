@@ -325,10 +325,14 @@ PLAN_UNAVAILABLE`/`MODEL_UNAVAILABLE`. No emulador, `npm run seed:emulator
   (`shared/src/image-intent.ts`) roda só no navegador e devolve `clear`,
   `ambiguous` ou `none`; nos casos novos, acrescente o exemplo em
   `image-intent.spec.ts`, sempre errando para o `none`. `clear` só com o
-  imperativo de geração no início da frase ou da oração, no máximo depois da
-  cortesia de `COURTESY_PREFIX` (lista fechada; não amplie listas de negação):
-  qualquer outra coisa antes do verbo rebaixa para `ambiguous`, ou `none` na
-  recusa e na pergunta de como fazer. Negação com outro pedido explícito é
+  imperativo de geração no início da frase, no máximo depois da cortesia de
+  `COURTESY_PREFIX` (lista fechada; não amplie listas de negação), e sem
+  recusa, pergunta de como fazer ou termo técnico em nenhum ponto antes do
+  verbo, mesmo em outra frase: qualquer outra coisa antes dele rebaixa para
+  `ambiguous`, ou `none` quando a recusa ou a pergunta fica colada ao verbo.
+  Só "." "!" "?" abrem frase nova; vírgula e ";" separam a oração (o caso fica
+  `ambiguous`); ":", travessão, hífen e quebra de linha não separam nada.
+  Negação com outro pedido explícito é
   `ambiguous`, e o verbo explícito vence os filtros técnico e de texto que vêm
   depois dele. O cartão de
   desambiguação é uma mensagem `kind: 'image_intent'` com `intent`
