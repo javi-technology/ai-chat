@@ -6,8 +6,12 @@ import { MAX_IMAGE_PROMPT_CHARS } from './image-generation';
  * Intenção de gerar imagem no texto do compositor (#152), detectada no
  * navegador, sem chamar modelo:
  *
- * - `clear`: pedido explícito ("gere uma imagem de…", "desenhe um gato"); a
- *   tela liga o chip "Gerar imagem", que o usuário pode recusar no ×;
+ * - `clear`: imperativo direto de geração no início da frase ou da oração
+ *   ("gere uma imagem de…", "desenhe um gato"), no máximo depois de cortesia
+ *   da lista fechada (`COURTESY_PREFIX`: "por favor", "você pode", "quero
+ *   que você", "agora"…); a tela liga o chip "Gerar imagem", que o usuário
+ *   pode recusar no ×. Qualquer outra coisa antes do verbo rebaixa: recusa
+ *   ou pergunta de como fazer viram `none`, o resto `ambiguous`;
  * - `ambiguous`: fala de imagem sem pedir para gerar ("foto de um pôr do
  *   sol", "me mostre uma foto"); o envio pergunta antes, no cartão da conversa;
  * - `none`: o resto, inclusive perguntas sobre imagens, análise da imagem
@@ -36,8 +40,27 @@ const DRAW =
 const FILLER =
   '(?:um|uma|uns|umas|o|a|os|as|me|mim|pra|para|nova|novo|outra|outro|bela|belo|linda|lindo|bonita|bonito|realista|simples|pequena|pequeno|grande|alguma|algum|duas|tres|\\d+|so|apenas|ai|aqui|minha|meu)';
 
-const CREATE_NOUN = new RegExp(`\\b${CREATE}(?:\\s+${FILLER}){0,4}\\s+${NOUN}\\b`);
-const DRAW_OBJECT = new RegExp(`\\b${DRAW}\\s+(?:${FILLER}\\s+){0,3}(\\w+)`);
+const CREATE_NOUN = new RegExp(`\\b${CREATE}(?:\\s+${FILLER}){0,4}\\s+${NOUN}\\b`, 'g');
+const DRAW_OBJECT = new RegExp(`\\b${DRAW}\\s+(?:${FILLER}\\s+){0,3}(\\w+)`, 'g');
+
+/**
+ * O que pode vir antes do verbo de geração na oração para ainda ser `clear`
+ * (#152, QA da Lupa): só cortesia ou pedido, em lista fechada. Qualquer outra
+ * coisa ("evite", "sem", "me diga como", "talvez") rebaixa o pedido.
+ */
+const COURTESY_PREFIX =
+  /^(?:(?:por favor|pode|podia|poderia|consegue|conseguiria|voce|vc|quero que|me|agora|ola|oi)\s+)*$/;
+
+/** Antes do verbo, recusa a geração: o rebaixado vira `none`. */
+const REFUSAL_PREFIX =
+  /\b(?:nao|nem|nunca|jamais|sem|evite|evita|evitar|proibido|proibida|proibidos|vedado|vedada|dispenso|dispensa|pare|parar|para de|deixe|deixa|deixar|chega|nada)\b/;
+
+/** Antes do verbo, pergunta como fazer ou se dá: o rebaixado vira `none`. */
+const HOW_PREFIX =
+  /\b(?:como|qual|quais|onde|posso|possivel|da pra|tem como|de que forma|maneira|jeito|melhor|ensin\w*|explic\w*)\b/;
+
+/** Separa orações; o `normalize` troca pontuação de fim de oração por `|`. */
+const CLAUSE_BREAK = /[|?:]/;
 const POLITE = '(?:(?:voce|vc)\\s+)?(?:pode|poderia|podia|consegue|conseguiria|da pra|tem como)';
 
 /** Começa pelo substantivo e segue com a descrição: "imagem de um gato". */
@@ -96,14 +119,19 @@ const NEGATED_NOUN = new RegExp(
 );
 
 function normalize(text: string): string {
-  return text
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .toLowerCase()
-    .replace(/[^\p{L}\p{N}\s?:]/gu, ' ')
-    .replace(/\s+/g, ' ')
-    .trim()
-    .replace(/^(?:por favor|ola|oi)\s+/, '');
+  return (
+    text
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase()
+      // Vírgula, ponto e afins separam orações: o pedido conta no início de cada uma.
+      .replace(/[.,;!]+/g, ' | ')
+      .replace(/[^\p{L}\p{N}\s?:|]/gu, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .replace(/^(?:\|\s*)+/, '')
+      .replace(/^(?:por favor|ola|oi)(?:\s*\|)?\s+/, '')
+  );
 }
 
 /** O substantivo não tem descrição depois: "consegue gerar imagens?". */
@@ -117,18 +145,49 @@ function vetoes(filter: RegExp, text: string, explicitAt: number | null): boolea
   return found !== null && (explicitAt === null || found.index < explicitAt);
 }
 
+/** Pedido explícito no texto: onde começa, o que vem antes dele na oração e o objeto de "desenhe". */
+interface Explicit {
+  index: number;
+  prefix: string;
+  drawn: string | null;
+}
+
+function explicitRequests(text: string): Explicit[] {
+  const found = [
+    ...[...text.matchAll(CREATE_NOUN)].map((m) => ({ index: m.index, drawn: null })),
+    ...[...text.matchAll(DRAW_OBJECT)].map((m) => ({ index: m.index, drawn: m[1] ?? '' })),
+  ].sort((a, b) => a.index - b.index);
+  return found.map(({ index, drawn }) => ({
+    index,
+    drawn,
+    prefix: (text.slice(0, index).split(CLAUSE_BREAK).at(-1) ?? '').trim(),
+  }));
+}
+
 /** Intenção do texto sem negação (já tirada por `detectImageIntent`). */
 function affirmedIntent(text: string): ImageIntent {
   if (TECHNICAL_IMAGE.test(text) || bareQuestion(text)) return 'none';
   const polite = new RegExp(`^${POLITE}\\s+(?:me\\s+)?(?:${CREATE}|${DRAW})\\b`).test(text);
   if (!polite && TEXT_START.test(text)) return 'none';
-  const create = CREATE_NOUN.exec(text);
-  const draw = create ? null : DRAW_OBJECT.exec(text);
-  // O verbo explícito vence os filtros que vêm depois dele (#152, QA da Lupa).
-  const explicitAt = create?.index ?? draw?.index ?? null;
-  if (vetoes(TECHNICAL, text, explicitAt) || vetoes(TEXT_ABOUT, text, explicitAt)) return 'none';
-  if (create) return 'clear';
-  if (draw) return ABSTRACT.test(draw[1] ?? '') ? 'ambiguous' : 'clear';
+  const requests = explicitRequests(text);
+  // Clear só com o imperativo no início da oração, no máximo depois de cortesia.
+  const direct = requests.find((request) => COURTESY_PREFIX.test(`${request.prefix} `.trimStart()));
+  if (direct) {
+    // O verbo explícito vence os filtros que vêm depois dele (#152, QA da Lupa).
+    if (vetoes(TECHNICAL, text, direct.index) || vetoes(TEXT_ABOUT, text, direct.index)) {
+      return 'none';
+    }
+    return direct.drawn !== null && ABSTRACT.test(direct.drawn) ? 'ambiguous' : 'clear';
+  }
+  const [indirect] = requests;
+  if (indirect) {
+    // Algo antes do verbo: recusa, pergunta de como fazer ou filtro dão `none`;
+    // o resto é duvidoso, e o cartão pergunta antes, sem cobrar.
+    if (TECHNICAL.test(text) || TEXT_ABOUT.test(text)) return 'none';
+    if (REFUSAL_PREFIX.test(indirect.prefix) || HOW_PREFIX.test(indirect.prefix)) return 'none';
+    return 'ambiguous';
+  }
+  if (vetoes(TECHNICAL, text, null) || vetoes(TEXT_ABOUT, text, null)) return 'none';
   if (NOUN_FIRST.test(text) || SHOW.test(text)) return 'ambiguous';
   return 'none';
 }

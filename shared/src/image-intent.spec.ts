@@ -137,6 +137,54 @@ describe('detectImageIntent (#152)', () => {
     });
   });
 
+  describe('regra invertida: clear só com o imperativo no início da frase ou oração', () => {
+    // Clear exige o verbo de geração no início (da frase ou depois de vírgula,
+    // ponto…), no máximo depois de um prefixo de cortesia da lista fechada.
+    // Qualquer outra coisa antes do verbo rebaixa: negação e pergunta sobre
+    // como fazer dão `none`; o resto, `ambiguous` (o cartão pergunta, sem cobrar).
+    it.each<[string, 'clear' | 'ambiguous' | 'none']>([
+      // QA da Lupa no head 3723240.
+      ['sem gerar uma imagem de gato', 'none'],
+      ['evite gerar uma imagem de gato', 'none'],
+      ['proibido gerar imagem de gato', 'none'],
+      ['me diga como gerar uma imagem de gato', 'none'],
+      // Variantes de negação.
+      ['evita gerar uma imagem de gato', 'none'],
+      ['é melhor evitar gerar uma imagem de gato', 'none'],
+      ['dispenso gerar uma imagem de gato', 'none'],
+      ['pare de gerar imagem de gato', 'none'],
+      ['deixe de gerar imagens de gato', 'none'],
+      ['é proibida gerar uma imagem de gato aqui', 'none'],
+      ['vedado gerar imagem de gato', 'none'],
+      ['não quero que você gere uma imagem de gato', 'none'],
+      ['nunca gere uma imagem de gato', 'none'],
+      ['Evite criar uma ilustração, responda em texto', 'none'],
+      // Perguntas sobre como fazer, inclusive no meio da frase.
+      ['me explica como gerar uma imagem de gato', 'none'],
+      ['pode me explicar como gerar uma imagem de gato?', 'none'],
+      ['ensine como gerar uma imagem de gato', 'none'],
+      ['quero que você me ensine como desenhar um gato', 'none'],
+      ['como faço para gerar uma imagem?', 'none'],
+      ['é possível gerar uma imagem de gato?', 'none'],
+      ['qual o melhor modelo para gerar imagem?', 'none'],
+      ['qual a melhor forma de gerar uma imagem de gato', 'none'],
+      ['posso gerar uma imagem de gato aqui?', 'none'],
+      // Outro texto antes do verbo: na dúvida, o cartão pergunta.
+      ['talvez gere uma imagem de gato', 'ambiguous'],
+      ['eu acho que você devia gerar uma imagem de gato', 'ambiguous'],
+      ['depois de ler o texto, quem sabe desenhe um gato', 'ambiguous'],
+      // Prefixos de cortesia da lista fechada continuam clear.
+      ['Agora gere uma imagem de um gato', 'clear'],
+      ['Quero que você gere uma imagem de um gato', 'clear'],
+      ['me gere uma imagem de um gato', 'clear'],
+      ['por favor, desenhe um gato', 'clear'],
+      ['Você pode desenhar um gato?', 'clear'],
+      ['Li o artigo. Gere uma imagem do resumo visual', 'clear'],
+    ])('"%s" → %s', (prompt, expected) => {
+      expect(detectImageIntent(prompt)).toBe(expected);
+    });
+  });
+
   it('descrição maior que o limite da geração não é intenção clara', () => {
     const prompt = `Gere uma imagem de ${'um gato '.repeat(MAX_IMAGE_PROMPT_CHARS)}`;
     expect(detectImageIntent(prompt)).toBe('none');
