@@ -270,8 +270,17 @@ export async function completeImageRequest(
   );
 }
 
-/** Falha sem imagem: resposta com erro e a grátis do dia devolvida (nada gasto). */
-export async function failImageRequest(db: Firestore, key: ImageRequestKey): Promise<void> {
+/**
+ * Falha sem imagem: resposta com erro e a grátis do dia devolvida (nada gasto).
+ * A descrição fica à espera de "Responder em texto" ou "Tentar de novo" (#152)
+ * só se ainda for a última pergunta da conversa (nada veio depois) e se a
+ * pessoa não cancelou antes do `start` (`retryable: false`).
+ */
+export async function failImageRequest(
+  db: Firestore,
+  key: ImageRequestKey,
+  { retryable = true }: { retryable?: boolean } = {},
+): Promise<void> {
   const saved = await saveAssistantMessage(
     db,
     key.slots.conversationId,
@@ -284,12 +293,14 @@ export async function failImageRequest(db: Firestore, key: ImageRequestKey): Pro
       servedModel: null,
     },
     key.now,
-    async (tx) => {
+    async (tx, conversation) => {
       await settleHold(db, tx, key, 'released', { costNanoUsd: null, generationId: null });
-      // Sem imagem, a descrição fica à espera de "Responder em texto" ou "Tentar de novo" (#152).
-      tx.update(conversationRef(db, key.slots.conversationId), {
-        [FAILED_IMAGE_FIELD]: key.slots.userMessageId,
-      });
+      const last = conversation.get('messageCount') === key.slots.assistantPosition + 1;
+      if (retryable && last) {
+        tx.update(conversationRef(db, key.slots.conversationId), {
+          [FAILED_IMAGE_FIELD]: key.slots.userMessageId,
+        });
+      }
     },
   );
   // Conversa apagada no meio: devolve ainda a grátis do dia.

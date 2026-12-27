@@ -368,7 +368,12 @@ export async function appendUserMessage(
       if (!existing.exists || existing.get('uid') !== uid) throw conversationNotFoundError();
       position = (existing.get('messageCount') as number | undefined) ?? 0;
     }
-    if (intent && conversationId === null) throw imageIntentNotPendingError();
+    // A escolha e a nova tentativa valem antes do `beforeWrite` (#152): a
+    // perdedora de uma corrida recebe o 409 certo, sem tomar a grátis do dia
+    // nem cair no caminho pago.
+    if (intent && intent.id !== existing?.get('pendingIntentId')) {
+      throw imageIntentNotPendingError();
+    }
     if (reuse !== undefined && (existing === null || !retryable(existing, reuse))) {
       throw messageNotRetryableError();
     }
@@ -444,7 +449,7 @@ export interface AssistantMessage {
 /**
  * Grava a resposta na posição reservada. Se a conversa foi apagada durante o
  * stream, não recria nada e devolve `false`. `alsoWrite` roda na mesma
- * transação, antes da gravação, com a conversa existente (lê antes de
+ * transação, antes da gravação, com a conversa lida nela (lê antes de
  * escrever, como pede o Firestore).
  */
 export async function saveAssistantMessage(
@@ -453,13 +458,14 @@ export async function saveAssistantMessage(
   slots: MessageSlots,
   message: AssistantMessage,
   now: Date,
-  alsoWrite?: (tx: Transaction) => Promise<void>,
+  alsoWrite?: (tx: Transaction, conversation: DocumentSnapshot) => Promise<void>,
 ): Promise<boolean> {
   const conversation = conversationRef(db, conversationId);
   const at = Timestamp.fromDate(now);
   return db.runTransaction(async (tx) => {
-    if (!(await tx.get(conversation)).exists) return false;
-    await alsoWrite?.(tx);
+    const current = await tx.get(conversation);
+    if (!current.exists) return false;
+    await alsoWrite?.(tx, current);
     tx.set(messagesOf(db, conversationId).doc(slots.assistantMessageId), {
       role: 'assistant',
       position: slots.assistantPosition,

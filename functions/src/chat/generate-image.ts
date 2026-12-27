@@ -230,14 +230,19 @@ export function generateImage(deps: GenerateImageDeps): RequestHandler {
     const conversationId = typeof param === 'string' ? param : null;
     const body = parseBody(req.body);
     if (conversationId !== null) await requireOwnConversation(db, uid, conversationId);
-    // "Gerar imagem" no cartão (#152): antes de tudo que custa, o cartão segue pendente.
-    if (body.intentId !== undefined) {
-      await readPendingIntent(db, conversationId, body.intentId, body.prompt);
-    }
-    // "Tentar de novo" (#152): a descrição gravada da falha ainda está à espera.
-    if (body.retryOf !== undefined) {
-      await requireRetryable(db, conversationId, body.retryOf, body.prompt);
-    }
+    // "Gerar imagem" no cartão e "Tentar de novo" (#152): o cartão segue
+    // pendente e a descrição da falha ainda está à espera. Antes de tudo que
+    // custa e de novo antes do saldo pago: a perdedora de uma corrida recebe
+    // o 409, não a recusa por saldo.
+    const requireStillChoosable = async () => {
+      if (body.intentId !== undefined) {
+        await readPendingIntent(db, conversationId, body.intentId, body.prompt);
+      }
+      if (body.retryOf !== undefined) {
+        await requireRetryable(db, conversationId, body.retryOf, body.prompt);
+      }
+    };
+    await requireStillChoosable();
 
     const { planId, source } = await readPlanAssignment(db, uid);
     const at = now();
@@ -294,6 +299,7 @@ export function generateImage(deps: GenerateImageDeps): RequestHandler {
       }
     }
     if (!slots) {
+      await requireStillChoosable();
       try {
         await reserve(db, {
           ...key,
@@ -306,6 +312,7 @@ export function generateImage(deps: GenerateImageDeps): RequestHandler {
         });
       } catch (error) {
         if (error instanceof HttpError && error.code === 'INSUFFICIENT_BALANCE') {
+          await requireStillChoosable();
           throw insufficientImageBalanceError(billingEnabled(), paidOnly);
         }
         throw error;
@@ -327,7 +334,8 @@ export function generateImage(deps: GenerateImageDeps): RequestHandler {
     };
     // Saiu antes do `start`: desfaz tudo, sem chamar a OpenRouter.
     if (clientGone()) {
-      await failImageRequest(db, holds);
+      // Cancelada pela pessoa: nada a oferecer de novo (#152).
+      await failImageRequest(db, holds, { retryable: false });
       if (!dailyFree) await releaseReservation(db, { ...key, now: now() });
       return;
     }

@@ -467,10 +467,8 @@ export function sendMessage({
       return;
     }
 
-    let stream: ReadableStream<Uint8Array>;
-    let slots: MessageSlots;
-    try {
-      stream = await openChatStream(
+    const open = () =>
+      openChatStream(
         chatCompletionBody({
           model: model.openrouterId,
           fallbacks: fallbacks.map((entry) => entry.openrouterId),
@@ -485,7 +483,8 @@ export function sendMessage({
           ...(openrouterFetch ? { fetch: openrouterFetch } : {}),
         },
       );
-      slots = await appendUserMessage(
+    const append = () =>
+      appendUserMessage(
         db,
         uid,
         conversationId,
@@ -500,10 +499,30 @@ export function sendMessage({
         },
         now(),
       );
+    // Escolha do cartão e nova tentativa (#152): a transação que toma a
+    // escolha vem antes do stream pago, e a perdedora de uma corrida sai sem
+    // chamar a OpenRouter. A falha ao abrir vira a resposta com erro.
+    const exclusive = intent !== undefined || parsed.retryOf !== undefined;
+    let stream: ReadableStream<Uint8Array> | null = null;
+    let openError: unknown = null;
+    let slots: MessageSlots;
+    try {
+      if (exclusive) {
+        slots = await append();
+        stream = await open().catch((error: unknown) => {
+          openError = error;
+          return null;
+        });
+      } else {
+        stream = await open();
+        slots = await append();
+      }
     } catch (error) {
       const wasGone = clientGone();
       upstream.abort();
-      await releaseReservation(db, { ...key, now: now() });
+      // Com o stream já aberto, a OpenRouter pode ter começado a cobrar: o
+      // pior caso fica no gasto do dia (#132), sem cobrar o usuário.
+      await releaseReservation(db, { ...key, unknownCost: stream !== null, now: now() });
       if (wasGone) return;
       if (error instanceof HttpError) throw error;
       logger.error('chat.open_failed', { requestId: key.requestId, ...errorLogFields(error) });
@@ -544,8 +563,20 @@ export function sendMessage({
     // o primeiro token; o custo só fecha depois dela. Falhar aqui não derruba a
     // resposta: sem o id na reserva, o fechamento ainda tem o `outcome`.
     let generationRecorded: Promise<void> = Promise.resolve();
+    if (stream === null) {
+      if (clientGone()) outcome.aborted = true;
+      else {
+        outcome.failed = true;
+        if (!(openError instanceof HttpError)) {
+          logger.error('chat.open_failed', {
+            requestId: key.requestId,
+            ...errorLogFields(openError),
+          });
+        }
+      }
+    }
     try {
-      for await (const chunk of readChatStream(stream)) {
+      for await (const chunk of stream === null ? [] : readChatStream(stream)) {
         const firstGenerationId = outcome.generationId === null ? chunk.generationId : null;
         outcome.servedModel = chunk.model ?? outcome.servedModel;
         outcome.finishReason = chunk.finishReason ?? outcome.finishReason;
@@ -653,7 +684,9 @@ export function sendMessage({
       const { code, message } = decision.error;
       writeEvent(res, { type: 'error', code, message });
     } else if (!deliver) {
-      const { code, message } = modelUnavailableError();
+      // A recusa ao abrir (ex.: `503 SERVICE_BUSY`) segue com o código dela.
+      const { code, message } =
+        openError instanceof HttpError ? openError : modelUnavailableError();
       writeEvent(res, { type: 'error', code, message });
     } else {
       if (outcome.text !== '') writeEvent(res, { type: 'delta', text: outcome.text });
