@@ -134,6 +134,13 @@ describe.each(WIDTHS)('relatório mensal em $width px (#136)', (viewport) => {
           ? required(root.querySelector<HTMLElement>('tfoot tr'))
           : query(root, '[data-testid="report-total-card"]');
         expect(Number(getComputedStyle(total).fontWeight)).toBeGreaterThanOrEqual(600);
+        // Todos os valores e rótulos do Total, Margem inclusive, em negrito (Ateliê).
+        for (const cell of total.querySelectorAll<HTMLElement>('th, td, dt, dd')) {
+          expect(
+            Number(getComputedStyle(cell).fontWeight),
+            `peso de "${cell.textContent.trim()}"`,
+          ).toBeGreaterThanOrEqual(600);
+        }
       });
 
       it('alvos de toque de 44 px', async () => {

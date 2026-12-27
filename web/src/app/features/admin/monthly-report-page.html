@@ -210,7 +210,12 @@
               >
                 <ng-container
                   [ngTemplateOutlet]="card"
-                  [ngTemplateOutletContext]="{ label: 'Total', hint: null, a: r.total }"
+                  [ngTemplateOutletContext]="{
+                    label: 'Total',
+                    hint: null,
+                    a: r.total,
+                    total: true,
+                  }"
                 />
               </li>
             }
@@ -406,7 +411,7 @@
   </td>
 </ng-template>
 
-<ng-template #card let-label="label" let-hint="hint" let-a="a">
+<ng-template #card let-label="label" let-hint="hint" let-a="a" let-total="total">
   <h3 class="font-semibold">{{ label }}</h3>
   @if (hint) {
     <p class="text-xs text-text-muted">{{ hint }}</p>
@@ -440,8 +445,8 @@
         [ngTemplateOutletContext]="{ v: fees(a), format: brl }"
       />
     </dd>
-    <dt class="font-medium">Margem</dt>
-    <dd class="text-right font-medium tabular-nums">
+    <dt [class]="total ? 'font-semibold' : 'font-medium'">Margem</dt>
+    <dd class="text-right tabular-nums" [class]="total ? 'font-semibold' : 'font-medium'">
       <ng-container [ngTemplateOutlet]="margin" [ngTemplateOutletContext]="{ a }" />
     </dd>
   </dl>
