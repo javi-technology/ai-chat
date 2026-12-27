@@ -73,7 +73,18 @@ export const sendMessageRequestSchema = z
   })
   .refine((body) => body.content !== '' || (body.images?.length ?? 0) > 0, {
     path: ['content'],
-  });
+  })
+  // Cartão e nova tentativa (#152) se excluem; a imagem do cartão é a guardada
+  // nele e a descrição da falha não tem imagem: `images` junto é recusado.
+  .refine((body) => body.intentId === undefined || body.retryOf === undefined, {
+    path: ['retryOf'],
+  })
+  .refine(
+    (body) =>
+      (body.intentId === undefined && body.retryOf === undefined) ||
+      (body.images?.length ?? 0) === 0,
+    { path: ['images'] },
+  );
 
 export type SendMessageRequest = z.infer<typeof sendMessageRequestSchema>;
 

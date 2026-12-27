@@ -48,6 +48,17 @@ describe('generateImageRequestSchema (#126)', () => {
   });
 });
 
+describe('cartão e nova tentativa na geração (#152)', () => {
+  it('aceita intentId ou retryOf, nunca os dois juntos', () => {
+    const base = { requestId: REQUEST_ID, prompt: 'um gato' };
+    expect(generateImageRequestSchema.safeParse({ ...base, intentId: 'i1' }).success).toBe(true);
+    expect(generateImageRequestSchema.safeParse({ ...base, retryOf: 'm1' }).success).toBe(true);
+    expect(
+      generateImageRequestSchema.safeParse({ ...base, intentId: 'i1', retryOf: 'm1' }).success,
+    ).toBe(false);
+  });
+});
+
 describe('limites da geração de imagem (#126)', () => {
   it('reserva 2048 tokens de saída e aceita imagem de até 4 MB', () => {
     expect(IMAGE_GENERATION_MAX_OUTPUT_TOKENS).toBe(2048);

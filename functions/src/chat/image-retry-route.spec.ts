@@ -15,6 +15,7 @@ import {
 } from '../testing/chat';
 import { testDb } from '../testing/firestore';
 import { fakePng } from '../testing/generated-images';
+import { pngDataUrl } from '../testing/images';
 import { contentChunk, imageResponse, sseResponse, usageChunk } from '../testing/openrouter';
 import { fakeClassifier } from '../testing/safety';
 import { testImageStore } from '../testing/storage';
@@ -290,5 +291,39 @@ describe('nova tentativa depois da falha da imagem (#152)', () => {
       content: 'Outra pergunta',
     });
     expect((await replyText(target, ctx, failed)).status).toBe(409);
+  });
+});
+
+describe('contrato da escolha e da nova tentativa (#152)', () => {
+  it('recusa intentId com retryOf e qualquer um deles com images: 400 sem chamar a OpenRouter', async () => {
+    const ctx = await setup();
+    const { target, openRouter } = app(ctx);
+    const image = { dataUrl: pngDataUrl(), width: 1, height: 1 };
+
+    const responses = [
+      await generate(target, ctx, { intentId: 'i1', retryOf: 'm1' }),
+      await post(target, ctx, `/conversations/${ctx.conversationId}/messages`, {
+        requestId: randomUUID(),
+        modelId: ctx.textModelId,
+        content: PROMPT,
+        intentId: 'i1',
+        retryOf: 'm1',
+      }),
+      await post(target, ctx, `/conversations/${ctx.conversationId}/messages`, {
+        requestId: randomUUID(),
+        modelId: ctx.textModelId,
+        content: PROMPT,
+        intentId: 'i1',
+        images: [image],
+      }),
+    ];
+
+    expect(responses.map((r) => r.status)).toEqual([400, 400, 400]);
+    expect(responses.map((r) => (r.body as { code?: string }).code)).toEqual([
+      'INVALID_REQUEST',
+      'INVALID_REQUEST',
+      'INVALID_REQUEST',
+    ]);
+    expect(openRouter.fetch).not.toHaveBeenCalled();
   });
 });

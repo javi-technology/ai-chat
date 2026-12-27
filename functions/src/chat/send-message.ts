@@ -347,10 +347,8 @@ export function sendMessage({
         }
       : parsed;
     // "Responder em texto" depois da falha da imagem (#152): a descrição gravada
-    // é a pergunta; sem imagem, e sem outra mensagem no histórico.
-    if (parsed.retryOf !== undefined && (intent || parsed.attachments.length > 0)) {
-      throw invalidRequestError();
-    }
+    // é a pergunta, sem outra mensagem no histórico (o schema já recusa o
+    // `retryOf` com cartão ou imagem).
     const reusedPosition =
       parsed.retryOf === undefined
         ? null

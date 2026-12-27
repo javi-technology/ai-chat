@@ -24,19 +24,24 @@ export const IMAGE_GENERATION_TYPICAL_OUTPUT_TOKENS = 1290;
 export const MAX_GENERATED_IMAGE_BYTES = 4 * 1024 * 1024;
 
 /** `POST /images` e `POST /conversations/:id/images`: um `requestId` novo a cada envio. */
-export const generateImageRequestSchema = z.strictObject({
-  requestId: z.uuid(),
-  prompt: z.string().trim().min(1).max(MAX_IMAGE_PROMPT_CHARS),
-  /**
-   * A tela anunciou esta imagem como a grátis do dia (#132). Com a grátis
-   * parada pelo limite diário, a API recusa em vez de cobrar o saldo pago.
-   */
-  announcedFree: z.boolean().optional(),
-  /** "Gerar imagem" no cartão de desambiguação (#152): a descrição é a do cartão. */
-  intentId: z.string().min(1).optional(),
-  /** "Tentar de novo" depois da falha (#152): gera pela descrição já gravada. */
-  retryOf: z.string().min(1).optional(),
-});
+export const generateImageRequestSchema = z
+  .strictObject({
+    requestId: z.uuid(),
+    prompt: z.string().trim().min(1).max(MAX_IMAGE_PROMPT_CHARS),
+    /**
+     * A tela anunciou esta imagem como a grátis do dia (#132). Com a grátis
+     * parada pelo limite diário, a API recusa em vez de cobrar o saldo pago.
+     */
+    announcedFree: z.boolean().optional(),
+    /** "Gerar imagem" no cartão de desambiguação (#152): a descrição é a do cartão. */
+    intentId: z.string().min(1).optional(),
+    /** "Tentar de novo" depois da falha (#152): gera pela descrição já gravada. */
+    retryOf: z.string().min(1).optional(),
+  })
+  // O cartão e a nova tentativa se excluem (#152).
+  .refine((body) => body.intentId === undefined || body.retryOf === undefined, {
+    path: ['retryOf'],
+  });
 
 export type GenerateImageRequest = z.infer<typeof generateImageRequestSchema>;
 
