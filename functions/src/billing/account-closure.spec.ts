@@ -19,7 +19,14 @@ async function userWithWallet(): Promise<string> {
 }
 
 async function openReservation(uid: string, requestId = 'req-1'): Promise<void> {
-  await reserve(db, { uid, requestId, worstCaseNanoUsd: 600, alternatives: [], now: NOW });
+  await reserve(db, {
+    planId: 'free',
+    uid,
+    requestId,
+    worstCaseNanoUsd: 600,
+    alternatives: [],
+    now: NOW,
+  });
 }
 
 function closeWallet(uid: string, closureId = 'fechamento-1'): Promise<void> {

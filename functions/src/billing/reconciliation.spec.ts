@@ -39,7 +39,14 @@ async function openReservation(now = NOW): Promise<{ uid: string; requestId: str
   const uid = testUid();
   const requestId = 'req-1';
   await creditTopUp(db, { uid, eventId: 'evt-1', micropoints: 1_000 });
-  await reserve(db, { uid, requestId, worstCaseNanoUsd: 600, alternatives: [], now });
+  await reserve(db, {
+    planId: 'free',
+    uid,
+    requestId,
+    worstCaseNanoUsd: 600,
+    alternatives: [],
+    now,
+  });
   return { uid, requestId };
 }
 

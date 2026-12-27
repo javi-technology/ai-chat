@@ -73,6 +73,7 @@ describe('reversePaymentCredits (#10)', () => {
     const uid = await subscriberWallet();
     // Reserva de 7.500 pontos: sobra 500 pontos livres.
     await reserve(db, {
+      planId: 'free',
       uid,
       requestId: 'em-andamento',
       worstCaseNanoUsd: 7_500_000_000,

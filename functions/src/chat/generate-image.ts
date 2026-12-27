@@ -222,7 +222,7 @@ export function generateImage(deps: GenerateImageDeps): RequestHandler {
       requestId: body.requestId,
       prompt: body.prompt,
       modelId: model.id,
-      freePlan,
+      planId,
     };
     let dailyFree = freePlan && (await dailyFreeState(db, uid, now())) === 'available';
     let slots: MessageSlots | null = null;
@@ -238,6 +238,7 @@ export function generateImage(deps: GenerateImageDeps): RequestHandler {
       try {
         await reserve(db, {
           ...key,
+          planId,
           worstCaseNanoUsd: imageGenerationNanoUsd({
             promptTokens: promptTokens(body.prompt),
             model: imagePrice(model),

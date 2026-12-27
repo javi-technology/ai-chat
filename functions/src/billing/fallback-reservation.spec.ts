@@ -22,6 +22,7 @@ async function reserveWith(balance: number, fallbacks: readonly ReservationFallb
   const reservation = await reserve(db, {
     uid,
     requestId: 'req-1',
+    planId: 'plus',
     worstCaseNanoUsd: 600,
     absorbedNanoUsd: 100,
     fallbacks,
@@ -104,6 +105,7 @@ describe('reserva com modelos reserva (#131)', () => {
       model: 'vendor/a-20261007',
       costNanoUsd: 500,
       absorbedNanoUsd: 250,
+      planId: 'plus',
       amountMicropoints: -250,
     });
     expect(await readWallet(db, uid)).toMatchObject({ topupMicropoints: 750, heldMicropoints: 0 });
@@ -157,6 +159,7 @@ describe('reserva com modelos reserva (#131)', () => {
     expect((await db.doc(`users/${uid}/ledger/req-1_usage`).get()).data()).toMatchObject({
       model: 'vendor/a',
       absorbedNanoUsd: 250,
+      planId: 'plus',
     });
   });
 });
