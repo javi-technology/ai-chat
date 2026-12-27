@@ -321,6 +321,18 @@ PLAN_UNAVAILABLE`/`MODEL_UNAVAILABLE`. No emulador, `npm run seed:emulator
   apagado, quem se recadastra volta no mesmo uid e, sem ele, ganharia outra
   grátis no mesmo dia; não tem dado pessoal (`deletion.spec.ts` confere). Estorno total sem imagem
   (`refund` no `settle`, `refundOnSettle` na reconciliação).
+- **Intenção de imagem no prompt (desde a #152)**: `detectImageIntent`
+  (`shared/src/image-intent.ts`) roda só no navegador e devolve `clear`,
+  `ambiguous` ou `none`; nos casos novos, acrescente o exemplo em
+  `image-intent.spec.ts`, sempre errando para o `none`. O cartão de
+  desambiguação é uma mensagem `kind: 'image_intent'` com `intent`
+  (`pending`, `image`, `text`, `dismissed`) e a conversa aponta o pendente em
+  `pendingIntentId`; ele fica fora do `listMessages` (contexto). Toda
+  transação que grava mensagem passa pelo `resolvePendingIntent`
+  (`chat/conversations.ts`): mensagem nova do usuário ou cartão novo
+  descartam o pendente, e a escolha (`intentId` no envio ou na geração) o
+  marca, com `409 IMAGE_INTENT_NOT_PENDING` para cartão que não é o pendente.
+  A web só mostra o pendente (`toMessage`).
 - **Cobrança (desde a #10)**: Stripe em `functions/src/payments/`, atrás de
   `BILLING_ENABLED` (desligada por padrão; ver README, "Cobrança pela
   Stripe"). O deploy gera `functions/.env.aichat-a7bbe` (não versionado) a

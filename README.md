@@ -557,6 +557,13 @@ descrição atual vai ao modelo, em 1:1 e 1K. Código em
   conversa; da 6ª em diante no dia, cobra o custo real. O `GET /catalog`
   devolve quantas restam em `imageGeneration.dailyFree` (`null` nos planos
   pagos e na pausa do nível 1).
+- **Intenção pelo prompt (#152):** o navegador lê o texto
+  (`detectImageIntent`, `shared/src/image-intent.ts`): pedido claro liga o
+  chip, ambíguo grava um cartão de desambiguação na conversa por
+  `POST /image-intents` (chat novo) ou `POST /conversations/:id/image-intents`
+  (sem custo; `functions/src/chat/image-intents.ts`). A escolha manda o
+  `intentId` no envio de texto ou na geração, que marcam o cartão na mesma
+  transação da mensagem; outra mensagem o descarta.
 - **Preço:** a `sincronizarModelos` grava o `imageOutputNanoUsdPerMTokens`
   do documento, que precisa existir antes (criado à mão, como os demais).
 
