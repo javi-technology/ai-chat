@@ -212,12 +212,40 @@ describe('ChatPage: chip "Gerar imagem" detectado no prompt (#152)', () => {
     expect(toggle(page.root).getAttribute('aria-pressed')).toBe('true');
     expect(text(query(page.root, '[data-testid="image-cost"]'))).toContain('até ~2,5 pts');
     expect(announcer(page.root)).toBe(
-      'Gerar imagem ligado pelo seu texto. Toque no ✕ para enviar como texto.',
+      'Modo imagem ativado pelo texto. Use o ✕ para enviar como texto.',
     );
 
     await typeDraft(page, 'Explique a fotossíntese');
     expect(chip(page.root)).toBeNull();
     expect(toggle(page.root).getAttribute('aria-pressed')).toBe('false');
+  });
+
+  it('o anúncio do chip ligado pelo texto sai uma vez em role="status", sem repetir enquanto digita', async () => {
+    const page = await render();
+    const region = query(page.root, '[data-testid="image-announcer"]');
+    expect(region.getAttribute('role')).toBe('status');
+
+    await typeDraft(page, CLEAR);
+    expect(announcer(page.root)).toBe(
+      'Modo imagem ativado pelo texto. Use o ✕ para enviar como texto.',
+    );
+    await typeDraft(page, `${CLEAR} com capacete`);
+    expect(announcer(page.root)).toBe(
+      'Modo imagem ativado pelo texto. Use o ✕ para enviar como texto.',
+    );
+
+    // O chip desliga e volta enquanto a pessoa digita: não anuncia de novo.
+    await typeDraft(page, 'Explique');
+    await typeDraft(page, CLEAR);
+    expect(chip(page.root)).not.toBeNull();
+    expect(announcer(page.root)).toBe('');
+
+    // Campo limpo (ou enviado): o próximo pedido anuncia de novo.
+    await typeDraft(page, '');
+    await typeDraft(page, CLEAR);
+    expect(announcer(page.root)).toBe(
+      'Modo imagem ativado pelo texto. Use o ✕ para enviar como texto.',
+    );
   });
 
   it('o ✕ recusa até o campo ser limpo; depois, o pedido claro liga de novo', async () => {
@@ -639,3 +667,121 @@ function liveRegion(element: Element): boolean {
   }
   return false;
 }
+
+describe('ChatPage: depois da falha da imagem (#152, ajuste da Ateliê)', () => {
+  const FAILURE: StreamEvent = {
+    type: 'error',
+    code: 'IMAGE_GENERATION_UNAVAILABLE',
+    message: 'A geração de imagem está indisponível no momento. Tente de novo mais tarde.',
+  };
+
+  /** Gera pela faísca uma imagem que falha depois do `start`. */
+  async function failedImage(generation: ImageGeneration = PAID, planId: 'free' | 'plus' = 'plus') {
+    const page = await render(generation, { planId, balance: planId === 'free' ? 0 : 10_000_000 });
+    page.api.generateImage.mockImplementationOnce((_id, _request, onEvent) => {
+      onEvent({
+        type: 'start',
+        conversationId: 'c9',
+        userMessageId: 'u9',
+        assistantMessageId: 'a9',
+      });
+      onEvent(FAILURE);
+      return Promise.resolve();
+    });
+    toggle(page.root).click();
+    await page.update();
+    await typeDraft(page, 'Um gato laranja');
+    await send(page);
+    await page.update();
+    return page;
+  }
+
+  function alertOf(root: HTMLElement): HTMLElement {
+    return query(root, '[data-testid="chat-error"]');
+  }
+
+  it('o aviso oferece "Responder em texto" e "Tentar de novo", de 44 px, com o foco no primeiro', async () => {
+    const page = await failedImage();
+
+    const alert = alertOf(page.root);
+    expect(text(alert)).toContain('A imagem não foi gerada e nada foi cobrado.');
+    const buttons = [...alert.querySelectorAll('button')];
+    expect(buttons.map((b) => text(b))).toEqual(['Responder em texto', 'Tentar de novo']);
+    for (const button of buttons) expect(button.className).toContain('min-h-11');
+    expect(document.activeElement).toBe(buttons[0]);
+    expect(box(page.root).value).toBe('');
+  });
+
+  it('"Responder em texto" reaproveita a descrição gravada, sem a redigitar', async () => {
+    const page = await failedImage();
+
+    buttonByText(alertOf(page.root), 'Responder em texto').click();
+    await page.update();
+
+    const [conversationId, request] = required(page.api.sendMessage.mock.calls[0]);
+    expect(conversationId).toBe('c9');
+    expect(request).toMatchObject({ content: 'Um gato laranja', retryOf: 'u9', modelId: 'm1' });
+    expect(request.images).toBeUndefined();
+    expect(page.root.querySelector('[data-testid="chat-error"]')).toBeNull();
+  });
+
+  it('"Tentar de novo" no pago abre o cartão de cobrança e só gera depois de confirmar', async () => {
+    const page = await failedImage();
+
+    buttonByText(alertOf(page.root), 'Tentar de novo').click();
+    await page.update();
+
+    const card = query(page.root, '[data-testid="image-cost-confirm"]');
+    expect(document.activeElement).toBe(buttonByText(card, 'Cancelar'));
+    expect(page.api.generateImage).toHaveBeenCalledTimes(1);
+
+    buttonByText(card, 'Gerar por até ~2,5 pts').click();
+    await page.update();
+
+    const [conversationId, request] = required(page.api.generateImage.mock.calls[1]);
+    expect(conversationId).toBe('c9');
+    expect(request).toMatchObject({ prompt: 'Um gato laranja', retryOf: 'u9' });
+    expect(document.activeElement).toBe(box(page.root));
+  });
+
+  it('no cartão da nova tentativa, "Enviar como texto" responde em texto pela mesma descrição', async () => {
+    const page = await failedImage();
+    buttonByText(alertOf(page.root), 'Tentar de novo').click();
+    await page.update();
+
+    buttonByText(
+      query(page.root, '[data-testid="image-cost-confirm"]'),
+      'Enviar como texto',
+    ).click();
+    await page.update();
+
+    const [, request] = required(page.api.sendMessage.mock.calls[0]);
+    expect(request).toMatchObject({ content: 'Um gato laranja', retryOf: 'u9' });
+  });
+
+  it('"Tentar de novo" no Free com grátis gera direto pela mesma descrição', async () => {
+    const page = await failedImage(FREE, 'free');
+
+    buttonByText(alertOf(page.root), 'Tentar de novo').click();
+    await page.update();
+
+    expect(page.root.querySelector('[data-testid="image-cost-confirm"]')).toBeNull();
+    const [, request] = required(page.api.generateImage.mock.calls[1]);
+    expect(request).toMatchObject({ prompt: 'Um gato laranja', retryOf: 'u9' });
+  });
+
+  it('recusa antes do start não tem ação: a descrição volta ao campo e o foco fica nele', async () => {
+    const page = await render();
+    page.api.generateImage.mockRejectedValue(
+      new ApiRequestError('IMAGE_GENERATION_UNAVAILABLE', 'Indisponível.', 503),
+    );
+    toggle(page.root).click();
+    await page.update();
+    await typeDraft(page, 'Um gato laranja');
+    await send(page);
+
+    expect(alertOf(page.root).querySelectorAll('button')).toHaveLength(0);
+    expect(box(page.root).value).toBe('Um gato laranja');
+    expect(document.activeElement).toBe(box(page.root));
+  });
+});

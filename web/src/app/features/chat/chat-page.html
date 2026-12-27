@@ -506,6 +506,29 @@
             class="rounded-lg border border-danger/30 bg-danger-soft px-3 py-2 text-sm text-danger"
           >
             {{ message }}
+            <!--
+              Imagem que falhou depois do start (#152): a descrição já está na
+              conversa, então segue por ela sem redigitar. Foco no primeiro botão.
+            -->
+            @if (failedImage()) {
+              <span class="mt-2 flex flex-wrap gap-2">
+                <button
+                  #failureFirstAction
+                  type="button"
+                  class="inline-flex min-h-11 items-center rounded-lg border border-border bg-surface px-3 text-sm font-medium text-text hover:bg-surface-raised focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+                  (click)="replyFailedAsText()"
+                >
+                  Responder em texto
+                </button>
+                <button
+                  type="button"
+                  class="inline-flex min-h-11 items-center rounded-lg border border-border bg-surface px-3 text-sm font-medium text-text hover:bg-surface-raised focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+                  (click)="retryFailedImage()"
+                >
+                  Tentar de novo
+                </button>
+              </span>
+            }
           </p>
         }
         <!-- Mensagem que falhou antes do start e não voltou ao campo (#121). -->
@@ -864,7 +887,7 @@
         </div>
       </div>
       <!-- Anúncio da geração de imagem (#126) para o leitor de tela. -->
-      <p data-testid="image-announcer" class="sr-only" aria-live="polite">
+      <p data-testid="image-announcer" class="sr-only" role="status" aria-live="polite">
         {{ imageAnnouncement() }}
       </p>
       <!-- Contagem das grátis do dia (#151): a região já existe antes da mudança. -->
