@@ -543,7 +543,7 @@ describe('GET /admin/reports/monthly/:month (#135)', () => {
     });
   });
 
-  describe('reserva ainda sem acerto: sem efeito na margem', () => {
+  describe('reserva ainda sem acerto: só informa, sem efeito na margem', () => {
     async function reservation(status: string, change: object = {}) {
       next += 1;
       await db.doc(`reservations/u_r${String(next)}`).set({
@@ -569,6 +569,16 @@ describe('GET /admin/reports/monthly/:month (#135)', () => {
       expect(body.rows).toEqual(before.rows);
       expect(body.total).toEqual(before.total);
       expect(rowOf(body, 'plus')).toMatchObject({ usageNanoUsd: 10, marginIncomplete: false });
+      expect(body.warnings).toEqual([{ code: 'usage_cost_pending', count: 2 }]);
+    });
+
+    it('acertada, liberada ou de outro mês não conta no aviso', async () => {
+      await reservation('settled');
+      await reservation('released');
+      await reservation('pending_cost', {
+        createdAt: Timestamp.fromDate(new Date('2041-02-10T12:00:00Z')),
+      });
+      expect((await report()).warnings).toEqual([]);
     });
   });
 

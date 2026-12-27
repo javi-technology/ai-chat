@@ -6,6 +6,7 @@ import {
 } from 'firebase-admin/firestore';
 import { REPORT_BUCKETS, type MonthlyReport, type ReportBucket } from '@ai-chat/shared';
 import { usageCostsBetween } from '../billing/ledger';
+import { countUnsettledBetween } from '../billing/reservation';
 import { addTo, bucketOfPlan, totalOf, type BucketTotals } from './bucket-totals';
 import { CLASSIFIER_COSTS, IMAGE_COSTS } from './cost-records';
 import { amountOrNull, MAX_COST_NANO_USD, ReportIssues } from './issues';
@@ -147,20 +148,25 @@ export async function buildMonthlyReport(
   const { startMs, endMs } = monthRange(month);
   const [start, end] = [new Date(startMs), new Date(endMs)];
   const issues = new ReportIssues();
-  const [parameters, revenue, ledger, classifier, images, startedAtMs] = await Promise.all([
-    readMonthlyParameters(db, month),
-    readMonthlyRevenue(db, month, issues),
-    readUsage(db, start, end, issues),
-    readClassifier(db, month, issues),
-    readImages(db, month, start, end, issues),
-    recordingStart(db),
-  ]);
+  const [parameters, revenue, ledger, classifier, images, startedAtMs, unsettled] =
+    await Promise.all([
+      readMonthlyParameters(db, month),
+      readMonthlyRevenue(db, month, issues),
+      readUsage(db, start, end, issues),
+      readClassifier(db, month, issues),
+      readImages(db, month, start, end, issues),
+      recordingStart(db),
+      countUnsettledBetween(db, start, end),
+    ]);
   const recorded = startedAtMs !== null && startedAtMs < endMs;
   // Começou neste mês: o custo anterior ao início falta, então o mês é sem dado.
   const recordedWhole = recorded && startedAtMs < startMs;
   if (now.getTime() < endMs) issues.flag('month_in_progress');
   if (!recorded) issues.flag('cost_not_recorded');
   else if (!recordedWhole) issues.flag('cost_partially_recorded');
+
+  // Só informa: o custo real entra na data do acerto.
+  issues.add('usage_cost_pending', unsettled);
 
   const inputsOf = (bucket: ReportBucket): RowInputs => {
     // A linha das recargas é só de receita: nela o custo é zero de fato.

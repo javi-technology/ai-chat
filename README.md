@@ -263,7 +263,8 @@ tipo, sai o aviso `invalid_document`; o log (`reports.invalid_document`) leva s�
 coleção e o id. Cada aviso traz a contagem dos registros.
 
 **Consumo aguardando acerto:** a reserva sem custo definitivo (`open` ou
-`pending_cost`) fica fora do custo e não marca a margem como incompleta. O custo real conta na
+`pending_cost`) fica fora do custo e não marca a margem como incompleta. O aviso
+`usage_cost_pending` só informa quantas foram feitas no mês. O custo real conta na
 data do acerto: no mesmo mês, o custo sobe e a margem cai; em outro mês, o mês da
 reserva não muda e o custo aparece no mês do acerto.
 
