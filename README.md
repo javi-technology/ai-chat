@@ -260,9 +260,17 @@ pagamento sem valor. A margem fica `null`, a linha e o total saem com
 `marginIncomplete: true`, e `warnings` traz um código por tipo. O estorno sem
 custo só afeta o valor informativo. Documento malformado não derruba o
 relatório: campo ausente vale como sem valor e, se não der para saber o mês ou o
-tipo, sai o aviso `invalid_document`. Data só vale entre 1970 e o início de 2100
-(`functions/src/reports/instant.ts`); fora disso, o registro é malformado; o log (`reports.invalid_document`) leva só a
+tipo, sai o aviso `invalid_document`; o log (`reports.invalid_document`) leva só a
 coleção e o id. Cada aviso traz a contagem dos registros.
+
+**Data ilegível:** data só vale como inteiro de milissegundos ou `Timestamp`,
+conforme o campo, de 1970 ao fim de 2099 em São Paulo
+(`functions/src/reports/instant.ts`). Cada registro é lido uma vez e tem um
+destino só: a soma do seu mês ou `invalid_document`, nunca os dois. O pagamento
+com data ilegível (fracionária, de outro tipo ou fora do intervalo) sai no aviso
+do relatório de **todo mês**, porque não dá para saber a qual pertence; a imagem,
+no mês gravado nela ou, sem ele, também em todo mês. Consulta por data não acha
+esses registros, então o relatório lê `stripePayments` e `imageCosts` inteiras.
 
 **Consumo aguardando acerto:** a reserva sem custo definitivo (`open` ou
 `pending_cost`) fica fora do custo e não marca a margem como incompleta. O aviso

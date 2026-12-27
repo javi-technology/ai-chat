@@ -1,13 +1,17 @@
 import { Timestamp } from 'firebase-admin/firestore';
 import { classifierDay, instantOrNull } from './instant';
+import { monthRange } from './month';
 
-const LATEST = Date.UTC(2100, 0, 1);
+/** Fim do último mês que o relatório aceita. */
+const LATEST = monthRange('2099-12').endMs - 1;
 
 describe('instante plausível (#135)', () => {
-  it('vai de 1970 ao início de 2100, com as pontas, em número ou Timestamp', () => {
+  it('vai de 1970 ao fim de 2099 em São Paulo, com as pontas, só no tipo gravado', () => {
     for (const ms of [0, Date.UTC(2041, 3, 10), LATEST]) {
-      expect(instantOrNull(ms)).toBe(ms);
-      expect(instantOrNull(Timestamp.fromMillis(ms))).toBe(ms);
+      expect(instantOrNull(ms, 'number')).toBe(ms);
+      expect(instantOrNull(Timestamp.fromMillis(ms), 'timestamp')).toBe(ms);
+      expect(instantOrNull(ms, 'timestamp')).toBeNull();
+      expect(instantOrNull(Timestamp.fromMillis(ms), 'number')).toBeNull();
     }
   });
 
@@ -32,7 +36,8 @@ describe('instante plausível (#135)', () => {
     Timestamp.fromMillis(LATEST + 1),
     new Timestamp(253_402_300_799, 999_999_999),
   ])('%s não é instante', (value) => {
-    expect(instantOrNull(value)).toBeNull();
+    expect(instantOrNull(value, 'number')).toBeNull();
+    expect(instantOrNull(value, 'timestamp')).toBeNull();
   });
 });
 

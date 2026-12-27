@@ -1,22 +1,20 @@
-import { Timestamp, type Firestore, type QueryDocumentSnapshot } from 'firebase-admin/firestore';
-import { REPORT_BUCKETS, type MonthlyReport, type ReportBucket } from '@ai-chat/shared';
+import type { Firestore, QueryDocumentSnapshot } from 'firebase-admin/firestore';
+import {
+  REPORT_BUCKETS,
+  reportMonthSchema,
+  type MonthlyReport,
+  type ReportBucket,
+} from '@ai-chat/shared';
 import { MAX_COST_NANO_USD, usageCostsBetween } from '../billing/ledger';
 import { unsettledCreationDates } from '../billing/reservation';
 import { addTo, bucketOfPlan, totalOf, type BucketTotals } from './bucket-totals';
 import { CLASSIFIER_COSTS, IMAGE_COSTS } from './cost-records';
 import { amountOrNull, ReportIssues } from './issues';
-import {
-  classifierDay,
-  EARLIEST_INSTANT_MS,
-  instantOrNull,
-  isBadInstant,
-  LATEST_INSTANT_MS,
-} from './instant';
+import { classifierDay, instantOrNull } from './instant';
 import { rowAmounts, sumRows, type RowInputs } from './margin';
-import { dayStart, monthRange } from './month';
+import { dayStart, monthOf, monthRange } from './month';
 import { readMonthlyParameters } from './parameters';
 import { readMonthlyRevenue } from './revenue';
-import { undatedDocs } from './undated';
 
 /** Consumo lançado no ledger no mês; o que aguarda o acerto fica fora. */
 async function readUsage(db: Firestore, start: Date, end: Date, issues: ReportIssues) {
@@ -70,40 +68,42 @@ async function readClassifier(db: Firestore, month: string, issues: ReportIssues
 }
 
 /**
- * Imagens do mês pela data e, sem ela, pelo mês gravado; sem nenhum dos dois, em
- * todo mês. Data gravada mas ilegível é registro malformado (`undated`).
+ * Mês da imagem pela data e, sem ela, pelo mês gravado. Data ilegível deixa o
+ * registro inválido no mês gravado; sem nenhum dos dois legível, em todo mês.
  */
-async function* imagesOf(db: Firestore, month: string, start: Date, end: Date) {
-  const dated = db
-    .collection(IMAGE_COSTS)
-    .where('createdAt', '>=', start)
-    .where('createdAt', '<', end)
-    .stream() as AsyncIterable<QueryDocumentSnapshot>;
-  for await (const record of dated) yield { record, undated: false };
-  for (const record of await undatedDocs(db, IMAGE_COSTS, 'createdAt', 'timestamp')) {
-    const recordedMonth: unknown = record.get('month');
-    const anyMonth = typeof recordedMonth !== 'string';
-    const undated = anyMonth || isBadInstant(record.get('createdAt'));
-    if (anyMonth || recordedMonth === month) yield { record, undated };
-  }
+function imageMonth(record: QueryDocumentSnapshot) {
+  const createdAt: unknown = record.get('createdAt') ?? null;
+  const createdAtMs = instantOrNull(createdAt, 'timestamp');
+  if (createdAtMs !== null) return { createdAtMs, month: monthOf(createdAtMs), valid: true };
+  const recorded = reportMonthSchema.safeParse(record.get('month'));
+  const month = recorded.success ? recorded.data : null;
+  return { createdAtMs, month, valid: month !== null && createdAt === null };
 }
 
-async function readImages(
-  db: Firestore,
-  month: string,
-  start: Date,
-  end: Date,
-  issues: ReportIssues,
-) {
+/**
+ * Lê a coleção inteira uma vez: consulta por data não acha a ilegível. Cada
+ * imagem tem um destino só, a contagem do seu mês ou `invalid_document`.
+ */
+async function readImages(db: Firestore, month: string, issues: ReportIssues) {
   const freeCost: BucketTotals = {};
   /** Linhas com imagem paga cujo custo nunca chegará ao ledger. */
   const lostPaid = new Set<ReportBucket>();
   const empty = () => ({ count: 0, withoutCost: 0, costNanoUsd: 0 });
   const counts = { free: empty(), paid: empty() };
-  for await (const { record, undated } of imagesOf(db, month, start, end)) {
+  let startedAtMs: number | null = null;
+  const records = db
+    .collection(IMAGE_COSTS)
+    .select('createdAt', 'month', 'planId', 'paidBy', 'costNanoUsd', 'reconcilable')
+    .stream() as AsyncIterable<QueryDocumentSnapshot>;
+  for await (const record of records) {
+    const image = imageMonth(record);
+    if (image.createdAtMs !== null) {
+      startedAtMs = Math.min(startedAtMs ?? image.createdAtMs, image.createdAtMs);
+    }
+    if (image.month !== null && image.month !== month) continue;
     const bucket = bucketOfPlan(record.get('planId'));
     const paidBy: unknown = record.get('paidBy');
-    if (undated || (paidBy !== 'product' && paidBy !== 'user')) {
+    if (!image.valid || (paidBy !== 'product' && paidBy !== 'user')) {
       // Sem saber o mês ou quem paga, não dá para dizer que o custo está completo.
       addTo(freeCost, bucket, null);
       issues.malformed('invalid_document', IMAGE_COSTS, record.id);
@@ -124,25 +124,13 @@ async function readImages(
     if (recorded === null) issues.add(code);
     else issues.malformed(code, IMAGE_COSTS, record.id);
   }
-  return { freeCost, lostPaid, counts };
-}
-
-/** Data da primeira imagem registrada; `null` sem nenhuma. */
-async function firstImageAt(db: Firestore): Promise<number | null> {
-  const { docs } = await db
-    .collection(IMAGE_COSTS)
-    .where('createdAt', '>=', Timestamp.fromMillis(EARLIEST_INSTANT_MS))
-    .where('createdAt', '<=', Timestamp.fromMillis(LATEST_INSTANT_MS))
-    .orderBy('createdAt')
-    .limit(1)
-    .get();
-  return instantOrNull(docs[0]?.get('createdAt'));
+  return { freeCost, lostPaid, counts, startedAtMs };
 }
 
 /** Reservas sem acerto feitas no mês; a de data ilegível conta em todo mês. */
 async function countUnsettled(db: Firestore, startMs: number, endMs: number): Promise<number> {
   return (await unsettledCreationDates(db)).filter((createdAt) => {
-    const ms = instantOrNull(createdAt);
+    const ms = instantOrNull(createdAt, 'timestamp');
     return ms === null || (ms >= startMs && ms < endMs);
   }).length;
 }
@@ -160,18 +148,16 @@ export async function buildMonthlyReport(
   const { startMs, endMs } = monthRange(month);
   const [start, end] = [new Date(startMs), new Date(endMs)];
   const issues = new ReportIssues();
-  const [parameters, revenue, ledger, classifier, images, imagesStartedAtMs, unsettled] =
-    await Promise.all([
-      readMonthlyParameters(db, month),
-      readMonthlyRevenue(db, month, issues),
-      readUsage(db, start, end, issues),
-      readClassifier(db, month, issues),
-      readImages(db, month, start, end, issues),
-      firstImageAt(db),
-      countUnsettled(db, startMs, endMs),
-    ]);
+  const [parameters, revenue, ledger, classifier, images, unsettled] = await Promise.all([
+    readMonthlyParameters(db, month),
+    readMonthlyRevenue(db, month, issues),
+    readUsage(db, start, end, issues),
+    readClassifier(db, month, issues),
+    readImages(db, month, issues),
+    countUnsettled(db, startMs, endMs),
+  ]);
   // Classificador e imagem entraram no mesmo deploy: vale o registro mais antigo.
-  const starts = [classifier.startedAtMs, imagesStartedAtMs].filter((ms) => ms !== null);
+  const starts = [classifier.startedAtMs, images.startedAtMs].filter((ms) => ms !== null);
   const startedAtMs = starts.length === 0 ? null : Math.min(...starts);
   const recorded = startedAtMs !== null && startedAtMs < endMs;
   // Começou neste mês: o custo anterior ao início falta, então o mês é sem dado.

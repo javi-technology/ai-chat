@@ -1,13 +1,12 @@
-import type { DocumentData, Firestore } from 'firebase-admin/firestore';
+import type { DocumentData, Firestore, QueryDocumentSnapshot } from 'firebase-admin/firestore';
 import { z } from 'zod';
 import { paidPlanIdSchema, type ReportBucket } from '@ai-chat/shared';
 import { addMonths } from '../billing/lots';
 import { STRIPE_PAYMENTS, type StripePayment } from '../payments/charges';
 import { addTo, type BucketTotals } from './bucket-totals';
-import { instantOrNull, isBadInstant } from './instant';
+import { instantOrNull } from './instant';
 import { amountOrNull, MAX_PAYMENT_BRL_CENTS, type ReportIssues } from './issues';
-import { monthOf, monthRange } from './month';
-import { undatedDocs } from './undated';
+import { monthOf } from './month';
 
 const MONTHS_PER_YEAR = 12;
 
@@ -61,7 +60,7 @@ interface ParsedPayment {
   bucket: ReportBucket;
   /** Falta o que diz em que mês e quanto conta: só se sabe que pode afetar o mês. */
   malformed: boolean;
-  /** Sem nenhuma data legível: pode ser de qualquer mês. */
+  /** Alguma data ilegível, ou nenhuma: inválido no relatório de todo mês. */
   undated: boolean;
   /** O valor em reais não é um número nem o `null` gravado para outra moeda. */
   badAmount: boolean;
@@ -74,21 +73,23 @@ interface ParsedPayment {
  */
 function parsePayment(data: DocumentData): ParsedPayment {
   const { kind, interval, reversal, amountBrlCents } = data as Record<string, unknown>;
-  const periodStartMs = instantOrNull(data['periodStartMs']);
-  const paidAtMs = instantOrNull(data['paidAtMs']);
+  const reversed = reversal !== null && reversal !== undefined;
+  // Cada data é lida uma vez; ausente é só falta de dado, menos na reversão.
+  const periodStartMs = instantOrNull(data['periodStartMs'], 'number');
+  const paidAtMs = instantOrNull(data['paidAtMs'], 'number');
+  const reversedAtMs = reversed
+    ? instantOrNull((reversal as { atMs?: unknown }).atMs, 'number')
+    : null;
   const plan = paidPlanIdSchema.safeParse(data['planId']);
   const topUp = kind === 'top_up';
   const parsedInterval = intervalSchema.safeParse(interval);
-  const reversedAtMs = instantOrNull((reversal as { atMs?: unknown } | null | undefined)?.atMs);
-  const reversed = reversal !== null && reversal !== undefined;
   const amount = amountOrNull(amountBrlCents, MAX_PAYMENT_BRL_CENTS);
-  const undated = periodStartMs === null && paidAtMs === null;
-  const malformed =
-    (topUp ? paidAtMs === null : kind !== 'subscription' || !parsedInterval.success) ||
-    undated ||
-    isBadInstant(data['periodStartMs']) ||
-    isBadInstant(data['paidAtMs']) ||
+  const undated =
+    (periodStartMs === null && (data['periodStartMs'] ?? null) !== null) ||
+    (paidAtMs === null &&
+      (topUp || periodStartMs === null || (data['paidAtMs'] ?? null) !== null)) ||
     (reversed && reversedAtMs === null);
+  const malformed = undated || (!topUp && (kind !== 'subscription' || !parsedInterval.success));
   return {
     payment: {
       ...(data as StripePayment),
@@ -107,39 +108,41 @@ function parsePayment(data: DocumentData): ParsedPayment {
   };
 }
 
+/** Só o que o relatório usa: o uid nem sai do banco. */
+const PAYMENT_FIELDS = [
+  'kind',
+  'interval',
+  'planId',
+  'periodStartMs',
+  'paidAtMs',
+  'amountBrlCents',
+  'reversal',
+];
+
 /**
  * Soma, por linha, os pagamentos já gravados pelo webhook em `stripePayments`;
- * nunca chama a Stripe. Consultas de um campo só (índice automático):
- * pagamentos que podem ter parcela no mês, pelo início do período ou, sem ele,
- * pela data do pagamento (as mesmas referências de `installments`), e reversões
- * do mês; mais os que não têm data nenhuma, que contam em todo mês. `null` na
- * linha com algum pagamento sem valor.
+ * nunca chama a Stripe. Lê a coleção inteira uma vez: consulta por data não acha
+ * a ilegível (fração, outro tipo, fora do intervalo). Cada pagamento tem um
+ * destino só: a soma dos meses das parcelas ou, com data ilegível, o aviso
+ * `invalid_document` em todo mês. `null` na linha com algum pagamento sem valor.
  */
 export async function readMonthlyRevenue(
   db: Firestore,
   month: string,
   issues: ReportIssues,
 ): Promise<BucketTotals> {
-  const { startMs, endMs } = monthRange(month);
-  const firstInstallment = addMonths(startMs, -MONTHS_PER_YEAR);
-  const payments = db.collection(STRIPE_PAYMENTS);
-  const between = async (field: string, from: number) =>
-    (await payments.where(field, '>=', from).where(field, '<', endMs).get()).docs;
-  const found = await Promise.all([
-    between('periodStartMs', firstInstallment),
-    between('paidAtMs', firstInstallment),
-    between('reversal.atMs', startMs),
-    undatedDocs(db, STRIPE_PAYMENTS, 'paidAtMs', 'number'),
-  ]);
-  const unique = new Map(found.flatMap((docs) => docs.map((doc) => [doc.id, doc.data()])));
   const revenue: BucketTotals = {};
-  for (const [id, data] of unique) {
-    const { payment, bucket, malformed, undated, badAmount } = parsePayment(data);
+  const payments = db
+    .collection(STRIPE_PAYMENTS)
+    .select(...PAYMENT_FIELDS)
+    .stream() as AsyncIterable<QueryDocumentSnapshot>;
+  for await (const doc of payments) {
+    const { payment, bucket, malformed, undated, badAmount } = parsePayment(doc.data());
     const cents = undated ? null : recognizedInMonth(payment, month);
     addTo(revenue, bucket, cents);
     if (cents !== null) continue;
-    if (malformed) issues.malformed('invalid_document', STRIPE_PAYMENTS, id);
-    else if (badAmount) issues.malformed('payment_without_amount', STRIPE_PAYMENTS, id);
+    if (malformed) issues.malformed('invalid_document', STRIPE_PAYMENTS, doc.id);
+    else if (badAmount) issues.malformed('payment_without_amount', STRIPE_PAYMENTS, doc.id);
     else issues.add('payment_without_amount');
   }
   return revenue;

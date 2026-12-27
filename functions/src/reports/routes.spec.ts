@@ -42,8 +42,10 @@ function app(now = NOW) {
 const as = (role?: string) =>
   `Bearer ${fakeIdToken({ uid: 'staff-1', ...(role ? { role } : {}) })}`;
 
-async function report(now = NOW): Promise<MonthlyReport> {
-  const response = await request(app(now)).get(REPORT).set('Authorization', as('admin'));
+async function report(now = NOW, month = MONTH): Promise<MonthlyReport> {
+  const response = await request(app(now))
+    .get(`/admin/reports/monthly/${month}`)
+    .set('Authorization', as('admin'));
   expect(response.status).toBe(200);
   return monthlyReportSchema.parse(response.body);
 }
@@ -573,6 +575,111 @@ describe('GET /admin/reports/monthly/:month (#135)', () => {
         const body = await report();
         expect(rowOf(body, 'free')).toMatchObject({ freeImageNanoUsd: null, ...INCOMPLETE });
         expect(body.warnings).toEqual([{ code: 'invalid_document', count: 1 }]);
+      });
+    });
+
+    describe('cada documento tem um destino só: soma do seu mês ou invalid_document', () => {
+      /** Último milissegundo de dezembro de 2099 em São Paulo. */
+      const CEILING = Date.parse('2100-01-01T03:00:00Z') - 1;
+      const LATER = new Date('2100-02-01T12:00:00Z');
+      const MONTHS = ['2041-02', MONTH, '2099-11', '2099-12'];
+      const mid = MID.getTime();
+      /** Valor e mês em que ele entra na soma; `null` é inválido, em todo mês. */
+      const EDGES: [string, unknown, string | null][] = [
+        ['meio do mês', mid, MONTH],
+        ['fracionário', mid + 0.5, null],
+        ['fracionário em dezembro de 2099', CEILING - 0.5, null],
+        ['texto', String(mid), null],
+        ['início de dezembro de 2099', Date.parse('2099-12-01T03:00:00Z'), '2099-12'],
+        ['1 ms antes de dezembro de 2099', Date.parse('2099-12-01T03:00:00Z') - 1, '2099-11'],
+        ['virada de 2100 em UTC + 1 ms', Date.UTC(2100, 0, 1) + 1, '2099-12'],
+        ['teto - 1', CEILING - 1, '2099-12'],
+        ['teto', CEILING, '2099-12'],
+        ['teto + 1', CEILING + 1, null],
+        ['zero', 0, 'fora'],
+        ['-1', -1, null],
+      ];
+      const TOP_UP = { ...PAYMENT, kind: 'top_up', planId: null, periodStartMs: null };
+
+      /** Em cada mês: quanto entrou na soma e quantos inválidos saíram no aviso. */
+      async function outcomes(read: (body: MonthlyReport) => number | null | undefined) {
+        const bodies = await Promise.all(MONTHS.map((month) => report(LATER, month)));
+        return bodies.map((body, index) => ({
+          month: MONTHS[index],
+          summed: read(body),
+          invalid: body.warnings.find(({ code }) => code === 'invalid_document')?.count ?? 0,
+        }));
+      }
+      const expected = (target: string | null, amount: number, unknown: number | null) =>
+        MONTHS.map((month) => ({
+          month,
+          summed: target === null ? unknown : target === month ? amount : 0,
+          invalid: target === null ? 1 : 0,
+        }));
+
+      it.each(EDGES)('data da recarga: %s', async (_, value, target) => {
+        errors();
+        await malformed('stripePayments/pi_a', TOP_UP, { paidAtMs: value });
+        expect(await outcomes((body) => rowOf(body, 'top_ups').revenueBrlCents)).toEqual(
+          expected(target, 3_000, null),
+        );
+      });
+
+      it.each(EDGES)('início do período do mensal: %s', async (_, value, target) => {
+        errors();
+        await malformed('stripePayments/pi_a', PAYMENT, { periodStartMs: value });
+        expect(await outcomes((body) => rowOf(body, 'plus').revenueBrlCents)).toEqual(
+          expected(target, 3_000, null),
+        );
+      });
+
+      it.each(EDGES)('data do pagamento, com início válido: %s', async (_, value, target) => {
+        errors();
+        await malformed('stripePayments/pi_a', PAYMENT, { paidAtMs: value });
+        // O início do período manda no mês; a data do pagamento só precisa ser legível.
+        expect(await outcomes((body) => rowOf(body, 'plus').revenueBrlCents)).toEqual(
+          expected(target === null ? null : MONTH, 3_000, null),
+        );
+      });
+
+      it.each(EDGES.filter(([, value, target]) => target === null || (value as number) >= mid))(
+        'data da reversão: %s',
+        async (_, value, target) => {
+          errors();
+          const paid = Date.parse('2041-01-10T12:00:00Z');
+          const base = { ...PAYMENT, periodStartMs: paid, paidAtMs: paid };
+          await malformed('stripePayments/pi_a', base, {
+            reversal: { cause: 'refund', atMs: value },
+          });
+          expect(await outcomes((body) => rowOf(body, 'plus').revenueBrlCents)).toEqual(
+            expected(target, -3_000, null),
+          );
+        },
+      );
+
+      it.each(
+        EDGES.flatMap(([name, value, target]): typeof EDGES =>
+          typeof value === 'number' && Number.isInteger(value)
+            ? [
+                [name, Timestamp.fromMillis(value), target],
+                [`${name}, gravado como número`, value, null],
+              ]
+            : [[name, value, null]],
+        ),
+      )('data da imagem: %s', async (_, value, target) => {
+        errors();
+        await malformed('imageCosts/a', IMAGE, { createdAt: value, month: DEL });
+        expect(await outcomes((body) => body.images?.free.count ?? 0)).toEqual(
+          expected(target, 1, 0),
+        );
+      });
+
+      it('imagem com data ilegível e mês gravado que não existe sai em todo mês', async () => {
+        errors();
+        await malformed('imageCosts/a', IMAGE, { createdAt: -1, month: 'março' });
+        expect(await outcomes((body) => body.images?.free.count ?? 0)).toEqual(
+          expected(null, 1, 0),
+        );
       });
     });
 
