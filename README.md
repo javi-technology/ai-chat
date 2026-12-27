@@ -260,7 +260,8 @@ pagamento sem valor. A margem fica `null`, a linha e o total saem com
 `marginIncomplete: true`, e `warnings` traz um código por tipo. O estorno sem
 custo só afeta o valor informativo. Documento malformado não derruba o
 relatório: campo ausente vale como sem valor e, se não der para saber o mês ou o
-tipo, sai o aviso `invalid_document`; o log (`reports.invalid_document`) leva só a
+tipo, sai o aviso `invalid_document`. Data só vale entre 1970 e o início de 2100
+(`functions/src/reports/instant.ts`); fora disso, o registro é malformado; o log (`reports.invalid_document`) leva só a
 coleção e o id. Cada aviso traz a contagem dos registros.
 
 **Consumo aguardando acerto:** a reserva sem custo definitivo (`open` ou

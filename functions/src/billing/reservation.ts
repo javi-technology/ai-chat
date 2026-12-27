@@ -269,25 +269,16 @@ async function reserveInTransaction(db: Firestore, input: ReservationInput): Pro
 }
 
 /**
- * Quantas reservas feitas em `[start, end)` aguardam o acerto, em andamento ou à
- * espera da reconciliação: aviso do relatório mensal (#135). A consulta é só
- * por `status` (índice automático), porque as pendentes são poucas.
+ * Data de criação, como gravada, das reservas que aguardam o acerto, em
+ * andamento ou à espera da reconciliação: aviso do relatório mensal (#135). A
+ * consulta é só por `status` (índice automático), porque são poucas.
  */
-export async function countUnsettledBetween(
-  db: Firestore,
-  start: Date,
-  end: Date,
-): Promise<number> {
+export async function unsettledCreationDates(db: Firestore): Promise<unknown[]> {
   const unsettled: ReservationStatus[] = ['open', 'pending_cost'];
   const { docs } = await db
     .collection('reservations')
     .where('status', 'in', unsettled)
     .select('createdAt')
     .get();
-  return docs.filter((doc) => {
-    const createdAt: unknown = doc.get('createdAt');
-    if (!(createdAt instanceof Timestamp)) return false;
-    const ms = createdAt.toMillis();
-    return ms >= start.getTime() && ms < end.getTime();
-  }).length;
+  return docs.map((doc): unknown => doc.get('createdAt'));
 }

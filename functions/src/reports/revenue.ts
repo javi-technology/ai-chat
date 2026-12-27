@@ -4,6 +4,7 @@ import { paidPlanIdSchema, type ReportBucket } from '@ai-chat/shared';
 import { addMonths } from '../billing/lots';
 import { STRIPE_PAYMENTS, type StripePayment } from '../payments/charges';
 import { addTo, type BucketTotals } from './bucket-totals';
+import { instantOrNull, isBadInstant } from './instant';
 import { amountOrNull, MAX_PAYMENT_BRL_CENTS, type ReportIssues } from './issues';
 import { monthOf, monthRange } from './month';
 import { undatedDocs } from './undated';
@@ -54,19 +55,14 @@ export function recognizedInMonth(payment: StripePayment, month: string): number
 }
 
 const intervalSchema = z.enum(['month', 'year']);
-/** Também recusa `NaN` e instante que nenhuma data representa. */
-const instantSchema = z.number().int().min(0).max(8_640_000_000_000_000);
-
-function instantOrNull(value: unknown): number | null {
-  const parsed = instantSchema.safeParse(value);
-  return parsed.success ? parsed.data : null;
-}
 
 interface ParsedPayment {
   payment: StripePayment;
   bucket: ReportBucket;
   /** Falta o que diz em que mês e quanto conta: só se sabe que pode afetar o mês. */
   malformed: boolean;
+  /** Sem nenhuma data legível: pode ser de qualquer mês. */
+  undated: boolean;
   /** O valor em reais não é um número nem o `null` gravado para outra moeda. */
   badAmount: boolean;
 }
@@ -86,11 +82,12 @@ function parsePayment(data: DocumentData): ParsedPayment {
   const reversedAtMs = instantOrNull((reversal as { atMs?: unknown } | null | undefined)?.atMs);
   const reversed = reversal !== null && reversal !== undefined;
   const amount = amountOrNull(amountBrlCents, MAX_PAYMENT_BRL_CENTS);
+  const undated = periodStartMs === null && paidAtMs === null;
   const malformed =
     (topUp ? paidAtMs === null : kind !== 'subscription' || !parsedInterval.success) ||
-    (periodStartMs === null && paidAtMs === null) ||
-    // Data gravada mas ilegível; ausente, vale o início do período.
-    (paidAtMs === null && (data['paidAtMs'] ?? null) !== null) ||
+    undated ||
+    isBadInstant(data['periodStartMs']) ||
+    isBadInstant(data['paidAtMs']) ||
     (reversed && reversedAtMs === null);
   return {
     payment: {
@@ -105,6 +102,7 @@ function parsePayment(data: DocumentData): ParsedPayment {
     // Recarga é gravada sem plano e nunca é atribuída a um.
     bucket: topUp ? 'top_ups' : plan.success ? plan.data : 'no_plan',
     malformed,
+    undated,
     badAmount: amount === null && amountBrlCents !== null,
   };
 }
@@ -131,13 +129,12 @@ export async function readMonthlyRevenue(
     between('periodStartMs', firstInstallment),
     between('paidAtMs', firstInstallment),
     between('reversal.atMs', startMs),
-    undatedDocs(db, STRIPE_PAYMENTS, 'paidAtMs', 0),
+    undatedDocs(db, STRIPE_PAYMENTS, 'paidAtMs', 'number'),
   ]);
   const unique = new Map(found.flatMap((docs) => docs.map((doc) => [doc.id, doc.data()])));
   const revenue: BucketTotals = {};
   for (const [id, data] of unique) {
-    const { payment, bucket, malformed, badAmount } = parsePayment(data);
-    const undated = payment.periodStartMs === null && instantOrNull(data['paidAtMs']) === null;
+    const { payment, bucket, malformed, undated, badAmount } = parsePayment(data);
     const cents = undated ? null : recognizedInMonth(payment, month);
     addTo(revenue, bucket, cents);
     if (cents !== null) continue;

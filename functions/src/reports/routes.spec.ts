@@ -530,6 +530,79 @@ describe('GET /admin/reports/monthly/:month (#135)', () => {
       expect(body.warnings).toEqual([{ code: 'usage_without_cost', count: 2 }]);
     });
 
+    describe.each([
+      8_640_000_000_000_000,
+      8_639_999_999_999_999,
+      Infinity,
+      9_007_199_254_740_991,
+      -Infinity,
+      NaN,
+      -9_007_199_254_740_991,
+      -8_640_000_000_000_001,
+      -Number.MAX_VALUE,
+      Number.MAX_VALUE,
+    ])('instante impossível %s', (instant) => {
+      const ANNUAL = { ...PAYMENT, interval: 'year', amountBrlCents: 30_000 };
+      const TOP_UP = { ...PAYMENT, kind: 'top_up', planId: null, periodStartMs: null };
+
+      it.each([
+        ['início do anual', ANNUAL, { periodStartMs: instant }, 'plus'],
+        [
+          'início do anual, sem data de pagamento',
+          ANNUAL,
+          { periodStartMs: instant, paidAtMs: DEL },
+          'plus',
+        ],
+        ['as duas datas do mensal', PAYMENT, { periodStartMs: instant, paidAtMs: instant }, 'plus'],
+        ['data da recarga', TOP_UP, { paidAtMs: instant }, 'top_ups'],
+        ['data da reversão', PAYMENT, { reversal: { cause: 'refund', atMs: instant } }, 'plus'],
+      ] as const)('%s: sem dado, com aviso', async (_, base, change, bucket) => {
+        const error = errors();
+        await malformed('stripePayments/pi_ruim', base, change);
+        const body = await report();
+        expect(rowOf(body, bucket)).toMatchObject({ revenueBrlCents: null, ...INCOMPLETE });
+        expect(body.warnings).toEqual([{ code: 'invalid_document', count: 1 }]);
+        expect(error.mock.calls).toEqual([
+          ['reports.invalid_document', { collection: 'stripePayments', documentId: 'pi_ruim' }],
+        ]);
+      });
+
+      it('data da imagem gravada como número', async () => {
+        errors();
+        await malformed('imageCosts/ruim', IMAGE, { createdAt: instant });
+        const body = await report();
+        expect(rowOf(body, 'free')).toMatchObject({ freeImageNanoUsd: null, ...INCOMPLETE });
+        expect(body.warnings).toEqual([{ code: 'invalid_document', count: 1 }]);
+      });
+    });
+
+    it('imagem com Timestamp muito no futuro é inválida, não some', async () => {
+      errors();
+      const future = Timestamp.fromDate(new Date('9999-12-31T00:00:00Z'));
+      await malformed('imageCosts/ruim', IMAGE, { createdAt: future });
+      expect((await report()).warnings).toEqual([{ code: 'invalid_document', count: 1 }]);
+    });
+
+    it.each([
+      ['id sem dia', 'ruim', {}],
+      ['dia que não existe', '2041-03-99_plus', {}],
+      ['dia gravado diferente do id', '2041-03-10_plus', { day: Infinity }],
+    ])('total do classificador com %s', async (_, id, change) => {
+      const error = errors();
+      const base = { planId: 'plus', costNanoUsd: 5, calls: 1, callsWithoutCost: 0 };
+      await malformed(
+        `${CLASSIFIER_COSTS}/${id}`,
+        { ...base, month: MONTH },
+        { ...base, ...change },
+      );
+      const body = await report();
+      expect(rowOf(body, 'plus')).toMatchObject({ classifierNanoUsd: null, ...INCOMPLETE });
+      expect(body.warnings).toEqual([{ code: 'invalid_document', count: 1 }]);
+      expect(error.mock.calls).toEqual([
+        ['reports.invalid_document', { collection: CLASSIFIER_COSTS, documentId: id }],
+      ]);
+    });
+
     it('pagamento sem a chave da reversão conta como não revertido', async () => {
       await malformed('stripePayments/pi_a', PAYMENT, { reversal: DEL });
       const body = await report();
@@ -594,6 +667,11 @@ describe('GET /admin/reports/monthly/:month (#135)', () => {
       expect(body.total).toEqual(before.total);
       expect(rowOf(body, 'plus')).toMatchObject({ usageNanoUsd: 10, marginIncomplete: false });
       expect(body.warnings).toEqual([{ code: 'usage_cost_pending', count: 2 }]);
+    });
+
+    it('reserva com data ilegível conta no aviso, para não sumir', async () => {
+      await reservation('pending_cost', { createdAt: Infinity });
+      expect((await report()).warnings).toEqual([{ code: 'usage_cost_pending', count: 1 }]);
     });
 
     it('acertada, liberada ou de outro mês não conta no aviso', async () => {
