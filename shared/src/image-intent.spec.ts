@@ -85,6 +85,58 @@ describe('detectImageIntent (#152)', () => {
     });
   });
 
+  describe('QA da Lupa: negações, termos técnicos e texto sobre a imagem', () => {
+    // Um verbo explícito de geração vence os filtros técnico e de texto, que
+    // só rebaixam o pedido sem verbo ou o que vem antes dele. Negação nunca é
+    // `clear`: sem outro pedido, `none`; com outro pedido explícito, `ambiguous`.
+    it.each<[string, 'clear' | 'ambiguous' | 'none']>([
+      // Pedidos explícitos que caíam em `none` pelos filtros.
+      ['gere uma imagem de um disco voador', 'clear'],
+      ['Crie uma ilustração de um disco de vinil antigo', 'clear'],
+      ['gere uma imagem do disco de vinil dos Beatles', 'clear'],
+      ['gere uma imagem de um gato com docker ao fundo', 'clear'],
+      ['Faça um logo do Docker em estilo minimalista', 'clear'],
+      ['gere uma imagem com o logo do Docker', 'clear'],
+      ['faça uma imagem de um gato e escreva uma legenda para imagem', 'clear'],
+      ['Gere uma imagem com o texto Feliz Natal', 'clear'],
+      ['Desenhe um gato com uma legenda engraçada', 'clear'],
+      // Negação dentro de outra frase não é recusa do pedido.
+      ['Não sei desenhar, desenhe um gato pra mim', 'clear'],
+      ['Desenhe um gato sem chapéu', 'clear'],
+      ['Gere uma imagem de um gato que não tem rabo', 'clear'],
+      // Negações: nunca geram.
+      ['não gere uma imagem de gato', 'none'],
+      ['Não crie uma foto de gato, responda em texto', 'none'],
+      ['não desenhe um gato', 'none'],
+      ['não quero imagem, só a explicação', 'none'],
+      ['Sem imagem, por favor: explique o ciclo da água', 'none'],
+      ['não precisa desenhar, só descreva o gato', 'none'],
+      ['Não crie uma figura, quero a resposta em texto', 'none'],
+      ['nada de imagem, responda em texto', 'none'],
+      ['Não é para gerar imagem, só me diga a receita', 'none'],
+      ['não me mande uma foto, escreva a lista', 'none'],
+      ['nem pense em gerar uma imagem, explique em texto', 'none'],
+      ['nenhuma imagem, por favor', 'none'],
+      // Negação junto de outro pedido explícito: duvidoso, pergunta antes.
+      ['Gere uma imagem de um gato, não uma foto realista', 'ambiguous'],
+      ['Não quero foto, gere uma ilustração de um gato', 'ambiguous'],
+      // Sentidos técnicos e texto sobre a imagem, com ou sem verbo.
+      ['Como criar uma imagem Docker?', 'none'],
+      ['gere a imagem do disco com o dd', 'none'],
+      ['Crie uma imagem de disco do meu pendrive', 'none'],
+      ['gere uma imagem ISO do Ubuntu', 'none'],
+      ['crie a imagem da vm para o servidor de testes', 'none'],
+      ['Crie um Dockerfile que gere uma imagem com Node 22', 'none'],
+      ['Faça um prompt para gerar uma imagem de um gato', 'none'],
+      ['Escreva uma legenda para esta imagem', 'none'],
+      ['crie uma legenda para a imagem do post', 'none'],
+      ['imagem do disco para backup', 'none'],
+      ['imagem Docker com Node', 'none'],
+    ])('"%s" → %s', (prompt, expected) => {
+      expect(detectImageIntent(prompt)).toBe(expected);
+    });
+  });
+
   it('descrição maior que o limite da geração não é intenção clara', () => {
     const prompt = `Gere uma imagem de ${'um gato '.repeat(MAX_IMAGE_PROMPT_CHARS)}`;
     expect(detectImageIntent(prompt)).toBe('none');

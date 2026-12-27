@@ -11,7 +11,9 @@ import { MAX_IMAGE_PROMPT_CHARS } from './image-generation';
  * - `ambiguous`: fala de imagem sem pedir para gerar ("foto de um pôr do
  *   sol", "me mostre uma foto"); o envio pergunta antes, no cartão da conversa;
  * - `none`: o resto, inclusive perguntas sobre imagens, análise da imagem
- *   anexada e os sentidos técnicos (imagem Docker, ISO).
+ *   anexada, os sentidos técnicos (imagem Docker, ISO) e as negações ("não
+ *   gere uma imagem", "sem imagem"); negação com outro pedido explícito é
+ *   `ambiguous`, nunca `clear`.
  *
  * Erra para o lado do `none`: um falso positivo pergunta ou cobra sem motivo;
  * a faísca segue como atalho para o que escapar.
@@ -55,13 +57,42 @@ const ABSTRACT =
 const TEXT_START =
   /^(?:o que|oque|como|qual|quais|por que|porque|pq|quando|onde|quem|quanto|quantos|quantas|existe|e possivel|sabe|voce sabe|voce gera|vc gera|descreva|descrever|analise|analisar|explique|explicar|resuma|resumir|traduza|traduzir|transcreva|leia|identifique|liste|escreva|escrever|redija|redigir|corrija|revise|compare|avalie|comente|interprete|sugira|sugerir|recomende|indique|cite|imagine|melhore|desenvolva)\b/;
 
-/** Sentidos técnicos de "imagem": a de container, de disco. */
+/**
+ * Termos técnicos na frase (container, disco, VM). Só rebaixam o pedido sem
+ * verbo explícito ou o que vem antes dele ("crie um Dockerfile que gere uma
+ * imagem"); depois do pedido, são parte da cena ("disco voador", "logo do
+ * Docker").
+ */
 const TECHNICAL =
   /\b(?:docker|dockerfile|container|conteiner|kubernetes|iso|maquina virtual|vm|disco)\b/;
 
-/** Pede texto sobre a imagem, não uma imagem: resumo, prompt, legenda. */
+/** "Imagem" no sentido técnico, colado ao termo: imagem Docker, ISO, de disco. */
+const TECHNICAL_IMAGE =
+  /\bimage(?:m|ns)\s+(?:(?:de|do|da)\s+)?(?:docker|container|conteiner|kubernetes|iso|maquina virtual|vm|disco(?!\s+(?:voador|voadores|de vinil|vinil)))\b/;
+
+/**
+ * Pede texto sobre a imagem, não uma imagem: resumo, prompt, legenda. Como o
+ * técnico, só vale antes do pedido explícito ("faça um prompt para gerar uma
+ * imagem"); depois dele, é um extra ("e escreva uma legenda").
+ */
 const TEXT_ABOUT = new RegExp(
   `\\b(?:resumo|descricao|analise|prompt|legenda|texto|explicacao|lista|critica)\\b[^.?!]*\\b${NOUN}\\b`,
+);
+
+/** Palavras entre a negação e o verbo: "não precisa", "não é para", "nem pense em". */
+const NEG_LINK =
+  '(?:me|mim|precisa|precisas|preciso|quero|queria|e|eh|para|pra|vai|va|pode|deve|tem que|pense|pensa|em|mais|voce|vc|precisa de)';
+
+/** Verbo negado: "não gere", "não quero", "não precisa desenhar", "não me mande". */
+const NEGATED_ACTION = new RegExp(
+  `\\b(?:nao|nem|nunca|jamais)(?:\\s+${NEG_LINK}){0,3}\\s+(?:${CREATE}|${DRAW}|mostre|mostra|manda|mande|envie|envia)\\b`,
+  'g',
+);
+
+/** Substantivo negado: "sem imagem", "nada de imagem", "não uma foto". */
+const NEGATED_NOUN = new RegExp(
+  `\\b(?:sem|nada de|nenhuma|nenhum|nao)(?:\\s+${FILLER}){0,2}\\s+${NOUN}\\b`,
+  'g',
 );
 
 function normalize(text: string): string {
@@ -80,18 +111,37 @@ function bareQuestion(text: string): boolean {
   return text.endsWith('?') && new RegExp(`${NOUN}\\s*\\?$`).test(text);
 }
 
+/** O filtro vale sem pedido explícito ou quando aparece antes dele. */
+function vetoes(filter: RegExp, text: string, explicitAt: number | null): boolean {
+  const found = filter.exec(text);
+  return found !== null && (explicitAt === null || found.index < explicitAt);
+}
+
+/** Intenção do texto sem negação (já tirada por `detectImageIntent`). */
+function affirmedIntent(text: string): ImageIntent {
+  if (TECHNICAL_IMAGE.test(text) || bareQuestion(text)) return 'none';
+  const polite = new RegExp(`^${POLITE}\\s+(?:me\\s+)?(?:${CREATE}|${DRAW})\\b`).test(text);
+  if (!polite && TEXT_START.test(text)) return 'none';
+  const create = CREATE_NOUN.exec(text);
+  const draw = create ? null : DRAW_OBJECT.exec(text);
+  // O verbo explícito vence os filtros que vêm depois dele (#152, QA da Lupa).
+  const explicitAt = create?.index ?? draw?.index ?? null;
+  if (vetoes(TECHNICAL, text, explicitAt) || vetoes(TEXT_ABOUT, text, explicitAt)) return 'none';
+  if (create) return 'clear';
+  if (draw) return ABSTRACT.test(draw[1] ?? '') ? 'ambiguous' : 'clear';
+  if (NOUN_FIRST.test(text) || SHOW.test(text)) return 'ambiguous';
+  return 'none';
+}
+
 export function detectImageIntent(prompt: string): ImageIntent {
   if (prompt.includes('```')) return 'none';
   const text = normalize(prompt);
   if (text === '' || text.length > MAX_IMAGE_PROMPT_CHARS) return 'none';
-  if (TECHNICAL.test(text) || TEXT_ABOUT.test(text) || bareQuestion(text)) return 'none';
-  const polite = new RegExp(`^${POLITE}\\s+(?:me\\s+)?(?:${CREATE}|${DRAW})\\b`).test(text);
-  if (!polite && TEXT_START.test(text)) return 'none';
-  if (CREATE_NOUN.test(text)) return 'clear';
-  const draw = DRAW_OBJECT.exec(text);
-  if (draw) return ABSTRACT.test(draw[1] ?? '') ? 'ambiguous' : 'clear';
-  if (NOUN_FIRST.test(text) || SHOW.test(text)) return 'ambiguous';
-  return 'none';
+  // Negação nunca liga a geração: sem outro pedido explícito, `none`; com ele
+  // ("gere um gato, não uma foto"), é duvidoso e o cartão pergunta antes.
+  const affirmed = text.replace(NEGATED_ACTION, ' ').replace(NEGATED_NOUN, ' ');
+  if (affirmed !== text) return affirmedIntent(affirmed) === 'clear' ? 'ambiguous' : 'none';
+  return affirmedIntent(text);
 }
 
 /** `kind` da mensagem que é um cartão de desambiguação na conversa. */
