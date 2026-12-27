@@ -1,5 +1,5 @@
 import { signal } from '@angular/core';
-import { AuthGateway, type SessionUser } from '../app/core/auth/auth-gateway';
+import { AuthGateway, type SessionUser, type StaffRole } from '../app/core/auth/auth-gateway';
 
 export const VERIFIED_USER: SessionUser = {
   uid: 'ana',
@@ -23,6 +23,7 @@ export class FakeAuthGateway extends AuthGateway {
   reloadUser = vi.fn(() => Promise.resolve());
   reauthenticate = vi.fn<(password?: string) => Promise<void>>(() => Promise.resolve());
   idToken = vi.fn(() => Promise.resolve('id-token'));
+  staffRole = vi.fn<() => Promise<StaffRole | null>>(() => Promise.resolve(null));
   sendPhoneCode = vi.fn<(phoneNumber: string, container: HTMLElement) => Promise<void>>(() =>
     Promise.resolve(),
   );

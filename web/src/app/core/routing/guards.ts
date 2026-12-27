@@ -36,3 +36,17 @@ export const guestGuard: CanActivateFn = async () => {
   const user = await currentUser(inject(AuthGateway));
   return user ? router.parseUrl('/') : true;
 };
+
+/**
+ * Área do administrador (#136): exige e-mail verificado e o papel `admin`; o
+ * suporte e o usuário comum voltam ao início. É só a experiência na tela: a
+ * API responde `403` a quem não é admin.
+ */
+export const adminGuard: CanActivateFn = async () => {
+  const router = inject(Router);
+  const auth = inject(AuthGateway);
+  const user = await currentUser(auth);
+  if (!user) return router.parseUrl('/login');
+  if (!user.emailVerified) return router.parseUrl('/verify-email');
+  return (await auth.staffRole()) === 'admin' ? true : router.parseUrl('/');
+};
