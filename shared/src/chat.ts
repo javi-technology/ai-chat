@@ -1,13 +1,9 @@
 import { z } from 'zod';
 import { planIdSchema } from './account';
 import { balanceSummarySchema } from './balance';
+import { brandSchema, type Brand } from './catalog-keys';
 import { generatedImageEventSchema, imageGenerationSchema } from './image-generation';
 import { servicePauseSchema } from './service-pause';
-
-/** Faixas de modelo do catálogo (bloco 1): Básico, Padrão, Avançado e Premium. */
-export const tierSchema = z.enum(['basic', 'standard', 'advanced', 'premium']);
-
-export type Tier = z.infer<typeof tierSchema>;
 
 /**
  * Tamanho máximo de uma mensagem, em caracteres (~33 mil tokens pela
@@ -142,16 +138,6 @@ export const LONG_CONVERSATION_RATIO = 0.5;
 export function isLongConversation(contextTokens: number, contextLimit: number): boolean {
   return contextTokens >= contextLimit * LONG_CONVERSATION_RATIO;
 }
-
-/**
- * Marcas da lista pública do chat (#92), na ordem da tela. A interface mostra
- * só a marca, nunca o nome técnico do modelo.
- */
-export const BRANDS = ['claude', 'gpt', 'gemini'] as const;
-
-export const brandSchema = z.enum(BRANDS);
-
-export type Brand = z.infer<typeof brandSchema>;
 
 /** Nome público de cada marca: é o nome acessível da opção no seletor. */
 export const BRAND_LABELS: Record<Brand, string> = {
