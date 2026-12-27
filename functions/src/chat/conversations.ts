@@ -10,17 +10,10 @@ import {
 import { CONVERSATIONS } from '../account/deletion';
 import { accountDeletionRef } from '../account/deletion-marker';
 import { profileRef } from '../account/profile';
-import {
-  IMAGE_INTENT_KIND,
-  titleFromFirstMessage,
-  type AcceptedImageType,
-  type ImageIntentState,
-  type ModelFallback,
-} from '@ai-chat/shared';
+import { titleFromFirstMessage, type AcceptedImageType, type ModelFallback } from '@ai-chat/shared';
 import {
   accountDeletionPendingError,
   HttpError,
-  imageIntentNotPendingError,
   invalidRequestError,
   messageNotRetryableError,
   messageAlreadySentError,
@@ -49,12 +42,6 @@ export interface StoredMessage {
   modelId: string;
   /** Imagens da mensagem do usuário (#83): só a referência; o dado fica em `attachments`. */
   attachments?: StoredAttachment[];
-  /**
-   * Cartão de desambiguação (#152): `content` é o prompt ambíguo, e a tela
-   * mostra a pergunta enquanto `intent` é `pending`. Fica fora do contexto.
-   */
-  kind?: typeof IMAGE_INTENT_KIND;
-  intent?: ImageIntentState;
   createdAt: Timestamp;
 }
 
@@ -98,7 +85,7 @@ export function messagesOf(db: Firestore, conversationId: string) {
  * Ficam sob a conversa: apagar a conversa ou a conta (`recursiveDelete`)
  * apaga junto.
  */
-export function attachmentsOf(db: Firestore, conversationId: string) {
+function attachmentsOf(db: Firestore, conversationId: string) {
   return conversationRef(db, conversationId).collection('attachments');
 }
 
@@ -156,9 +143,9 @@ export async function deleteConversation(
 }
 
 /**
- * Mensagens da conversa em ordem, para montar o contexto. O cartão de
- * desambiguação (#152) fica de fora: a escolha grava o prompt como mensagem
- * nova, e o descartado nunca foi respondido.
+ * Mensagens da conversa em ordem, para montar o contexto. Documento com
+ * `kind` não é pergunta nem resposta e fica de fora: o cartão de
+ * desambiguação, retirado ainda na #152, só existiu em ambiente de teste.
  */
 export async function listMessages(
   db: Firestore,
@@ -166,8 +153,8 @@ export async function listMessages(
 ): Promise<StoredMessage[]> {
   const snapshot = await messagesOf(db, conversationId).orderBy('position').get();
   return snapshot.docs
-    .map((doc) => doc.data() as StoredMessage)
-    .filter((message) => message.kind !== IMAGE_INTENT_KIND);
+    .filter((doc) => doc.get('kind') === undefined)
+    .map((doc) => doc.data() as StoredMessage);
 }
 
 /**
@@ -204,34 +191,6 @@ export async function requireRetryable(
   }
   if (message.get('content') !== content.trim()) throw invalidRequestError();
   return message.get('position') as number;
-}
-
-/** Escolha feita num cartão de desambiguação (#152). */
-export interface IntentChoice {
-  id: string;
-  choice: 'image' | 'text';
-}
-
-/**
- * Na transação que grava uma mensagem (ou um cartão novo): o cartão pendente
- * da conversa vira o escolhido, se esta mensagem é a escolha dele, ou
- * `dismissed`. A escolha de um cartão que não é o pendente (já escolhido,
- * descartado ou de outra conversa) recusa com `409 IMAGE_INTENT_NOT_PENDING`.
- * Devolve o campo a gravar na conversa.
- */
-export function resolvePendingIntent(
-  tx: Transaction,
-  db: Firestore,
-  existing: DocumentSnapshot | null,
-  chosen: IntentChoice | undefined,
-): Record<string, unknown> {
-  const pending = existing?.get('pendingIntentId') as string | undefined;
-  if (chosen && chosen.id !== pending) throw imageIntentNotPendingError();
-  if (!existing || pending === undefined) return {};
-  tx.update(messagesOf(db, existing.id).doc(pending), {
-    intent: chosen ? chosen.choice : 'dismissed',
-  });
-  return { pendingIntentId: FieldValue.delete() };
 }
 
 /**
@@ -315,7 +274,6 @@ export async function appendUserMessage(
   {
     images = [],
     idempotencyKey,
-    intent,
     reuse,
     ...message
   }: {
@@ -324,8 +282,6 @@ export async function appendUserMessage(
     modelId: string;
     idempotencyKey?: string;
     images?: readonly NewAttachment[];
-    /** Esta mensagem é a escolha de um cartão de desambiguação (#152). */
-    intent?: IntentChoice;
     /**
      * Nova tentativa (#152): reaproveita esta descrição já gravada em vez de
      * gravar outra; a resposta vai logo depois da resposta com erro.
@@ -368,18 +324,13 @@ export async function appendUserMessage(
       if (!existing.exists || existing.get('uid') !== uid) throw conversationNotFoundError();
       position = (existing.get('messageCount') as number | undefined) ?? 0;
     }
-    // A escolha e a nova tentativa valem antes do `beforeWrite` (#152): a
-    // perdedora de uma corrida recebe o 409 certo, sem tomar a grátis do dia
-    // nem cair no caminho pago.
-    if (intent && intent.id !== existing?.get('pendingIntentId')) {
-      throw imageIntentNotPendingError();
-    }
+    // A nova tentativa vale antes do `beforeWrite` (#152): a perdedora de uma
+    // corrida recebe o 409 certo, sem tomar a grátis do dia nem cair no
+    // caminho pago.
     if (reuse !== undefined && (existing === null || !retryable(existing, reuse))) {
       throw messageNotRetryableError();
     }
     const extra = (await beforeWrite?.(tx, existing)) ?? {};
-    // Depois do `beforeWrite`, que ainda lê: daqui em diante só gravações.
-    const intentFields = resolvePendingIntent(tx, db, existing, intent);
     const stored: StoredMessage = {
       role: 'user',
       status: 'complete',
@@ -421,7 +372,6 @@ export async function appendUserMessage(
         // Mensagem nova (ou a tentativa): a descrição que falhou deixa de valer.
         [FAILED_IMAGE_FIELD]: FieldValue.delete(),
         ...extra,
-        ...intentFields,
       });
     }
     return {

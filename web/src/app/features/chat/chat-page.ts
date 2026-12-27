@@ -171,16 +171,14 @@ function sentences(...parts: string[]): string {
 const IMAGE_MODE_ATTACH_HINT = 'Gerar imagem usa só a sua descrição.';
 
 /**
- * Pedido que já está na conversa (#152): a escolha de um cartão de
- * desambiguação (`intentId`) ou a descrição gravada de uma imagem que falhou
+ * Nova tentativa (#152): a descrição gravada de uma imagem que falhou
  * (`retryOf`). O texto vem dela, e o campo não muda.
  */
-interface IntentPick {
+interface RetryPick {
   prompt: string;
-  intentId?: string;
-  retryOf?: string;
-  /** Nova tentativa (#152): o aviso da falha volta se ela for recusada antes do `start`. */
-  failed?: FailedImage;
+  retryOf: string;
+  /** O aviso da falha volta se a nova tentativa for recusada antes do `start`. */
+  failed: FailedImage;
 }
 
 /** Descrição gravada de uma imagem que falhou depois do `start` (#152). */
@@ -190,8 +188,9 @@ interface FailedImage {
   prompt: string;
 }
 
-/** Anúncio do chip ligado pelo texto (#152, texto da Ateliê). */
-const DETECTED_ANNOUNCEMENT = 'Modo imagem ativado pelo texto. Use o ✕ para enviar como texto.';
+/** Anúncio da sugestão "Gerar imagem?" (#152, texto da Ateliê). */
+const SUGGESTION_ANNOUNCEMENT =
+  'Sugestão: gerar imagem. Ative o chip Gerar imagem para criar a imagem; sem ele, a mensagem vai como texto.';
 
 /** Envio que ainda não chegou ao `start`, para devolver ao compositor (#121). */
 interface UnsentMessage {
@@ -361,19 +360,12 @@ export class ChatPage {
   /** Modo "Gerar imagem" (#126): o próximo envio gera uma imagem pela descrição. */
   protected readonly imageMode = signal(false);
   /**
-   * Quem ligou o modo (#152): a faísca (`button`), que segue ligada até
-   * desligar, ou o texto (`detected`), que liga e desliga com o pedido claro.
+   * A sugestão "Gerar imagem?" (#152) foi dispensada (✕ dela ou do chip):
+   * vale até o envio ou a limpeza do campo.
    */
-  private readonly imageModeSource = signal<'button' | 'detected'>('button');
-  /**
-   * O usuário recusou o chip detectado (✕, faísca ou "Enviar como texto"):
-   * vale até o envio ou a limpeza do campo (#152).
-   */
-  private readonly intentRefused = signal(false);
+  private readonly suggestionDismissed = signal(false);
   /** Texto do campo, como sinal, para a detecção acompanhar (#152). */
   private readonly draftText = signal('');
-  /** Cartão de cobrança paga aberto acima do compositor (#152). */
-  protected readonly costConfirmOpen = signal(false);
   protected readonly costConfirmTitleId = `image-cost-confirm-${String(++nextPanelId)}`;
   private readonly costCancelButton = viewChild<ElementRef<HTMLButtonElement>>('costCancel');
   /**
@@ -383,12 +375,13 @@ export class ChatPage {
   protected readonly failedImage = signal<FailedImage | null>(null);
   private readonly failureFirstAction =
     viewChild<ElementRef<HTMLButtonElement>>('failureFirstAction');
-  /** Nova tentativa à espera do cartão de cobrança paga (#152). */
-  private readonly costConfirmRetry = signal<FailedImage | null>(null);
-  /** O chip ligado pelo texto já foi anunciado desde a última limpeza do campo (#152). */
-  private detectedAnnounced = false;
-  /** Cartões de desambiguação escolhidos aqui, escondidos até o Firestore confirmar (#152). */
-  private readonly chosenIntents = signal<ReadonlySet<string>>(new Set());
+  /**
+   * Nova tentativa paga à espera do cartão de cobrança acima do compositor
+   * (#152); o cartão aparece enquanto ela existe.
+   */
+  protected readonly costConfirmRetry = signal<FailedImage | null>(null);
+  /** A sugestão já foi anunciada desde a última limpeza do campo ou envio (#152). */
+  private suggestionAnnounced = false;
   /** A geração passou de 30 s. */
   protected readonly imageSlow = signal(false);
   /** Anúncio do leitor de tela: "Gerando imagem" e "Imagem gerada". */
@@ -519,10 +512,8 @@ export class ChatPage {
   );
 
   /**
-   * Por que a geração não está disponível agora (#152), para o cartão de
-   * desambiguação; `null` disponível. Na pausa ou com saldo curto, o prompt
-   * ambíguo nem abre o cartão: só o já salvo (outro dispositivo, saldo que
-   * caiu depois) mostra o motivo.
+   * Por que a geração não está disponível agora (#152), para o "Tentar de
+   * novo" do aviso da falha; `null` disponível.
    */
   protected readonly imageUnavailableReason = computed<string | null>(() => {
     const generation = this.imageGeneration();
@@ -543,27 +534,43 @@ export class ChatPage {
     );
   }
 
-  /** "Gerar imagem" no cartão de desambiguação: com a contagem no Free, com o custo no pago. */
-  protected readonly intentImageLabel = computed(() => {
-    const generation = this.imageGeneration();
-    if (generation === null) return 'Gerar imagem';
+  /**
+   * Sugestão "Gerar imagem?" (#152): o texto parece pedir imagem e o modo
+   * está desligado. Não liga nada; com imagem anexada, só a faísca.
+   */
+  protected readonly imageSuggested = computed(
+    () =>
+      this.imageGeneration() !== null &&
+      !this.imageMode() &&
+      this.attachment() === null &&
+      !this.suggestionDismissed() &&
+      detectImageIntent(this.draftText()) !== 'none',
+  );
+
+  /** Contagem das grátis ou custo da imagem, para a sugestão. */
+  private readonly suggestionPrice = computed(() => {
     const remaining = this.dailyFreeRemaining();
-    if (remaining) return `Gerar imagem · ${String(remaining)} grátis hoje`;
-    return `Gerar imagem · até ~${pointsText(generation.worstCaseMicropoints, 'pts')}`;
+    if (remaining)
+      return { short: `${String(remaining)} grátis hoje`, long: freeImagesLeftText(remaining) };
+    const cost = `Custa até ~${pointsText(this.imageGeneration()?.worstCaseMicropoints ?? 0, 'pts')}`;
+    return { short: cost, long: `${cost}.` };
   });
+
+  /** Nome acessível da sugestão, com a contagem ou o custo (#152, texto da Ateliê). */
+  protected readonly suggestionLabel = computed(
+    () => `Gerar imagem com este texto. ${this.suggestionPrice().short}`,
+  );
+
+  /** Linha de apoio da sugestão. */
+  protected readonly suggestionHint = computed(
+    () =>
+      `Parece um pedido de imagem. Se não ativar, a mensagem vai como texto. ${this.suggestionPrice().long}`,
+  );
 
   /** Imagem anexada com o modo imagem ligado: a geração usa só a descrição. */
   protected readonly imageAttachmentConflict = computed(
     () => this.imageMode() && this.attachment() !== null,
   );
-
-  /** Mensagens na tela: o cartão de desambiguação escolhido aqui sai antes de o Firestore confirmar (#152). */
-  protected readonly visibleMessages = computed(() => {
-    const chosen = this.chosenIntents();
-    return this.messages().filter(
-      (message) => message.intent !== 'pending' || !chosen.has(message.id),
-    );
-  });
 
   protected readonly activeTitle = computed(() => {
     const id = this.activeId();
@@ -669,16 +676,12 @@ export class ChatPage {
     afterNextRender(() => {
       this.observeComposer();
     });
-    // Intenção de imagem no texto (#152): acompanha o campo, o anexo, a recusa
-    // e a disponibilidade da geração.
+    // Sugestão de imagem (#152): acompanha o campo para o anúncio e a dispensa.
     effect(() => {
       const draft = this.draftText();
-      const blocked =
-        this.attachment() !== null ||
-        this.intentRefused() ||
-        this.imageUnavailableReason() !== null;
+      const shown = this.imageSuggested();
       untracked(() => {
-        this.syncDetectedIntent(draft, blocked);
+        this.syncSuggestion(draft, shown);
       });
     });
     afterRenderEffect(() => {
@@ -768,10 +771,8 @@ export class ChatPage {
       )
       .subscribe({
         next: (list) => {
-          const card = this.focusedIntentCard();
           this.messages.set(list);
           this.settleStoppedImage(list);
-          if (card) this.refocusIfRemoved(card);
         },
         error: () => {
           this.error.set('Não foi possível carregar as mensagens.');
@@ -880,7 +881,8 @@ export class ChatPage {
   /** Botão "Gerar imagem": indisponível, explica em vez de ligar. */
   protected toggleImageMode(): void {
     if (this.imageMode()) {
-      this.refuseDetected();
+      // Desligado pela pessoa: a sugestão não volta para esta mensagem (#152).
+      this.suggestionDismissed.set(true);
       this.setImageMode(false);
       return;
     }
@@ -892,123 +894,76 @@ export class ChatPage {
     this.setImageMode(true);
   }
 
-  /** ✕ do chip: desliga o modo e volta ao campo. */
+  /** ✕ do chip: desliga o modo e volta ao campo; a sugestão não volta para esta mensagem. */
   protected leaveImageMode(): void {
-    this.refuseDetected();
+    this.suggestionDismissed.set(true);
     this.setImageMode(false);
     this.draftBox().nativeElement.focus();
   }
 
-  private setImageMode(on: boolean, source: 'button' | 'detected' = 'button'): void {
+  /** Clique na sugestão "Gerar imagem?" (#152): igual à faísca; ligado, o foco volta ao campo. */
+  protected acceptSuggestion(): void {
+    this.toggleImageMode();
+    if (this.imageMode()) this.draftBox().nativeElement.focus();
+  }
+
+  /** ✕ da sugestão: some até o envio ou a limpeza do campo; o foco volta ao campo. */
+  protected dismissSuggestion(): void {
+    this.suggestionDismissed.set(true);
+    this.draftBox().nativeElement.focus();
+  }
+
+  private setImageMode(on: boolean): void {
     this.imageMode.set(on);
-    this.imageModeSource.set(source);
-    if (!on) this.costConfirmOpen.set(false);
     this.imageBlockShown.set(false);
     // O aviso do anexo ("usa só a descrição" ou modelo sem visão) é do modo anterior.
     this.attachmentError.set(null);
   }
 
-  /** Desligar o chip que o texto ligou é recusa (#152), até o envio ou a limpeza do campo. */
-  private refuseDetected(): void {
-    if (this.imageMode() && this.imageModeSource() === 'detected') this.intentRefused.set(true);
-  }
-
   /**
-   * Liga o chip com o pedido claro e o desliga sem ele (#152). A faísca manda:
-   * ligada por ela, o modo fica. Campo vazio encerra a recusa e o cartão de
-   * cobrança.
+   * Campo vazio (limpo ou enviado) encerra a dispensa e o anúncio da sugestão
+   * (#152). Ela é anunciada uma vez por mensagem: sumir e voltar enquanto a
+   * pessoa digita não repete.
    */
-  private syncDetectedIntent(draft: string, blocked: boolean): void {
+  private syncSuggestion(draft: string, shown: boolean): void {
     if (draft.trim() === '') {
-      this.intentRefused.set(false);
-      this.detectedAnnounced = false;
-      // O cartão da nova tentativa não depende do campo.
-      if (this.costConfirmRetry() === null) this.costConfirmOpen.set(false);
+      this.suggestionDismissed.set(false);
+      this.suggestionAnnounced = false;
     }
-    if (this.imageMode() && this.imageModeSource() === 'button') return;
-    const detected = !blocked && !this.intentRefused() && detectImageIntent(draft) === 'clear';
-    if (detected && !this.imageMode()) {
-      this.setImageMode(true, 'detected');
-      // Uma vez: o chip que desliga e volta enquanto a pessoa digita não repete.
-      if (!this.detectedAnnounced) this.imageAnnouncement.set(DETECTED_ANNOUNCEMENT);
-      this.detectedAnnounced = true;
-    } else if (!detected && this.imageMode()) {
-      this.setImageMode(false);
-      if (this.imageAnnouncement() === DETECTED_ANNOUNCEMENT) this.imageAnnouncement.set('');
+    if (shown && !this.suggestionAnnounced) {
+      this.imageAnnouncement.set(SUGGESTION_ANNOUNCEMENT);
+      this.suggestionAnnounced = true;
+    } else if (!shown && this.imageAnnouncement() === SUGGESTION_ANNOUNCEMENT) {
+      this.imageAnnouncement.set('');
     }
   }
 
-  /** Cartão de desambiguação com o foco dentro, antes de a lista mudar. */
-  private focusedIntentCard(): Element | null {
-    return document.activeElement?.closest('[data-testid="image-intent-card"]') ?? null;
-  }
-
-  /** O cartão com o foco saiu da tela (escolhido em outro dispositivo): o foco vai ao campo. */
-  private refocusIfRemoved(card: Element): void {
-    afterNextRender(
-      () => {
-        if (!card.isConnected) this.draftBox().nativeElement.focus();
-      },
-      { injector: this.injector },
-    );
-  }
-
-  private markIntent(id: string, chosen: boolean): void {
-    this.chosenIntents.update((ids) => {
-      const next = new Set(ids);
-      if (chosen) next.add(id);
-      else next.delete(id);
-      return next;
-    });
-  }
-
-  /** "Gerar imagem" no cartão de desambiguação: segue a geração (#126), já confirmada. */
-  protected async chooseIntentImage(message: ChatMessageView): Promise<void> {
-    if (this.sending() || this.imageUnavailableReason() !== null) return;
-    this.markIntent(message.id, true);
-    await this.generateImage({ prompt: message.content, intentId: message.id });
-  }
-
-  /** "Responder em texto": o texto e a imagem guardada vão pelo envio comum. */
-  protected async chooseIntentText(message: ChatMessageView): Promise<void> {
-    if (this.sending() || this.selectedModel() === null) return;
-    this.markIntent(message.id, true);
-    await this.sendText({ prompt: message.content, intentId: message.id });
-  }
-
-  /** "Gerar por até ~X pts" no cartão de cobrança paga. */
+  /** "Gerar por até ~X pts" no cartão de cobrança da nova tentativa paga. */
   protected async confirmPaidImage(): Promise<void> {
     const retry = this.closeCostConfirm();
-    await this.generateImage(retry ? this.retryPick(retry) : undefined);
+    if (retry) await this.generateImage(this.retryPick(retry));
   }
 
-  /** "Enviar como texto": recusa o chip e envia o texto como mensagem. */
+  /** "Enviar como texto" no cartão da nova tentativa: responde pela mesma descrição. */
   protected async sendAsText(): Promise<void> {
     const retry = this.closeCostConfirm();
-    if (retry) {
-      await this.sendText(this.retryPick(retry));
-      return;
-    }
-    this.intentRefused.set(true);
-    this.setImageMode(false);
-    await this.sendText();
+    if (retry) await this.sendText(this.retryPick(retry));
   }
 
-  /** Cancelar (ou Esc): nada sai, texto e chip ficam, o foco volta ao campo. */
+  /** Cancelar (ou Esc): nada sai, o foco volta ao campo. */
   protected cancelCostConfirm(): void {
     this.closeCostConfirm();
     this.draftBox().nativeElement.focus();
   }
 
-  /** Fecha o cartão de cobrança; devolve a nova tentativa que ele confirmava, se era uma. */
+  /** Fecha o cartão de cobrança; devolve a nova tentativa que ele confirmava. */
   private closeCostConfirm(): FailedImage | null {
     const retry = this.costConfirmRetry();
     this.costConfirmRetry.set(null);
-    this.costConfirmOpen.set(false);
     return retry;
   }
 
-  private retryPick(failed: FailedImage): IntentPick {
+  private retryPick(failed: FailedImage): RetryPick {
     return { prompt: failed.prompt, retryOf: failed.userMessageId, failed };
   }
 
@@ -1030,7 +985,6 @@ export class ChatPage {
     if (!failed || this.sending() || this.imageUnavailableReason() !== null) return;
     if (!this.dailyFreeAvailable()) {
       this.costConfirmRetry.set(failed);
-      this.costConfirmOpen.set(true);
       afterNextRender(
         () => {
           this.costCancelButton()?.nativeElement.focus();
@@ -1042,52 +996,9 @@ export class ChatPage {
     await this.generateImage(this.retryPick(failed));
   }
 
-  /**
-   * Prompt ambíguo (#152): grava o cartão na conversa em vez de mandar ao
-   * modelo. Nada é cobrado; o campo e o anexo saem como num envio e voltam se
-   * a gravação falhar. Num chat novo, a conversa nasce com o cartão.
-   */
-  private async askImageIntent(): Promise<void> {
-    const draft = this.draft.value;
-    const image = this.attachment();
-    const conversationId = this.activeId();
-    const unsent: UnsentMessage = {
-      draft,
-      image,
-      conversationId,
-      idempotencyKey: crypto.randomUUID(),
-    };
-    this.following = true;
-    this.conversationsOpen.set(false);
-    this.sending.set(true);
-    this.clearFeedback();
-    this.draft.setValue('');
-    this.attachment.set(null);
-    this.cancelAttaching();
-    this.fitDraft();
-    this.draftBox().nativeElement.focus();
-    try {
-      const created = await this.api.createImageIntent(conversationId, {
-        requestId: crypto.randomUUID(),
-        prompt: draft.trim(),
-        ...(image === null
-          ? {}
-          : { images: [{ dataUrl: image.dataUrl, width: image.width, height: image.height }] }),
-      });
-      if (this.activeId() === conversationId) this.activeId.set(created.conversationId);
-    } catch (error) {
-      const restored = this.restoreUnsent(unsent);
-      // Não é um envio de texto a repetir (#123).
-      this.restored = null;
-      this.error.set(sentences(chatErrorMessage(error, this.modelNames()), restored));
-    } finally {
-      this.sending.set(false);
-    }
-  }
-
   /** Descrição antes da imagem gerada, para o texto alternativo. */
   protected promptBefore(index: number): string {
-    const previous = this.visibleMessages()[index - 1];
+    const previous = this.messages()[index - 1];
     return previous?.role === 'user' ? previous.content : '';
   }
 
@@ -1236,41 +1147,23 @@ export class ChatPage {
       return;
     }
     if (!this.canSend()) return;
+    // Só o modo imagem ligado (faísca ou clique na sugestão) gera; o pedido
+    // detectado no texto sem o clique vai como texto (#152).
     if (this.imageMode()) {
-      // Ligado pelo texto e pago (#152): confirma a cobrança antes; a faísca não pede.
-      if (this.imageModeSource() === 'detected' && !this.dailyFreeAvailable()) {
-        // O cartão agora é deste envio: a nova tentativa que ele confirmava sai.
-        this.costConfirmRetry.set(null);
-        this.costConfirmOpen.set(true);
-        afterNextRender(
-          () => {
-            this.costCancelButton()?.nativeElement.focus();
-          },
-          { injector: this.injector },
-        );
-        return;
-      }
       await this.generateImage();
-      return;
-    }
-    // Ambíguo (#152): pergunta antes, se a geração está disponível agora.
-    const content = this.draft.value.trim();
-    if (this.imageUnavailableReason() === null && detectImageIntent(content) === 'ambiguous') {
-      await this.askImageIntent();
       return;
     }
     await this.sendText();
   }
 
   /**
-   * Envio de texto. Com `intent` (#152), é o "Responder em texto" do cartão: o
-   * prompt é o do cartão, a imagem guardada nele vai pelo servidor e o campo
-   * não muda.
+   * Envio de texto. Com `retry` (#152), é o "Responder em texto" depois da
+   * falha da imagem: o prompt é a descrição gravada e o campo não muda.
    */
-  private async sendText(intent?: IntentPick): Promise<void> {
-    const draft = intent ? '' : this.draft.value;
-    const content = intent ? intent.prompt : draft.trim();
-    const image = intent ? null : this.attachment();
+  private async sendText(retry?: RetryPick): Promise<void> {
+    const draft = retry ? '' : this.draft.value;
+    const content = retry ? retry.prompt : draft.trim();
+    const image = retry ? null : this.attachment();
     const modelId = this.selectedModelId();
     // Chat novo vai sem conversa: o servidor só a cria se aceitar o envio,
     // e o id chega no evento `start`.
@@ -1281,9 +1174,9 @@ export class ChatPage {
       conversationId,
       idempotencyKey: this.idempotencyKeyFor(draft, image, conversationId),
     };
-    // Sem `start`, a escolha não valeu: o cartão volta; o texto do campo não muda.
+    // Sem `start`, a nova tentativa não valeu: o aviso volta; o campo não muda.
     const restore = (error?: unknown) =>
-      intent ? this.releaseIntent(intent, error) : this.restoreUnsent(unsent);
+      retry ? this.releaseRetry(retry, error) : this.restoreUnsent(unsent);
     this.following = true;
     this.conversationsOpen.set(false);
     this.sending.set(true);
@@ -1300,7 +1193,7 @@ export class ChatPage {
     });
     // Tudo antes do primeiro await: o campo volta à altura mínima no mesmo
     // quadro e o foco não cai no body quando o Enviar fica desabilitado.
-    if (!intent) {
+    if (!retry) {
       this.draft.setValue('');
       this.attachment.set(null);
       this.cancelAttaching();
@@ -1324,8 +1217,7 @@ export class ChatPage {
           modelId,
           content,
           ...(image === null ? {} : { images: [image] }),
-          ...(intent?.intentId === undefined ? {} : { intentId: intent.intentId }),
-          ...(intent?.retryOf === undefined ? {} : { retryOf: intent.retryOf }),
+          ...(retry ? { retryOf: retry.retryOf } : {}),
         },
         (event) => {
           // Só o envio atual mexe na tela: um evento atrasado de um envio
@@ -1372,9 +1264,9 @@ export class ChatPage {
    * com a descrição se a geração falhar ou for parada antes do `start`.
    * Depois do `start` não há cancelamento remoto: Parar só para a exibição.
    */
-  private async generateImage(intent?: IntentPick): Promise<void> {
-    const draft = intent ? '' : this.draft.value;
-    const prompt = intent ? intent.prompt : draft.trim();
+  private async generateImage(retry?: RetryPick): Promise<void> {
+    const draft = retry ? '' : this.draft.value;
+    const prompt = retry ? retry.prompt : draft.trim();
     const conversationId = this.activeId();
     this.following = true;
     this.conversationsOpen.set(false);
@@ -1389,7 +1281,7 @@ export class ChatPage {
       assistantMessageId: null,
       text: '',
     });
-    if (!intent) {
+    if (!retry) {
       this.setImageMode(false);
       this.draft.setValue('');
       this.fitDraft();
@@ -1415,9 +1307,9 @@ export class ChatPage {
       conversationId,
       idempotencyKey: crypto.randomUUID(),
     };
-    // Sem `start`, a escolha do cartão não valeu (#152): ele volta.
+    // Sem `start`, a nova tentativa não valeu (#152): o aviso da falha volta.
     const restore = (error?: unknown) =>
-      intent ? this.releaseIntent(intent, error) : this.restoreImagePrompt(unsent);
+      retry ? this.releaseRetry(retry, error) : this.restoreImagePrompt(unsent);
     try {
       await this.api.generateImage(
         conversationId,
@@ -1425,8 +1317,7 @@ export class ChatPage {
           requestId: crypto.randomUUID(),
           prompt,
           announcedFree,
-          ...(intent?.intentId === undefined ? {} : { intentId: intent.intentId }),
-          ...(intent?.retryOf === undefined ? {} : { retryOf: intent.retryOf }),
+          ...(retry ? { retryOf: retry.retryOf } : {}),
         },
         (event) => {
           if (this.controller !== controller) return;
@@ -1502,14 +1393,13 @@ export class ChatPage {
   }
 
   /**
-   * Escolha que não chegou ao `start` (#152): o cartão volta a aparecer; nada
-   * volta ao campo. Na nova tentativa, o aviso da falha volta com as ações,
-   * menos quando a descrição já não vale (`409 MESSAGE_NOT_RETRYABLE`).
+   * Nova tentativa que não chegou ao `start` (#152): nada volta ao campo, e o
+   * aviso da falha volta com as ações, menos quando a descrição já não vale
+   * (`409 MESSAGE_NOT_RETRYABLE`).
    */
-  private releaseIntent(intent: IntentPick, error?: unknown): string {
-    if (intent.intentId !== undefined) this.markIntent(intent.intentId, false);
+  private releaseRetry(retry: RetryPick, error?: unknown): string {
     const lost = error instanceof ApiRequestError && error.code === 'MESSAGE_NOT_RETRYABLE';
-    if (intent.failed && !lost) this.failedImage.set(intent.failed);
+    if (!lost) this.failedImage.set(retry.failed);
     return '';
   }
 

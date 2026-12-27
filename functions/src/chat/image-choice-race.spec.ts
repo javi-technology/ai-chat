@@ -29,10 +29,10 @@ import { idempotentId } from './conversations';
 import { claimImageRequest } from './image-requests';
 
 /**
- * Corridas na escolha do cartão e na nova tentativa (#152, revisão do Prumo):
- * a perdedora sai na transação que toma a escolha, antes de abrir qualquer
- * chamada paga na OpenRouter, e com o erro certo. A falha da imagem só deixa
- * a descrição à espera quando ela ainda é a última pergunta da conversa.
+ * Corridas na nova tentativa depois da falha da imagem (#152, revisão do
+ * Prumo): a perdedora sai na transação que toma a descrição, antes de abrir
+ * qualquer chamada paga na OpenRouter, e com o erro certo. A falha da imagem
+ * só deixa a descrição à espera quando ela ainda é a última pergunta.
  */
 const db = testDb();
 const store = testImageStore();
@@ -180,16 +180,6 @@ async function warmUp(target: Target, ctx: Ctx) {
     .set('User-Agent', BROWSER_UA);
 }
 
-async function createIntent(target: Target, ctx: Ctx): Promise<string> {
-  await warmUp(target, ctx);
-  const response = await post(target, ctx, `/conversations/${ctx.conversationId}/image-intents`, {
-    requestId: randomUUID(),
-    prompt: PROMPT,
-  });
-  expect(response.status).toBe(201);
-  return (response.body as { intentId: string }).intentId;
-}
-
 /** Gera uma imagem que falha e devolve o id da descrição gravada. */
 async function failedImage(target: Target, ctx: Ctx): Promise<string> {
   const response = await generate(target, ctx);
@@ -228,43 +218,31 @@ async function seedUsedFree(uid: string, count: number) {
   await db.doc(`imageQuotas/${uid}`).set({ day: DAY, holds });
 }
 
-/** A outra escolha do cartão foi gravada (a vencedora da corrida). */
-async function chosenElsewhere(ctx: Ctx, intentId: string, choice: 'image' | 'text') {
-  const conversation = db.doc(`conversations/${ctx.conversationId}`);
-  await db.runTransaction((tx) => {
-    tx.update(conversation, { pendingIntentId: FieldValue.delete() });
-    tx.update(conversation.collection('messages').doc(intentId), { intent: choice });
-    return Promise.resolve();
-  });
+/** A vencedora da corrida já tomou a descrição: o ponteiro saiu da conversa. */
+function takenElsewhere(ctx: Ctx) {
+  return db
+    .doc(`conversations/${ctx.conversationId}`)
+    .update({ failedImageMessageId: FieldValue.delete() })
+    .then(() => undefined);
 }
 
-describe('corrida pela mesma escolha: a perdedora não abre chamada paga (#152)', () => {
-  it('"Responder em texto" duas vezes no mesmo cartão: a perdedora não chama a OpenRouter', async () => {
+describe('corrida pela mesma nova tentativa: a perdedora não abre chamada paga (#152)', () => {
+  it('"Tentar de novo" contra "Responder em texto" na mesma falha: a perdedora não chama a OpenRouter', async () => {
     const ctx = await setup();
-    const { target, openRouter, meanwhile, classified } = app(ctx);
-    const intentId = await createIntent(target, ctx);
-    meanwhile(() => chosenElsewhere(ctx, intentId, 'text'));
+    const { target, openRouter, meanwhile, classified } = app(
+      ctx,
+      fakeOpenRouter({ failImageOn: [1] }),
+    );
+    const retryOf = await failedImage(target, ctx);
+    openRouter.fetch.mockClear();
+    const before = classified();
+    meanwhile(() => takenElsewhere(ctx));
 
-    const response = await sendText(target, ctx, { intentId });
+    const response = await generate(target, ctx, { retryOf });
 
-    expect(classified()).toBeGreaterThan(0);
+    expect(classified()).toBeGreaterThan(before);
     expect(response.status).toBe(409);
-    expect(codeOf(response)).toBe('IMAGE_INTENT_NOT_PENDING');
-    expect(openRouter.fetch).not.toHaveBeenCalled();
-    expect((await readWallet(db, ctx.uid)).heldMicropoints).toBe(0);
-  });
-
-  it('"Responder em texto" contra "Gerar imagem" no mesmo cartão: nenhuma perdedora chama a OpenRouter', async () => {
-    const ctx = await setup();
-    const { target, openRouter, meanwhile } = app(ctx);
-    const first = await createIntent(target, ctx);
-    meanwhile(() => chosenElsewhere(ctx, first, 'image'));
-    const text = await sendText(target, ctx, { intentId: first });
-    const second = await createIntent(target, ctx);
-    meanwhile(() => chosenElsewhere(ctx, second, 'text'));
-    const image = await generate(target, ctx, { intentId: second });
-
-    expect([text.status, image.status]).toEqual([409, 409]);
+    expect(codeOf(response)).toBe('MESSAGE_NOT_RETRYABLE');
     expect(openRouter.fetch).not.toHaveBeenCalled();
     expect((await readWallet(db, ctx.uid)).heldMicropoints).toBe(0);
   });
@@ -278,13 +256,7 @@ describe('corrida pela mesma escolha: a perdedora não abre chamada paga (#152)'
     const retryOf = await failedImage(target, ctx);
     openRouter.fetch.mockClear();
     const before = classified();
-    // A vencedora já tomou a descrição: o ponteiro saiu da conversa.
-    meanwhile(() =>
-      db
-        .doc(`conversations/${ctx.conversationId}`)
-        .update({ failedImageMessageId: FieldValue.delete() })
-        .then(() => undefined),
-    );
+    meanwhile(() => takenElsewhere(ctx));
 
     const response = await sendText(target, ctx, { retryOf });
 
@@ -322,33 +294,34 @@ describe('corrida pela mesma escolha: a perdedora não abre chamada paga (#152)'
 });
 
 describe('corrida no Free pela última grátis do dia (#152)', () => {
-  it('a perdedora recebe 409 IMAGE_INTENT_NOT_PENDING, sem reservar saldo', async () => {
+  it('a perdedora recebe 409 MESSAGE_NOT_RETRYABLE, sem reservar saldo', async () => {
     const ctx = await setup('free', { topUp: 0 });
     await seedUsedFree(ctx.uid, 4);
-    const { target, openRouter, meanwhile } = app(ctx);
-    const intentId = await createIntent(target, ctx);
-    // A vencedora gerou pelo mesmo cartão e tomou a última grátis.
+    const { target, openRouter, meanwhile } = app(ctx, fakeOpenRouter({ failImageOn: [1] }));
+    const retryOf = await failedImage(target, ctx);
+    openRouter.fetch.mockClear();
+    // A vencedora tentou de novo pela mesma descrição e tomou a última grátis.
     meanwhile(async () => {
-      await chosenElsewhere(ctx, intentId, 'image');
+      await takenElsewhere(ctx);
       await seedUsedFree(ctx.uid, 5);
     });
 
-    const response = await generate(target, ctx, { intentId });
+    const response = await generate(target, ctx, { retryOf });
 
     expect(response.status).toBe(409);
-    expect(codeOf(response)).toBe('IMAGE_INTENT_NOT_PENDING');
+    expect(codeOf(response)).toBe('MESSAGE_NOT_RETRYABLE');
     expect(openRouter.fetch).not.toHaveBeenCalled();
     const reservations = await db.collection('reservations').where('uid', '==', ctx.uid).get();
     expect(reservations.empty).toBe(true);
   });
 });
 
-describe('na transação, a escolha vale antes da grátis do dia (#152)', () => {
-  it('cartão já escolhido e grátis esgotada: IMAGE_INTENT_NOT_PENDING, não DailyFreeTaken', async () => {
+describe('na transação, a nova tentativa vale antes da grátis do dia (#152)', () => {
+  it('descrição já tomada e grátis esgotada: MESSAGE_NOT_RETRYABLE, não DailyFreeTaken', async () => {
     const ctx = await setup('free', { topUp: 0 });
-    const { target } = app(ctx);
-    const intentId = await createIntent(target, ctx);
-    await chosenElsewhere(ctx, intentId, 'image');
+    const { target } = app(ctx, fakeOpenRouter({ failImageOn: [1] }));
+    const retryOf = await failedImage(target, ctx);
+    await takenElsewhere(ctx);
     await seedUsedFree(ctx.uid, 5);
 
     const claim = claimImageRequest(db, {
@@ -359,11 +332,11 @@ describe('na transação, a escolha vale antes da grátis do dia (#152)', () => 
       modelId: ctx.imageModelId,
       planId: 'free',
       dailyFree: true,
-      intentId,
+      retryOf,
       now: NOW,
     });
 
-    await expect(claim).rejects.toMatchObject({ code: 'IMAGE_INTENT_NOT_PENDING' });
+    await expect(claim).rejects.toMatchObject({ code: 'MESSAGE_NOT_RETRYABLE' });
   });
 });
 

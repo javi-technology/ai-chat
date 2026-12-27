@@ -48,14 +48,11 @@ describe('generateImageRequestSchema (#126)', () => {
   });
 });
 
-describe('cartão e nova tentativa na geração (#152)', () => {
-  it('aceita intentId ou retryOf, nunca os dois juntos', () => {
+describe('nova tentativa na geração (#152)', () => {
+  it('aceita retryOf; o intentId do cartão retirado é recusado', () => {
     const base = { requestId: REQUEST_ID, prompt: 'um gato' };
-    expect(generateImageRequestSchema.safeParse({ ...base, intentId: 'i1' }).success).toBe(true);
     expect(generateImageRequestSchema.safeParse({ ...base, retryOf: 'm1' }).success).toBe(true);
-    expect(
-      generateImageRequestSchema.safeParse({ ...base, intentId: 'i1', retryOf: 'm1' }).success,
-    ).toBe(false);
+    expect(generateImageRequestSchema.safeParse({ ...base, intentId: 'i1' }).success).toBe(false);
   });
 });
 

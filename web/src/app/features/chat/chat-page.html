@@ -302,7 +302,7 @@
             </p>
           </div>
         }
-        @for (message of visibleMessages(); track message.id; let messageIndex = $index) {
+        @for (message of messages(); track message.id; let messageIndex = $index) {
           <article
             class="max-w-full min-w-0 leading-relaxed [overflow-wrap:anywhere]"
             [class]="
@@ -356,48 +356,6 @@
               <p class="mt-2 text-xs text-danger first:mt-0">Resposta não entregue.</p>
             }
           </article>
-          @if (message.intent === 'pending') {
-            <!--
-              Cartão de desambiguação (#152): gravado no servidor, vale em
-              outro dispositivo e depois de recarregar. Sem opção padrão nem
-              prazo; outra mensagem o descarta. O log (aria-live) o anuncia.
-            -->
-            <section
-              data-testid="image-intent-card"
-              role="group"
-              class="flex max-w-full min-w-0 flex-col gap-2 rounded-xl border border-border-subtle bg-surface px-4 py-3 leading-relaxed sm:max-w-[85%]"
-              [attr.aria-labelledby]="'intent-question-' + message.id"
-            >
-              <p [id]="'intent-question-' + message.id" class="font-medium">
-                Você quer uma imagem ou uma resposta em texto?
-              </p>
-              @let unavailable = imageUnavailableReason();
-              @if (unavailable) {
-                <p [id]="'intent-reason-' + message.id" class="text-sm text-text-muted">
-                  {{ unavailable }}
-                </p>
-              }
-              <div class="flex flex-wrap gap-2">
-                <button
-                  type="button"
-                  class="inline-flex min-h-11 items-center rounded-lg border border-border bg-surface px-3 text-sm font-medium hover:bg-surface-raised focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
-                  [attr.aria-label]="intentImageLabel()"
-                  [attr.aria-disabled]="unavailable ? 'true' : null"
-                  [attr.aria-describedby]="unavailable ? 'intent-reason-' + message.id : null"
-                  (click)="chooseIntentImage(message)"
-                >
-                  {{ intentImageLabel() }}
-                </button>
-                <button
-                  type="button"
-                  class="inline-flex min-h-11 items-center rounded-lg border border-border bg-surface px-3 text-sm font-medium hover:bg-surface-raised focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
-                  (click)="chooseIntentText(message)"
-                >
-                  Responder em texto
-                </button>
-              </div>
-            </section>
-          }
         }
         @if (pending(); as reply) {
           @if (showPendingUser()) {
@@ -561,9 +519,9 @@
       class="pointer-events-none absolute inset-x-0 bottom-0 flex flex-col gap-1.5 bg-linear-to-t from-canvas from-60% to-transparent px-3 pt-6 pb-3 sm:px-4"
       (submit)="$event.preventDefault(); send()"
     >
-      @if (costConfirmOpen()) {
+      @if (costConfirmRetry()) {
         <!--
-          Cobrança paga do pedido detectado no texto (#152): em linha, acima do
+          Cobrança paga do "Tentar de novo" (#152): em linha, acima do
           compositor, sem modal. Nada sai antes da escolha; foco em Cancelar.
         -->
         <div
@@ -708,6 +666,55 @@
           (compositionstart)="setComposing(true)"
           (compositionend)="setComposing(false)"
         ></textarea>
+        @if (imageSuggested()) {
+          <!--
+            Sugestão de imagem (#152): só sugere. O clique liga o modo como a
+            faísca; sem ele, o envio vai como texto. Contorno, fundo neutro e
+            "?" a distinguem do chip ligado, preenchido e com ✕. Linha própria:
+            o ✕ não cabe ao lado do seletor de modelo em 320 e 360 px.
+          -->
+          <div data-testid="image-suggestion-row" class="flex items-start gap-1 px-2 pt-1">
+            <div class="flex min-w-0 flex-1 flex-col items-start gap-1">
+              <button
+                type="button"
+                data-testid="image-suggestion"
+                class="inline-flex min-h-11 items-center gap-1.5 rounded-full border border-border bg-surface px-3 text-sm font-medium text-text hover:bg-surface-raised focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
+                [attr.aria-label]="suggestionLabel()"
+                [attr.aria-disabled]="imageBlock() !== null || pause() !== null ? 'true' : null"
+                [attr.aria-describedby]="pause() ? pauseId : null"
+                (click)="acceptSuggestion()"
+              >
+                <svg
+                  aria-hidden="true"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.8"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  class="size-4 text-primary"
+                >
+                  <path d="M12 3.5 13.8 8.2 18.5 10 13.8 11.8 12 16.5 10.2 11.8 5.5 10 10.2 8.2Z" />
+                  <path
+                    d="M18.5 15.5 19.3 17.7 21.5 18.5 19.3 19.3 18.5 21.5 17.7 19.3 15.5 18.5 17.7 17.7Z"
+                  />
+                </svg>
+                Gerar imagem?
+              </button>
+              <p data-testid="image-suggestion-hint" class="px-1 text-xs text-text-muted">
+                {{ suggestionHint() }}
+              </p>
+            </div>
+            <button
+              type="button"
+              aria-label="Dispensar sugestão"
+              class="flex size-11 shrink-0 items-center justify-center rounded-full text-sm text-text-muted hover:bg-surface-raised hover:text-text focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+              (click)="dismissSuggestion()"
+            >
+              <span aria-hidden="true">✕</span>
+            </button>
+          </div>
+        }
         <div data-testid="composer-actions" class="flex flex-wrap items-center gap-2 p-2">
           <!--
             Anexar imagem (#83): redondo, 44 px no celular. Com modelo sem

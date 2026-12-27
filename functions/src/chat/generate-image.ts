@@ -25,7 +25,6 @@ import { recordImageCost } from '../reports/cost-records';
 import { inspectInput, type SafetyDeps } from '../safety/guard';
 import { recordSpend } from '../spend/counter';
 import { safetyDay } from '../safety/day';
-import { readPendingIntent } from './image-intents';
 import { requireServiceOpen } from './service-gate';
 import { generatedImagePath, type ImageStore } from '../storage/image-store';
 import { ensureAllowance } from './allowance';
@@ -230,14 +229,10 @@ export function generateImage(deps: GenerateImageDeps): RequestHandler {
     const conversationId = typeof param === 'string' ? param : null;
     const body = parseBody(req.body);
     if (conversationId !== null) await requireOwnConversation(db, uid, conversationId);
-    // "Gerar imagem" no cartão e "Tentar de novo" (#152): o cartão segue
-    // pendente e a descrição da falha ainda está à espera. Antes de tudo que
-    // custa e de novo antes do saldo pago: a perdedora de uma corrida recebe
-    // o 409, não a recusa por saldo.
+    // "Tentar de novo" (#152): a descrição da falha ainda está à espera. Antes
+    // de tudo que custa e de novo antes do saldo pago: a perdedora de uma
+    // corrida recebe o 409, não a recusa por saldo.
     const requireStillChoosable = async () => {
-      if (body.intentId !== undefined) {
-        await readPendingIntent(db, conversationId, body.intentId, body.prompt);
-      }
       if (body.retryOf !== undefined) {
         await requireRetryable(db, conversationId, body.retryOf, body.prompt);
       }
@@ -283,7 +278,6 @@ export function generateImage(deps: GenerateImageDeps): RequestHandler {
       prompt: body.prompt,
       modelId: model.id,
       planId,
-      ...(body.intentId === undefined ? {} : { intentId: body.intentId }),
       ...(body.retryOf === undefined ? {} : { retryOf: body.retryOf }),
     };
     // No nível 1 (#132), a grátis do dia fica guardada e a imagem sai do saldo pago.

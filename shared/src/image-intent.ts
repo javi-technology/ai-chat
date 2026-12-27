@@ -1,5 +1,3 @@
-import { z } from 'zod';
-import { imageInputSchema, MAX_IMAGES_PER_MESSAGE } from './chat';
 import { MAX_IMAGE_PROMPT_CHARS } from './image-generation';
 
 /**
@@ -229,36 +227,3 @@ export function detectImageIntent(prompt: string): ImageIntent {
   if (affirmed !== text) return affirmedIntent(affirmed) === 'clear' ? 'ambiguous' : 'none';
   return affirmedIntent(text);
 }
-
-/** `kind` da mensagem que é um cartão de desambiguação na conversa. */
-export const IMAGE_INTENT_KIND = 'image_intent';
-
-/**
- * Estado do cartão: `pending` espera a escolha, sem padrão nem prazo; `image`
- * e `text` foram escolhidos; `dismissed` foi descartado por outra mensagem.
- * Só o `pending` aparece na conversa.
- */
-export const imageIntentStateSchema = z.enum(['pending', 'image', 'text', 'dismissed']);
-
-export type ImageIntentState = z.infer<typeof imageIntentStateSchema>;
-
-/**
- * `POST /image-intents` (chat novo) e `POST /conversations/:id/image-intents`:
- * grava o cartão com o prompt ambíguo e a imagem anexada, se houver, que segue
- * no caminho do texto. Nada é reservado nem cobrado. O mesmo `requestId`
- * devolve o mesmo cartão.
- */
-export const imageIntentRequestSchema = z.strictObject({
-  requestId: z.uuid(),
-  prompt: z.string().trim().min(1).max(MAX_IMAGE_PROMPT_CHARS),
-  images: z.array(imageInputSchema).max(MAX_IMAGES_PER_MESSAGE).optional(),
-});
-
-export type ImageIntentRequest = z.infer<typeof imageIntentRequestSchema>;
-
-export const imageIntentResponseSchema = z.object({
-  conversationId: z.string().min(1),
-  intentId: z.string().min(1),
-});
-
-export type ImageIntentResponse = z.infer<typeof imageIntentResponseSchema>;

@@ -273,34 +273,18 @@ describe('carteira fora do formato na web (#91, falha fechado)', () => {
   });
 });
 
-describe('toMessage: cartão de desambiguação (#152)', () => {
-  const card = {
-    role: 'user',
-    kind: 'image_intent',
-    content: 'foto de um gato',
-    status: 'complete',
-  };
-
-  it('o pendente aparece como pergunta, com o prompt e a imagem guardada', () => {
-    expect(
-      toMessage('i1', {
-        ...card,
-        intent: 'pending',
-        attachments: [{ id: 'a1', mimeType: 'image/png', width: 10, height: 10 }],
-      }),
-    ).toEqual({
-      id: 'i1',
-      role: 'user',
-      content: 'foto de um gato',
-      status: 'complete',
-      intent: 'pending',
-      attachments: [{ id: 'a1', width: 10, height: 10 }],
-    });
-  });
-
-  it('escolhido, descartado ou fora do formato, some da conversa', () => {
-    for (const intent of ['image', 'text', 'dismissed', 'outro', undefined]) {
-      expect(toMessage('i1', { ...card, intent })).toBeNull();
+describe('toMessage: resto do cartão de desambiguação retirado (#152)', () => {
+  it('documento com kind some da conversa, em qualquer estado', () => {
+    for (const intent of ['pending', 'image', 'text', 'dismissed', undefined]) {
+      expect(
+        toMessage('i1', {
+          role: 'user',
+          kind: 'image_intent',
+          intent,
+          content: 'foto de um gato',
+          status: 'complete',
+        }),
+      ).toBeNull();
     }
   });
 });

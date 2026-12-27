@@ -75,18 +75,6 @@ export function messageAlreadySentError(
 }
 
 /**
- * Escolha num cartão de desambiguação (#152) que já foi escolhido ou
- * descartado, inclusive em outro dispositivo: nada é reservado nem gerado.
- */
-export function imageIntentNotPendingError(): HttpError {
-  return new HttpError(
-    409,
-    'IMAGE_INTENT_NOT_PENDING',
-    'Essa pergunta já foi respondida ou descartada. Envie a mensagem de novo.',
-  );
-}
-
-/**
  * Nova tentativa (#152) de uma descrição que não está mais à espera: já
  * respondida, tentada de novo (inclusive por outro clique) ou com outra
  * mensagem depois. Nada é reservado nem gerado.

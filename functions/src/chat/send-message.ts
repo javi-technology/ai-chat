@@ -50,7 +50,6 @@ import { isServedBy } from '../openrouter/served-model';
 import { checkInputUnitLimit } from '../safety/context-limit';
 import { inspectInput, inspectOutput, type SafetyDeps } from '../safety/guard';
 import { GENERATOR_POLICY } from '../safety/policy';
-import { readPendingIntent } from './image-intents';
 import { requireServiceOpen } from './service-gate';
 import { effectiveContextTokens } from './catalog-response';
 import {
@@ -334,25 +333,15 @@ export function sendMessage({
     // transação que grava a mensagem do usuário, depois de todas as checagens.
     const param: unknown = req.params['id'];
     const conversationId = typeof param === 'string' ? param : null;
-    const parsed = parseBody(req.body);
+    const body = parseBody(req.body);
     if (conversationId !== null) await requireOwnConversation(db, uid, conversationId);
-    // "Responder em texto" no cartão (#152): o texto e a imagem são os do cartão.
-    const intent =
-      parsed.intentId === undefined ? undefined : { id: parsed.intentId, choice: 'text' as const };
-    const body = intent
-      ? {
-          ...parsed,
-          attachments: (await readPendingIntent(db, conversationId, intent.id, parsed.content))
-            .images,
-        }
-      : parsed;
     // "Responder em texto" depois da falha da imagem (#152): a descrição gravada
     // é a pergunta, sem outra mensagem no histórico (o schema já recusa o
-    // `retryOf` com cartão ou imagem).
+    // `retryOf` com imagem).
     const reusedPosition =
-      parsed.retryOf === undefined
+      body.retryOf === undefined
         ? null
-        : await requireRetryable(db, conversationId, parsed.retryOf, parsed.content);
+        : await requireRetryable(db, conversationId, body.retryOf, body.content);
     // Reenvio de mensagem já gravada (#123): antes de franquia, saldo,
     // verificação e reserva, para não cobrar nem chamar nada de novo.
     if (reusedPosition === null) {
@@ -492,15 +481,14 @@ export function sendMessage({
           modelId: model.id,
           images: body.attachments,
           ...(body.idempotencyKey === undefined ? {} : { idempotencyKey: body.idempotencyKey }),
-          ...(intent ? { intent } : {}),
-          ...(parsed.retryOf === undefined ? {} : { reuse: parsed.retryOf }),
+          ...(body.retryOf === undefined ? {} : { reuse: body.retryOf }),
         },
         now(),
       );
-    // Escolha do cartão e nova tentativa (#152): a transação que toma a
-    // escolha vem antes do stream pago, e a perdedora de uma corrida sai sem
-    // chamar a OpenRouter. A falha ao abrir vira a resposta com erro.
-    const exclusive = intent !== undefined || parsed.retryOf !== undefined;
+    // Nova tentativa (#152): a transação que a toma vem antes do stream pago,
+    // e a perdedora de uma corrida sai sem chamar a OpenRouter. A falha ao
+    // abrir vira a resposta com erro.
+    const exclusive = body.retryOf !== undefined;
     let stream: ReadableStream<Uint8Array> | null = null;
     let openError: unknown = null;
     let slots: MessageSlots;

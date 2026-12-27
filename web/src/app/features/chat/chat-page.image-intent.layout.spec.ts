@@ -21,8 +21,10 @@ import {
 import { ChatPage } from './chat-page';
 
 /**
- * Layout da intenção de imagem (#152) em 320, 359, 360 e 1440 px, claro e
- * escuro: chip detectado, cartão de cobrança paga e cartão de desambiguação.
+ * Layout da sugestão de imagem (#152) em 320, 359, 360 e 1440 px, claro e
+ * escuro: a sugestão "Gerar imagem?", o chip ligado depois do clique, a
+ * sugestão dispensada, a rolagem ancorada no fim, o aviso da falha e o cartão
+ * de cobrança da nova tentativa paga.
  */
 
 const CATALOG: CatalogResponse = {
@@ -56,16 +58,23 @@ const BILLING: BillingStatus = {
   subscription: null,
 };
 
-const LONG_PROMPT =
-  'foto de um pôr do sol na praia de Copacabana com o Pão de Açúcar ao fundo e muitas nuvens';
+const CLEAR = 'Gere uma imagem de um gato astronauta';
 
-const CARD: ChatMessageView = {
-  id: 'i1',
-  role: 'user',
-  content: LONG_PROMPT,
-  status: 'complete',
-  intent: 'pending',
+/** Imagem que falha depois do `start`: o aviso oferece seguir pela descrição. */
+const failingImage = (_id: unknown, _request: unknown, onEvent: unknown) => {
+  const emit = onEvent as (event: StreamEvent) => void;
+  emit({ type: 'start', conversationId: 'c1', userMessageId: 'u1', assistantMessageId: 'a1' });
+  emit({
+    type: 'error',
+    code: 'IMAGE_GENERATION_UNAVAILABLE',
+    message: 'A geração de imagem está indisponível no momento. Tente de novo mais tarde.',
+  });
+  return Promise.resolve();
 };
+
+function message(id: string, role: ChatMessageView['role'], content: string): ChatMessageView {
+  return { id, role, content, status: 'complete' };
+}
 
 async function render(
   balance = 10_000_000,
@@ -83,7 +92,6 @@ async function render(
           catalog: () => Promise.resolve({ ...CATALOG, imageGeneration: PAID }),
           sendMessage: () => new Promise<void>(() => undefined),
           generateImage,
-          createImageIntent: () => new Promise(() => undefined),
         },
       },
       { provide: BillingApi, useValue: { status: () => Promise.resolve(BILLING) } },
@@ -129,6 +137,26 @@ function expectTouchTarget(name: string, element: HTMLElement): void {
   expect.soft(target.height, `${name}: altura do alvo`).toBeGreaterThanOrEqual(44);
 }
 
+function suggestionOf(root: HTMLElement) {
+  return {
+    row: query(root, '[data-testid="image-suggestion-row"]'),
+    button: query(root, 'button[data-testid="image-suggestion"]') as HTMLButtonElement,
+    hint: query(root, '[data-testid="image-suggestion-hint"]'),
+    dismiss: query(root, 'button[aria-label="Dispensar sugestão"]') as HTMLButtonElement,
+  };
+}
+
+/** Faz uma imagem falhar pela faísca: o aviso traz "Responder em texto" e "Tentar de novo". */
+async function failImage(root: HTMLElement, update: () => Promise<void>) {
+  query(root, 'button[data-testid="image-mode"]').click();
+  await update();
+  await typeDraft(root, update, 'Um gato laranja');
+  buttonByText(root, 'Enviar').click();
+  await update();
+  await update();
+  return query(root, '[data-testid="chat-error"]');
+}
+
 function composerLayout(root: HTMLElement): void {
   expectNoHorizontalOverflow({
     'coluna do chat': query(root, 'main'),
@@ -152,92 +180,113 @@ describe.each(VIEWPORTS)('intenção de imagem em $width px (#152)', (viewport) 
       await useTheme(theme);
     });
 
-    it('chip detectado no compositor: cabe, com o ✕ de 44 px e o custo legível', async () => {
+    it('sugestão em linha própria: botão de contorno e ✕ de 44 px, apoio legível, sem ligar o modo', async () => {
       const { root, update } = await render();
 
-      await typeDraft(root, update, 'Gere uma imagem de um gato astronauta');
+      await typeDraft(root, update, CLEAR);
+
+      const { row, button, hint, dismiss } = suggestionOf(root);
+      composerLayout(root);
+      expectInsideViewport({ linha: row, sugestão: button, apoio: hint, '✕': dismiss });
+      expectTouchTarget('sugestão', button);
+      expectTouchTarget('✕ da sugestão', dismiss);
+      expectAaText({ sugestão: button, apoio: hint, '✕': dismiss });
+      // Linha própria: abaixo do campo e acima da linha do seletor de modelo.
+      const actions = query(root, '[data-testid="composer-actions"]').getBoundingClientRect();
+      const field = query(root, 'textarea').getBoundingClientRect();
+      expect(row.getBoundingClientRect().top).toBeGreaterThanOrEqual(field.bottom - 0.5);
+      expect(dismiss.getBoundingClientRect().bottom).toBeLessThanOrEqual(actions.top + 0.5);
+      // Não depende só da cor: contorno visível e o texto com "?", sem o ✕ do chip.
+      const style = getComputedStyle(button);
+      expect(style.borderTopStyle).toBe('solid');
+      expect(parseFloat(style.borderTopWidth)).toBeGreaterThanOrEqual(1);
+      expect(button.textContent.trim()).toBe('Gerar imagem?');
+      expect(root.querySelector('[data-testid="image-chip"]')).toBeNull();
+    });
+
+    it('chip ligado depois do clique: preenchido, com o ✕ de 44 px e o custo legível', async () => {
+      const { root, update } = await render();
+      await typeDraft(root, update, CLEAR);
+
+      suggestionOf(root).button.click();
+      await update();
 
       const chip = query(root, '[data-testid="image-chip"]');
       const off = query(chip, 'button[aria-label="Sair de Gerar imagem"]');
+      expect(root.querySelector('[data-testid="image-suggestion-row"]')).toBeNull();
       composerLayout(root);
       expectInsideViewport({ chip, custo: query(root, '[data-testid="image-cost"]') });
       expectTouchTarget('✕ do chip', off);
       expectAaText({ chip, custo: query(root, '[data-testid="image-cost"]') });
+      expect(getComputedStyle(chip).backgroundColor).not.toBe('rgba(0, 0, 0, 0)');
+      expect(document.activeElement).toBe(query(root, 'textarea'));
     });
 
-    it('cartão de cobrança paga acima do compositor: inteiro, botões de 44 px, texto AA', async () => {
+    it('sugestão dispensada: a linha sai, o compositor fica inteiro e o foco volta ao campo', async () => {
       const { root, update } = await render();
-      await typeDraft(root, update, 'Gere uma imagem de um gato astronauta');
+      await typeDraft(root, update, CLEAR);
 
-      buttonByText(root, 'Enviar').click();
+      suggestionOf(root).dismiss.click();
       await update();
 
-      const card = query(root, '[data-testid="image-cost-confirm"]');
-      const box = required(query(root, 'textarea').parentElement);
-      expect(card.getBoundingClientRect().bottom).toBeLessThanOrEqual(
-        box.getBoundingClientRect().top + 0.5,
-      );
+      expect(root.querySelector('[data-testid="image-suggestion-row"]')).toBeNull();
+      expect(root.querySelector('[data-testid="image-chip"]')).toBeNull();
       composerLayout(root);
-      expectInsideViewport({ cartão: card });
-      for (const label of ['Gerar por até ~2,5 pts', 'Enviar como texto', 'Cancelar']) {
-        const button = buttonByText(card, label);
-        expectInsideViewport({ [label]: button });
-        expectTouchTarget(label, button);
-        expectAaText({ [label]: button });
-      }
-      expectAaText({
-        título: required(card.querySelector('p.font-medium')),
-        detalhe: required(card.querySelector('p.text-text-muted')),
-      });
-      expect(document.activeElement).toBe(buttonByText(card, 'Cancelar'));
+      expect(document.activeElement).toBe(query(root, 'textarea'));
     });
 
-    it('cartão de desambiguação na conversa: inteiro, botões de 44 px, texto AA', async () => {
+    it('a rolagem não pula quando a sugestão aparece: o fim da conversa segue à vista', async () => {
       const { data, root, update } = await render();
       buttonByText(root, 'Praia').click();
       await update();
-      required(data.messages$.get('c1')).next([CARD]);
+      required(data.messages$.get('c1')).next(
+        Array.from({ length: 24 }, (_, index) =>
+          message(
+            `m${String(index)}`,
+            index % 2 ? 'assistant' : 'user',
+            `Mensagem ${String(index)}`,
+          ),
+        ),
+      );
       await update();
+      const log = query(root, '[role="log"]');
+      const toEnd = () => log.scrollHeight - log.scrollTop - log.clientHeight;
+      await expect
+        .poll(async () => {
+          await update();
+          return toEnd();
+        })
+        .toBeLessThanOrEqual(1);
 
-      const card = query(root, '[data-testid="image-intent-card"]');
-      expectNoHorizontalOverflow({
-        'coluna do chat': query(root, 'main'),
-        mensagens: query(root, '[role="log"]'),
-      });
-      expectInsideViewport({ cartão: card });
-      for (const label of ['Gerar imagem · até ~2,5 pts', 'Responder em texto']) {
-        const button = buttonByText(card, label);
-        expectInsideViewport({ [label]: button });
-        expectTouchTarget(label, button);
-        expectAaText({ [label]: button });
-      }
-      expectAaText({ pergunta: required(card.querySelector('p.font-medium')) });
+      await typeDraft(root, update, CLEAR);
+      expect(root.querySelector('[data-testid="image-suggestion-row"]')).not.toBeNull();
+
+      // A folga do log segue a altura do compositor (ResizeObserver, assíncrono).
+      const form = query(root, 'main > form');
+      await expect
+        .poll(async () => {
+          await update();
+          return parseFloat(getComputedStyle(required(log.firstElementChild)).paddingBottom);
+        })
+        .toBe(form.offsetHeight + 24);
+      await expect
+        .poll(async () => {
+          await update();
+          return toEnd();
+        })
+        .toBeLessThanOrEqual(1);
+      const last = required(Array.from(log.querySelectorAll('article')).at(-1));
+      const composerTop = required(query(root, 'textarea').parentElement).getBoundingClientRect()
+        .top;
+      expect(last.getBoundingClientRect().bottom, 'atrás do compositor').toBeLessThanOrEqual(
+        composerTop,
+      );
     });
 
     it('aviso da falha com "Responder em texto" e "Tentar de novo": inteiro, 44 px, AA', async () => {
-      const { data, root, update } = await render(10_000_000, (_id, _request, onEvent) => {
-        const emit = onEvent as (event: StreamEvent) => void;
-        emit({
-          type: 'start',
-          conversationId: 'c1',
-          userMessageId: 'u1',
-          assistantMessageId: 'a1',
-        });
-        emit({
-          type: 'error',
-          code: 'IMAGE_GENERATION_UNAVAILABLE',
-          message: 'A geração de imagem está indisponível no momento. Tente de novo mais tarde.',
-        });
-        return Promise.resolve();
-      });
-      query(root, 'button[data-testid="image-mode"]').click();
-      await update();
-      await typeDraft(root, update, 'Um gato laranja');
-      buttonByText(root, 'Enviar').click();
-      await update();
-      await update();
+      const { data, root, update } = await render(10_000_000, failingImage);
+      const alert = await failImage(root, update);
 
-      const alert = query(root, '[data-testid="chat-error"]');
       expectNoHorizontalOverflow({
         'coluna do chat': query(root, 'main'),
         mensagens: query(root, '[role="log"]'),
@@ -261,20 +310,31 @@ describe.each(VIEWPORTS)('intenção de imagem em $width px (#152)', (viewport) 
       expectNoHorizontalOverflow({ 'coluna do chat': query(root, 'main') });
     });
 
-    it('cartão com a geração bloqueada: o motivo cabe e é legível', async () => {
-      const { data, root, update } = await render(1_000_000);
-      buttonByText(root, 'Praia').click();
-      await update();
-      required(data.messages$.get('c1')).next([CARD]);
+    it('cartão de cobrança da nova tentativa paga acima do compositor: inteiro, 44 px, AA', async () => {
+      const { root, update } = await render(10_000_000, failingImage);
+      const alert = await failImage(root, update);
+
+      buttonByText(alert, 'Tentar de novo').click();
       await update();
 
-      const card = query(root, '[data-testid="image-intent-card"]');
-      const reason = required(card.querySelector('p.text-text-muted'));
-      expectInsideViewport({ cartão: card, motivo: reason });
+      const card = query(root, '[data-testid="image-cost-confirm"]');
+      const box = required(query(root, 'textarea').parentElement);
+      expect(card.getBoundingClientRect().bottom).toBeLessThanOrEqual(
+        box.getBoundingClientRect().top + 0.5,
+      );
+      composerLayout(root);
+      expectInsideViewport({ cartão: card });
+      for (const label of ['Gerar por até ~2,5 pts', 'Enviar como texto', 'Cancelar']) {
+        const button = buttonByText(card, label);
+        expectInsideViewport({ [label]: button });
+        expectTouchTarget(label, button);
+        expectAaText({ [label]: button });
+      }
       expectAaText({
-        motivo: reason,
-        'Responder em texto': buttonByText(card, 'Responder em texto'),
+        título: required(card.querySelector('p.font-medium')),
+        detalhe: required(card.querySelector('p.text-text-muted')),
       });
+      expect(document.activeElement).toBe(buttonByText(card, 'Cancelar'));
     });
   });
 });

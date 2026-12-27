@@ -294,36 +294,22 @@ describe('nova tentativa depois da falha da imagem (#152)', () => {
   });
 });
 
-describe('contrato da escolha e da nova tentativa (#152)', () => {
-  it('recusa intentId com retryOf e qualquer um deles com images: 400 sem chamar a OpenRouter', async () => {
+describe('contrato da nova tentativa (#152)', () => {
+  it('recusa retryOf com images: 400 sem chamar a OpenRouter', async () => {
     const ctx = await setup();
     const { target, openRouter } = app(ctx);
     const image = { dataUrl: pngDataUrl(), width: 1, height: 1 };
 
-    const responses = [
-      await generate(target, ctx, { intentId: 'i1', retryOf: 'm1' }),
-      await post(target, ctx, `/conversations/${ctx.conversationId}/messages`, {
-        requestId: randomUUID(),
-        modelId: ctx.textModelId,
-        content: PROMPT,
-        intentId: 'i1',
-        retryOf: 'm1',
-      }),
-      await post(target, ctx, `/conversations/${ctx.conversationId}/messages`, {
-        requestId: randomUUID(),
-        modelId: ctx.textModelId,
-        content: PROMPT,
-        intentId: 'i1',
-        images: [image],
-      }),
-    ];
+    const response = await post(target, ctx, `/conversations/${ctx.conversationId}/messages`, {
+      requestId: randomUUID(),
+      modelId: ctx.textModelId,
+      content: PROMPT,
+      retryOf: 'm1',
+      images: [image],
+    });
 
-    expect(responses.map((r) => r.status)).toEqual([400, 400, 400]);
-    expect(responses.map((r) => (r.body as { code?: string }).code)).toEqual([
-      'INVALID_REQUEST',
-      'INVALID_REQUEST',
-      'INVALID_REQUEST',
-    ]);
+    expect(response.status).toBe(400);
+    expect((response.body as { code?: string }).code).toBe('INVALID_REQUEST');
     expect(openRouter.fetch).not.toHaveBeenCalled();
   });
 });

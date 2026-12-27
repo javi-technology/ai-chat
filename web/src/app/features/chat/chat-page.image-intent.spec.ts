@@ -5,16 +5,15 @@ import type {
   CatalogResponse,
   GenerateImageRequest,
   ImageGeneration,
-  ImageIntentRequest,
-  ImageIntentResponse,
   SendMessageRequest,
   StreamEvent,
 } from '@ai-chat/shared';
+import { IMAGE_INTENT_CASES, IMAGE_INTENT_PROBES } from '@ai-chat/shared/image-intent-probes';
 import { ApiRequestError } from '../../core/api/account-api';
 import { AuthGateway } from '../../core/auth/auth-gateway';
 import { BillingApi } from '../../core/billing/billing-api';
 import { ChatApi } from '../../core/chat/chat-api';
-import { ChatData, type ChatMessageView } from '../../core/chat/chat-data';
+import { ChatData } from '../../core/chat/chat-data';
 import { ImageEncoder, type EncodedImage } from '../../core/chat/image-encoder';
 import { buttonByText, query, required } from '../../../testing/dom';
 import { FakeAuthGateway, settle } from '../../../testing/fake-auth-gateway';
@@ -23,8 +22,9 @@ import { OBJECT_URLS } from './chat-image/chat-image';
 import { ChatPage } from './chat-page';
 
 /**
- * Intenção de gerar imagem no prompt (#152): chip detectado no compositor,
- * cartão de cobrança paga acima dele e cartão de desambiguação na conversa.
+ * Intenção de gerar imagem no prompt (#152): a detecção só sugere. A sugestão
+ * "Gerar imagem?" liga o modo imagem só com o clique, igual à faísca; enviar
+ * sem clicar manda sempre como texto.
  */
 
 const CATALOG: CatalogResponse = {
@@ -55,6 +55,8 @@ const FREE: ImageGeneration = { ...PAID, dailyFree: { remaining: 4, limit: 5 } }
 
 const CLEAR = 'Gere uma imagem de um gato astronauta';
 const AMBIGUOUS = 'foto de um pôr do sol na praia';
+const SUGGESTION_ANNOUNCEMENT =
+  'Sugestão: gerar imagem. Ative o chip Gerar imagem para criar a imagem; sem ele, a mensagem vai como texto.';
 
 type SendFn = (
   conversationId: string | null,
@@ -70,11 +72,6 @@ type GenerateFn = (
   signal: AbortSignal,
 ) => Promise<void>;
 
-type IntentFn = (
-  conversationId: string | null,
-  request: ImageIntentRequest,
-) => Promise<ImageIntentResponse>;
-
 function fakeApi() {
   return {
     catalog: vi.fn(() => Promise.resolve(CATALOG)),
@@ -82,9 +79,6 @@ function fakeApi() {
     deleteConversation: vi.fn(() => Promise.resolve()),
     sendMessage: vi.fn<SendFn>(() => Promise.resolve()),
     generateImage: vi.fn<GenerateFn>(() => Promise.resolve()),
-    createImageIntent: vi.fn<IntentFn>(() =>
-      Promise.resolve({ conversationId: 'c-new', intentId: 'i-new' }),
-    ),
     generatedImage: vi.fn(() =>
       Promise.resolve({ blob: new Blob([], { type: 'image/png' }), fileName: 'imagem.png' }),
     ),
@@ -184,506 +178,290 @@ async function attach(page: Page): Promise<void> {
   await page.update();
 }
 
-/** Abre a conversa `c1` com as mensagens dadas (como vêm do Firestore). */
-async function openConversation(page: Page, messages: ChatMessageView[]): Promise<void> {
+/** Abre a conversa `c1`, vazia. */
+async function openConversation(page: Page): Promise<void> {
   page.data.conversations$.next([{ id: 'c1', title: 'Praia', updatedAt: null }]);
   await page.update();
   buttonByText(page.root, 'Praia').click();
   await page.update();
-  required(page.data.messages$.get('c1')).next(messages);
+  required(page.data.messages$.get('c1')).next([]);
   await page.update();
 }
 
-const PENDING_CARD: ChatMessageView = {
-  id: 'i1',
-  role: 'user',
-  content: AMBIGUOUS,
-  status: 'complete',
-  intent: 'pending',
-};
+function suggestion(root: HTMLElement): HTMLButtonElement | null {
+  return root.querySelector('button[data-testid="image-suggestion"]');
+}
 
-describe('ChatPage: chip "Gerar imagem" detectado no prompt (#152)', () => {
-  it('pedido claro liga o chip com o custo e anuncia; texto sem pedido o desliga', async () => {
+function dismissButton(root: HTMLElement): HTMLButtonElement {
+  return query(root, 'button[aria-label="Dispensar sugestão"]') as HTMLButtonElement;
+}
+
+/** Envio de texto entregue: `start` e `done`, como a API manda. */
+function deliverText(page: Page): void {
+  page.api.sendMessage.mockImplementation((_id, _request, onEvent) => {
+    onEvent({ type: 'start', conversationId: 'c7', userMessageId: 'u7', assistantMessageId: 'a7' });
+    onEvent({ type: 'done', emptyResponse: false });
+    return Promise.resolve();
+  });
+}
+
+describe('ChatPage: sugestão "Gerar imagem?" (#152)', () => {
+  it('pedido claro mostra a sugestão de contorno, com a faísca, sem ligar o modo imagem', async () => {
     const page = await render();
-
     await typeDraft(page, CLEAR);
 
-    expect(chip(page.root)).not.toBeNull();
-    expect(toggle(page.root).getAttribute('aria-pressed')).toBe('true');
-    expect(text(query(page.root, '[data-testid="image-cost"]'))).toContain('até ~2,5 pts');
-    expect(announcer(page.root)).toBe(
-      'Modo imagem ativado pelo texto. Use o ✕ para enviar como texto.',
+    const button = required(suggestion(page.root));
+    expect(text(button)).toBe('Gerar imagem?');
+    expect(button.getAttribute('aria-label')).toBe(
+      'Gerar imagem com este texto. Custa até ~2,5 pts',
     );
-
-    await typeDraft(page, 'Explique a fotossíntese');
+    expect(button.querySelector('svg[aria-hidden="true"]')).not.toBeNull();
+    // Contorno e fundo neutro; o chip ligado é preenchido e tem o ✕.
+    expect(button.className).toContain('border');
+    expect(button.className).toContain('bg-surface');
+    expect(button.getAttribute('aria-pressed')).toBeNull();
+    expect(text(query(page.root, '[data-testid="image-suggestion-hint"]'))).toBe(
+      'Parece um pedido de imagem. Se não ativar, a mensagem vai como texto. Custa até ~2,5 pts.',
+    );
     expect(chip(page.root)).toBeNull();
     expect(toggle(page.root).getAttribute('aria-pressed')).toBe('false');
+    expect(box(page.root).placeholder).toBe('Escreva sua mensagem');
   });
 
-  it('o anúncio do chip ligado pelo texto sai uma vez em role="status", sem repetir enquanto digita', async () => {
+  it('prompt ambíguo também sugere; texto sem pedido a esconde', async () => {
+    const page = await render();
+    await typeDraft(page, AMBIGUOUS);
+    expect(suggestion(page.root)).not.toBeNull();
+
+    await typeDraft(page, 'Explique a fotossíntese');
+    expect(suggestion(page.root)).toBeNull();
+  });
+
+  it('negações e perguntas de como fazer não mostram a sugestão', async () => {
+    const page = await render();
+    const none = Object.values(IMAGE_INTENT_CASES)
+      .flat()
+      .filter(([, expected]) => expected === 'none')
+      .map(([prompt]) => prompt);
+    const shown: string[] = [];
+    for (const prompt of none) {
+      await typeDraft(page, prompt);
+      if (suggestion(page.root)) shown.push(prompt);
+    }
+    expect(shown).toEqual([]);
+  });
+
+  it('no Free com grátis, o nome e a linha de apoio trazem a contagem', async () => {
+    const page = await render(FREE, { planId: 'free', balance: 0 });
+    await typeDraft(page, CLEAR);
+
+    expect(required(suggestion(page.root)).getAttribute('aria-label')).toBe(
+      'Gerar imagem com este texto. 4 grátis hoje',
+    );
+    expect(text(query(page.root, '[data-testid="image-suggestion-hint"]'))).toBe(
+      'Parece um pedido de imagem. Se não ativar, a mensagem vai como texto. 4 imagens grátis hoje.',
+    );
+  });
+
+  it('anuncia uma vez em role="status", sem repetir enquanto digita, e nunca o anúncio antigo', async () => {
     const page = await render();
     const region = query(page.root, '[data-testid="image-announcer"]');
     expect(region.getAttribute('role')).toBe('status');
 
     await typeDraft(page, CLEAR);
-    expect(announcer(page.root)).toBe(
-      'Modo imagem ativado pelo texto. Use o ✕ para enviar como texto.',
-    );
-    await typeDraft(page, `${CLEAR} com capacete`);
-    expect(announcer(page.root)).toBe(
-      'Modo imagem ativado pelo texto. Use o ✕ para enviar como texto.',
-    );
+    expect(announcer(page.root)).toBe(SUGGESTION_ANNOUNCEMENT);
 
-    // O chip desliga e volta enquanto a pessoa digita: não anuncia de novo.
-    await typeDraft(page, 'Explique');
-    await typeDraft(page, CLEAR);
-    expect(chip(page.root)).not.toBeNull();
+    // Some e volta enquanto a pessoa digita: não repete.
+    await typeDraft(page, 'Gere uma');
+    await typeDraft(page, `${CLEAR} de capacete`);
+    expect(suggestion(page.root)).not.toBeNull();
     expect(announcer(page.root)).toBe('');
+    expect(page.root.textContent).not.toContain('Modo imagem ativado pelo texto');
 
-    // Campo limpo (ou enviado): o próximo pedido anuncia de novo.
+    // Campo limpo: a próxima mensagem anuncia de novo.
     await typeDraft(page, '');
     await typeDraft(page, CLEAR);
-    expect(announcer(page.root)).toBe(
-      'Modo imagem ativado pelo texto. Use o ✕ para enviar como texto.',
-    );
+    expect(announcer(page.root)).toBe(SUGGESTION_ANNOUNCEMENT);
   });
 
-  it('o ✕ recusa até o campo ser limpo; depois, o pedido claro liga de novo', async () => {
+  it('o clique liga o modo imagem igual à faísca: chip preenchido com o custo, foco no campo', async () => {
     const page = await render();
     await typeDraft(page, CLEAR);
 
-    query(page.root, 'button[aria-label="Sair de Gerar imagem"]').click();
+    required(suggestion(page.root)).click();
     await page.update();
-    expect(chip(page.root)).toBeNull();
+
+    expect(suggestion(page.root)).toBeNull();
+    expect(text(required(chip(page.root)))).toContain('Gerar imagem');
+    expect(query(page.root, 'button[aria-label="Sair de Gerar imagem"]')).not.toBeNull();
+    expect(text(query(page.root, '[data-testid="image-cost"]'))).toContain('até ~2,5 pts');
+    expect(toggle(page.root).getAttribute('aria-pressed')).toBe('true');
     expect(document.activeElement).toBe(box(page.root));
-
-    await typeDraft(page, `${CLEAR} com capacete`);
-    expect(chip(page.root)).toBeNull();
-
-    await typeDraft(page, '');
-    await typeDraft(page, CLEAR);
-    expect(chip(page.root)).not.toBeNull();
   });
 
-  it('a recusa vale até o envio: enviado como texto, o próximo pedido claro liga o chip', async () => {
+  it('pago com saldo: depois do clique, o Enviar gera direto, sem cartão de confirmação', async () => {
     const page = await render();
     await typeDraft(page, CLEAR);
-    query(page.root, 'button[aria-label="Sair de Gerar imagem"]').click();
+    required(suggestion(page.root)).click();
     await page.update();
 
     await send(page);
-    expect(page.api.sendMessage).toHaveBeenCalledTimes(1);
-    expect(page.api.generateImage).not.toHaveBeenCalled();
 
-    await typeDraft(page, CLEAR);
-    expect(chip(page.root)).not.toBeNull();
+    expect(page.root.querySelector('[data-testid="image-cost-confirm"]')).toBeNull();
+    const [, request] = required(page.api.generateImage.mock.calls[0]);
+    expect(request).toMatchObject({ prompt: CLEAR, announcedFree: false });
+    expect(page.api.sendMessage).not.toHaveBeenCalled();
   });
 
-  it('com imagem anexada, o pedido claro não liga o chip', async () => {
+  it('Free com a grátis do dia: depois do clique, o Enviar gera pela grátis', async () => {
+    const page = await render(FREE, { planId: 'free', balance: 0 });
+    await typeDraft(page, CLEAR);
+    required(suggestion(page.root)).click();
+    await page.update();
+
+    await send(page);
+
+    const [, request] = required(page.api.generateImage.mock.calls[0]);
+    expect(request).toMatchObject({ prompt: CLEAR, announcedFree: true });
+  });
+
+  it('pago sem saldo: o clique não liga o modo e mostra o motivo aprovado; o envio vai como texto', async () => {
+    const page = await render(PAID, { balance: 1_000_000 });
+    await typeDraft(page, CLEAR);
+
+    required(suggestion(page.root)).click();
+    await page.update();
+
+    expect(chip(page.root)).toBeNull();
+    expect(text(query(page.root, '[data-testid="image-notice"]'))).toContain(
+      'Saldo insuficiente para gerar uma imagem (até ~2,5 pts; você tem 1 ponto). Recarregue para gerar.',
+    );
+    await send(page);
+    expect(page.api.generateImage).not.toHaveBeenCalled();
+    expect(required(page.api.sendMessage.mock.calls[0])[1].content).toBe(CLEAR);
+  });
+
+  it('na pausa (#132), a sugestão fica aria-disabled com o motivo, como a faísca', async () => {
+    const page = await render(PAID, {
+      pause: { scope: 'all', resumesAt: '2026-12-28T03:00:00.000Z' },
+    });
+    await typeDraft(page, CLEAR);
+
+    const button = required(suggestion(page.root));
+    expect(button.getAttribute('aria-disabled')).toBe('true');
+    expect(button.getAttribute('aria-describedby')).toBe(
+      toggle(page.root).getAttribute('aria-describedby'),
+    );
+    button.click();
+    await page.update();
+    expect(chip(page.root)).toBeNull();
+  });
+
+  it('o ✕ dispensa a sugestão, de 44 px, em linha própria, e devolve o foco ao campo', async () => {
+    const page = await render();
+    await typeDraft(page, CLEAR);
+
+    const dismiss = dismissButton(page.root);
+    expect(dismiss.className).toContain('size-11');
+    // Linha própria, fora da linha do seletor de modelo.
+    expect(dismiss.closest('[data-testid="composer-actions"]')).toBeNull();
+    dismiss.click();
+    await page.update();
+
+    expect(suggestion(page.root)).toBeNull();
+    expect(document.activeElement).toBe(box(page.root));
+    // Não volta para a mesma mensagem enquanto ela é editada.
+    await typeDraft(page, `${CLEAR} de capacete`);
+    expect(suggestion(page.root)).toBeNull();
+  });
+
+  it('dispensada, volta depois da limpeza do campo ou do envio', async () => {
+    const page = await render();
+    deliverText(page);
+    await typeDraft(page, CLEAR);
+    dismissButton(page.root).click();
+    await page.update();
+
+    await typeDraft(page, '');
+    await typeDraft(page, CLEAR);
+    expect(suggestion(page.root)).not.toBeNull();
+
+    dismissButton(page.root).click();
+    await page.update();
+    await send(page);
+    expect(page.api.generateImage).not.toHaveBeenCalled();
+    await typeDraft(page, CLEAR);
+    expect(suggestion(page.root)).not.toBeNull();
+  });
+
+  it('o ✕ do chip ligado pela sugestão desliga o modo e dispensa a sugestão desta mensagem', async () => {
+    const page = await render();
+    await typeDraft(page, CLEAR);
+    required(suggestion(page.root)).click();
+    await page.update();
+
+    query(page.root, 'button[aria-label="Sair de Gerar imagem"]').click();
+    await page.update();
+
+    expect(chip(page.root)).toBeNull();
+    expect(suggestion(page.root)).toBeNull();
+    await send(page);
+    expect(page.api.generateImage).not.toHaveBeenCalled();
+  });
+
+  it('com imagem anexada não há sugestão; a faísca continua', async () => {
     const page = await render();
     await attach(page);
-
     await typeDraft(page, CLEAR);
 
-    expect(chip(page.root)).toBeNull();
+    expect(suggestion(page.root)).toBeNull();
+    expect(page.root.querySelector('button[data-testid="image-mode"]')).not.toBeNull();
   });
 
-  it('sem geração disponível (sem modelo, saldo curto ou pausa total), não liga o chip', async () => {
-    for (const options of [
-      { generation: null },
-      { generation: PAID, balance: 1_000_000 },
-      {
-        generation: PAID,
-        pause: { scope: 'all' as const, resumesAt: '2026-12-28T03:00:00.000Z' },
-      },
-    ]) {
-      TestBed.resetTestingModule();
-      const page = await render(options.generation, {
-        ...(options.balance === undefined ? {} : { balance: options.balance }),
-        ...(options.pause ? { pause: options.pause } : {}),
-      });
-      await typeDraft(page, CLEAR);
-      expect(chip(page.root)).toBeNull();
-    }
-  });
-
-  it('na pausa do nível 1 (#132), o Free com saldo pago vê o chip só com o custo, sem contagem', async () => {
-    const page = await render(FREE, {
-      planId: 'free',
-      balance: 10_000_000,
-      pause: { scope: 'free', paidBalance: true, resumesAt: '2026-12-28T03:00:00.000Z' },
-    });
-
+  it('com o modo ligado pela faísca, não há sugestão', async () => {
+    const page = await render();
+    toggle(page.root).click();
+    await page.update();
     await typeDraft(page, CLEAR);
 
-    const cost = text(query(page.root, '[data-testid="image-cost"]'));
-    expect(cost).toContain('até ~2,5 pts');
-    expect(cost).not.toContain('grátis');
-    // Sai do saldo pago: o envio pede a confirmação da cobrança.
-    await send(page);
-    expect(page.root.querySelector('[data-testid="image-cost-confirm"]')).not.toBeNull();
+    expect(suggestion(page.root)).toBeNull();
+    expect(chip(page.root)).not.toBeNull();
   });
 
   it('a faísca liga o modo e, pago, gera direto, sem cartão de confirmação', async () => {
     const page = await render();
     toggle(page.root).click();
     await page.update();
-    await typeDraft(page, 'Um gato laranja');
-
+    await typeDraft(page, 'um gato');
     await send(page);
 
     expect(page.root.querySelector('[data-testid="image-cost-confirm"]')).toBeNull();
-    expect(page.api.generateImage).toHaveBeenCalledTimes(1);
+    expect(required(page.api.generateImage.mock.calls[0])[1].prompt).toBe('um gato');
   });
+});
 
-  it('a faísca ligada segue ligada mesmo com texto sem pedido de imagem', async () => {
-    const page = await render();
-    toggle(page.root).click();
-    await page.update();
-
-    await typeDraft(page, 'Um gato laranja');
-    await typeDraft(page, CLEAR);
-    await typeDraft(page, 'Explique');
-
-    expect(chip(page.root)).not.toBeNull();
-  });
-
-  it('no Free com a grátis do dia, o pedido detectado gera direto', async () => {
-    const page = await render(FREE, { planId: 'free', balance: 0 });
-    await typeDraft(page, CLEAR);
-
-    await send(page);
-
+describe('ChatPage: enviar sem clicar na sugestão manda texto (#152)', () => {
+  it('nenhuma sonda da Lupa gera imagem, abre cartão ou cobra imagem', async () => {
+    const page = await render(FREE, { planId: 'free', balance: 10_000_000 });
+    deliverText(page);
+    const notText: string[] = [];
+    for (const [index, prompt] of IMAGE_INTENT_PROBES.entries()) {
+      await typeDraft(page, prompt);
+      await send(page);
+      const call = page.api.sendMessage.mock.calls[index];
+      if (call?.[1].content !== prompt.trim()) notText.push(prompt);
+    }
+    expect(notText).toEqual([]);
+    expect(page.api.generateImage).not.toHaveBeenCalled();
+    expect(page.api.sendMessage).toHaveBeenCalledTimes(IMAGE_INTENT_PROBES.length);
     expect(page.root.querySelector('[data-testid="image-cost-confirm"]')).toBeNull();
-    const [, request] = required(page.api.generateImage.mock.calls[0]);
-    expect(request.prompt).toBe(CLEAR);
+    expect(page.root.querySelector('[data-testid="image-intent-card"]')).toBeNull();
+  });
+
+  it('a API da web não tem mais o cartão de desambiguação', () => {
+    expect('createImageIntent' in ChatApi.prototype).toBe(false);
   });
 });
-
-describe('ChatPage: cartão de cobrança paga (#152)', () => {
-  function card(root: HTMLElement): HTMLElement | null {
-    return root.querySelector('[data-testid="image-cost-confirm"]');
-  }
-
-  async function openCard() {
-    const page = await render();
-    await typeDraft(page, CLEAR);
-    await send(page);
-    return page;
-  }
-
-  it('pedido detectado e pago: o Enviar abre o cartão, foco em Cancelar, nada é enviado', async () => {
-    const page = await openCard();
-
-    const shown = required(card(page.root));
-    expect(text(shown)).toContain('Esta imagem usa seu saldo');
-    const buttons = [...shown.querySelectorAll('button')].map((b) => text(b));
-    expect(buttons).toEqual(['Gerar por até ~2,5 pts', 'Enviar como texto', 'Cancelar']);
-    expect(document.activeElement).toBe(buttonByText(shown, 'Cancelar'));
-    expect(shown.getAttribute('role')).toBe('group');
-    expect(shown.getAttribute('aria-labelledby')).toBeTruthy();
-    expect(page.api.generateImage).not.toHaveBeenCalled();
-    expect(page.api.sendMessage).not.toHaveBeenCalled();
-    expect(box(page.root).value).toBe(CLEAR);
-    // Não é modal: o campo segue editável.
-    expect(box(page.root).disabled).toBe(false);
-    for (const button of shown.querySelectorAll('button')) {
-      expect(button.className).toContain('min-h-11');
-    }
-  });
-
-  it('"Gerar por até ~X pts" gera a imagem e devolve o foco ao campo', async () => {
-    const page = await openCard();
-
-    buttonByText(required(card(page.root)), 'Gerar por até ~2,5 pts').click();
-    await page.update();
-
-    const [, request] = required(page.api.generateImage.mock.calls[0]);
-    expect(request.prompt).toBe(CLEAR);
-    expect(card(page.root)).toBeNull();
-    expect(document.activeElement).toBe(box(page.root));
-  });
-
-  it('"Enviar como texto" envia como texto, recusa o chip e devolve o foco', async () => {
-    const page = await openCard();
-
-    buttonByText(required(card(page.root)), 'Enviar como texto').click();
-    await page.update();
-
-    const [, request] = required(page.api.sendMessage.mock.calls[0]);
-    expect(request.content).toBe(CLEAR);
-    expect(request.intentId).toBeUndefined();
-    expect(page.api.generateImage).not.toHaveBeenCalled();
-    expect(page.api.createImageIntent).not.toHaveBeenCalled();
-    expect(card(page.root)).toBeNull();
-    expect(document.activeElement).toBe(box(page.root));
-  });
-
-  it('Cancelar fecha sem enviar e deixa texto e chip; Esc faz o mesmo', async () => {
-    const page = await openCard();
-
-    buttonByText(required(card(page.root)), 'Cancelar').click();
-    await page.update();
-
-    expect(card(page.root)).toBeNull();
-    expect(box(page.root).value).toBe(CLEAR);
-    expect(chip(page.root)).not.toBeNull();
-    expect(document.activeElement).toBe(box(page.root));
-
-    await send(page);
-    const reopened = required(card(page.root));
-    reopened.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-    await page.update();
-    expect(card(page.root)).toBeNull();
-    expect(document.activeElement).toBe(box(page.root));
-    expect(page.api.generateImage).not.toHaveBeenCalled();
-    expect(page.api.sendMessage).not.toHaveBeenCalled();
-  });
-
-  it('apagar o texto fecha o cartão', async () => {
-    const page = await openCard();
-
-    await typeDraft(page, '');
-
-    expect(card(page.root)).toBeNull();
-  });
-});
-
-describe('ChatPage: cartão de desambiguação (#152)', () => {
-  function intentCard(root: HTMLElement): HTMLElement | null {
-    return root.querySelector('[data-testid="image-intent-card"]');
-  }
-
-  it('prompt ambíguo: o envio grava o cartão em vez de mandar ao modelo', async () => {
-    const page = await render();
-    await typeDraft(page, AMBIGUOUS);
-    expect(chip(page.root)).toBeNull();
-
-    await send(page);
-
-    expect(page.api.sendMessage).not.toHaveBeenCalled();
-    expect(page.api.generateImage).not.toHaveBeenCalled();
-    const [conversationId, request] = required(page.api.createImageIntent.mock.calls[0]);
-    expect(conversationId).toBeNull();
-    expect(request.prompt).toBe(AMBIGUOUS);
-    expect(request.requestId).toMatch(/^[0-9a-f-]{36}$/);
-    expect(request.images).toBeUndefined();
-    expect(box(page.root).value).toBe('');
-    // O chat novo passa a mostrar a conversa criada com o cartão.
-    expect(page.data.messages$.has('c-new')).toBe(true);
-  });
-
-  it('com imagem anexada, o prompt ambíguo grava o cartão com a imagem', async () => {
-    const page = await render();
-    await attach(page);
-    await typeDraft(page, AMBIGUOUS);
-
-    await send(page);
-
-    const [, request] = required(page.api.createImageIntent.mock.calls[0]);
-    expect(request.images).toEqual([
-      { dataUrl: ENCODED.dataUrl, width: ENCODED.width, height: ENCODED.height },
-    ]);
-  });
-
-  it('com a geração bloqueada (saldo curto), o prompt ambíguo vai direto como texto', async () => {
-    const page = await render(PAID, { balance: 1_000_000 });
-    await typeDraft(page, AMBIGUOUS);
-
-    await send(page);
-
-    expect(page.api.createImageIntent).not.toHaveBeenCalled();
-    expect(page.api.sendMessage).toHaveBeenCalledTimes(1);
-  });
-
-  it('falha ao gravar o cartão devolve o texto ao campo com o erro', async () => {
-    const page = await render();
-    page.api.createImageIntent.mockRejectedValue(
-      new ApiRequestError('RATE_LIMITED', 'Muitas mensagens. Aguarde.', 429),
-    );
-    await typeDraft(page, AMBIGUOUS);
-
-    await send(page);
-
-    expect(box(page.root).value).toBe(AMBIGUOUS);
-    expect(text(page.root)).toContain('Muitas mensagens. Aguarde.');
-  });
-
-  it('o cartão pendente (do Firestore, vale ao recarregar e em outro dispositivo) mostra prompt e as duas opções, sem padrão', async () => {
-    const page = await render();
-
-    await openConversation(page, [PENDING_CARD]);
-
-    const card = required(intentCard(page.root));
-    expect(text(page.root)).toContain(AMBIGUOUS);
-    expect(text(card)).toContain('Você quer uma imagem ou uma resposta em texto?');
-    const buttons = [...card.querySelectorAll('button')];
-    expect(buttons.map((b) => text(b))).toEqual([
-      'Gerar imagem · até ~2,5 pts',
-      'Responder em texto',
-    ]);
-    expect(buttons[0]?.getAttribute('aria-label')).toBe('Gerar imagem · até ~2,5 pts');
-    for (const button of buttons) {
-      expect(button.className).toContain('min-h-11');
-      expect(button.className).not.toContain('bg-primary ');
-    }
-    expect(buttons.some((b) => b === document.activeElement)).toBe(false);
-    expect(liveRegion(card)).toBe(true);
-  });
-
-  it('no Free com a grátis do dia, o botão traz a contagem', async () => {
-    const page = await render(FREE, { planId: 'free', balance: 0 });
-
-    await openConversation(page, [PENDING_CARD]);
-
-    expect(text(required(intentCard(page.root)))).toContain('Gerar imagem · 4 grátis hoje');
-  });
-
-  it('"Gerar imagem" gera pelo cartão, esconde o cartão e leva o foco ao campo', async () => {
-    const page = await render();
-    // A geração segue em andamento: o anúncio fica.
-    page.api.generateImage.mockReturnValue(new Promise<void>(() => undefined));
-    await openConversation(page, [PENDING_CARD]);
-    const button = buttonByText(required(intentCard(page.root)), 'Gerar imagem · até ~2,5 pts');
-    button.focus();
-
-    button.click();
-    await page.update();
-
-    const [conversationId, request] = required(page.api.generateImage.mock.calls[0]);
-    expect(conversationId).toBe('c1');
-    expect(request).toMatchObject({ prompt: AMBIGUOUS, intentId: 'i1' });
-    expect(intentCard(page.root)).toBeNull();
-    expect(document.activeElement).toBe(box(page.root));
-    expect(announcer(page.root)).toBe('Gerando imagem');
-  });
-
-  it('"Responder em texto" envia o prompt pelo cartão, sem reenviar a imagem', async () => {
-    const page = await render();
-    await openConversation(page, [
-      { ...PENDING_CARD, attachments: [{ id: 'a1', width: 10, height: 10 }] },
-    ]);
-
-    buttonByText(required(intentCard(page.root)), 'Responder em texto').click();
-    await page.update();
-
-    const [conversationId, request] = required(page.api.sendMessage.mock.calls[0]);
-    expect(conversationId).toBe('c1');
-    expect(request).toMatchObject({ content: AMBIGUOUS, intentId: 'i1', modelId: 'm1' });
-    expect(request.images).toBeUndefined();
-    expect(intentCard(page.root)).toBeNull();
-    expect(document.activeElement).toBe(box(page.root));
-  });
-
-  it('falha da geração depois do start: "A imagem não foi gerada e nada foi cobrado."', async () => {
-    const page = await render();
-    page.api.generateImage.mockImplementation((_id, _request, onEvent) => {
-      onEvent({
-        type: 'start',
-        conversationId: 'c1',
-        userMessageId: 'u2',
-        assistantMessageId: 'a2',
-      });
-      onEvent({
-        type: 'error',
-        code: 'IMAGE_GENERATION_UNAVAILABLE',
-        message: 'A geração de imagem está indisponível no momento. Tente de novo mais tarde.',
-      });
-      return Promise.resolve();
-    });
-    await openConversation(page, [PENDING_CARD]);
-
-    buttonByText(required(intentCard(page.root)), 'Gerar imagem · até ~2,5 pts').click();
-    await page.update();
-
-    const alert = query(page.root, '[data-testid="chat-error"]');
-    expect(text(alert).startsWith('A imagem não foi gerada e nada foi cobrado.')).toBe(true);
-  });
-
-  it('escolha recusada (já respondida em outro dispositivo) mostra o erro', async () => {
-    const page = await render();
-    page.api.generateImage.mockRejectedValue(
-      new ApiRequestError(
-        'IMAGE_INTENT_NOT_PENDING',
-        'Essa pergunta já foi respondida ou descartada. Envie a mensagem de novo.',
-        409,
-      ),
-    );
-    await openConversation(page, [PENDING_CARD]);
-
-    buttonByText(required(intentCard(page.root)), 'Gerar imagem · até ~2,5 pts').click();
-    await page.update();
-
-    expect(text(page.root)).toContain('Essa pergunta já foi respondida ou descartada.');
-    expect(box(page.root).value).toBe('');
-  });
-
-  it('cartão escolhido em outro dispositivo some, e o foco que estava nele vai ao campo', async () => {
-    const page = await render();
-    await openConversation(page, [PENDING_CARD]);
-    buttonByText(required(intentCard(page.root)), 'Responder em texto').focus();
-
-    required(page.data.messages$.get('c1')).next([]);
-    await page.update();
-
-    expect(intentCard(page.root)).toBeNull();
-    expect(document.activeElement).toBe(box(page.root));
-  });
-
-  it('geração bloqueada depois (saldo caiu): "Gerar imagem" fica aria-disabled com o motivo', async () => {
-    const page = await render(PAID, { balance: 1_000_000 });
-    await openConversation(page, [PENDING_CARD]);
-
-    const card = required(intentCard(page.root));
-    const generate = buttonByText(card, 'Gerar imagem · até ~2,5 pts');
-    expect(generate.getAttribute('aria-disabled')).toBe('true');
-    const reasonId = required(generate.getAttribute('aria-describedby'));
-    expect(text(required(card.querySelector(`#${reasonId}`)))).toContain(
-      'Saldo insuficiente para gerar uma imagem',
-    );
-
-    generate.click();
-    await page.update();
-    expect(page.api.generateImage).not.toHaveBeenCalled();
-    expect(buttonByText(card, 'Responder em texto').getAttribute('aria-disabled')).toBeNull();
-  });
-
-  it('pausa que começa com o cartão aberto também desativa "Gerar imagem"', async () => {
-    const page = await render(PAID, {
-      pause: { scope: 'all', resumesAt: '2026-12-28T03:00:00.000Z' },
-    });
-    await openConversation(page, [PENDING_CARD]);
-
-    const generate = buttonByText(required(intentCard(page.root)), 'Gerar imagem · até ~2,5 pts');
-    expect(generate.getAttribute('aria-disabled')).toBe('true');
-    // O motivo é o texto já aprovado da faixa da pausa (#132), não um novo.
-    const reason = query(page.root, `#${required(generate.getAttribute('aria-describedby'))}`);
-    expect(text(reason)).toBe(text(query(page.root, '[data-testid="service-pause"]')));
-  });
-
-  it('grátis do dia esgotadas no Free: o motivo é o texto aprovado do aviso da imagem (#151)', async () => {
-    const gone: ImageGeneration = { ...PAID, dailyFree: { remaining: 0, limit: 5 } };
-    const page = await render(gone, { planId: 'free', balance: 1_000_000 });
-    await openConversation(page, [PENDING_CARD]);
-
-    const card = required(intentCard(page.root));
-    const generate = buttonByText(card, 'Gerar imagem · até ~2,5 pts');
-    const reason = query(page.root, `#${required(generate.getAttribute('aria-describedby'))}`);
-    expect(text(reason)).toBe(
-      'As 5 imagens grátis de hoje acabaram. Uma nova custa até ~2,5 pts e você tem 1 ponto. ' +
-        'As grátis voltam à meia-noite (horário de Brasília). Faça uma recarga para continuar.',
-    );
-  });
-});
-
-/** O elemento fica numa região que o leitor de tela anuncia. */
-function liveRegion(element: Element): boolean {
-  for (let node: Element | null = element; node; node = node.parentElement) {
-    const role = node.getAttribute('role');
-    if (node.hasAttribute('aria-live') || role === 'status' || role === 'log') return true;
-  }
-  return false;
-}
 
 describe('ChatPage: depois da falha da imagem (#152, ajuste da Ateliê)', () => {
   const FAILURE: StreamEvent = {
@@ -797,21 +575,18 @@ describe('ChatPage: depois da falha da imagem (#152, ajuste da Ateliê)', () => 
       expect(page.root.querySelector('[data-testid="image-cost-confirm"]')).toBeNull();
     }
 
-    /** Envio pago comum, pelo chip detectado e confirmado no cartão. */
+    /** Envio pago comum, pela sugestão: sem cartão de confirmação. */
     async function paidSend(page: Page) {
       await typeDraft(page, CLEAR);
-      await send(page);
-      buttonByText(
-        query(page.root, '[data-testid="image-cost-confirm"]'),
-        'Gerar por até ~2,5 pts',
-      ).click();
+      required(suggestion(page.root)).click();
       await page.update();
+      await send(page);
       return required(page.api.generateImage.mock.calls[1]);
     }
 
     it('trocar de conversa: o próximo envio pago vai com o prompt dele, sem retryOf', async () => {
       const page = await failedImage();
-      await leaveRetry(page, () => openConversation(page, []));
+      await leaveRetry(page, () => openConversation(page));
 
       const [conversationId, request] = await paidSend(page);
 
@@ -834,13 +609,14 @@ describe('ChatPage: depois da falha da imagem (#152, ajuste da Ateliê)', () => 
       expect(request.retryOf).toBeUndefined();
     });
 
-    it('envio comum que abre o cartão descarta a nova tentativa pendente', async () => {
+    it('envio comum pela sugestão descarta a nova tentativa pendente', async () => {
       const page = await failedImage();
       buttonByText(alertOf(page.root), 'Tentar de novo').click();
       await page.update();
 
       const [, request] = await paidSend(page);
 
+      expect(page.root.querySelector('[data-testid="image-cost-confirm"]')).toBeNull();
       expect(request.prompt).toBe(CLEAR);
       expect(request.retryOf).toBeUndefined();
     });

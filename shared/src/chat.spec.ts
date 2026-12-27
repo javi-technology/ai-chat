@@ -91,20 +91,19 @@ describe('sendMessageRequestSchema', () => {
     ).toBe(false);
   });
 
-  it('cartão e nova tentativa (#152): intentId e retryOf se excluem e não vêm com images', () => {
+  it('nova tentativa (#152): retryOf não vem com images', () => {
     const base = { requestId: REQUEST_ID, modelId: 'm1', content: 'oi' };
-    expect(sendMessageRequestSchema.safeParse({ ...base, intentId: 'i1' }).success).toBe(true);
     expect(sendMessageRequestSchema.safeParse({ ...base, retryOf: 'm1' }).success).toBe(true);
-    expect(
-      sendMessageRequestSchema.safeParse({ ...base, intentId: 'i1', retryOf: 'm1' }).success,
-    ).toBe(false);
-    // A imagem do cartão é a guardada nele; a descrição da falha não tem imagem.
-    expect(
-      sendMessageRequestSchema.safeParse({ ...base, intentId: 'i1', images: [image] }).success,
-    ).toBe(false);
+    // A descrição da falha não tem imagem.
     expect(
       sendMessageRequestSchema.safeParse({ ...base, retryOf: 'm1', images: [image] }).success,
     ).toBe(false);
+  });
+
+  it('o cartão de desambiguação saiu (#152): intentId e campo desconhecido são recusados', () => {
+    const base = { requestId: REQUEST_ID, modelId: 'm1', content: 'oi' };
+    expect(sendMessageRequestSchema.safeParse({ ...base, intentId: 'i1' }).success).toBe(false);
+    expect(sendMessageRequestSchema.safeParse({ ...base, outro: true }).success).toBe(false);
   });
 });
 

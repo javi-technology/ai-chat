@@ -152,8 +152,6 @@ export interface ImageRequestInput {
   planId: PlanId;
   /** Usa uma das imagens grátis do dia (só no Free). */
   dailyFree: boolean;
-  /** "Gerar imagem" no cartão de desambiguação (#152): marcado na mesma transação. */
-  intentId?: string;
   /** "Tentar de novo" (#152): reaproveita a descrição gravada da falha. */
   retryOf?: string;
   now: Date;
@@ -177,9 +175,6 @@ export async function claimImageRequest(
       content: input.prompt,
       requestId,
       modelId: input.modelId,
-      ...(input.intentId === undefined
-        ? {}
-        : { intent: { id: input.intentId, choice: 'image' as const } }),
       ...(input.retryOf === undefined ? {} : { reuse: input.retryOf }),
     },
     now,
