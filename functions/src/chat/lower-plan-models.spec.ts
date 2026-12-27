@@ -82,7 +82,7 @@ describe('catálogo por plano com os planos inferiores (#102)', () => {
     expect(await byBrand(user.auth)).toEqual({
       // O Haiku e o Gemini 3.1 Flash Lite são do Plus e do Free: aparecem uma vez só.
       claude: ['claude-opus-5-5', 'claude-haiku-5-5'],
-      gpt: ['gpt-6-3-astra', 'gpt-4-1-mini', 'gpt-4-1-nano'],
+      gpt: ['gpt-6-3-astra', 'gpt-6-luna', 'gpt-4-1-nano'],
       gemini: ['gemini-4-neon', 'gemini-3-1-flash-lite'],
     });
   });
@@ -92,7 +92,7 @@ describe('catálogo por plano com os planos inferiores (#102)', () => {
 
     expect(await byBrand(user.auth)).toEqual({
       claude: ['claude-haiku-5-5'],
-      gpt: ['gpt-4-1-mini', 'gpt-4-1-nano'],
+      gpt: ['gpt-6-luna', 'gpt-4-1-nano'],
       gemini: ['gemini-3-1-flash-lite'],
     });
   });
@@ -138,24 +138,16 @@ describe('catálogo por plano com os planos inferiores (#102)', () => {
     await db.doc('models/gpt-4-1-nano').update({ completionNanoUsdPerMTokens: 90_000_000_000 });
     const user = await userWith('pro');
 
-    expect((await byBrand(user.auth)).gpt).toEqual([
-      'gpt-4-1-nano',
-      'gpt-6-3-astra',
-      'gpt-4-1-mini',
-    ]);
+    expect((await byBrand(user.auth)).gpt).toEqual(['gpt-4-1-nano', 'gpt-6-3-astra', 'gpt-6-luna']);
   });
 
   it('com o mesmo custo, o plano mais alto vem antes, sempre na mesma ordem', async () => {
-    for (const id of ['gpt-4-1-nano', 'gpt-4-1-mini', 'gpt-6-3-astra']) {
+    for (const id of ['gpt-4-1-nano', 'gpt-6-luna', 'gpt-6-3-astra']) {
       await db.doc(`models/${id}`).set(testModel());
     }
     const user = await userWith('pro');
 
-    expect((await byBrand(user.auth)).gpt).toEqual([
-      'gpt-6-3-astra',
-      'gpt-4-1-mini',
-      'gpt-4-1-nano',
-    ]);
+    expect((await byBrand(user.auth)).gpt).toEqual(['gpt-6-3-astra', 'gpt-6-luna', 'gpt-4-1-nano']);
   });
 
   it('o contexto de todos segue o plano do assinante, não o do modelo inferior', async () => {
@@ -169,7 +161,7 @@ describe('catálogo por plano com os planos inferiores (#102)', () => {
   });
 
   it('modelo inferior oculto sai da lista; os outros ficam', async () => {
-    await db.doc('models/gpt-4-1-mini').update({ hidden: true });
+    await db.doc('models/gpt-6-luna').update({ hidden: true });
     const user = await userWith('pro');
 
     expect((await byBrand(user.auth)).gpt).toEqual(['gpt-6-3-astra', 'gpt-4-1-nano']);
@@ -193,7 +185,7 @@ describe('catálogo por plano com os planos inferiores (#102)', () => {
     const result = await catalog(user.auth);
 
     expect(result.freeModels).toBeNull();
-    expect(result.models.map((m) => m.id)).toContain('gpt-4-1-mini');
+    expect(result.models.map((m) => m.id)).toContain('gpt-6-luna');
     expect(result.models.map((m) => m.id)).not.toContain('gpt-4-1-nano');
   });
 });
@@ -201,9 +193,9 @@ describe('catálogo por plano com os planos inferiores (#102)', () => {
 describe('envio com modelo de plano inferior (#102)', () => {
   it.each([
     ['pro', 'gpt-6-3-astra'],
-    ['pro', 'gpt-4-1-mini'],
+    ['pro', 'gpt-6-luna'],
     ['pro', 'gpt-4-1-nano'],
-    ['plus', 'gpt-4-1-mini'],
+    ['plus', 'gpt-6-luna'],
     ['plus', 'gpt-4-1-nano'],
     ['free', 'gpt-4-1-nano'],
   ] as const)('%s envia com %s', async (planId, modelId) => {
@@ -217,7 +209,7 @@ describe('envio com modelo de plano inferior (#102)', () => {
 
   it.each([
     ['plus', 'gpt-6-3-astra'],
-    ['free', 'gpt-4-1-mini'],
+    ['free', 'gpt-6-luna'],
     ['free', 'gpt-6-3-astra'],
   ] as const)('%s com %s, de plano superior: 403 MODEL_NOT_IN_PLAN', async (planId, modelId) => {
     const user = await userWith(planId);
@@ -288,17 +280,17 @@ describe('sem rebaixamento automático (#102)', () => {
     expect(sent.body.alternativeModels?.slice().sort()).toEqual([
       'claude-haiku-5-5',
       'gemini-3-1-flash-lite',
-      'gpt-4-1-mini',
       'gpt-4-1-nano',
+      'gpt-6-luna',
     ]);
-    expect(sent.body.alternativeModels?.at(-1)).toBe('gpt-4-1-mini');
+    expect(sent.body.alternativeModels?.at(-1)).toBe('gemini-3-1-flash-lite');
     expect(sent.fetch).not.toHaveBeenCalled();
     expect((await readWallet(db, user.uid)).freeQuotaMicropoints).toBeUndefined();
   });
 
   it('as alternativas são só as que cabem no saldo', async () => {
-    // Nano ≈ 9,4 pontos e Haiku ≈ 11,7; os do Plus (o Gemini 3.1 também é
-    // do Free) passam de 30 com o max_tokens do Pro.
+    // Nano ≈ 9,4 pontos, Haiku e Luna ≈ 11,7; o Gemini 3.1 passa de 30 com o
+    // max_tokens do Pro.
     const user = await userWith('pro', 15_000_000);
 
     const sent = await send(user, 'claude-opus-5-5');
@@ -307,6 +299,7 @@ describe('sem rebaixamento automático (#102)', () => {
     expect(sent.body.alternativeModels?.slice().sort()).toEqual([
       'claude-haiku-5-5',
       'gpt-4-1-nano',
+      'gpt-6-luna',
     ]);
   });
 });
@@ -325,7 +318,7 @@ describe('cota diária do Free só quando nada acessível cabe no saldo (#102)',
     const user = await userWith('pro', PRO_MINIMUM - 1);
 
     const result = await catalog(user.auth);
-    const refused = await send(user, 'gpt-4-1-mini');
+    const refused = await send(user, 'gpt-6-luna');
     const sent = await send(user, 'gpt-4-1-nano');
 
     expect(result.freeModels).toBe('free_quota');
