@@ -350,4 +350,156 @@ describe('MonthlyReportPage (#136)', () => {
       expect(root.querySelector('[role="dialog"]')).toBeNull();
     });
   });
+  describe('acessibilidade e estados do formulário', () => {
+    const IDS = ['param-brlPerUsd', 'param-openrouterFee', 'param-paymentFee', 'param-tax'];
+
+    it('cada campo tem rótulo e dica ligados por id', async () => {
+      const { root } = await render();
+
+      for (const id of IDS) {
+        expect(query(root, `label[for="${id}"]`).textContent.trim().length, id).toBeGreaterThan(0);
+        const field = input(root, `#${id}`);
+        expect(field.getAttribute('aria-describedby'), id).toBe(`${id}-hint`);
+        expect(field.getAttribute('aria-invalid'), id).toBeNull();
+        expect(query(root, `#${id}-hint`).textContent.trim().length, id).toBeGreaterThan(0);
+      }
+    });
+
+    it('corrigir o campo e salvar de novo tira o erro', async () => {
+      const { api, fixture, root } = await render();
+
+      type(root, '#param-brlPerUsd', '0,5');
+      await submit(fixture, root);
+      type(root, '#param-brlPerUsd', '5,4');
+      await submit(fixture, root);
+
+      const rate = input(root, '#param-brlPerUsd');
+      expect(rate.getAttribute('aria-invalid')).toBeNull();
+      expect(rate.getAttribute('aria-describedby')).toBe('param-brlPerUsd-hint');
+      expect(root.querySelector('#param-brlPerUsd-error')).toBeNull();
+      expect(api.saveParameters).toHaveBeenCalledTimes(1);
+    });
+
+    it('o status começa vazio e fica no DOM para o leitor de tela anunciar', async () => {
+      const { root } = await render();
+
+      const status = query(root, '[data-testid="parameters-status"]');
+      expect(status.getAttribute('role')).toBe('status');
+      expect(text(status)).toBe('');
+    });
+
+    it('dois cliques seguidos gravam uma vez só', async () => {
+      const { api, fixture, root } = await render();
+      api.saveParameters.mockReturnValue(new Promise(() => {}));
+
+      type(root, '#param-brlPerUsd', '5,40');
+      const form = query(root, 'form');
+      form.dispatchEvent(new Event('submit'));
+      form.dispatchEvent(new Event('submit'));
+      await settle(fixture);
+
+      expect(api.saveParameters).toHaveBeenCalledTimes(1);
+    });
+
+    it('salvar não esconde o relatório nem limpa o formulário', async () => {
+      const { fixture, root } = await render();
+
+      type(root, '#param-brlPerUsd', '5,40');
+      buttonByText(root, 'Salvar câmbio e taxas').click();
+      await fixture.whenStable();
+
+      expect(query(root, '[data-testid="report"]').getAttribute('aria-busy')).toBeNull();
+      expect(input(root, '#param-brlPerUsd').value).toBe('5,40');
+    });
+
+    it('trocar de mês limpa o aviso de sucesso e carrega os valores do outro mês', async () => {
+      const { fixture, root } = await render((month) =>
+        Promise.resolve(month === '2026-11' ? FULL_REPORT : PARTIAL_REPORT),
+      );
+
+      type(root, '#param-tax', '6');
+      await submit(fixture, root);
+      await chooseMonth(fixture, root, '2026-11');
+
+      expect(text(query(root, '[data-testid="parameters-status"]'))).toBe('');
+      expect(input(root, '#param-brlPerUsd').value).toBe('5,40');
+    });
+
+    it('trocar de mês com erro de validação tira o erro', async () => {
+      const { fixture, root } = await render();
+
+      type(root, '#param-tax', '101');
+      await submit(fixture, root);
+      await chooseMonth(fixture, root, '2026-11');
+
+      expect(input(root, '#param-tax').getAttribute('aria-invalid')).toBeNull();
+    });
+
+    it('gravação que termina depois da troca de mês não anuncia o mês antigo', async () => {
+      let finish: (parameters: MonthlyParameters) => void = () => {};
+      const { api, fixture, root } = await render();
+      api.saveParameters.mockReturnValue(
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+      );
+
+      type(root, '#param-brlPerUsd', '5,40');
+      await submit(fixture, root);
+      await chooseMonth(fixture, root, '2026-11');
+      finish(PARTIAL_REPORT.parameters);
+      await settle(fixture);
+
+      expect(text(query(root, '[data-testid="parameters-status"]'))).toBe('');
+    });
+
+    it('mês com só um campo lançado também pede confirmação', async () => {
+      const { api, fixture, root } = await render(() =>
+        Promise.resolve({
+          ...PARTIAL_REPORT,
+          parameters: { ...PARTIAL_REPORT.parameters, taxBps: 0 },
+        }),
+      );
+
+      await submit(fixture, root);
+
+      expect(api.saveParameters).not.toHaveBeenCalled();
+      expect(root.querySelector('[role="dialog"]')).not.toBeNull();
+    });
+
+    it('a confirmação abre com foco no Cancelar e fecha no Escape sem gravar', async () => {
+      const { api, fixture, root } = await render(() => Promise.resolve(FULL_REPORT));
+
+      await submit(fixture, root);
+      const dialog = query(root, '[role="dialog"]');
+      expect(dialog.getAttribute('aria-modal')).toBe('true');
+      expect(root.ownerDocument.activeElement).toBe(buttonByText(dialog, 'Cancelar'));
+      root.ownerDocument.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+      await settle(fixture);
+
+      expect(root.querySelector('[role="dialog"]')).toBeNull();
+      expect(api.saveParameters).not.toHaveBeenCalled();
+    });
+
+    it('o seletor de mês tem rótulo e oferece 24 meses', async () => {
+      const { root } = await render();
+
+      expect(select(root).options).toHaveLength(24);
+      expect(select(root).options[23]?.value).toBe('2025-01');
+    });
+
+    it('403 ao salvar mostra a mensagem da API', async () => {
+      const { api, fixture, root } = await render();
+      api.saveParameters.mockRejectedValue(
+        new ApiRequestError('FORBIDDEN', 'Acesso restrito a administradores do javi-chat.', 403),
+      );
+
+      type(root, '#param-brlPerUsd', '5,40');
+      await submit(fixture, root);
+
+      expect(text(query(root, '[data-testid="parameters-error"]'))).toContain(
+        'Acesso restrito a administradores',
+      );
+    });
+  });
 });
