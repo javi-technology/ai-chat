@@ -215,7 +215,7 @@ describe.each(VIEWPORTS)('intenção de imagem em $width px (#152)', (viewport) 
     });
 
     it('aviso da falha com "Responder em texto" e "Tentar de novo": inteiro, 44 px, AA', async () => {
-      const { root, update } = await render(10_000_000, (_id, _request, onEvent) => {
+      const { data, root, update } = await render(10_000_000, (_id, _request, onEvent) => {
         const emit = onEvent as (event: StreamEvent) => void;
         emit({
           type: 'start',
@@ -250,6 +250,15 @@ describe.each(VIEWPORTS)('intenção de imagem em $width px (#152)', (viewport) 
         expectAaText({ [label]: button });
       }
       expect(document.activeElement).toBe(buttonByText(alert, 'Responder em texto'));
+
+      // Saldo que caiu (revisão do Prumo): "Tentar de novo" indisponível, com o motivo.
+      data.balance$.next(1_000_000);
+      await update();
+      const reason = query(root, '#failed-image-reason');
+      expectInsideViewport({ motivo: reason });
+      expectAaText({ motivo: reason });
+      expectTouchTarget('Tentar de novo', buttonByText(alert, 'Tentar de novo'));
+      expectNoHorizontalOverflow({ 'coluna do chat': query(root, 'main') });
     });
 
     it('cartão com a geração bloqueada: o motivo cabe e é legível', async () => {
