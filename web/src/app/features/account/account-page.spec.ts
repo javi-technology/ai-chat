@@ -116,6 +116,59 @@ describe('AccountPage', () => {
     expect(link.textContent.trim()).toBe('Relatório mensal');
   });
 
+  it('descarta o papel atrasado na troca de conta A → B → A (#136)', async () => {
+    const pending: ((role: StaffRole | null) => void)[] = [];
+    const { auth, fixture, root } = await render('password', false);
+    auth.staffRole.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          pending.push(resolve);
+        }),
+    );
+    const userA = VERIFIED_USER;
+    const userB = { ...VERIFIED_USER, uid: 'bia', email: 'bia@example.com' };
+
+    auth.state.set(userB);
+    await settle(fixture);
+    auth.state.set(userA);
+    await settle(fixture);
+    expect(pending).toHaveLength(2);
+    // A atual responde primeiro; a de B (admin) chega por último.
+    pending[1]?.(null);
+    await settle(fixture);
+    pending[0]?.('admin');
+    await settle(fixture);
+
+    expect(root.querySelector('a[href="/admin/relatorio-mensal"]')).toBeNull();
+  });
+
+  it('descarta a resposta antiga da mesma conta depois de A → B → A (#136)', async () => {
+    const pending: ((role: StaffRole | null) => void)[] = [];
+    const { auth, fixture, root } = await render('password', false, { user: null });
+    auth.staffRole.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          pending.push(resolve);
+        }),
+    );
+    const userA = VERIFIED_USER;
+    const userB = { ...VERIFIED_USER, uid: 'bia', email: 'bia@example.com' };
+
+    for (const user of [userA, userB, userA]) {
+      auth.state.set(user);
+      await settle(fixture);
+    }
+    expect(pending).toHaveLength(3);
+    // A (atual) diz que não é admin; o pedido antigo de A chega por último.
+    pending[2]?.(null);
+    pending[1]?.('admin');
+    await settle(fixture);
+    pending[0]?.('admin');
+    await settle(fixture);
+
+    expect(root.querySelector('a[href="/admin/relatorio-mensal"]')).toBeNull();
+  });
+
   it.each([null, 'support'] as const)(
     'esconde o relatório mensal do papel %s (#136)',
     async (role) => {
