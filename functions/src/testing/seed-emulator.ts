@@ -1,4 +1,5 @@
 import type { Firestore } from 'firebase-admin/firestore';
+import { LUNA_TIER } from '../ops/basic-tier-catalog.ts';
 
 /**
  * Documentos que a operação cria em produção, com valores **só para
@@ -46,7 +47,8 @@ const DOCUMENTS: Readonly<Record<string, Record<string, unknown>>> = {
     allowanceNanoUsd: 1_750_087_505,
     models: {
       claude: 'claude-haiku-5-5',
-      gpt: 'gpt-4-1-mini',
+      // #146: no lugar do GPT-4.1 Mini, que a OpenRouter desativa em 14/01/2027.
+      gpt: 'gpt-6-luna',
       gemini: 'gemini-3-1-flash-lite',
     },
     label: 'Plus',
@@ -88,19 +90,20 @@ const DOCUMENTS: Readonly<Record<string, Record<string, unknown>>> = {
     completionNanoUsdPerMTokens: 400_000_000,
     inputModalities: ['image', 'text', 'file'],
   },
-  'models/gpt-4-1-mini': {
-    openrouterId: 'openai/gpt-4.1-mini',
-    name: 'GPT-4.1 Mini',
-    tier: 'standard',
-    contextTokens: 1_047_576,
-    promptNanoUsdPerMTokens: 400_000_000,
-    completionNanoUsdPerMTokens: 1_600_000_000,
-    inputModalities: ['image', 'text', 'file'],
+  'models/gpt-6-luna': {
+    openrouterId: 'openai/gpt-6-luna',
+    name: 'GPT-6 Luna',
+    tier: LUNA_TIER,
+    contextTokens: 1_050_000,
+    promptNanoUsdPerMTokens: 100_000_000,
+    completionNanoUsdPerMTokens: 500_000_000,
+    inputModalities: ['file', 'image', 'text'],
   },
   'models/gemini-3-1-flash-lite': {
     openrouterId: 'google/gemini-3.1-flash-lite',
     name: 'Gemini 3.1 Flash Lite',
-    tier: 'standard',
+    // #146: mesma faixa do Haiku e do Nano, para servir de reserva no Free (#131).
+    tier: 'basic',
     contextTokens: 1_048_576,
     promptNanoUsdPerMTokens: 250_000_000,
     completionNanoUsdPerMTokens: 1_500_000_000,

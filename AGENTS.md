@@ -142,7 +142,7 @@ PLAN_UNAVAILABLE`/`MODEL_UNAVAILABLE`. No emulador, `npm run seed:emulator
   para o mais barato (empate: plano mais alto antes), sem nome técnico nem plano
   de origem, e o envio recusa outro modelo com `403 MODEL_NOT_IN_PLAN`. Todos
   usam o saldo e os limites do plano do assinante. O `tiers` do plano é
-  ignorado; o `tier` do modelo segue só para o raciocínio. O conjunto fica num
+  ignorado; o `tier` do modelo segue para o raciocínio e o modelo reserva. O conjunto fica num
   ponto só (`functions/src/chat/active-models.ts`). Não há rebaixamento
   automático: saldo curto dá `402` com alternativas. Só quando o saldo pago não
   cobre o pior caso mínimo (5 tokens de entrada e o `maxTokens` do plano) do

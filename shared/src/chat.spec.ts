@@ -1,7 +1,6 @@
 import {
   ACCEPTED_IMAGE_TYPES,
   BRAND_LABELS,
-  BRANDS,
   catalogResponseSchema,
   conversationTitleSchema,
   estimateContextTokens,
@@ -20,6 +19,7 @@ import {
   titleFromFirstMessage,
   withImageMarkers,
 } from './chat';
+import { BRANDS } from './catalog-keys';
 
 const REQUEST_ID = '0b6f8a52-3c1d-4e0f-9a7b-2d5c6e7f8a9b';
 
