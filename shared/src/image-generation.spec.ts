@@ -1,5 +1,6 @@
 import {
   catalogResponseSchema,
+  FREE_IMAGES_PER_DAY,
   generatedImageFileName,
   generateImageRequestSchema,
   IMAGE_GENERATION_MAX_OUTPUT_TOKENS,
@@ -66,8 +67,7 @@ describe('catalogResponseSchema.imageGeneration (#126)', () => {
     const imageGeneration = {
       indicativeMicropoints: 111_000_000,
       worstCaseMicropoints: 178_000_000,
-      dailyFree: 'available',
-      onePerConversation: true,
+      dailyFree: { remaining: 5, limit: 5 },
     };
     expect(catalogResponseSchema.parse({ ...catalog, imageGeneration }).imageGeneration).toEqual(
       imageGeneration,
@@ -78,11 +78,11 @@ describe('catalogResponseSchema.imageGeneration (#126)', () => {
   });
 
   it('recusa valor negativo ou fracionário', () => {
-    const base = { dailyFree: null, onePerConversation: false };
+    const base = { dailyFree: null };
     for (const imageGeneration of [
       { ...base, indicativeMicropoints: -1, worstCaseMicropoints: 1 },
       { ...base, indicativeMicropoints: 1, worstCaseMicropoints: 1.5 },
-      { indicativeMicropoints: 1, worstCaseMicropoints: 1, onePerConversation: false },
+      { indicativeMicropoints: 1, worstCaseMicropoints: 1 },
       { ...base, indicativeMicropoints: 1, worstCaseMicropoints: 1, dailyFree: 'outro' },
     ]) {
       expect(catalogResponseSchema.safeParse({ ...catalog, imageGeneration }).success).toBe(false);
@@ -100,7 +100,7 @@ describe('generatedImageFileName (#126)', () => {
   });
 });
 
-describe('imagem grátis do dia e limite por conversa no Free (#126)', () => {
+describe('imagens grátis do dia no Free (#151)', () => {
   const catalog = {
     planId: 'free',
     freeModels: null,
@@ -109,17 +109,34 @@ describe('imagem grátis do dia e limite por conversa no Free (#126)', () => {
   };
   const cost = { indicativeMicropoints: 1, worstCaseMicropoints: 2 };
 
-  it('Free: imagem grátis disponível ou usada hoje, uma imagem por conversa', () => {
-    for (const dailyFree of ['available', 'used'] as const) {
-      const imageGeneration = { ...cost, dailyFree, onePerConversation: true };
+  it('o Free tem 5 imagens grátis por dia', () => {
+    expect(FREE_IMAGES_PER_DAY).toBe(5);
+  });
+
+  it('Free: quantas grátis restam hoje, de 5 a 0 (esgotadas), sem limite por conversa', () => {
+    for (const remaining of [5, 3, 1, 0]) {
+      const imageGeneration = { ...cost, dailyFree: { remaining, limit: 5 } };
       expect(catalogResponseSchema.parse({ ...catalog, imageGeneration }).imageGeneration).toEqual(
         imageGeneration,
       );
     }
   });
 
-  it('Plus e Pro: sem imagem grátis (null) e sem limite por conversa', () => {
-    const imageGeneration = { ...cost, dailyFree: null, onePerConversation: false };
+  it('recusa restante negativo, fracionário ou acima do limite', () => {
+    for (const dailyFree of [
+      { remaining: -1, limit: 5 },
+      { remaining: 1.5, limit: 5 },
+      { remaining: 6, limit: 5 },
+      { remaining: 0, limit: 0 },
+      'available',
+    ]) {
+      const imageGeneration = { ...cost, dailyFree };
+      expect(catalogResponseSchema.safeParse({ ...catalog, imageGeneration }).success).toBe(false);
+    }
+  });
+
+  it('Plus e Pro: sem imagem grátis (null), sem contagem', () => {
+    const imageGeneration = { ...cost, dailyFree: null };
     expect(
       catalogResponseSchema.parse({ ...catalog, planId: 'plus', imageGeneration }).imageGeneration,
     ).toEqual(imageGeneration);

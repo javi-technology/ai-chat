@@ -756,13 +756,9 @@ const IMAGE_PAID: ImageGeneration = {
   indicativeMicropoints: 1_500_000,
   worstCaseMicropoints: 2_500_000,
   dailyFree: null,
-  onePerConversation: false,
 };
-const IMAGE_FREE: ImageGeneration = {
-  ...IMAGE_PAID,
-  dailyFree: 'available',
-  onePerConversation: true,
-};
+/** Free com as 5 grátis do dia (#151). */
+const IMAGE_FREE: ImageGeneration = { ...IMAGE_PAID, dailyFree: { remaining: 5, limit: 5 } };
 
 /** Cor de fundo efetiva: o primeiro ancestral com fundo opaco. */
 function backgroundOf(element: Element): string {
@@ -825,7 +821,7 @@ describe.each(VIEWPORTS)('gerar imagem em $width px (#126)', (viewport) => {
             catalog: () =>
               Promise.resolve({
                 ...CATALOG,
-                planId: imageGeneration.onePerConversation ? 'free' : 'plus',
+                planId: imageGeneration.dailyFree ? 'free' : 'plus',
                 imageGeneration,
               }),
             sendMessage,
@@ -987,26 +983,45 @@ describe.each(VIEWPORTS)('gerar imagem em $width px (#126)', (viewport) => {
       expectAaText({ 'texto do aviso': query(notice, 'p'), 'link de recarga': link });
     });
 
-    it('limite por conversa no Free: o "Novo chat" do aviso tem 44 px', async () => {
-      const { root, update, data } = await renderImage(IMAGE_FREE, { balance: 0 });
-      buttonByText(root, LONG_TITLE).click();
-      await update();
-      required(data.messages$.get('c1')).next([
-        message('u1', 'user', 'Um gato laranja'),
-        {
-          ...message('a1', 'assistant', ''),
-          attachments: [{ id: 'g1', width: 1024, height: 1024, generated: true }],
-        },
-      ]);
-      await update();
-      toggle(root).click();
-      await update();
+    describe.each(['light', 'dark'] as const)('grátis do dia no tema %s (#151)', (theme) => {
+      it.each([
+        ['com as 5', { remaining: 5, limit: 5 }, 0],
+        ['com 1 restante', { remaining: 1, limit: 5 }, 0],
+        ['esgotadas, com saldo', { remaining: 0, limit: 5 }, BALANCE],
+      ] as const)(
+        '%s: contagem legível, na tela e o botão com 44 px',
+        async (_s, dailyFree, balance) => {
+          await useTheme(theme);
+          const { root, update } = await renderImage({ ...IMAGE_PAID, dailyFree }, { balance });
+          toggle(root).click();
+          await update();
 
-      const notice = query(root, '[data-testid="image-notice"]');
-      const newChat = buttonByText(notice, 'Novo chat');
-      expectInsideViewport({ aviso: notice, 'Novo chat do aviso': newChat });
-      expectTouchTarget('Novo chat do aviso', newChat);
-      expectAaText({ 'texto do aviso': query(notice, 'p'), 'Novo chat do aviso': newChat });
+          const cost = query(root, '[data-testid="image-cost"]');
+          expectInsideViewport({ 'custo da imagem': cost, 'botão Gerar imagem': toggle(root) });
+          expectAaText({ 'custo da imagem': cost });
+          expectTouchTarget('botão Gerar imagem', toggle(root));
+          expectNoHorizontalOverflow({
+            'ações do compositor': query(root, '[data-testid="composer-actions"]'),
+          });
+        },
+      );
+
+      it('esgotadas e sem saldo: o aviso cabe, com o link de 44 px e texto AA', async () => {
+        await useTheme(theme);
+        const { root, update } = await renderImage(
+          { ...IMAGE_PAID, dailyFree: { remaining: 0, limit: 5 } },
+          { balance: 1_000_000 },
+        );
+        toggle(root).click();
+        await update();
+
+        const notice = query(root, '[data-testid="image-notice"]');
+        const link = query(notice, 'a');
+        expectNoHorizontalOverflow({ compositor: query(root, 'main > form'), aviso: notice });
+        expectInsideViewport({ aviso: notice, 'link de recarga': link });
+        expectTouchTarget('link de recarga', link);
+        expectAaText({ 'texto do aviso': query(notice, 'p'), 'link de recarga': link });
+      });
     });
 
     it('espaço da imagem quadrado, do tamanho da miniatura (16rem), na tela e com texto AA', async () => {

@@ -211,6 +211,16 @@ export function streamErrorMessage(
   return chatErrorMessage(new ApiRequestError(code, message, 503), modelNames);
 }
 
+/** Imagens grátis que restam hoje no Free (#151): "5 imagens grátis hoje.". */
+export function freeImagesLeftText(remaining: number): string {
+  return remaining === 1 ? '1 imagem grátis hoje.' : `${String(remaining)} imagens grátis hoje.`;
+}
+
+/** As imagens grátis do dia já usadas, pelo limite: "as 5 imagens grátis". */
+export function freeImagesUsedText(limit: number): string {
+  return limit === 1 ? 'a imagem grátis' : `as ${String(limit)} imagens grátis`;
+}
+
 /** Recusa da moderação na geração de imagem (#126), com ou sem categoria. */
 const IMAGE_MODERATION = 'Não foi possível gerar esta imagem. Tente descrever de outro jeito.';
 const IMAGE_MODERATION_CODES = new Set(['REQUEST_REFUSED', 'CONTENT_BLOCKED']);
@@ -219,7 +229,6 @@ const IMAGE_USER_MESSAGES = new Set([
   'IMAGE_NOT_GENERATED',
   'IMAGE_GENERATION_TIMEOUT',
   'IMAGE_GENERATION_UNAVAILABLE',
-  'IMAGE_LIMIT_PER_CONVERSATION',
   'INSUFFICIENT_BALANCE',
 ]);
 const NOTHING_CHARGED = 'Nada foi cobrado.';

@@ -32,11 +32,10 @@ import { requireOwnConversation, type MessageSlots } from './conversations';
 import { validateGeneratedImage, type GeneratedImage } from './generated-image';
 import { IMAGE_MODEL_ID, imagePrice, promptTokens, readImageModel } from './image-model';
 import {
-  checkConversationSlot,
   checkImageReplay,
   claimImageRequest,
   completeImageRequest,
-  dailyFreeState,
+  dailyFreeRemaining,
   DailyFreeTaken,
   failImageRequest,
   type ImageRequestKey,
@@ -193,8 +192,8 @@ async function recordFreeImageSpend(
  * `POST /images` (chat novo) e `POST /conversations/:id/images` (#126): gera
  * uma imagem só a partir da descrição atual, sem histórico.
  *
- * Antes do `start`, tudo pode recusar com JSON sem custo: limite por conversa
- * do Free, classificador da entrada (sempre roda), cota/saldo. O `start` sai
+ * Antes do `start`, tudo pode recusar com JSON sem custo: reenvio,
+ * classificador da entrada (sempre roda), cota/saldo. O `start` sai
  * depois de gravar a descrição e tomar as cotas, logo antes da chamada à
  * OpenRouter; a partir daí o Parar do cliente não cancela a geração (não há
  * cancelamento remoto se o Google concluir): ela termina, a imagem entra na
@@ -239,16 +238,14 @@ export function generateImage(deps: GenerateImageDeps): RequestHandler {
     // A tela aberta antes da pausa ainda anuncia a grátis do dia: recusa, para
     // não cobrar o saldo pago em silêncio. Sem o campo, vale o estado do dia.
     if (pause !== null) {
-      const announced = body.announcedFree ?? (await dailyFreeState(db, uid, at)) === 'available';
+      const announced = body.announcedFree ?? (await dailyFreeRemaining(db, uid, at)).remaining > 0;
       if (announced) throw freeImagePausedError(pause, safetyDay(at).secondsUntilReset);
     }
     await ensureAllowance(db, uid, planId, plan, at, source);
     const model = await readImageModel(db, imageModelId);
     const freePlan = planId === 'free';
-    // Reenvio e limite por conversa antes de classificar: a recusa sai sem custo algum.
-    if (freePlan)
-      await checkImageReplay(db, { uid, conversationId, requestId: body.requestId }, at);
-    if (freePlan && conversationId !== null) await checkConversationSlot(db, conversationId, at);
+    // Reenvio antes de classificar: a recusa sai sem custo algum.
+    if (freePlan) await checkImageReplay(db, { uid, requestId: body.requestId }, at);
 
     const input = await inspectInput(safetyDeps, {
       uid,
@@ -274,7 +271,8 @@ export function generateImage(deps: GenerateImageDeps): RequestHandler {
       planId,
     };
     // No nível 1 (#132), a grátis do dia fica guardada e a imagem sai do saldo pago.
-    let dailyFree = freePlan && !paidOnly && (await dailyFreeState(db, uid, now())) === 'available';
+    let dailyFree =
+      freePlan && !paidOnly && (await dailyFreeRemaining(db, uid, now())).remaining > 0;
     let slots: MessageSlots | null = null;
     if (dailyFree) {
       try {
@@ -313,7 +311,6 @@ export function generateImage(deps: GenerateImageDeps): RequestHandler {
       requestId: body.requestId,
       modelId: model.id,
       slots,
-      freePlan,
       dailyFree,
       now: now(),
     };

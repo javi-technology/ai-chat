@@ -20,7 +20,7 @@ import { deleteConversation, renameConversation } from './conversations';
 import { generateImage } from './generate-image';
 import { readGeneratedImage } from './image-file';
 import { asImageModel, IMAGE_MODEL_ID, imageGenerationCatalog } from './image-model';
-import { dailyFreeState } from './image-requests';
+import { dailyFreeRemaining } from './image-requests';
 import type { ImageStore } from '../storage/image-store';
 
 export interface ChatRoutesDeps extends Omit<SendMessageDeps, 'db' | 'now'> {
@@ -98,7 +98,8 @@ export function chatRoutes({
     });
     // Geração de imagem (#126): o mesmo catálogo já lido, e a grátis do dia no Free.
     const imageModel = asImageModel(models.find((model) => model.id === imageModelId));
-    const dailyFree = planId === 'free' && !paidOnly ? await dailyFreeState(db, uid, at) : null;
+    // Contagem só no Free fora da pausa do nível 1 (#151): na pausa, vale o texto da #142.
+    const dailyFree = planId === 'free' && !paidOnly ? await dailyFreeRemaining(db, uid, at) : null;
     res.json({
       ...buildCatalog(planId, plan, models, pointsPerUsd, active, balance),
       imageGeneration: imageGenerationCatalog(imageModel, pointsPerUsd, planId, dailyFree),

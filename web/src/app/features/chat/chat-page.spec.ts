@@ -3710,11 +3710,11 @@ describe('ChatPage: gerar imagem (#126)', () => {
     indicativeMicropoints: 1_500_000,
     worstCaseMicropoints: 2_500_000,
     dailyFree: null,
-    onePerConversation: false,
   };
-  /** Free com a imagem grátis do dia disponível. */
-  const FREE: ImageGeneration = { ...PAID, dailyFree: 'available', onePerConversation: true };
-  const FREE_USED: ImageGeneration = { ...FREE, dailyFree: 'used' };
+  /** Free com as 5 imagens grátis do dia (#151). */
+  const FREE: ImageGeneration = { ...PAID, dailyFree: { remaining: 5, limit: 5 } };
+  /** Free com as grátis do dia esgotadas. */
+  const FREE_USED: ImageGeneration = { ...PAID, dailyFree: { remaining: 0, limit: 5 } };
 
   async function renderImage(
     imageGeneration: ImageGeneration | null,
@@ -3795,18 +3795,41 @@ describe('ChatPage: gerar imagem (#126)', () => {
     expect(document.activeElement).toBe(query(root, 'textarea'));
   });
 
-  it('Free com a grátis do dia: rótulo e custo dizem que é grátis e não usa os pontos', async () => {
+  it('Free com as 5 grátis do dia: rótulo e custo mostram quantas restam e não usa os pontos', async () => {
     const { root, update } = await renderImage(FREE, { planId: 'free', balance: 0 });
-    expect(toggle(root).getAttribute('aria-label')).toBe('Gerar imagem (1 grátis por dia)');
-    expect(toggle(root).title).toBe('Gerar imagem (1 grátis por dia)');
+    expect(toggle(root).getAttribute('aria-label')).toBe('Gerar imagem (5 grátis hoje)');
+    expect(toggle(root).title).toBe('Gerar imagem (5 grátis hoje)');
 
     toggle(root).click();
     await update();
 
     const cost = text(query(root, '[data-testid="image-cost"]'));
-    expect(cost).toContain('1 imagem grátis hoje');
-    expect(cost).toContain('Não usa os pontos das suas conversas.');
+    expect(cost).toBe('5 imagens grátis hoje. Não usa os pontos das suas conversas.');
     expect(toggle(root).getAttribute('aria-disabled')).toBeNull();
+  });
+
+  it('Free com 1 grátis restante: singular no rótulo e no custo', async () => {
+    const { root, update } = await renderImage(
+      { ...PAID, dailyFree: { remaining: 1, limit: 5 } },
+      { planId: 'free', balance: 0 },
+    );
+    expect(toggle(root).getAttribute('aria-label')).toBe('Gerar imagem (1 grátis hoje)');
+
+    toggle(root).click();
+    await update();
+
+    expect(text(query(root, '[data-testid="image-cost"]'))).toBe(
+      '1 imagem grátis hoje. Não usa os pontos das suas conversas.',
+    );
+  });
+
+  it('Plus: só o custo, sem contagem de grátis', async () => {
+    const { root, update } = await renderImage(PAID);
+    toggle(root).click();
+    await update();
+
+    expect(toggle(root).getAttribute('aria-label')).toBe('Gerar imagem');
+    expect(root.textContent).not.toContain('grátis');
   });
 
   it('envia a descrição para gerar, desliga o modo e mostra o espaço da imagem até ela chegar', async () => {
@@ -3966,59 +3989,30 @@ describe('ChatPage: gerar imagem (#126)', () => {
     expect(link.getAttribute('href')).toBe('/planos?de=chat');
   });
 
-  it('Free, conversa que já tem imagem e grátis disponível: limite por conversa com "Novo chat"', async () => {
+  it('Free, conversa que já tem imagem: gera outra grátis, sem limite por conversa (#151)', async () => {
     const page = await renderImage(FREE, { planId: 'free', balance: 0 });
     await openWithImage(page);
     const { root, update } = page;
-    expect(toggle(root).getAttribute('aria-disabled')).toBe('true');
-    expect(toggle(root).getAttribute('aria-label')).toBe(
-      'Gerar imagem (limite de 1 por conversa no Free)',
-    );
-    typeDraft(root, 'Um cachorro');
+    expect(toggle(root).getAttribute('aria-disabled')).toBeNull();
+    expect(toggle(root).getAttribute('aria-label')).toBe('Gerar imagem (5 grátis hoje)');
+
     toggle(root).click();
     await update();
 
-    const notice = query(root, '[data-testid="image-notice"]');
-    expect(text(notice)).toContain(
-      'No plano Free, cada conversa gera uma imagem. Comece um novo chat para gerar outra.',
-    );
-    const newChat = buttonByText(notice, 'Novo chat');
-    expect(newChat.className).toContain('min-h-11');
-
-    newChat.click();
-    await update();
-
-    expect(root.querySelector('[data-testid="empty-chat"]')).not.toBeNull();
-    expect((query(root, 'textarea') as HTMLTextAreaElement).value).toBe('Um cachorro');
-    expect(document.activeElement).toBe(query(root, 'textarea'));
-    // A intenção era gerar outra imagem: o modo fica ligado no chat novo.
-    expect(toggle(root).getAttribute('aria-pressed')).toBe('true');
     expect(root.querySelector('[data-testid="image-notice"]')).toBeNull();
+    expect(toggle(root).getAttribute('aria-pressed')).toBe('true');
+    expect(root.textContent).not.toContain('cada conversa');
   });
 
-  it('Free, conversa com imagem, sem grátis nem saldo: volte amanhã ou recarregue', async () => {
-    const page = await renderImage(FREE_USED, { planId: 'free', balance: 0 });
-    await openWithImage(page);
-    toggle(page.root).click();
-    await page.update();
-
-    const notice = query(page.root, '[data-testid="image-notice"]');
-    expect(text(notice)).toContain(
-      'No plano Free, cada conversa gera uma imagem, e a de hoje já foi usada. Volte amanhã ou faça uma recarga.',
-    );
-    expect(text(query(notice, 'a'))).toBe('Ver recarga');
-    expect(notice.querySelector('button')).toBeNull();
-  });
-
-  it('Free, grátis do dia usada e saldo curto: custo e saldo no aviso', async () => {
+  it('Free, grátis do dia esgotadas e saldo curto: custo e saldo no aviso', async () => {
     const { root, update } = await renderImage(FREE_USED, { planId: 'free', balance: 1_000_000 });
-    expect(toggle(root).getAttribute('aria-label')).toBe('Gerar imagem');
+    expect(toggle(root).getAttribute('aria-label')).toBe('Gerar imagem (grátis de hoje esgotadas)');
     toggle(root).click();
     await update();
 
     const notice = query(root, '[data-testid="image-notice"]');
     expect(text(notice)).toContain(
-      'Você já usou a imagem grátis de hoje. Uma nova imagem custa até ~2,5 pts e você tem 1 pts. Volte amanhã ou faça uma recarga.',
+      'Você já usou as 5 imagens grátis de hoje. Uma nova imagem custa até ~2,5 pts e você tem 1 pts. Volte amanhã ou faça uma recarga.',
     );
     expect(text(query(notice, 'a'))).toBe('Ver recarga');
   });
@@ -4035,18 +4029,8 @@ describe('ChatPage: gerar imagem (#126)', () => {
 
     const notice = text(query(root, '[data-testid="image-notice"]'));
     expect(notice).toContain('Saldo insuficiente para gerar uma imagem');
-    expect(notice).not.toContain('Você já usou a imagem grátis');
-  });
-
-  it('conversa com imagem, a grátis pausada (#132) e sem saldo: não diz que a de hoje já foi usada', async () => {
-    const page = await renderImage({ ...FREE, dailyFree: null }, { planId: 'free', balance: 0 });
-    await openWithImage(page);
-    toggle(page.root).click();
-    await page.update();
-
-    const notice = text(query(page.root, '[data-testid="image-notice"]'));
-    expect(notice).toContain('No plano Free, cada conversa gera uma imagem.');
-    expect(notice).not.toContain('a de hoje já foi usada');
+    expect(notice).not.toContain('Você já usou');
+    expect(notice).not.toContain('grátis');
   });
 
   it('saldo que cai a zero com o modo ligado aparece como "saldo 0 pts" (zero é dado)', async () => {
@@ -4062,14 +4046,14 @@ describe('ChatPage: gerar imagem (#126)', () => {
     );
   });
 
-  it('Free, grátis do dia usada mas com saldo: gera pago, com o custo no lugar do "grátis"', async () => {
+  it('Free, grátis do dia esgotadas mas com saldo: gera pago, com o custo e o estado esgotado', async () => {
     const { root, update } = await renderImage(FREE_USED, { planId: 'free', balance: 10_000_000 });
     toggle(root).click();
     await update();
 
     expect(root.querySelector('[data-testid="image-notice"]')).toBeNull();
     expect(text(query(root, '[data-testid="image-cost"]'))).toBe(
-      'até ~2,5 pts por imagem · saldo 10 pts',
+      'Grátis de hoje esgotadas · até ~2,5 pts por imagem · saldo 10 pts',
     );
   });
 
@@ -4089,14 +4073,6 @@ describe('ChatPage: gerar imagem (#126)', () => {
     [
       new ApiRequestError('CONTENT_BLOCKED', 'Conteúdo bloqueado.', 422),
       'Não foi possível gerar esta imagem. Tente descrever de outro jeito. Nada foi cobrado.',
-    ],
-    [
-      new ApiRequestError(
-        'IMAGE_LIMIT_PER_CONVERSATION',
-        'No plano Free, cada conversa gera uma imagem. Comece um novo chat para gerar outra.',
-        409,
-      ),
-      'No plano Free, cada conversa gera uma imagem. Comece um novo chat para gerar outra. Nada foi cobrado.',
     ],
   ])(
     'recusa do servidor (%s): alerta, devolve a descrição e mantém o modo',
@@ -4318,37 +4294,73 @@ describe('ChatPage: gerar imagem (#126)', () => {
     expect(toggle(root).getAttribute('aria-pressed')).toBe('false');
   });
 
-  it('Free: a imagem grátis entregue marca a grátis do dia e o limite da conversa', async () => {
-    const { root, update } = await renderImage(FREE, { planId: 'free', balance: 0 }, (fake) => {
-      fake.generateImage.mockImplementation((_id, _request, onEvent) => {
-        onEvent({
-          type: 'start',
-          conversationId: 'c9',
-          userMessageId: 'u9',
-          assistantMessageId: 'a9',
+  it('Free: cada imagem grátis entregue diminui as restantes, na mesma conversa (#151)', async () => {
+    const { root, update } = await renderImage(
+      { ...PAID, dailyFree: { remaining: 2, limit: 5 } },
+      { planId: 'free', balance: 0 },
+      (fake) => {
+        fake.generateImage.mockImplementation((_id, _request, onEvent) => {
+          onEvent({
+            type: 'start',
+            conversationId: 'c9',
+            userMessageId: crypto.randomUUID(),
+            assistantMessageId: crypto.randomUUID(),
+          });
+          onEvent({
+            type: 'done',
+            emptyResponse: false,
+            image: { attachmentId: crypto.randomUUID(), dailyFree: true },
+          });
+          return Promise.resolve();
         });
-        onEvent({
-          type: 'done',
-          emptyResponse: false,
-          image: { attachmentId: 'g9', dailyFree: true },
+      },
+    );
+    const generateOne = async () => {
+      toggle(root).click();
+      typeDraft(root, 'Um gato');
+      await update();
+      sendButton(root).click();
+      await update();
+    };
+
+    await generateOne();
+    expect(toggle(root).getAttribute('aria-label')).toBe('Gerar imagem (1 grátis hoje)');
+    expect(toggle(root).getAttribute('aria-disabled')).toBeNull();
+
+    await generateOne();
+    // Esgotadas e sem saldo: indisponível até amanhã ou uma recarga.
+    expect(toggle(root).getAttribute('aria-label')).toBe('Gerar imagem (grátis de hoje esgotadas)');
+    expect(toggle(root).getAttribute('aria-disabled')).toBe('true');
+  });
+
+  it('Free: imagem paga entregue (fora da grátis) não mexe na contagem', async () => {
+    const { root, update } = await renderImage(
+      FREE_USED,
+      { planId: 'free', balance: 10_000_000 },
+      (fake) => {
+        fake.generateImage.mockImplementation((_id, _request, onEvent) => {
+          onEvent({
+            type: 'start',
+            conversationId: 'c9',
+            userMessageId: 'u9',
+            assistantMessageId: 'a9',
+          });
+          onEvent({
+            type: 'done',
+            emptyResponse: false,
+            image: { attachmentId: 'g9', dailyFree: false },
+          });
+          return Promise.resolve();
         });
-        return Promise.resolve();
-      });
-    });
+      },
+    );
     toggle(root).click();
     typeDraft(root, 'Um gato');
     await update();
     sendButton(root).click();
     await update();
 
-    expect(toggle(root).getAttribute('aria-label')).toBe(
-      'Gerar imagem (limite de 1 por conversa no Free)',
-    );
-    buttonByText(query(root, 'aside'), 'Novo chat').click();
-    await update();
-    // Sem a grátis e sem saldo: o aviso 2 no chat novo.
-    expect(toggle(root).getAttribute('aria-label')).toBe('Gerar imagem');
-    expect(toggle(root).getAttribute('aria-disabled')).toBe('true');
+    expect(toggle(root).getAttribute('aria-label')).toBe('Gerar imagem (grátis de hoje esgotadas)');
   });
 
   it('a imagem gerada aparece na conversa com a descrição no texto alternativo', async () => {

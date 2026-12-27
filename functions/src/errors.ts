@@ -500,15 +500,6 @@ export function imageGenerationUnavailableError(): HttpError {
   );
 }
 
-/** No Free, cada conversa gera uma imagem só (#126, decisão do dono). */
-export function imageLimitPerConversationError(): HttpError {
-  return new HttpError(
-    409,
-    'IMAGE_LIMIT_PER_CONVERSATION',
-    'No plano Free, cada conversa gera uma imagem. Comece um novo chat para gerar outra.',
-  );
-}
-
 /** Saldo livre não cobre a reserva de pior caso da imagem (#126); nada foi cobrado. */
 export function insufficientImageBalanceError(
   topupAvailable: boolean,

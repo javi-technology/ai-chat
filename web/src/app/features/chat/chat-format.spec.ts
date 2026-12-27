@@ -5,11 +5,26 @@ import {
   fallbackNotice,
   formatDate,
   formatPoints,
+  freeImagesLeftText,
+  freeImagesUsedText,
   imageErrorMessage,
   imageStreamErrorMessage,
   optionLabels,
   streamErrorMessage,
 } from './chat-format';
+
+describe('imagens grátis do dia (#151)', () => {
+  it('quantas restam hoje, com singular e plural', () => {
+    expect(freeImagesLeftText(5)).toBe('5 imagens grátis hoje.');
+    expect(freeImagesLeftText(2)).toBe('2 imagens grátis hoje.');
+    expect(freeImagesLeftText(1)).toBe('1 imagem grátis hoje.');
+  });
+
+  it('as que já foram usadas, pelo limite do dia', () => {
+    expect(freeImagesUsedText(5)).toBe('as 5 imagens grátis');
+    expect(freeImagesUsedText(1)).toBe('a imagem grátis');
+  });
+});
 
 describe('formatPoints', () => {
   it('mostra pontos com até duas casas em pt-BR', () => {

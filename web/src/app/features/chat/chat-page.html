@@ -548,33 +548,11 @@
               class="flex flex-wrap items-center gap-x-3 gap-y-1 px-3.5 pt-2 text-xs"
             >
               @switch (block.kind) {
-                @case ('conversation') {
-                  @if (block.kind === 'conversation' && block.exhausted) {
-                    <p class="min-w-0 flex-1 basis-48">
-                      No plano Free, cada conversa gera uma imagem, e a de hoje já foi usada. Volte
-                      amanhã ou faça uma recarga.
-                    </p>
-                    <ng-container
-                      [ngTemplateOutlet]="topUpLink"
-                      [ngTemplateOutletContext]="{ label: 'Ver recarga' }"
-                    />
-                  } @else {
-                    <p class="min-w-0 flex-1 basis-48">
-                      No plano Free, cada conversa gera uma imagem. Comece um novo chat para gerar
-                      outra.
-                    </p>
-                    <button
-                      type="button"
-                      class="inline-flex min-h-11 items-center rounded-lg border border-border bg-surface px-3 text-sm font-medium hover:bg-surface-raised focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
-                      (click)="newChatForImage()"
-                    >
-                      Novo chat
-                    </button>
-                  }
-                }
                 @case ('free-used') {
                   <p class="min-w-0 flex-1 basis-48">
-                    Você já usou a imagem grátis de hoje. Uma nova imagem custa até ~{{
+                    Você já usou
+                    {{ block.kind === 'free-used' ? freeImagesUsedText(block.limit) : '' }} de hoje.
+                    Uma nova imagem custa até ~{{
                       formatPoints(imageGeneration()?.worstCaseMicropoints ?? 0)
                     }}
                     pts e você tem {{ formatPoints(balanceMicropoints() ?? 0) }} pts. Volte amanhã
@@ -735,10 +713,13 @@
               data-testid="image-cost"
               class="min-h-8 min-w-0 grow basis-32 text-xs text-text-muted max-[359px]:min-h-12 max-[359px]:basis-28"
             >
-              @if (dailyFreeAvailable()) {
-                <span class="font-medium text-text">1 imagem grátis hoje.</span>
+              @if (dailyFreeRemaining(); as remaining) {
+                <span class="font-medium text-text">{{ freeImagesLeftText(remaining) }}</span>
                 Não usa os pontos das suas conversas.
               } @else {
+                @if (dailyFreeExhausted()) {
+                  <span class="font-medium text-text">Grátis de hoje esgotadas</span> ·
+                }
                 até ~{{ formatPoints(generation.worstCaseMicropoints) }} pts por imagem
                 <!-- Saldo zero é dado e aparece; só a ausência (null) some. -->
                 @let balance = balanceMicropoints();
