@@ -1,6 +1,6 @@
 import { TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
-import type { BillingStatus, CatalogResponse, ImageGeneration } from '@ai-chat/shared';
+import type { BillingStatus, CatalogResponse, ImageGeneration, StreamEvent } from '@ai-chat/shared';
 import { AuthGateway } from '../../core/auth/auth-gateway';
 import { BillingApi } from '../../core/billing/billing-api';
 import { ChatApi } from '../../core/chat/chat-api';
@@ -67,7 +67,10 @@ const CARD: ChatMessageView = {
   intent: 'pending',
 };
 
-async function render(balance = 10_000_000) {
+async function render(
+  balance = 10_000_000,
+  generateImage: (...args: unknown[]) => Promise<void> = () => new Promise<void>(() => undefined),
+) {
   const data = new FakeChatData();
   TestBed.configureTestingModule({
     providers: [
@@ -79,7 +82,7 @@ async function render(balance = 10_000_000) {
         useValue: {
           catalog: () => Promise.resolve({ ...CATALOG, imageGeneration: PAID }),
           sendMessage: () => new Promise<void>(() => undefined),
-          generateImage: () => new Promise<void>(() => undefined),
+          generateImage,
           createImageIntent: () => new Promise(() => undefined),
         },
       },
@@ -209,6 +212,44 @@ describe.each(VIEWPORTS)('intenção de imagem em $width px (#152)', (viewport) 
         expectAaText({ [label]: button });
       }
       expectAaText({ pergunta: required(card.querySelector('p.font-medium')) });
+    });
+
+    it('aviso da falha com "Responder em texto" e "Tentar de novo": inteiro, 44 px, AA', async () => {
+      const { root, update } = await render(10_000_000, (_id, _request, onEvent) => {
+        const emit = onEvent as (event: StreamEvent) => void;
+        emit({
+          type: 'start',
+          conversationId: 'c1',
+          userMessageId: 'u1',
+          assistantMessageId: 'a1',
+        });
+        emit({
+          type: 'error',
+          code: 'IMAGE_GENERATION_UNAVAILABLE',
+          message: 'A geração de imagem está indisponível no momento. Tente de novo mais tarde.',
+        });
+        return Promise.resolve();
+      });
+      query(root, 'button[data-testid="image-mode"]').click();
+      await update();
+      await typeDraft(root, update, 'Um gato laranja');
+      buttonByText(root, 'Enviar').click();
+      await update();
+      await update();
+
+      const alert = query(root, '[data-testid="chat-error"]');
+      expectNoHorizontalOverflow({
+        'coluna do chat': query(root, 'main'),
+        mensagens: query(root, '[role="log"]'),
+      });
+      expectInsideViewport({ aviso: alert });
+      for (const label of ['Responder em texto', 'Tentar de novo']) {
+        const button = buttonByText(alert, label);
+        expectInsideViewport({ [label]: button });
+        expectTouchTarget(label, button);
+        expectAaText({ [label]: button });
+      }
+      expect(document.activeElement).toBe(buttonByText(alert, 'Responder em texto'));
     });
 
     it('cartão com a geração bloqueada: o motivo cabe e é legível', async () => {
