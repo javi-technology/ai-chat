@@ -333,6 +333,11 @@ PLAN_UNAVAILABLE`/`MODEL_UNAVAILABLE`. No emulador, `npm run seed:emulator
   descartam o pendente, e a escolha (`intentId` no envio ou na geração) o
   marca, com `409 IMAGE_INTENT_NOT_PENDING` para cartão que não é o pendente.
   A web só mostra o pendente (`toMessage`).
+  Na falha da imagem depois do `start`, `failImageRequest` grava
+  `failedImageMessageId` na conversa; `retryOf` (envio ou geração) reaproveita
+  essa descrição pelo `reuse` do `appendUserMessage`, que não grava outra
+  mensagem e recusa com `409 MESSAGE_NOT_RETRYABLE` se o ponteiro mudou. Toda
+  mensagem nova apaga o ponteiro.
 - **Cobrança (desde a #10)**: Stripe em `functions/src/payments/`, atrás de
   `BILLING_ENABLED` (desligada por padrão; ver README, "Cobrança pela
   Stripe"). O deploy gera `functions/.env.aichat-a7bbe` (não versionado) a
