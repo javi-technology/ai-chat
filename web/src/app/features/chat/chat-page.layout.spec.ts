@@ -777,6 +777,18 @@ function expectAaText(elements: Record<string, Element>): void {
   }
 }
 
+/** O placeholder do campo cabe numa linha, sem corte (#151). */
+function expectPlaceholderFits(box: HTMLTextAreaElement): void {
+  const style = getComputedStyle(box);
+  const context = required(document.createElement('canvas').getContext('2d'));
+  context.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+  const available =
+    box.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+  expect
+    .soft(context.measureText(box.placeholder).width, `placeholder "${box.placeholder}"`)
+    .toBeLessThanOrEqual(available);
+}
+
 function expectTouchTarget(name: string, element: HTMLElement): void {
   const box = element.getBoundingClientRect();
   const before = getComputedStyle(element, '::before');
@@ -988,6 +1000,7 @@ describe.each(VIEWPORTS)('gerar imagem em $width px (#126)', (viewport) => {
         ['com as 5', { remaining: 5, limit: 5 }, 0],
         ['com 1 restante', { remaining: 1, limit: 5 }, 0],
         ['esgotadas, com saldo', { remaining: 0, limit: 5 }, BALANCE],
+        ['plano pago', null, BALANCE],
       ] as const)(
         '%s: contagem legível, na tela e o botão com 44 px',
         async (_s, dailyFree, balance) => {
@@ -997,6 +1010,7 @@ describe.each(VIEWPORTS)('gerar imagem em $width px (#126)', (viewport) => {
           await update();
 
           const cost = query(root, '[data-testid="image-cost"]');
+          expectPlaceholderFits(query(root, 'textarea') as HTMLTextAreaElement);
           expectInsideViewport({ 'custo da imagem': cost, 'botão Gerar imagem': toggle(root) });
           expectAaText({ 'custo da imagem': cost });
           expectTouchTarget('botão Gerar imagem', toggle(root));

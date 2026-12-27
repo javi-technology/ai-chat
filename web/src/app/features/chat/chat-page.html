@@ -219,7 +219,7 @@
             @default {
               @if (balance(); as b) {
                 @if (b.kind === 'value') {
-                  <strong class="font-semibold">{{ formatPoints(b.micropoints) }} pontos</strong>
+                  <strong class="font-semibold">{{ pointsText(b.micropoints) }}</strong>
                 }
               }
             }
@@ -254,7 +254,9 @@
               data-testid="balance-expiration"
               class="absolute top-full right-0 z-20 mt-2 w-max max-w-[calc(100vw-2rem)] rounded-lg border border-border-subtle bg-surface px-3 py-2 text-sm shadow-lg"
             >
-              {{ formatPoints(next.micropoints) }} pontos vencem em
+              {{ pointsText(next.micropoints) }}
+              {{ formatPoints(next.micropoints) === '1' ? 'vence' : 'vencem' }}
+              em
               {{ formatDate(next.expiresAt) }}.
             </p>
           }
@@ -550,13 +552,12 @@
               @switch (block.kind) {
                 @case ('free-used') {
                   <p class="min-w-0 flex-1 basis-48">
-                    Você já usou
-                    {{ block.kind === 'free-used' ? freeImagesUsedText(block.limit) : '' }} de hoje.
-                    Uma nova imagem custa até ~{{
-                      formatPoints(imageGeneration()?.worstCaseMicropoints ?? 0)
+                    {{ block.kind === 'free-used' ? freeImagesGoneText(block.limit) : '' }} Uma nova
+                    custa até ~{{
+                      pointsText(imageGeneration()?.worstCaseMicropoints ?? 0, 'pts')
                     }}
-                    pts e você tem {{ formatPoints(balanceMicropoints() ?? 0) }} pts. Volte amanhã
-                    ou faça uma recarga.
+                    e você tem {{ pointsText(balanceMicropoints() ?? 0, 'pts') }}. As grátis voltam
+                    à meia-noite (horário de Brasília). Faça uma recarga para continuar.
                   </p>
                   <ng-container
                     [ngTemplateOutlet]="topUpLink"
@@ -566,9 +567,8 @@
                 @case ('balance') {
                   <p class="min-w-0 flex-1 basis-48">
                     Saldo insuficiente para gerar uma imagem (até ~{{
-                      formatPoints(imageGeneration()?.worstCaseMicropoints ?? 0)
-                    }}
-                    pts; você tem {{ formatPoints(balanceMicropoints() ?? 0) }} pts). Recarregue
+                      pointsText(imageGeneration()?.worstCaseMicropoints ?? 0, 'pts')
+                    }}; você tem {{ pointsText(balanceMicropoints() ?? 0, 'pts') }}). Recarregue
                     para gerar.
                   </p>
                   <ng-container
@@ -595,9 +595,7 @@
           aria-label="Mensagem"
           rows="1"
           class="max-h-[25dvh] min-h-12 resize-none overflow-y-auto bg-transparent px-3.5 pt-3 pb-1 leading-relaxed placeholder:text-text-muted focus-visible:outline-none md:max-h-[40dvh] [@media(max-height:480px)]:max-h-[15dvh]"
-          [placeholder]="
-            imageMode() ? 'Descreva a imagem que você quer criar' : 'Escreva sua mensagem'
-          "
+          [placeholder]="imageMode() ? 'Descreva a imagem' : 'Escreva sua mensagem'"
           aria-describedby="draft-hint"
           [formControl]="draft"
           (keydown)="onDraftKeydown($event)"
@@ -717,14 +715,17 @@
                 <span class="font-medium text-text">{{ freeImagesLeftText(remaining) }}</span>
                 Não usa os pontos das suas conversas.
               } @else {
-                @if (dailyFreeExhausted()) {
-                  <span class="font-medium text-text">Grátis de hoje esgotadas</span> ·
-                }
-                até ~{{ formatPoints(generation.worstCaseMicropoints) }} pts por imagem
                 <!-- Saldo zero é dado e aparece; só a ausência (null) some. -->
                 @let balance = balanceMicropoints();
-                @if (balance !== null) {
-                  · saldo {{ formatPoints(balance) }} pts
+                @if (dailyFreeExhausted()) {
+                  <span class="font-medium text-text">As grátis de hoje acabaram.</span>
+                  Esta imagem custa até ~{{ pointsText(generation.worstCaseMicropoints, 'pts') }} do
+                  seu saldo{{ balance !== null ? ' (' + pointsText(balance, 'pts') + ')' : '' }}.
+                } @else {
+                  até ~{{ pointsText(generation.worstCaseMicropoints, 'pts') }} por imagem
+                  @if (balance !== null) {
+                    · saldo {{ pointsText(balance, 'pts') }}
+                  }
                 }
               }
             </span>
@@ -780,6 +781,10 @@
       <p data-testid="image-announcer" class="sr-only" aria-live="polite">
         {{ imageAnnouncement() }}
       </p>
+      <!-- Contagem das grátis do dia (#151): a região já existe antes da mudança. -->
+      <p data-testid="free-images-announcer" class="sr-only" role="status">
+        {{ freeImagesAnnouncement() }}
+      </p>
       <!-- Tentativa de envio durante a pausa (#132): repete o motivo para o leitor de tela. -->
       <p data-testid="pause-announcer" class="sr-only" role="status">{{ pauseAnnouncement() }}</p>
       <p id="draft-hint" class="pointer-events-auto px-1 text-xs text-text-muted">
@@ -806,7 +811,7 @@
   <a
     routerLink="/planos"
     [queryParams]="{ de: 'chat' }"
-    class="inline-flex min-h-11 items-center rounded-lg px-2 text-sm font-medium text-primary underline underline-offset-2 hover:bg-surface-raised focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+    class="inline-flex min-h-11 min-w-11 items-center justify-center rounded-lg px-2 text-sm font-medium text-primary underline underline-offset-2 hover:bg-surface-raised focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
   >
     {{ label }}
   </a>

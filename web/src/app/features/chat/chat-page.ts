@@ -59,8 +59,11 @@ import {
   PAID_REPLY_NOTICE,
   formatDate,
   formatPoints,
+  pointsText,
+  withPointsUnit,
+  freeImagesAnnouncement,
+  freeImagesGoneText,
   freeImagesLeftText,
-  freeImagesUsedText,
   imageErrorMessage,
   imageStreamErrorMessage,
   optionLabels,
@@ -217,7 +220,8 @@ export class ChatPage {
   protected readonly appVersion = versionLabel(inject(APP_VERSION));
   protected readonly formatPoints = formatPoints;
   protected readonly freeImagesLeftText = freeImagesLeftText;
-  protected readonly freeImagesUsedText = freeImagesUsedText;
+  protected readonly freeImagesGoneText = freeImagesGoneText;
+  protected readonly pointsText = pointsText;
   protected readonly fallbackNotice = fallbackNotice;
   protected readonly paidReplyNotice = PAID_REPLY_NOTICE;
   protected readonly formatDate = formatDate;
@@ -336,6 +340,8 @@ export class ChatPage {
   protected readonly imageSlow = signal(false);
   /** Anúncio do leitor de tela: "Gerando imagem" e "Imagem gerada". */
   protected readonly imageAnnouncement = signal('');
+  /** Contagem das grátis do dia, anunciada uma vez a cada grátis entregue (#151). */
+  protected readonly freeImagesAnnouncement = signal('');
   /** Parou depois do `start`: a imagem segue no servidor. */
   protected readonly imageStopNotice = signal(false);
   /** O usuário tocou no "Gerar imagem" indisponível: o aviso explica por quê. */
@@ -516,7 +522,9 @@ export class ChatPage {
   protected costText(model: CatalogModel, unit = 'pontos por mensagem'): string {
     const label = this.optionLabels().get(model.id);
     const points = label?.points ?? formatPoints(model.indicativeMicropoints);
-    return `~${points} ${unit}${label?.qualifier ? `, ${label.qualifier.toLowerCase()}` : ''}`;
+    const [first = 'pontos', ...rest] = unit.split(' ');
+    const amount = withPointsUnit(points, first === 'pontos' ? 'pontos' : 'pts');
+    return `~${[amount, ...rest].join(' ')}${label?.qualifier ? `, ${label.qualifier.toLowerCase()}` : ''}`;
   }
 
   constructor() {
@@ -1153,7 +1161,10 @@ export class ChatPage {
 
   private imageDelivered(dailyFree: boolean): void {
     this.imageAnnouncement.set('Imagem gerada');
-    if (dailyFree) this.dailyFreeUsed.update((used) => used + 1);
+    if (!dailyFree) return;
+    this.dailyFreeUsed.update((used) => used + 1);
+    const remaining = this.dailyFreeRemaining();
+    if (remaining !== null) this.freeImagesAnnouncement.set(freeImagesAnnouncement(remaining));
   }
 
   /**

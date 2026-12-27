@@ -414,6 +414,12 @@ describe('ChatPage', () => {
       await update();
       expect(query(root, '[data-testid="balance"]').textContent).toContain('12,5 pontos');
 
+      // Um ponto exato fica no singular (#151).
+      data.balance$.next(1_000_000);
+      await update();
+      expect(query(root, '[data-testid="balance"]').textContent).toContain('1 ponto');
+      expect(query(root, '[data-testid="balance"]').textContent).not.toContain('1 pontos');
+
       data.balance$.next(null);
       await update();
       const balance = query(root, '[data-testid="balance"]').textContent;
@@ -3779,9 +3785,7 @@ describe('ChatPage: gerar imagem (#126)', () => {
     expect(text(chip)).toContain('Gerar imagem');
     const off = query(chip, 'button[aria-label="Sair de Gerar imagem"]');
     expect(off.className).toMatch(/size-11|before:-inset/);
-    expect((query(root, 'textarea') as HTMLTextAreaElement).placeholder).toBe(
-      'Descreva a imagem que você quer criar',
-    );
+    expect((query(root, 'textarea') as HTMLTextAreaElement).placeholder).toBe('Descreva a imagem');
     expect(root.querySelector('app-model-picker')).toBeNull();
     expect(root.querySelector('[data-testid="indicative-cost"]')).toBeNull();
     expect(text(query(root, '[data-testid="image-cost"]'))).toBe(
@@ -3982,7 +3986,7 @@ describe('ChatPage: gerar imagem (#126)', () => {
     const notice = query(root, '[data-testid="image-notice"]');
     expect(notice.getAttribute('role')).toBe('status');
     expect(text(notice)).toContain(
-      'Saldo insuficiente para gerar uma imagem (até ~2,5 pts; você tem 1 pts). Recarregue para gerar.',
+      'Saldo insuficiente para gerar uma imagem (até ~2,5 pts; você tem 1 ponto). Recarregue para gerar.',
     );
     const link = query(notice, 'a') as HTMLAnchorElement;
     expect(text(link)).toBe('Ver recarga e planos');
@@ -4012,7 +4016,7 @@ describe('ChatPage: gerar imagem (#126)', () => {
 
     const notice = query(root, '[data-testid="image-notice"]');
     expect(text(notice)).toContain(
-      'Você já usou as 5 imagens grátis de hoje. Uma nova imagem custa até ~2,5 pts e você tem 1 pts. Volte amanhã ou faça uma recarga.',
+      'As 5 imagens grátis de hoje acabaram. Uma nova custa até ~2,5 pts e você tem 1 ponto. As grátis voltam à meia-noite (horário de Brasília). Faça uma recarga para continuar.',
     );
     expect(text(query(notice, 'a'))).toBe('Ver recarga');
   });
@@ -4053,7 +4057,7 @@ describe('ChatPage: gerar imagem (#126)', () => {
 
     expect(root.querySelector('[data-testid="image-notice"]')).toBeNull();
     expect(text(query(root, '[data-testid="image-cost"]'))).toBe(
-      'Grátis de hoje esgotadas · até ~2,5 pts por imagem · saldo 10 pts',
+      'As grátis de hoje acabaram. Esta imagem custa até ~2,5 pts do seu saldo (10 pts).',
     );
   });
 
@@ -4315,6 +4319,9 @@ describe('ChatPage: gerar imagem (#126)', () => {
         });
       },
     );
+    const announcer = query(root, '[data-testid="free-images-announcer"]');
+    expect(announcer.getAttribute('role')).toBe('status');
+    expect(text(announcer)).toBe('');
     const generateOne = async () => {
       toggle(root).click();
       typeDraft(root, 'Um gato');
@@ -4326,11 +4333,95 @@ describe('ChatPage: gerar imagem (#126)', () => {
     await generateOne();
     expect(toggle(root).getAttribute('aria-label')).toBe('Gerar imagem (1 grátis hoje)');
     expect(toggle(root).getAttribute('aria-disabled')).toBeNull();
+    // A mesma região, que já estava no DOM, anuncia a contagem uma vez.
+    expect(query(root, '[data-testid="free-images-announcer"]')).toBe(announcer);
+    expect(text(announcer)).toBe('Resta 1 imagem grátis hoje.');
 
     await generateOne();
     // Esgotadas e sem saldo: indisponível até amanhã ou uma recarga.
     expect(toggle(root).getAttribute('aria-label')).toBe('Gerar imagem (grátis de hoje esgotadas)');
     expect(toggle(root).getAttribute('aria-disabled')).toBe('true');
+    expect(text(announcer)).toBe('As imagens grátis de hoje acabaram.');
+  });
+
+  it('Free: anuncia no plural quantas grátis restam depois de uma entregue', async () => {
+    const { root, update } = await renderImage(FREE, { planId: 'free', balance: 0 }, (fake) => {
+      fake.generateImage.mockImplementation((_id, _request, onEvent) => {
+        onEvent({
+          type: 'start',
+          conversationId: 'c9',
+          userMessageId: 'u9',
+          assistantMessageId: 'a9',
+        });
+        onEvent({
+          type: 'done',
+          emptyResponse: false,
+          image: { attachmentId: 'g9', dailyFree: true },
+        });
+        return Promise.resolve();
+      });
+    });
+    toggle(root).click();
+    typeDraft(root, 'Um gato');
+    await update();
+    sendButton(root).click();
+    await update();
+
+    expect(text(query(root, '[data-testid="free-images-announcer"]'))).toBe(
+      'Restam 4 imagens grátis hoje.',
+    );
+  });
+
+  it('Plus: imagem entregue não anuncia contagem de grátis', async () => {
+    const { root, update } = await renderImage(PAID, {}, (fake) => {
+      fake.generateImage.mockImplementation((_id, _request, onEvent) => {
+        onEvent({
+          type: 'start',
+          conversationId: 'c9',
+          userMessageId: 'u9',
+          assistantMessageId: 'a9',
+        });
+        onEvent({
+          type: 'done',
+          emptyResponse: false,
+          image: { attachmentId: 'g9', dailyFree: false },
+        });
+        return Promise.resolve();
+      });
+    });
+    toggle(root).click();
+    typeDraft(root, 'Um gato');
+    await update();
+    sendButton(root).click();
+    await update();
+
+    expect(text(query(root, '[data-testid="free-images-announcer"]'))).toBe('');
+  });
+
+  it('custo de 1 ponto exato fica no singular no aviso e ao lado do campo (#151)', async () => {
+    const { root, update } = await renderImage(
+      { ...PAID, worstCaseMicropoints: 1_000_000 },
+      { balance: 1_000_000 },
+    );
+    toggle(root).click();
+    await update();
+
+    expect(text(query(root, '[data-testid="image-cost"]'))).toBe(
+      'até ~1 ponto por imagem · saldo 1 ponto',
+    );
+  });
+
+  it('esgotadas com saldo de 1 ponto: singular no saldo', async () => {
+    const { root, update } = await renderImage(
+      { ...FREE_USED, worstCaseMicropoints: 1_000_000 },
+      { planId: 'free', balance: 1_000_000 },
+    );
+    toggle(root).click();
+    await update();
+
+    expect(text(query(root, '[data-testid="image-cost"]'))).toBe(
+      'As grátis de hoje acabaram. Esta imagem custa até ~1 ponto do seu saldo (1 ponto).',
+    );
   });
 
   it('Free: imagem paga entregue (fora da grátis) não mexe na contagem', async () => {

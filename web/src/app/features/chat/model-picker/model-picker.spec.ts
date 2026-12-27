@@ -243,7 +243,7 @@ describe('ModelPicker', () => {
       ).toEqual([
         [
           'Claude',
-          ['Claude, ~40 pontos por mensagem', 'Claude, ~1 pontos por mensagem, Mais econômica'],
+          ['Claude, ~40 pontos por mensagem', 'Claude, ~1 ponto por mensagem, Mais econômica'],
         ],
         [
           'GPT',
