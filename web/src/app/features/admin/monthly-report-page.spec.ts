@@ -381,6 +381,87 @@ describe('MonthlyReportPage (#136)', () => {
       expect(root.querySelector('[role="dialog"]')).toBeNull();
     });
   });
+  describe('gravação em voo (Prumo)', () => {
+    /** Promessa que o teste resolve quando quiser. */
+    function deferred<T>() {
+      let resolve: (value: T) => void = () => {};
+      const promise = new Promise<T>((ok) => {
+        resolve = ok;
+      });
+      return { promise, resolve };
+    }
+
+    it('segue salvando até a recarga voltar e não apaga o que foi digitado nela', async () => {
+      const reload = deferred<MonthlyReport>();
+      const report = vi
+        .fn<ReportFn>()
+        .mockResolvedValueOnce(PARTIAL_REPORT)
+        .mockReturnValueOnce(reload.promise);
+      const { fixture, root } = await render(report);
+
+      type(root, '#param-brlPerUsd', '5,40');
+      await submit(fixture, root);
+      // Gravou; a recarga ainda não voltou e o admin digita outro campo.
+      expect(buttonByText(root, 'Salvando…').getAttribute('aria-disabled')).toBe('true');
+      type(root, '#param-tax', '7');
+      reload.resolve({
+        ...PARTIAL_REPORT,
+        parameters: { ...PARTIAL_REPORT.parameters, brlPerUsdE4: 54_000 },
+      });
+      await settle(fixture);
+
+      expect(input(root, '#param-tax').value).toBe('7');
+      expect(input(root, '#param-brlPerUsd').value).toBe('5,40');
+      expect(buttonByText(root, 'Salvar câmbio e taxas').getAttribute('aria-disabled')).toBeNull();
+    });
+
+    it('troca de mês com a gravação em voo não mostra "Salvando" no mês novo', async () => {
+      const save = deferred<MonthlyParameters>();
+      const { api, fixture, root } = await render();
+      api.saveParameters.mockReturnValue(save.promise);
+
+      type(root, '#param-brlPerUsd', '5,40');
+      await submit(fixture, root);
+      await chooseMonth(fixture, root, '2026-11');
+
+      const button = buttonByText(root, 'Salvar câmbio e taxas');
+      expect(button.getAttribute('aria-disabled')).toBeNull();
+      expect(text(root)).not.toContain('Salvando os valores de novembro de 2026');
+
+      save.resolve(PARTIAL_REPORT.parameters);
+      await settle(fixture);
+      expect(buttonByText(root, 'Salvar câmbio e taxas').getAttribute('aria-disabled')).toBeNull();
+    });
+
+    it('a máscara só reescreve o campo quando muda o texto, sem mover o cursor', async () => {
+      const { fixture } = await render();
+      const page = fixture.componentInstance as unknown as {
+        fields: readonly unknown[];
+        onInput: (field: unknown, event: Event) => void;
+      };
+      // Alvo fora do DOM: só a escrita do componente conta, não a do binding.
+      let value = '5,4';
+      const writes: string[] = [];
+      const target = {
+        get value() {
+          return value;
+        },
+        set value(next: string) {
+          writes.push(next);
+          value = next;
+        },
+      };
+      const event = { target } as unknown as Event;
+
+      page.onInput(page.fields[0], event);
+      expect(writes).toEqual([]);
+
+      value = '5.4a';
+      page.onInput(page.fields[0], event);
+      expect(writes).toEqual(['5,4']);
+    });
+  });
+
   describe('acessibilidade e estados do formulário', () => {
     const IDS = ['param-brlPerUsd', 'param-openrouterFee', 'param-paymentFee', 'param-tax'];
 
@@ -433,11 +514,16 @@ describe('MonthlyReportPage (#136)', () => {
     });
 
     it('salvar não esconde o relatório nem limpa o formulário', async () => {
-      const { fixture, root } = await render();
+      // A recarga fica pendente: o estado medido é o da janela entre gravar e recarregar.
+      const report = vi
+        .fn<ReportFn>()
+        .mockResolvedValueOnce(PARTIAL_REPORT)
+        .mockReturnValueOnce(new Promise(() => {}));
+      const { api, fixture, root } = await render(report);
 
       type(root, '#param-brlPerUsd', '5,40');
-      buttonByText(root, 'Salvar câmbio e taxas').click();
-      await fixture.whenStable();
+      await submit(fixture, root);
+      expect(api.report).toHaveBeenCalledTimes(2);
 
       expect(query(root, '[data-testid="report"]').getAttribute('aria-busy')).toBeNull();
       expect(input(root, '#param-brlPerUsd').value).toBe('5,40');

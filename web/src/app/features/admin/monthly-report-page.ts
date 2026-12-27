@@ -9,11 +9,12 @@ import {
   viewChildren,
 } from '@angular/core';
 import { RouterLink } from '@angular/router';
-import type {
-  MonthlyParameters,
-  MonthlyReport,
-  ReportAmounts,
-  ReportWarningCode,
+import {
+  EMPTY_MONTHLY_PARAMETERS,
+  type MonthlyParameters,
+  type MonthlyReport,
+  type ReportAmounts,
+  type ReportWarningCode,
 } from '@ai-chat/shared';
 import { ApiRequestError } from '../../core/api/account-api';
 import { apiErrorMessage } from '../../core/api/api-error-message';
@@ -160,7 +161,11 @@ export class MonthlyReportPage {
   protected readonly state = signal<ReportState>({ kind: 'loading' });
   protected readonly texts = signal<FieldTexts>(EMPTY_TEXTS);
   protected readonly errors = signal<FieldErrors>({});
-  protected readonly saving = signal(false);
+  /** Mês com gravação em voo; o "Salvando" só vale para ele, não para o mês aberto depois. */
+  private readonly savingMonth = signal<string | null>(null);
+  protected readonly saving = computed(() => this.savingMonth() === this.month());
+  /** Sobe a cada gravação: só a mais recente solta o `savingMonth`. */
+  private saveRequest = 0;
   protected readonly saveError = signal<string | null>(null);
   protected readonly saveStatus = signal<string | null>(null);
   protected readonly confirming = signal(false);
@@ -242,7 +247,8 @@ export class MonthlyReportPage {
   protected onInput(field: ParameterField, event: Event): void {
     const element = event.target as HTMLInputElement;
     const masked = maskDecimal(element.value, field.decimals);
-    element.value = masked;
+    // Reescrever o mesmo texto não muda nada e pode mover o cursor.
+    if (element.value !== masked) element.value = masked;
     this.texts.update((texts) => ({ ...texts, [field.key]: masked }));
     this.saveStatus.set(null);
   }
@@ -253,7 +259,7 @@ export class MonthlyReportPage {
     this.saveError.set(null);
     this.saveStatus.set(null);
     const errors: FieldErrors = {};
-    const parameters = { ...EMPTY_TEXTS } as unknown as MonthlyParameters;
+    const parameters: MonthlyParameters = { ...EMPTY_MONTHLY_PARAMETERS };
     for (const field of FIELDS) {
       const parsed = field.parse(this.texts()[field.key]);
       if (parsed.ok) parameters[field.key] = parsed.value;
@@ -294,20 +300,27 @@ export class MonthlyReportPage {
 
   private async save(parameters: MonthlyParameters): Promise<void> {
     const month = this.month();
-    this.saving.set(true);
+    const request = ++this.saveRequest;
+    // Texto enviado: o que o admin mudar depois disso não é sobrescrito pela recarga.
+    const sent = this.texts();
+    this.savingMonth.set(month);
     try {
       await this.api.saveParameters(month, parameters);
       if (month !== this.month()) return;
       this.saveStatus.set(`Câmbio e taxas de ${monthLabel(month)} salvos.`);
-      void this.load({ keepForm: true });
+      // Segue "Salvando" até o relatório recalculado chegar.
+      await this.load({ keepForm: true, sent });
     } catch (error) {
       if (month === this.month()) this.saveError.set(apiErrorMessage(error));
     } finally {
-      this.saving.set(false);
+      if (request === this.saveRequest) this.savingMonth.set(null);
     }
   }
 
-  private async load({ keepForm = false } = {}): Promise<void> {
+  private async load({
+    keepForm = false,
+    sent,
+  }: { keepForm?: boolean; sent?: FieldTexts } = {}): Promise<void> {
     const request = ++this.request;
     const month = this.month();
     if (!keepForm) {
@@ -318,7 +331,9 @@ export class MonthlyReportPage {
       const report = await this.api.report(month);
       if (request !== this.request) return;
       this.state.set({ kind: 'ready', report });
-      this.texts.set(textsOf(report.parameters));
+      const saved = textsOf(report.parameters);
+      // Campo editado desde o envio fica como o admin deixou.
+      this.texts.update((current) => (sent ? mergeTexts(saved, current, sent) : saved));
     } catch (error) {
       if (request !== this.request) return;
       this.state.set(errorState(error));
@@ -338,6 +353,14 @@ function changesOf(saved: MonthlyParameters | undefined, next: MonthlyParameters
     (field) =>
       `${field.label}: ${shown(field, saved[field.key])} → ${shown(field, next[field.key])}`,
   );
+}
+
+function mergeTexts(saved: FieldTexts, current: FieldTexts, sent: FieldTexts): FieldTexts {
+  const texts = { ...saved };
+  for (const field of FIELDS) {
+    if (current[field.key] !== sent[field.key]) texts[field.key] = current[field.key];
+  }
+  return texts;
 }
 
 function textsOf(parameters: MonthlyParameters): FieldTexts {
