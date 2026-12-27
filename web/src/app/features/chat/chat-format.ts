@@ -236,6 +236,26 @@ export function freeImagesGoneText(limit: number): string {
     : `As ${String(limit)} imagens grátis de hoje acabaram.`;
 }
 
+/**
+ * Por que a imagem não pode ser gerada agora (#126, #151): o aviso do
+ * compositor e o motivo dos botões indisponíveis (#152) usam este mesmo texto.
+ */
+export function imageBlockText(
+  block: { kind: 'free-used'; limit: number } | { kind: 'balance' },
+  worstCaseMicropoints: number,
+  balanceMicropoints: number,
+): string {
+  const cost = pointsText(worstCaseMicropoints, 'pts');
+  const balance = pointsText(balanceMicropoints, 'pts');
+  if (block.kind === 'free-used') {
+    return (
+      `${freeImagesGoneText(block.limit)} Uma nova custa até ~${cost} e você tem ${balance}. ` +
+      'As grátis voltam à meia-noite (horário de Brasília). Faça uma recarga para continuar.'
+    );
+  }
+  return `Saldo insuficiente para gerar uma imagem (até ~${cost}; você tem ${balance}). Recarregue para gerar.`;
+}
+
 /** Anúncio do leitor de tela depois de uma imagem grátis entregue (#151). */
 export function freeImagesAnnouncement(remaining: number): string {
   if (remaining === 0) return 'As imagens grátis de hoje acabaram.';

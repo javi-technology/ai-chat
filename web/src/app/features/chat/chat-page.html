@@ -668,26 +668,14 @@
             >
               @switch (block.kind) {
                 @case ('free-used') {
-                  <p class="min-w-0 flex-1 basis-48">
-                    {{ block.kind === 'free-used' ? freeImagesGoneText(block.limit) : '' }} Uma nova
-                    custa até ~{{
-                      pointsText(imageGeneration()?.worstCaseMicropoints ?? 0, 'pts')
-                    }}
-                    e você tem {{ pointsText(balanceMicropoints() ?? 0, 'pts') }}. As grátis voltam
-                    à meia-noite (horário de Brasília). Faça uma recarga para continuar.
-                  </p>
+                  <p class="min-w-0 flex-1 basis-48">{{ imageBlockMessage(block) }}</p>
                   <ng-container
                     [ngTemplateOutlet]="topUpLink"
                     [ngTemplateOutletContext]="{ label: 'Ver recarga' }"
                   />
                 }
                 @case ('balance') {
-                  <p class="min-w-0 flex-1 basis-48">
-                    Saldo insuficiente para gerar uma imagem (até ~{{
-                      pointsText(imageGeneration()?.worstCaseMicropoints ?? 0, 'pts')
-                    }}; você tem {{ pointsText(balanceMicropoints() ?? 0, 'pts') }}). Recarregue
-                    para gerar.
-                  </p>
+                  <p class="min-w-0 flex-1 basis-48">{{ imageBlockMessage(block) }}</p>
                   <ng-container
                     [ngTemplateOutlet]="topUpLink"
                     [ngTemplateOutletContext]="{ label: 'Ver recarga e planos' }"

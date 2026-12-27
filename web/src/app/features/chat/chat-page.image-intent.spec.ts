@@ -656,6 +656,23 @@ describe('ChatPage: cartão de desambiguação (#152)', () => {
 
     const generate = buttonByText(required(intentCard(page.root)), 'Gerar imagem · até ~2,5 pts');
     expect(generate.getAttribute('aria-disabled')).toBe('true');
+    // O motivo é o texto já aprovado da faixa da pausa (#132), não um novo.
+    const reason = query(page.root, `#${required(generate.getAttribute('aria-describedby'))}`);
+    expect(text(reason)).toBe(text(query(page.root, '[data-testid="service-pause"]')));
+  });
+
+  it('grátis do dia esgotadas no Free: o motivo é o texto aprovado do aviso da imagem (#151)', async () => {
+    const gone: ImageGeneration = { ...PAID, dailyFree: { remaining: 0, limit: 5 } };
+    const page = await render(gone, { planId: 'free', balance: 1_000_000 });
+    await openConversation(page, [PENDING_CARD]);
+
+    const card = required(intentCard(page.root));
+    const generate = buttonByText(card, 'Gerar imagem · até ~2,5 pts');
+    const reason = query(page.root, `#${required(generate.getAttribute('aria-describedby'))}`);
+    expect(text(reason)).toBe(
+      'As 5 imagens grátis de hoje acabaram. Uma nova custa até ~2,5 pts e você tem 1 ponto. ' +
+        'As grátis voltam à meia-noite (horário de Brasília). Faça uma recarga para continuar.',
+    );
   });
 });
 
@@ -838,7 +855,10 @@ describe('ChatPage: depois da falha da imagem (#152, ajuste da Ateliê)', () => 
     const retry = buttonByText(alert, 'Tentar de novo');
     expect(retry.getAttribute('aria-disabled')).toBe('true');
     const reason = query(page.root, `#${required(retry.getAttribute('aria-describedby'))}`);
-    expect(text(reason)).toContain('Saldo insuficiente para gerar uma imagem');
+    // O texto já aprovado do aviso de saldo curto da imagem (#126), não um novo.
+    expect(text(reason)).toBe(
+      'Saldo insuficiente para gerar uma imagem (até ~2,5 pts; você tem 1 ponto). Recarregue para gerar.',
+    );
     expect(buttonByText(alert, 'Responder em texto').getAttribute('aria-disabled')).toBeNull();
 
     retry.click();

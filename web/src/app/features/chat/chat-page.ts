@@ -64,7 +64,7 @@ import {
   pointsText,
   withPointsUnit,
   freeImagesAnnouncement,
-  freeImagesGoneText,
+  imageBlockText,
   freeImagesLeftText,
   imageErrorMessage,
   imageStreamErrorMessage,
@@ -245,7 +245,6 @@ export class ChatPage {
   protected readonly appVersion = versionLabel(inject(APP_VERSION));
   protected readonly formatPoints = formatPoints;
   protected readonly freeImagesLeftText = freeImagesLeftText;
-  protected readonly freeImagesGoneText = freeImagesGoneText;
   protected readonly pointsText = pointsText;
   protected readonly fallbackNotice = fallbackNotice;
   protected readonly paidReplyNotice = PAID_REPLY_NOTICE;
@@ -528,14 +527,21 @@ export class ChatPage {
   protected readonly imageUnavailableReason = computed<string | null>(() => {
     const generation = this.imageGeneration();
     if (generation === null) return 'A geração de imagem está indisponível agora.';
-    if (this.pause() !== null) return 'A geração de imagem está pausada até a meia-noite.';
-    if (this.imageBlock() === null) return null;
-    const cost = pointsText(generation.worstCaseMicropoints, 'pts');
-    const balance = this.balanceMicropoints();
-    return balance === null
-      ? `Saldo insuficiente para gerar uma imagem (até ~${cost}).`
-      : `Saldo insuficiente para gerar uma imagem (até ~${cost}; você tem ${pointsText(balance, 'pts')}).`;
+    // Os textos já aprovados: o da faixa da pausa (#132) e o do aviso da imagem.
+    const pause = this.pause();
+    if (pause !== null) return servicePauseText(pause);
+    const block = this.imageBlock();
+    return block === null ? null : this.imageBlockMessage(block);
   });
+
+  /** Texto do aviso da imagem bloqueada (#126, #151), o mesmo do motivo (#152). */
+  protected imageBlockMessage(block: ImageBlock): string {
+    return imageBlockText(
+      block,
+      this.imageGeneration()?.worstCaseMicropoints ?? 0,
+      this.balanceMicropoints() ?? 0,
+    );
+  }
 
   /** "Gerar imagem" no cartão de desambiguação: com a contagem no Free, com o custo no pago. */
   protected readonly intentImageLabel = computed(() => {
