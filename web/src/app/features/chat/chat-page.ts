@@ -25,6 +25,7 @@ import {
   isLongConversation,
   MAX_IMAGE_PROMPT_CHARS,
   messageAlreadySentErrorSchema,
+  servicePausedErrorSchema,
   withImageMarkers,
   type CatalogModel,
   type BillingStatus,
@@ -32,6 +33,7 @@ import {
   type ImageGeneration,
   type ImageInput,
   type ModelFallback,
+  type ServicePause,
   type StreamEvent,
 } from '@ai-chat/shared';
 import { APP_VERSION, versionLabel } from '../../core/app-version';
@@ -54,12 +56,14 @@ import { ModelPicker } from './model-picker/model-picker';
 import {
   chatErrorMessage,
   fallbackNotice,
+  PAID_REPLY_NOTICE,
   formatDate,
   formatPoints,
   imageErrorMessage,
   imageStreamErrorMessage,
   optionLabels,
   saoPauloDay,
+  servicePauseText,
   streamErrorMessage,
 } from './chat-format';
 
@@ -124,8 +128,33 @@ interface PendingReply {
   userMessageId: string | null;
   assistantMessageId: string | null;
   text: string;
+  /** Enviada sem a faixa da pausa à vista (#132). */
+  unaware?: boolean;
+  /** Saiu do saldo pago sem a pessoa saber (#132); o aviso entra no `done`. */
+  paidUnaware?: boolean;
   /** Outro modelo respondeu (#131); chega no `done`. */
   fallback?: ModelFallback;
+}
+
+/** Espera mínima entre conferências da pausa (#132): relógio adiantado ou falha de rede. */
+const PAUSE_RECHECK_MS = 30_000;
+/** Espalha a volta da meia-noite, para as abas abertas não baterem juntas na API. */
+const PAUSE_JITTER_MS = 30_000;
+
+/** Intervalo com o anúncio vazio, para o leitor de tela ler o mesmo texto de novo. */
+const REANNOUNCE_MS = 100;
+
+/** Pausa de um `429 SERVICE_PAUSED` (#132); `null` para qualquer outro erro. */
+function servicePauseOf(error: unknown): ServicePause | null {
+  if (!(error instanceof ApiRequestError)) return null;
+  const parsed = servicePausedErrorSchema.safeParse({
+    ...error.details,
+    code: error.code,
+    message: error.message,
+  });
+  if (!parsed.success) return null;
+  const { scope, paidBalance, resumesAt } = parsed.data;
+  return { scope, resumesAt, ...(paidBalance ? { paidBalance } : {}) };
 }
 
 /** Junta frases de um aviso, sem espaço sobrando quando uma vem vazia. */
@@ -174,6 +203,8 @@ function alreadySentConversation(error: unknown): string | null {
     // Detalhe da expiração (#91): Esc de qualquer ponto e clique fora fecham.
     '(document:keydown.escape)': 'closeExpiration()',
     '(document:click)': 'closeExpirationOutside($event)',
+    // Voltar para a aba durante a pausa (#132): o timer pode ter dormido.
+    '(document:visibilitychange)': 'recheckPause()',
   },
 })
 export class ChatPage {
@@ -186,9 +217,30 @@ export class ChatPage {
   protected readonly appVersion = versionLabel(inject(APP_VERSION));
   protected readonly formatPoints = formatPoints;
   protected readonly fallbackNotice = fallbackNotice;
+  protected readonly paidReplyNotice = PAID_REPLY_NOTICE;
   protected readonly formatDate = formatDate;
 
   protected readonly catalog = signal<CatalogResponse | null>(null);
+  /** Limite diário atingido (#132): a faixa diz o que parou e quando volta. */
+  protected readonly dailyPause = computed(() => this.catalog()?.pause ?? null);
+  /** Pausa que bloqueia o envio; com saldo pago, a do Free é só um aviso. */
+  protected readonly pause = computed(() => {
+    const pause = this.dailyPause();
+    return pause?.paidBalance ? null : pause;
+  });
+  protected readonly servicePauseText = servicePauseText;
+  /**
+   * Respostas cobradas do saldo pago sem a pessoa saber que a franquia parou
+   * (#132): a faixa ainda não estava à vista no envio.
+   */
+  protected readonly paidReplies = signal<ReadonlySet<string>>(new Set());
+  /** ID da faixa da pausa, que explica o "Gerar imagem" indisponível. */
+  protected readonly pauseId = `service-pause-${String(++nextPanelId)}`;
+  /** Motivo repetido a cada tentativa de envio durante a pausa (Enter ou Enviar). */
+  protected readonly pauseAnnouncement = signal('');
+  private announceTimer: ReturnType<typeof setTimeout> | undefined;
+  /** Avança a cada catálogo pedido, para reagendar a conferência da pausa. */
+  private readonly catalogLoads = signal(0);
   /** Status da cobrança (#10), o mesmo de Minha conta; `null` carregando ou sem resposta. */
   private readonly billing = signal<BillingStatus | null>(null);
   /** O status da cobrança ainda não respondeu (nem com erro). */
@@ -231,7 +283,15 @@ export class ChatPage {
   /** ID do `<aside>` que o botão Conversas mostra e esconde (`aria-controls`). */
   protected readonly conversationsPanelId = `conversations-panel-${String(++nextPanelId)}`;
   protected readonly messages = signal<ChatMessageView[]>([]);
-  protected readonly balance = signal<BalanceView>({ kind: 'loading' });
+  private readonly totalBalance = signal<BalanceView>({ kind: 'loading' });
+  /** Saldo sem a franquia grátis do Free (#132). */
+  private readonly paidBalance = signal<BalanceView>({ kind: 'loading' });
+  /** Saldo mostrado: na pausa, a franquia parada do Free fica de fora. */
+  protected readonly balance = computed(() =>
+    this.catalog()?.planId === 'free' && this.dailyPause() !== null
+      ? this.paidBalance()
+      : this.totalBalance(),
+  );
   /** O assinante zerou e está na cota diária do Free (bloco 2). */
   protected readonly onFreeQuota = signal(false);
   /**
@@ -339,6 +399,9 @@ export class ChatPage {
   /** Custo e estado da geração de imagem (#126); `null` sem o modelo de imagem. */
   protected readonly imageGeneration = computed<ImageGeneration | null>(() => {
     const generation = this.catalog()?.imageGeneration ?? null;
+    // A grátis do dia está parada (#132): vale o custo real, mesmo com o
+    // catálogo de antes da pausa.
+    if (generation && this.dailyPause() !== null) return { ...generation, dailyFree: null };
     if (generation?.dailyFree === 'available' && this.dailyFreeUsed()) {
       return { ...generation, dailyFree: 'used' };
     }
@@ -376,13 +439,17 @@ export class ChatPage {
     if (!generation) return null;
     const free = this.dailyFreeAvailable();
     if (generation.onePerConversation && this.conversationHasImage()) {
-      return { kind: 'conversation', exhausted: !free && this.imageUnaffordable() };
+      return {
+        kind: 'conversation',
+        exhausted: generation.dailyFree === 'used' && this.imageUnaffordable(),
+      };
     }
     if (free || !this.imageUnaffordable()) return null;
-    return generation.onePerConversation ? { kind: 'free-used' } : { kind: 'balance' };
+    return generation.dailyFree === 'used' ? { kind: 'free-used' } : { kind: 'balance' };
   });
 
   protected readonly imageToggleLabel = computed(() => {
+    if (this.pause()) return 'Gerar imagem (pausado até a meia-noite)';
     if (this.imageBlock()?.kind === 'conversation') {
       return 'Gerar imagem (limite de 1 por conversa no Free)';
     }
@@ -390,7 +457,11 @@ export class ChatPage {
   });
 
   protected readonly imageNoticeVisible = computed(
-    () => this.imageBlock() !== null && (this.imageMode() || this.imageBlockShown()),
+    () =>
+      // Na pausa (#132), a faixa já explica.
+      this.pause() === null &&
+      this.imageBlock() !== null &&
+      (this.imageMode() || this.imageBlockShown()),
   );
 
   /** Imagem anexada com o modo imagem ligado: a geração usa só a descrição. */
@@ -478,6 +549,25 @@ export class ChatPage {
     effect(() => {
       if (this.notice() !== null) this.following = true;
     });
+    // Pausa (#132): confere o catálogo na hora da volta; se ela continuar ou a
+    // consulta falhar, tenta de novo depois da espera mínima.
+    effect((onCleanup) => {
+      const pause = this.dailyPause();
+      this.catalogLoads();
+      if (pause === null) return;
+      const untilResume = Date.parse(pause.resumesAt) - Date.now();
+      const timer = setTimeout(
+        () => {
+          this.recheckPause();
+        },
+        Math.max(untilResume, PAUSE_RECHECK_MS) + Math.random() * PAUSE_JITTER_MS,
+      );
+      onCleanup(() => {
+        clearTimeout(timer);
+        clearTimeout(this.announceTimer);
+        this.pauseAnnouncement.set('');
+      });
+    });
     afterNextRender(() => {
       this.observeComposer();
     });
@@ -488,6 +578,7 @@ export class ChatPage {
       this.pending();
       this.error();
       this.notice();
+      this.paidReplies();
       if (this.following) this.scrollToEnd();
     });
     // Cresce com o texto em qualquer navegador (o `field-sizing` não existe no
@@ -520,19 +611,19 @@ export class ChatPage {
           this.conversationsFailed.set(true);
         },
       });
-    this.data
-      .balance(this.uid)
-      .pipe(takeUntilDestroyed())
-      .subscribe({
+    for (const [micropoints$, view] of [
+      [this.data.balance(this.uid), this.totalBalance],
+      [this.data.paidBalance(this.uid), this.paidBalance],
+    ] as const) {
+      micropoints$.pipe(takeUntilDestroyed()).subscribe({
         next: (micropoints) => {
-          this.balance.set(
-            micropoints === null ? { kind: 'missing' } : { kind: 'value', micropoints },
-          );
+          view.set(micropoints === null ? { kind: 'missing' } : { kind: 'value', micropoints });
         },
         error: () => {
-          this.balance.set({ kind: 'failed' });
+          view.set({ kind: 'failed' });
         },
       });
+    }
     this.data
       .nextExpiration(this.uid)
       .pipe(takeUntilDestroyed())
@@ -609,7 +700,43 @@ export class ChatPage {
       this.modelId.setValue(next?.id ?? '');
     } catch {
       this.catalogFailed.set(true);
+    } finally {
+      this.catalogLoads.update((loads) => loads + 1);
     }
+  }
+
+  /** Confere se a pausa acabou (#132); sem pausa, não faz nada. */
+  protected recheckPause(): void {
+    if (this.dailyPause() !== null && document.visibilityState !== 'hidden')
+      void this.loadCatalog();
+  }
+
+  /** Esvazia e preenche a região live: o texto repetido sozinho não seria lido. */
+  private announcePause(pause: ServicePause): void {
+    clearTimeout(this.announceTimer);
+    this.pauseAnnouncement.set('');
+    this.announceTimer = setTimeout(() => {
+      this.pauseAnnouncement.set(servicePauseText(pause));
+    }, REANNOUNCE_MS);
+  }
+
+  private showPause(pause: ServicePause): void {
+    this.catalog.update((catalog) => catalog && { ...catalog, pause });
+  }
+
+  /**
+   * `402` com só o saldo pago valendo e o catálogo de antes da pausa (#132):
+   * recarrega, para a faixa e o saldo explicarem a recusa.
+   */
+  private async refreshIfFreePaused(error: unknown): Promise<void> {
+    if (!(error instanceof ApiRequestError) || error.details['paidOnly'] !== true) return;
+    if (this.dailyPause() === null) await this.loadCatalog();
+  }
+
+  /** Envio recusado pela pausa (#132): a faixa explica, sem erro em vermelho. */
+  private pauseService(pause: ServicePause, restored: string): void {
+    this.showPause(pause);
+    this.notice.set(restored === '' ? null : restored);
   }
 
   protected openConversation(id: string): void {
@@ -651,6 +778,7 @@ export class ChatPage {
       this.setImageMode(false);
       return;
     }
+    if (this.pause() !== null) return;
     if (this.imageBlock() !== null) {
       this.imageBlockShown.set(true);
       return;
@@ -714,6 +842,7 @@ export class ChatPage {
   }
 
   protected canSend(): boolean {
+    if (this.pause() !== null) return false;
     if (this.imageMode()) {
       const prompt = this.draft.value.trim();
       return (
@@ -815,6 +944,11 @@ export class ChatPage {
    * `start` ela já está gravada no servidor e nunca volta.
    */
   protected async send(): Promise<void> {
+    const paused = this.pause();
+    if (paused !== null) {
+      this.announcePause(paused);
+      return;
+    }
     if (!this.canSend()) return;
     if (this.imageMode()) {
       await this.generateImage();
@@ -845,6 +979,7 @@ export class ChatPage {
       userMessageId: null,
       assistantMessageId: null,
       text: '',
+      unaware: this.dailyPause() === null,
     });
     // Tudo antes do primeiro await: o campo volta à altura mínima no mesmo
     // quadro e o foco não cai no body quando o Enviar fica desabilitado.
@@ -892,6 +1027,11 @@ export class ChatPage {
         this.openSentMessage(sentTo, conversationId);
         return;
       }
+      const pause = hasStarted() ? null : servicePauseOf(error);
+      if (pause !== null) {
+        this.pauseService(pause, this.restoreUnsent(unsent));
+        return;
+      }
       const message = chatErrorMessage(error, this.modelNames());
       this.error.set(hasStarted() ? message : sentences(message, this.restoreUnsent(unsent)));
       // O conjunto muda quando o saldo acaba (#102): na cota diária valem só os
@@ -899,6 +1039,7 @@ export class ChatPage {
       if (error instanceof ApiRequestError && error.code === 'MODEL_NOT_IN_PLAN') {
         await this.loadCatalog();
       }
+      await this.refreshIfFreePaused(error);
     } finally {
       this.controller = null;
       this.sending.set(false);
@@ -938,6 +1079,8 @@ export class ChatPage {
     const controller = new AbortController();
     this.controller = controller;
     let started: string | null = null;
+    // O que a tela prometeu: na pausa (#132), a API recusa em vez de cobrar.
+    const announcedFree = this.dailyFreeAvailable();
     const startedIn = () => started;
     // Objeto, não `let`: o TypeScript não vê a escrita dentro do callback.
     const outcome = { delivered: false };
@@ -952,7 +1095,7 @@ export class ChatPage {
     try {
       await this.api.generateImage(
         conversationId,
-        { requestId: crypto.randomUUID(), prompt },
+        { requestId: crypto.randomUUID(), prompt, announcedFree },
         (event) => {
           if (this.controller !== controller) return;
           if (event.type === 'start') started = event.conversationId;
@@ -979,7 +1122,17 @@ export class ChatPage {
       }
     } catch (error) {
       this.pending.set(null);
-      if (startedIn() !== null) {
+      const pause = startedIn() === null ? servicePauseOf(error) : null;
+      if (pause !== null) {
+        const restored = this.restoreImagePrompt(unsent);
+        // Era a grátis do dia: gerar de novo, com o custo à vista, é escolha do usuário.
+        this.pauseService(
+          pause,
+          pause.paidBalance
+            ? sentences('A imagem não foi gerada e nada foi cobrado.', restored)
+            : restored,
+        );
+      } else if (startedIn() !== null) {
         this.error.set(chatErrorMessage(error, this.modelNames()));
       } else {
         if (
@@ -993,6 +1146,7 @@ export class ChatPage {
         this.error.set(
           sentences(imageErrorMessage(error, this.modelNames()), this.restoreImagePrompt(unsent)),
         );
+        await this.refreshIfFreePaused(error);
       }
     } finally {
       clearTimeout(slow);
@@ -1177,9 +1331,12 @@ export class ChatPage {
               ...p,
               userMessageId: event.userMessageId,
               assistantMessageId: event.assistantMessageId,
+              paidUnaware: p.unaware === true && event.pause?.paidBalance === true,
             },
         );
         if (this.activeId() === null) this.activeId.set(event.conversationId);
+        // A página pode ter sido aberta antes de a franquia parar (#132).
+        if (event.pause) this.showPause(event.pause);
         break;
       case 'delta':
         this.pending.update((p) => p && { ...p, text: p.text + event.text });
@@ -1189,7 +1346,11 @@ export class ChatPage {
         if (fallback) this.pending.update((p) => p && { ...p, fallback });
         if (event.emptyResponse) {
           this.notice.set('O modelo não gerou resposta; o consumo foi estornado.');
+          break;
         }
+        const pending = this.pending();
+        const id = pending?.assistantMessageId;
+        if (pending?.paidUnaware && id) this.paidReplies.update((ids) => new Set([...ids, id]));
         break;
       }
       case 'error':

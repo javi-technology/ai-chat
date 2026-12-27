@@ -12,6 +12,7 @@ export class FakeChatData extends ChatData {
   readonly conversations$ = new Subject<ConversationSummary[]>();
   readonly messages$ = new Map<string, Subject<ChatMessageView[]>>();
   readonly balance$ = new Subject<number | null>();
+  readonly paidBalance$ = new Subject<number | null>();
 
   conversations = vi.fn(() => this.conversations$.asObservable());
   messages = vi.fn((id: string) => {
@@ -19,6 +20,7 @@ export class FakeChatData extends ChatData {
     return required(this.messages$.get(id)).asObservable();
   });
   balance = vi.fn(() => this.balance$.asObservable());
+  paidBalance = vi.fn(() => this.paidBalance$.asObservable());
   readonly nextExpiration$ = new Subject<NextExpiration | null>();
   nextExpiration = vi.fn(() => this.nextExpiration$.asObservable());
   readonly freeQuotaDay$ = new Subject<string | null>();

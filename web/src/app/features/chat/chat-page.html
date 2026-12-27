@@ -280,8 +280,8 @@
         [style.padding-bottom.px]="logPadding()"
       >
         <!--
-          Avisos rolam com as mensagens: não disputam altura com o log. Sem papel
-          vivo próprio: o log (aria-live) é a única região que os anuncia.
+          Avisos rolam com as mensagens: não disputam altura com o log. Este não
+          tem papel vivo próprio: quem o anuncia é o log (aria-live).
         -->
         @if (freeQuotaNotice()) {
           <p
@@ -337,6 +337,15 @@
                 class="mt-3 rounded-lg border border-border-subtle bg-surface-raised px-3 py-2 text-sm text-text-muted"
               >
                 {{ fallbackNotice(fallback) }}
+              </p>
+            }
+            <!-- Saiu do saldo pago sem a pessoa saber (#132): como o aviso acima, quem anuncia é o log. -->
+            @if (paidReplies().has(message.id)) {
+              <p
+                data-testid="paid-notice"
+                class="mt-3 rounded-lg border border-border-subtle bg-surface-raised px-3 py-2 text-sm text-text-muted"
+              >
+                {{ paidReplyNotice }}
               </p>
             }
             @if (message.status === 'interrupted') {
@@ -396,6 +405,14 @@
                   {{ fallbackNotice(fallback) }}
                 </p>
               }
+              @if (paidReplies().has(reply.assistantMessageId ?? '')) {
+                <p
+                  data-testid="paid-notice"
+                  class="mt-3 rounded-lg border border-border-subtle bg-surface-raised px-3 py-2 text-sm text-text-muted"
+                >
+                  {{ paidReplyNotice }}
+                </p>
+              }
               @if (sending() && reply.text === '') {
                 <span class="text-text-muted">Gerando e verificando a resposta…</span>
               }
@@ -422,9 +439,16 @@
           </div>
         }
 
-        @if (notice(); as message) {
-          <p data-testid="chat-notice" class="px-1 text-sm text-text-muted">{{ message }}</p>
-        }
+        <!--
+          Região viva permanente (#132): a que nasce com o texto pronto pode não
+          ser anunciada. Dentro do log, o anúncio é só dela. Vazia, desconta a
+          folga entre os itens.
+        -->
+        <div data-testid="chat-notice-region" role="status" class="empty:-mt-5">
+          @if (notice(); as message) {
+            <p data-testid="chat-notice" class="px-1 text-sm text-text-muted">{{ message }}</p>
+          }
+        </div>
         @if (imageStopNotice()) {
           <p data-testid="image-stop-notice" role="status" class="px-1 text-sm text-text-muted">
             Parando a exibição. A imagem já está sendo gerada no servidor e não dá para cancelar;
@@ -465,6 +489,22 @@
       <div
         class="pointer-events-auto flex flex-col rounded-2xl border border-border-subtle bg-surface shadow-lg focus-within:border-focus focus-within:outline-2 focus-within:outline-focus"
       >
+        <!--
+          Limite diário atingido (#132): fica no compositor, sempre à vista, e
+          explica o Enviar indisponível ou, com saldo pago, que a franquia parou. O campo segue editável. A região live
+          existe sempre: a que nasce com o texto pronto não é anunciada.
+        -->
+        <div data-testid="service-pause-region" role="status">
+          @if (dailyPause(); as current) {
+            <p
+              [id]="pauseId"
+              data-testid="service-pause"
+              class="mx-2 mt-2 rounded-lg border border-border-subtle bg-surface-raised px-3 py-2 text-sm text-text"
+            >
+              {{ servicePauseText(current) }}
+            </p>
+          }
+        </div>
         <!-- Prévia da imagem anexada (#83), com o botão de remover. -->
         @if (attachment(); as image) {
           <div data-testid="attachment-preview" class="relative mx-3.5 mt-3 self-start">
@@ -643,7 +683,10 @@
               [attr.aria-label]="imageToggleLabel()"
               [title]="imageToggleLabel()"
               [attr.aria-pressed]="imageMode()"
-              [attr.aria-disabled]="imageBlock() !== null && !imageMode() ? 'true' : null"
+              [attr.aria-disabled]="
+                (imageBlock() !== null || pause() !== null) && !imageMode() ? 'true' : null
+              "
+              [attr.aria-describedby]="pause() ? pauseId : null"
               (click)="toggleImageMode()"
             >
               <svg
@@ -742,8 +785,10 @@
             }
             <button
               type="submit"
-              class="rounded-lg bg-primary px-4 py-1.5 text-sm font-medium text-on-primary hover:bg-primary-hover disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:bg-primary"
-              [disabled]="!canSend()"
+              class="rounded-lg bg-primary px-4 py-1.5 text-sm font-medium text-on-primary hover:bg-primary-hover disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:bg-primary aria-disabled:cursor-not-allowed aria-disabled:opacity-50 aria-disabled:hover:bg-primary"
+              [disabled]="pause() === null && !canSend()"
+              [attr.aria-disabled]="pause() ? 'true' : null"
+              [attr.aria-describedby]="pause() ? pauseId : null"
             >
               Enviar
             </button>
@@ -754,6 +799,8 @@
       <p data-testid="image-announcer" class="sr-only" aria-live="polite">
         {{ imageAnnouncement() }}
       </p>
+      <!-- Tentativa de envio durante a pausa (#132): repete o motivo para o leitor de tela. -->
+      <p data-testid="pause-announcer" class="sr-only" role="status">{{ pauseAnnouncement() }}</p>
       <p id="draft-hint" class="pointer-events-auto px-1 text-xs text-text-muted">
         Enter para enviar · Shift+Enter para quebrar linha
       </p>

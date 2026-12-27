@@ -136,6 +136,15 @@ export function availableMicropoints(
   return wallet ? summarizeBalance(wallet, nowMs).availableMicropoints : null;
 }
 
+/**
+ * Saldo pago livre (#132): o que uma conta Free pode usar com a franquia
+ * grátis parada pelo limite diário. A mesma regra do `GET /catalog`.
+ */
+export function paidMicropoints(data: Data | undefined, nowMs: number = Date.now()): number | null {
+  const wallet = walletOf(data);
+  return wallet ? summarizeBalance(wallet, nowMs, { freePaused: true }).availableMicropoints : null;
+}
+
 /** Próxima expiração de pacote mensal (#91): pontos que vencem e quando. */
 export interface NextExpiration {
   micropoints: number;
@@ -168,6 +177,8 @@ export abstract class ChatData {
   abstract messages(conversationId: string): Observable<ChatMessageView[]>;
   /** Saldo livre em micropontos; `null` sem dado. */
   abstract balance(uid: string): Observable<number | null>;
+  /** Saldo pago livre (#132), sem a franquia grátis do Free; `null` sem dado. */
+  abstract paidBalance(uid: string): Observable<number | null>;
   /** Próxima expiração de pacote mensal (#91); `null` sem pacote mensal vigente. */
   abstract nextExpiration(uid: string): Observable<NextExpiration | null>;
   /** Dia da cota do Free do assinante que zerou (bloco 2); `null` sem cota. */

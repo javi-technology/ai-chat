@@ -17,6 +17,8 @@ export const insufficientBalanceErrorSchema = apiErrorSchema.extend({
   code: z.literal('INSUFFICIENT_BALANCE'),
   alternativeModels: z.array(z.string().min(1)),
   topupAvailable: z.boolean(),
+  /** Só o saldo pago contava: a franquia do Free está parada (#132). */
+  paidOnly: z.literal(true).optional(),
 });
 
 export type InsufficientBalanceError = z.infer<typeof insufficientBalanceErrorSchema>;

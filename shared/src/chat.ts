@@ -3,6 +3,7 @@ import { planIdSchema } from './account';
 import { balanceSummarySchema } from './balance';
 import { brandSchema, type Brand } from './catalog-keys';
 import { generatedImageEventSchema, imageGenerationSchema } from './image-generation';
+import { servicePauseSchema } from './service-pause';
 
 /**
  * Tamanho máximo de uma mensagem, em caracteres (~33 mil tokens pela
@@ -198,6 +199,12 @@ export const catalogResponseSchema = z.object({
   balance: balanceSummarySchema,
   /** Geração de imagem (#126), em todos os planos; `null` com o modelo indisponível. */
   imageGeneration: imageGenerationSchema.nullable(),
+  /**
+   * Pausa pelo limite diário (#132); `null` sem pausa. Com `paidBalance`, é só
+   * um aviso: o envio segue com o saldo pago. O padrão cobre a web nova
+   * falando com a API anterior durante o deploy.
+   */
+  pause: servicePauseSchema.nullable().default(null),
 });
 
 export type CatalogResponse = z.infer<typeof catalogResponseSchema>;
@@ -210,6 +217,8 @@ export const streamEventSchema = z.discriminatedUnion('type', [
     conversationId: z.string().min(1),
     userMessageId: z.string().min(1),
     assistantMessageId: z.string().min(1),
+    /** Franquia do Free parada (#132): esta mensagem sai do saldo pago. */
+    pause: servicePauseSchema.optional(),
   }),
   z.object({ type: z.literal('delta'), text: z.string() }),
   /**

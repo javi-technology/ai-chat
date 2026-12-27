@@ -15,12 +15,16 @@ import {
   HttpError,
   imageGenerationTimeoutError,
   imageNotGeneratedError,
+  freeImagePausedError,
   insufficientImageBalanceError,
   imageGenerationUnavailableError,
   invalidRequestError,
 } from '../errors';
 import { imageGenerationBody, requestImage, type ImageResult } from '../openrouter/images';
 import { inspectInput, type SafetyDeps } from '../safety/guard';
+import { recordSpend } from '../spend/counter';
+import { safetyDay } from '../safety/day';
+import { requireServiceOpen } from './service-gate';
 import { generatedImagePath, type ImageStore } from '../storage/image-store';
 import { ensureAllowance } from './allowance';
 import { requireOwnConversation, type MessageSlots } from './conversations';
@@ -67,6 +71,8 @@ function parseBody(body: unknown) {
 interface Generation {
   result: ImageResult | null;
   error: HttpError | null;
+  /** Passou do prazo: o provedor pode ter concluído e cobrado (#132). */
+  timedOut?: boolean;
 }
 
 async function callOpenRouter(
@@ -89,7 +95,7 @@ async function callOpenRouter(
   } catch (error) {
     if (timeout.signal.aborted) {
       logger.warn('chat.image_timeout', { requestId });
-      return { result: null, error: imageGenerationTimeoutError() };
+      return { result: null, error: imageGenerationTimeoutError(), timedOut: true };
     }
     if (error instanceof HttpError) {
       // Moderação do provedor (403) é imagem não gerada: estorno e a mesma recusa.
@@ -112,12 +118,19 @@ async function callOpenRouter(
  * Fecha o custo do caminho pago, como no texto: com `usage`, acerta (com
  * estorno integral quando a imagem não foi entregue); sem ele, com a geração,
  * fica `pending_cost` para a reconciliação (também com o estorno marcado);
- * sem nada, libera. A OpenRouter não cobra geração cancelada ou que falhou.
+ * sem nada, libera. A OpenRouter não cobra geração cancelada ou que falhou; na
+ * resposta sem custo e na que passou do prazo, o custo é desconhecido e o pior
+ * caso fica no gasto global do dia (#132).
  */
 async function closeImageCost(
   db: Firestore,
   key: { uid: string; requestId: string },
-  { result, model, delivered }: { result: ImageResult | null; model: string; delivered: boolean },
+  {
+    result,
+    model,
+    delivered,
+    timedOut,
+  }: { result: ImageResult | null; model: string; delivered: boolean; timedOut: boolean },
   now: Date,
 ): Promise<void> {
   if (result?.usage) {
@@ -149,7 +162,30 @@ async function closeImageCost(
   }
   // Imagem entregue sem custo nem geração: a OpenRouter cobrou e não há como reconciliar.
   if (delivered) logger.warn('chat.released_without_generation', { requestId: key.requestId });
-  await releaseReservation(db, { ...key, now });
+  await releaseReservation(db, { ...key, unknownCost: result !== null || timedOut, now });
+}
+
+/**
+ * A imagem grátis do dia não tem reserva: soma direto ao gasto global (#132) o
+ * custo real ou, com resposta sem custo e no prazo estourado, o pior caso. A
+ * imagem já foi entregue ou devolvida: falhar aqui só registra no log.
+ */
+async function recordFreeImageSpend(
+  db: Firestore,
+  requestId: string,
+  at: Date,
+  {
+    result,
+    timedOut,
+    worstCaseNanoUsd,
+  }: { result: ImageResult | null; timedOut: boolean; worstCaseNanoUsd: number },
+): Promise<void> {
+  if (result === null && !timedOut) return;
+  try {
+    await recordSpend(db, at, result?.usage?.costNanoUsd ?? worstCaseNanoUsd);
+  } catch (error) {
+    logger.error('spend.free_image_not_recorded', { requestId, ...errorLogFields(error) });
+  }
 }
 
 /**
@@ -195,8 +231,16 @@ export function generateImage(deps: GenerateImageDeps): RequestHandler {
     if (conversationId !== null) await requireOwnConversation(db, uid, conversationId);
 
     const { planId, source } = await readPlanAssignment(db, uid);
-    const plan = await readPlan(db, planId);
     const at = now();
+    const plan = await readPlan(db, planId);
+    // Limite global de gasto do dia (#132): antes de franquia, cota e classificador.
+    const { paidOnly, pause } = await requireServiceOpen(db, { uid, planId, plan, now: at });
+    // A tela aberta antes da pausa ainda anuncia a grátis do dia: recusa, para
+    // não cobrar o saldo pago em silêncio. Sem o campo, vale o estado do dia.
+    if (pause !== null) {
+      const announced = body.announcedFree ?? (await dailyFreeState(db, uid, at)) === 'available';
+      if (announced) throw freeImagePausedError(pause, safetyDay(at).secondsUntilReset);
+    }
     await ensureAllowance(db, uid, planId, plan, at, source);
     const model = await readImageModel(db, imageModelId);
     const freePlan = planId === 'free';
@@ -216,6 +260,10 @@ export function generateImage(deps: GenerateImageDeps): RequestHandler {
     if (input === 'aborted' || clientGone()) return;
 
     const key = { uid, requestId: body.requestId };
+    const worstCaseNanoUsd = imageGenerationNanoUsd({
+      promptTokens: promptTokens(body.prompt),
+      model: imagePrice(model),
+    });
     const request = {
       uid,
       conversationId,
@@ -224,7 +272,8 @@ export function generateImage(deps: GenerateImageDeps): RequestHandler {
       modelId: model.id,
       planId,
     };
-    let dailyFree = freePlan && (await dailyFreeState(db, uid, now())) === 'available';
+    // No nível 1 (#132), a grátis do dia fica guardada e a imagem sai do saldo pago.
+    let dailyFree = freePlan && !paidOnly && (await dailyFreeState(db, uid, now())) === 'available';
     let slots: MessageSlots | null = null;
     if (dailyFree) {
       try {
@@ -239,17 +288,15 @@ export function generateImage(deps: GenerateImageDeps): RequestHandler {
         await reserve(db, {
           ...key,
           planId,
-          worstCaseNanoUsd: imageGenerationNanoUsd({
-            promptTokens: promptTokens(body.prompt),
-            model: imagePrice(model),
-          }),
+          worstCaseNanoUsd,
+          paidOnly,
           alternatives: [],
           topupAvailable: billingEnabled(),
           now: now(),
         });
       } catch (error) {
         if (error instanceof HttpError && error.code === 'INSUFFICIENT_BALANCE') {
-          throw insufficientImageBalanceError(billingEnabled());
+          throw insufficientImageBalanceError(billingEnabled(), paidOnly);
         }
         throw error;
       }
@@ -289,6 +336,7 @@ export function generateImage(deps: GenerateImageDeps): RequestHandler {
       conversationId: slots.conversationId,
       userMessageId: slots.userMessageId,
       assistantMessageId: slots.assistantMessageId,
+      ...(pause ? { pause } : {}),
     });
 
     // Mantém a conexão viva durante a geração; para quando o cliente sai ou a resposta termina.
@@ -299,7 +347,11 @@ export function generateImage(deps: GenerateImageDeps): RequestHandler {
       clearInterval(heartbeat);
     });
     try {
-      const { result, error } = await callOpenRouter(
+      const {
+        result,
+        error,
+        timedOut = false,
+      } = await callOpenRouter(
         deps,
         imageGenerationBody({ model: model.openrouterId, prompt: body.prompt }),
         body.requestId,
@@ -353,8 +405,16 @@ export function generateImage(deps: GenerateImageDeps): RequestHandler {
       }
       // Dinheiro: o caminho pago acerta (ou estorna); a grátis do dia fica com o produto.
       if (!dailyFree) {
-        await closeImageCost(db, key, { result, model: model.openrouterId, delivered }, now());
-      } else if (delivered) {
+        await closeImageCost(
+          db,
+          key,
+          { result, model: model.openrouterId, delivered, timedOut },
+          now(),
+        );
+      } else {
+        await recordFreeImageSpend(db, body.requestId, at, { result, timedOut, worstCaseNanoUsd });
+      }
+      if (dailyFree && delivered) {
         logger.info('chat.free_image_absorbed', {
           requestId: body.requestId,
           costNanoUsd: result?.usage?.costNanoUsd ?? null,

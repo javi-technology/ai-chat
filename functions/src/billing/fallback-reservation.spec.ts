@@ -1,7 +1,7 @@
 import { testDb, seedConversionRate, testUid } from '../testing/firestore';
-import { creditTopUp, readWallet } from './credits';
+import { creditAllowance, creditTopUp, readWallet } from './credits';
 import { markPendingCost, reconcileReservations } from './reconciliation';
-import { reserve, type ReservationFallback } from './reservation';
+import { reserve, worstCaseSpendNanoUsd, type ReservationFallback } from './reservation';
 import { settle } from './settlement';
 
 const db = testDb();
@@ -161,5 +161,37 @@ describe('reserva com modelos reserva (#131)', () => {
       absorbedNanoUsd: 250,
       planId: 'plus',
     });
+  });
+});
+
+describe('modelos reserva com o limite diário (#132)', () => {
+  it('só com o saldo pago, a franquia do dia não sustenta a alternativa mais cara', async () => {
+    const uid = testUid();
+    await creditAllowance(db, {
+      uid,
+      periodId: '2026-12-02',
+      allowanceNanoUsd: 1_000,
+      now: NOW,
+    });
+    await creditTopUp(db, { uid, eventId: 'evt', micropoints: 700 });
+    const reservation = await reserve(db, {
+      uid,
+      requestId: 'req-1',
+      worstCaseNanoUsd: 600,
+      fallbacks: [fallback('cara', 701), fallback('barata', 700)],
+      paidOnly: true,
+      planId: 'free',
+      alternatives: [],
+      now: NOW,
+    });
+
+    expect(names(reservation.fallbacks)).toEqual(['vendor/barata']);
+    expect(reservation).toMatchObject({ heldMicropoints: 700, paidOnly: true });
+  });
+
+  it('o pior caso do gasto do dia usa a maior parte absorvida entre os modelos', async () => {
+    const { reservation } = await reserveWith(1_000, [fallback('a', 900, 250)]);
+
+    expect(worstCaseSpendNanoUsd(reservation)).toBe(900 + 250);
   });
 });

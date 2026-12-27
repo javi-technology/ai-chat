@@ -66,6 +66,28 @@ describe('chatErrorMessage', () => {
     );
   });
 
+  it.each([
+    [{ alternativeModels: ['m0'] }, ' Escolha um modelo mais barato: Modelo Barato.'],
+    [{ alternativeModels: [], topupAvailable: true }, ' Faça uma recarga para continuar.'],
+    [{ alternativeModels: [], topupAvailable: false }, ''],
+  ])('com a franquia do Free parada (#132), o 402 fala do saldo pago: %j', (details, end) => {
+    const error = new ApiRequestError('INSUFFICIENT_BALANCE', 'x', 402, {
+      ...details,
+      paidOnly: true,
+    });
+    expect(chatErrorMessage(error, names)).toBe(`Seu saldo pago não cobre esta mensagem.${end}`);
+  });
+
+  it('com a franquia do Free parada (#132), o 402 da imagem usa a mensagem da API', () => {
+    const message = 'Seu saldo pago não cobre esta imagem. Recarregue para gerar.';
+    const error = new ApiRequestError('INSUFFICIENT_BALANCE', message, 402, {
+      alternativeModels: [],
+      topupAvailable: true,
+      paidOnly: true,
+    });
+    expect(imageErrorMessage(error, names)).toBe(`${message} Nada foi cobrado.`);
+  });
+
   it('usa a mensagem da API nos 4xx (ex.: RATE_LIMITED)', () => {
     const error = new ApiRequestError('RATE_LIMITED', 'Muitas tentativas em pouco tempo.', 429);
     expect(chatErrorMessage(error, names)).toBe('Muitas tentativas em pouco tempo.');

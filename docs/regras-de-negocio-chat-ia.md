@@ -192,7 +192,7 @@ Procedimento e configuração em [`operacao-saldo-openrouter.md`](operacao-saldo
   - **Decisão (#134, Vinicius, plano e franquia):** o preço do plano e a franquia só mudam com **30 dias de aviso** ao assinante; no **plano anual, só na renovação**.
   - **Pendente (revisão jurídica, #12, não decidido):** o prazo de 30 dias e a forma do aviso ainda passam pela revisão jurídica. O aviso ao assinante ainda não está implementado: fica na #140, fora da #134.
 - [x] Limite de gasto diário global, como freio de emergência.
-  - **Decisão (#132, em desenvolvimento):** dois níveis por dia. Em **US$ 10** param só a franquia grátis do Free e a imagem grátis; quem usa pontos pagos continua, no texto e na imagem, inclusive uma conta do plano Free com saldo de pontos pagos. Em **US$ 30** param todos.
+  - **Decisão (#132):** dois níveis por dia de Brasília. Em US$ 10 para só o uso grátis do Free, a franquia do dia e a imagem grátis; a conta Free com saldo pago segue, cobrada só dele. Em US$ 30 param todos. O texto e a imagem dos planos pagos continuam até o nível 2. Avisos em 50%, 80% e 100%, valores em `config/spendLimits`. Mensagens em andamento terminam, então o gasto pode passar um pouco do limite. Ver [limite diário de gasto](limite-diario-de-gasto.md).
   - **Decisão (#133, chave):** limite de **US$ 40 por dia** na chave principal da OpenRouter, como última barreira. Só depois do merge e do deploy do PR #129, que separa o limite de gasto da moderação.
 
 ## 9. Jurídico

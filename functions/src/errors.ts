@@ -5,6 +5,7 @@ import {
   type ApiError,
   type InsufficientBalanceError,
   type MessageAlreadySentError,
+  type ServicePause,
 } from '@ai-chat/shared';
 import { refusalMessage, type BlockCategory } from './safety/policy';
 
@@ -27,12 +28,14 @@ export class HttpError extends Error {
 }
 
 export function insufficientBalanceError(
-  alternatives: Pick<InsufficientBalanceError, 'alternativeModels' | 'topupAvailable'>,
+  alternatives: Pick<InsufficientBalanceError, 'alternativeModels' | 'topupAvailable' | 'paidOnly'>,
 ): HttpError {
   return new HttpError(
     402,
     'INSUFFICIENT_BALANCE',
-    'Saldo insuficiente para esta mensagem. Escolha um modelo mais barato.',
+    alternatives.paidOnly
+      ? 'Seu saldo pago não cobre esta mensagem.'
+      : 'Saldo insuficiente para esta mensagem. Escolha um modelo mais barato.',
     alternatives,
   );
 }
@@ -278,6 +281,23 @@ export function serviceUnavailableError(): HttpError {
   );
 }
 
+const PAUSE_MESSAGES: Record<ServicePause['scope'], string> = {
+  free: 'O uso grátis do plano Free atingiu o limite de hoje e volta à meia-noite (horário de Brasília).',
+  all: 'O javi-chat atingiu o limite de uso de hoje e volta a funcionar à meia-noite (horário de Brasília).',
+};
+
+/**
+ * Limite global de gasto diário atingido (#132). `429`, como o limite diário da
+ * verificação de segurança: a mensagem chega ao usuário e o `Retry-After` diz
+ * quando volta. O valor gasto não sai daqui.
+ */
+export function servicePausedError(pause: ServicePause, retryAfterSeconds: number): HttpError {
+  return new HttpError(429, 'SERVICE_PAUSED', PAUSE_MESSAGES[pause.scope], {
+    ...pause,
+    retryAfterSeconds,
+  });
+}
+
 /**
  * Orçamento em voo da conta da OpenRouter cheio (#131): passageiro, some
  * quando as respostas em andamento terminam. Não é falta de crédito.
@@ -287,6 +307,20 @@ export function serviceBusyError(): HttpError {
     503,
     'SERVICE_BUSY',
     'Há muitos pedidos ao mesmo tempo agora. Espere alguns segundos e tente de novo.',
+  );
+}
+
+/**
+ * Imagem que a tela anunciou como grátis, com a grátis do Free parada (#132):
+ * recusa em vez de cobrar o saldo pago. A pausa leva `paidBalance`, porque o
+ * envio pago segue.
+ */
+export function freeImagePausedError(pause: ServicePause, retryAfterSeconds: number): HttpError {
+  return new HttpError(
+    429,
+    'SERVICE_PAUSED',
+    'A imagem grátis do plano Free atingiu o limite de hoje e volta à meia-noite (horário de Brasília). Nada foi cobrado.',
+    { ...pause, retryAfterSeconds },
   );
 }
 
@@ -471,12 +505,17 @@ export function imageLimitPerConversationError(): HttpError {
 }
 
 /** Saldo livre não cobre a reserva de pior caso da imagem (#126); nada foi cobrado. */
-export function insufficientImageBalanceError(topupAvailable: boolean): HttpError {
+export function insufficientImageBalanceError(
+  topupAvailable: boolean,
+  paidOnly: boolean,
+): HttpError {
   return new HttpError(
     402,
     'INSUFFICIENT_BALANCE',
-    'Saldo insuficiente para gerar uma imagem. Recarregue para gerar.',
-    { alternativeModels: [], topupAvailable },
+    paidOnly
+      ? 'Seu saldo pago não cobre esta imagem. Recarregue para gerar.'
+      : 'Saldo insuficiente para gerar uma imagem. Recarregue para gerar.',
+    { alternativeModels: [], topupAvailable, ...(paidOnly ? { paidOnly } : {}) },
   );
 }
 

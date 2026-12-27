@@ -27,6 +27,11 @@ export const MAX_GENERATED_IMAGE_BYTES = 4 * 1024 * 1024;
 export const generateImageRequestSchema = z.strictObject({
   requestId: z.uuid(),
   prompt: z.string().trim().min(1).max(MAX_IMAGE_PROMPT_CHARS),
+  /**
+   * A tela anunciou esta imagem como a grátis do dia (#132). Com a grátis
+   * parada pelo limite diário, a API recusa em vez de cobrar o saldo pago.
+   */
+  announcedFree: z.boolean().optional(),
 });
 
 export type GenerateImageRequest = z.infer<typeof generateImageRequestSchema>;
@@ -40,7 +45,8 @@ export const imageGenerationSchema = z.object({
   /**
    * Imagem grátis do dia, só no Free (decisão do dono): `available` ainda não
    * usada hoje (renova à meia-noite de São Paulo, com a franquia diária),
-   * `used` já usada. `null` nos planos pagos, que pagam toda imagem.
+   * `used` já usada. `null` nos planos pagos, que pagam toda imagem, e
+   * no Free com ela parada pelo limite diário (#132).
    */
   dailyFree: z.enum(['available', 'used']).nullable(),
   /** No Free, cada conversa gera uma imagem só (decisão do dono). */
