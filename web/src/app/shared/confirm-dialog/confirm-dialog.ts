@@ -34,6 +34,8 @@ export class ConfirmDialog {
   readonly cancelLabel = input('Cancelar');
   /** Ação em andamento: trava os botões e o Escape. */
   readonly busy = input(false);
+  /** Cor do botão de confirmar: perigo (padrão) ou a primária, para ação que não destrói. */
+  readonly tone = input<'danger' | 'primary'>('danger');
   readonly confirmed = output();
   readonly cancelled = output();
 

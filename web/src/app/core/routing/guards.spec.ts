@@ -10,11 +10,12 @@ import type { Auth, User } from 'firebase/auth';
 import { AuthGateway } from '../auth/auth-gateway';
 import { FirebaseAuthGateway, type FirebaseAuthSdk } from '../auth/firebase-auth-gateway';
 import { FakeAuthGateway, VERIFIED_USER } from '../../../testing/fake-auth-gateway';
-import { guestGuard, signedInGuard, verifiedGuard } from './guards';
+import { adminGuard, guestGuard, signedInGuard, verifiedGuard } from './guards';
 
-function setup(user: typeof VERIFIED_USER | null) {
+function setup(user: typeof VERIFIED_USER | null, role: 'admin' | 'support' | null = null) {
   const auth = new FakeAuthGateway();
   auth.state.set(user);
+  auth.staffRole.mockResolvedValue(role);
   TestBed.configureTestingModule({
     providers: [provideRouter([]), { provide: AuthGateway, useValue: auth }],
   });
@@ -126,5 +127,50 @@ describe('guardas depois de um boot sem sessão', () => {
     signIn(true);
 
     expect(url(await run(guestGuard))).toBe('/');
+  });
+});
+
+describe('adminGuard (#136)', () => {
+  it('manda para o login sem sessão', async () => {
+    const { run, url } = setup(null);
+
+    expect(url(await run(adminGuard))).toBe('/login');
+  });
+
+  it('exige e-mail verificado', async () => {
+    const { run, url } = setup({ ...VERIFIED_USER, emailVerified: false }, 'admin');
+
+    expect(url(await run(adminGuard))).toBe('/verify-email');
+  });
+
+  it.each([null, 'support'] as const)('manda o papel %s para o início', async (role) => {
+    const { run, url } = setup(VERIFIED_USER, role);
+
+    expect(url(await run(adminGuard))).toBe('/');
+  });
+
+  it('libera o admin', async () => {
+    const { run, url } = setup(VERIFIED_USER, 'admin');
+
+    expect(url(await run(adminGuard))).toBe(true);
+  });
+
+  it('falha ao ler o papel manda para o início', async () => {
+    const { run, url } = setup(VERIFIED_USER, 'admin');
+    const auth = TestBed.inject(AuthGateway) as unknown as FakeAuthGateway;
+    auth.staffRole.mockRejectedValue(new Error('sem rede'));
+
+    expect(url(await run(adminGuard))).toBe('/');
+  });
+
+  it('troca de conta enquanto lê o papel manda para o início', async () => {
+    const { run, url } = setup(VERIFIED_USER, 'admin');
+    const auth = TestBed.inject(AuthGateway) as unknown as FakeAuthGateway;
+    auth.staffRole.mockImplementation(() => {
+      auth.state.set({ ...VERIFIED_USER, uid: 'bia' });
+      return Promise.resolve('admin');
+    });
+
+    expect(url(await run(adminGuard))).toBe('/');
   });
 });

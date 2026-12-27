@@ -1,5 +1,5 @@
 import type { Routes } from '@angular/router';
-import { guestGuard, signedInGuard, verifiedGuard } from './core/routing/guards';
+import { adminGuard, guestGuard, signedInGuard, verifiedGuard } from './core/routing/guards';
 
 export const routes: Routes = [
   {
@@ -19,6 +19,13 @@ export const routes: Routes = [
     loadComponent: () => import('./features/plans/plans-page').then((m) => m.PlansPage),
     canActivate: [verifiedGuard],
     title: 'Planos e pagamento · javi-chat',
+  },
+  {
+    path: 'admin/relatorio-mensal',
+    loadComponent: () =>
+      import('./features/admin/monthly-report-page').then((m) => m.MonthlyReportPage),
+    canActivate: [adminGuard],
+    title: 'Relatório mensal · javi-chat',
   },
   {
     path: 'complete-signup',

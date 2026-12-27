@@ -21,6 +21,8 @@ const LONG_EMAIL = 'maria.aparecida.dos.santos.oliveira.pereira@empresa-exemplo.
 
 interface Options {
   user?: SessionUser | null | undefined;
+  /** Papel da equipe (#136). */
+  role?: 'admin' | null;
   /** Promessa do status da cobrança; ligada por padrão. */
   billing?: Promise<{ enabled: boolean }>;
 }
@@ -28,6 +30,7 @@ interface Options {
 async function render(email: string, options: Options = {}) {
   const auth = new FakeAuthGateway();
   auth.state.set('user' in options ? options.user : { ...VERIFIED_USER, email });
+  auth.staffRole.mockResolvedValue(options.role ?? null);
   const billing = options.billing ?? Promise.resolve({ enabled: true });
   TestBed.configureTestingModule({
     providers: [
@@ -133,6 +136,16 @@ describe.each(VIEWPORTS)('conta em $width px', (viewport) => {
       'botão Cancelar': buttonByText(dialog, 'Cancelar'),
       'botão de confirmar': buttonByText(dialog, 'Excluir definitivamente'),
     });
+  });
+
+  it.each(THEMES)('admin: o cartão Administração cabe, no tema %s (#136)', async (theme) => {
+    await useTheme(theme);
+    const { root } = await render('ana@example.com', { role: 'admin' });
+    const link = linkByText(root, 'Relatório mensal');
+
+    expectNoHorizontalOverflow({ tela: query(root, 'main') });
+    expectInsideViewport({ ...actions(root), 'Relatório mensal': link });
+    expectTouchTargets({ 'Relatório mensal': link });
   });
 
   it('links e botões de ação com alvo de toque de 44 px', async () => {

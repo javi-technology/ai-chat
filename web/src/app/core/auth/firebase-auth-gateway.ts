@@ -18,7 +18,7 @@ import {
   type ConfirmationResult,
   type User,
 } from 'firebase/auth';
-import { AuthGateway, type SessionUser, type SignInProvider } from './auth-gateway';
+import { AuthGateway, type SessionUser, type SignInProvider, type StaffRole } from './auth-gateway';
 
 /** Funções do SDK usadas pelo gateway; injetadas para os testes sem rede. */
 export interface FirebaseAuthSdk {
@@ -154,6 +154,13 @@ export class FirebaseAuthGateway extends AuthGateway {
 
   async idToken(): Promise<string> {
     return this.requireUser().getIdToken();
+  }
+
+  async staffRole(): Promise<StaffRole | null> {
+    const user = this.auth.currentUser;
+    if (!user) return null;
+    const role = (await user.getIdTokenResult()).claims['javiChatRole'];
+    return role === 'admin' || role === 'support' ? role : null;
   }
 
   private requireUser(): User {

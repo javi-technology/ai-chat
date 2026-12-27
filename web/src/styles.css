@@ -19,6 +19,8 @@
   --color-danger-soft: #fef2f2;
   --color-on-danger: #ffffff;
   --color-success: #15803d;
+  --color-warning: #92400e;
+  --color-warning-soft: #fffbeb;
   --color-backdrop: rgb(0 0 0 / 0.5);
 }
 
@@ -40,6 +42,8 @@
     --color-danger-soft: #2a1215;
     --color-on-danger: #450a0a;
     --color-success: #86efac;
+    --color-warning: #fcd34d;
+    --color-warning-soft: #2a2110;
     --color-backdrop: rgb(0 0 0 / 0.7);
   }
 }

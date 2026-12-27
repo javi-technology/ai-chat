@@ -10,6 +10,7 @@ import { ConfirmDialog } from './confirm-dialog';
       title="Excluir conta?"
       confirmLabel="Excluir definitivamente"
       [busy]="busy()"
+      [tone]="tone()"
       (confirmed)="confirmed = confirmed + 1"
       (cancelled)="cancelled = cancelled + 1"
     >
@@ -19,6 +20,7 @@ import { ConfirmDialog } from './confirm-dialog';
 })
 class Host {
   readonly busy = signal(false);
+  readonly tone = signal<'danger' | 'primary'>('danger');
   confirmed = 0;
   cancelled = 0;
 }
@@ -97,6 +99,7 @@ describe('ConfirmDialog', () => {
         title="Apagar?"
         confirmLabel="Apagar de vez"
         [busy]="busy()"
+        [tone]="tone()"
         (confirmed)="open.set(false)"
         (cancelled)="open.set(false)"
       >
@@ -108,6 +111,7 @@ describe('ConfirmDialog', () => {
 class OpenerHost {
   readonly open = signal(false);
   readonly busy = signal(false);
+  readonly tone = signal<'danger' | 'primary'>('danger');
 }
 
 async function renderOpened() {
@@ -183,5 +187,16 @@ describe('ConfirmDialog (foco e teclado)', () => {
 
     expect(root.querySelector('[role="dialog"]')).toBeNull();
     expect(document.activeElement).toBe(opener);
+  });
+  it('usa a cor de perigo por padrão e a primária quando pedido (#136)', async () => {
+    const { root, button, fixture } = await render();
+    expect(button('Excluir definitivamente').className).toContain('bg-danger');
+
+    fixture.componentInstance.tone.set('primary');
+    await fixture.whenStable();
+
+    const confirm = query(root, '[data-testid="confirm-dialog-confirm"]');
+    expect(confirm.className).toContain('bg-primary');
+    expect(confirm.className).not.toContain('bg-danger');
   });
 });

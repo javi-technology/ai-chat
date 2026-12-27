@@ -183,4 +183,31 @@ describe('FirebaseAuthGateway', () => {
 
     await expect(gateway.confirmPhoneCode('123456')).rejects.toThrow();
   });
+
+  it('lê o papel da equipe do claim javiChatRole (#136)', async () => {
+    const { gateway, emit } = setup();
+    const getIdTokenResult = vi.fn(() => Promise.resolve({ claims: { javiChatRole: 'admin' } }));
+    emit(fakeUser({ getIdTokenResult } as unknown as Partial<User>));
+
+    expect(await gateway.staffRole()).toBe('admin');
+  });
+
+  it('claim ausente ou desconhecido não é papel da equipe (#136)', async () => {
+    for (const claims of [{}, { javiChatRole: 'owner' }, { javiChatRole: 1 }]) {
+      const { gateway, emit } = setup();
+      emit(
+        fakeUser({
+          getIdTokenResult: vi.fn(() => Promise.resolve({ claims })),
+        } as unknown as Partial<User>),
+      );
+
+      expect(await gateway.staffRole()).toBeNull();
+    }
+  });
+
+  it('sem sessão não há papel (#136)', async () => {
+    const { gateway } = setup();
+
+    expect(await gateway.staffRole()).toBeNull();
+  });
 });

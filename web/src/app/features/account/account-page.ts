@@ -76,7 +76,31 @@ export class AccountPage {
     return user ? PROVIDER_LABELS[user.signInProvider] : null;
   });
 
+  /** Só o admin vê o atalho do relatório mensal (#136); a rota e a API conferem de novo. */
+  protected readonly isAdmin = signal(false);
+  /**
+   * Sobe a cada troca de sessão: só a resposta do pedido mais recente vale. O
+   * uid não basta, porque na troca A → B → A ele volta a ser o de A.
+   */
+  private roleRequest = 0;
+
   constructor() {
+    // Papel do token da sessão atual; ao trocar de usuário, o atalho some até
+    // o papel do novo chegar.
+    effect(() => {
+      const uid = this.user()?.uid ?? null;
+      untracked(() => {
+        const request = ++this.roleRequest;
+        this.isAdmin.set(false);
+        if (uid === null) return;
+        void this.auth
+          .staffRole()
+          .then((role) => {
+            if (request === this.roleRequest) this.isAdmin.set(role === 'admin');
+          })
+          .catch(() => undefined);
+      });
+    });
     this.billingOwner = this.user()?.uid;
     this.loadBilling();
     // A página segue o usuário atual (#115): trocou de conta, volta a pending

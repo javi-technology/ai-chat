@@ -127,12 +127,36 @@ O limite da chave esgotado segue os mesmos caminhos:
 
 Os [limites diários do nosso sistema](limite-diario-de-gasto.md) (#132) recusam o
 envio com `429 SERVICE_PAUSED`, antes de reservar ou cobrar, e avisam a equipe pelo
-log `spend.limit_alert`. Os dois renovam à meia-noite de Brasília:
+log `spend.limit_alert` (`day`, `level` e `thresholdPercent`; 50% e 80% como aviso,
+100% como erro). Os valores ficam em `config/spendLimits` (`level1Usd`,
+`level2Usd`, `alertPercents`), opcional e sem deploy; ausente ou inválido, valem os
+padrões do código, e o inválido gera o log `spend.config_default`. Os dois níveis
+renovam à meia-noite de Brasília:
 
 - **Nível 1, US$ 10:** param só a franquia grátis do Free e a imagem grátis.
   Quem usa pontos pagos continua no texto e na imagem até o nível 2, inclusive
   uma conta do plano Free com saldo de pontos pagos.
 - **Nível 2, US$ 30:** param todos.
+
+Os limites do nosso sistema **não substituem** o limite da chave na OpenRouter, e o
+tratamento do `limit_source` da #129 precisa continuar reconhecido. A lista fica em
+`functions/src/openrouter/error-vocabulary.ts`; a decisão, em `upstreamError`
+(`functions/src/openrouter/chat.ts`), a mesma no texto e na imagem. Valor de
+`limit_source` fora da lista vira `other`. O que o código faz hoje:
+
+| Status | `limit_source` | Resposta | Log |
+| --- | --- | --- | --- |
+| `402` | `openrouter_in_flight_budget` | `SERVICE_BUSY` | `openrouter.in_flight_budget` |
+| `402` ou `403` | `openrouter_key_limit`, `openrouter_workspace_budget` ou `openrouter_guardrail_budget` | `SERVICE_UNAVAILABLE` | `openrouter.spend_limit_reached` |
+| `403` | qualquer outro: ausente, `openrouter_credits`, `openrouter_in_flight_budget` ou desconhecido | `422 CONTENT_BLOCKED` no texto; na imagem, `IMAGE_NOT_GENERATED` | nenhum próprio |
+| `402` | qualquer outro: ausente, `openrouter_credits` ou desconhecido | `SERVICE_UNAVAILABLE` | `openrouter.out_of_credits` |
+
+Só o `403` sem um `limit_source` de limite de gasto vira `CONTENT_BLOCKED`; o `402`
+nunca vira. Se a OpenRouter renomear um desses valores, ou se o tratamento for
+removido, o limite esgotado em `403` volta a aparecer para o usuário como recusa de
+conteúdo, sem log próprio, e o em `402` passa a ser registrado como saldo zerado
+(`openrouter.out_of_credits`). Ao mexer nesses arquivos, confira os valores na
+[documentação de limites][limits].
 
 Nos erros 5xx, a API manda um texto genérico e a interface escolhe o seu pelo
 `code`. Na imagem, a tela acrescenta "Nada foi cobrado." às falhas anteriores ao
@@ -184,7 +208,8 @@ classificador (`OPENROUTER_SAFETY_API_KEY`). No Google Cloud, projeto
 jsonPayload.message:"openrouter.out_of_credits" OR
 jsonPayload.message:"openrouter.spend_limit_reached" OR
 jsonPayload.message:"openrouter.in_flight_budget" OR
-jsonPayload.message:"safety.classifier_http_error"
+jsonPayload.message:"safety.classifier_http_error" OR
+jsonPayload.message:"spend.limit_alert"
 ```
 
 Use `:` (contém), e não `=`: nos logs de erro a mensagem vem com texto em volta.
@@ -197,6 +222,7 @@ Depois, confira o saldo em
 | --- | --- |
 | `openrouter.out_of_credits` e saldo zerado, negativo ou baixo | passo 2 |
 | `openrouter.spend_limit_reached` | passo 3, chave principal |
+| `spend.limit_alert` com `thresholdPercent` 100 (o usuário vê `429 SERVICE_PAUSED`) | não é a OpenRouter: é o nosso limite diário; ver [limite diário de gasto](limite-diario-de-gasto.md), que diz como liberar antes da meia-noite em `config/spendLimits` |
 | `openrouter.in_flight_budget` | isolado, passa sozinho; repetido, conferir o saldo e, se estiver baixo, passo 2 |
 | `safety.classifier_http_error` com `status` `402` ou `403`, **mesmo sozinho** | conferir a chave do classificador, abaixo |
 | `safety.classifier_http_error` com outro `status` | não indica saldo: ver o status da OpenRouter e do Amazon Bedrock |
