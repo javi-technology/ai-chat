@@ -6,7 +6,6 @@ import {
 } from 'firebase-admin/firestore';
 import { REPORT_BUCKETS, type MonthlyReport, type ReportBucket } from '@ai-chat/shared';
 import { usageCostsBetween } from '../billing/ledger';
-import { pendingCostsBetween } from '../billing/reservation';
 import { addTo, bucketOfPlan, totalOf, type BucketTotals } from './bucket-totals';
 import { CLASSIFIER_COSTS, IMAGE_COSTS } from './cost-records';
 import { amountOrNull, MAX_COST_NANO_USD, ReportIssues } from './issues';
@@ -19,20 +18,11 @@ import { undatedDocs } from './undated';
 /** Menor `Timestamp` aceito como data de registro. */
 const EPOCH = Timestamp.fromMillis(0);
 
-/** Consumo do mês: o lançado no ledger e, pelo pior caso, o que aguarda o acerto. */
+/** Consumo lançado no ledger no mês; o que aguarda o acerto fica fora. */
 async function readUsage(db: Firestore, start: Date, end: Date, issues: ReportIssues) {
   const usage: BucketTotals = {};
   const absorbed: BucketTotals = {};
   const refunded: BucketTotals = {};
-  /** Linhas com consumo contado pelo pior caso. */
-  const pending = new Set<ReportBucket>();
-  // Antes do ledger: o acerto no meio da leitura repete o custo, em vez de sumir com ele.
-  for (const cost of await pendingCostsBetween(db, start, end)) {
-    const bucket = bucketOfPlan(cost.planId);
-    addTo(usage, bucket, cost.worstCaseNanoUsd);
-    pending.add(bucket);
-    issues.add('usage_cost_pending');
-  }
   for await (const cost of usageCostsBetween(db, start, end)) {
     const bucket = bucketOfPlan(cost.planId);
     if (cost.type === 'refund') {
@@ -44,7 +34,7 @@ async function readUsage(db: Firestore, start: Date, end: Date, issues: ReportIs
     addTo(usage, bucket, cost.costNanoUsd);
     addTo(absorbed, bucket, cost.absorbedNanoUsd);
   }
-  return { usage, absorbed, refunded, pending };
+  return { usage, absorbed, refunded };
 }
 
 async function readClassifier(db: Firestore, month: string, issues: ReportIssues) {
@@ -182,7 +172,7 @@ export async function buildMonthlyReport(
       refundedNanoUsd: totalOf(ledger.refunded, bucket),
       classifierNanoUsd: hasRecords ? totalOf(classifier.cost, bucket) : null,
       freeImageNanoUsd: hasRecords ? totalOf(images.freeCost, bucket) : null,
-      estimated: classifier.estimated.has(bucket) || ledger.pending.has(bucket),
+      estimated: classifier.estimated.has(bucket),
     };
   };
   const rows = REPORT_BUCKETS.map((bucket) => ({

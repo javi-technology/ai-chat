@@ -543,15 +543,13 @@ describe('GET /admin/reports/monthly/:month (#135)', () => {
     });
   });
 
-  describe('custo provisório: reserva ainda sem acerto', () => {
+  describe('reserva ainda sem acerto: sem efeito na margem', () => {
     async function reservation(status: string, change: object = {}) {
       next += 1;
       await db.doc(`reservations/u_r${String(next)}`).set({
         planId: 'plus',
         status,
         worstCaseNanoUsd: 1_000_000_000,
-        absorbedNanoUsd: 500,
-        fallbacks: [{ model: 'm', absorbedNanoUsd: 700 }],
         createdAt: Timestamp.fromDate(MID),
         ...change,
       });
@@ -563,40 +561,14 @@ describe('GET /admin/reports/monthly/:month (#135)', () => {
       await ledger('usage', 10, { planId: 'plus' });
     });
 
-    it.each(['pending_cost', 'open'])(
-      '%s conta pelo pior caso e marca plano e mês',
-      async (status) => {
-        await reservation(status);
-        const body = await report();
-        expect(rowOf(body, 'plus')).toMatchObject({
-          usageNanoUsd: 1_000_000_710,
-          marginIncomplete: true,
-        });
-        expect(rowOf(body, 'plus').marginBrlCents).toBeLessThan(0);
-        expect(body.total.marginIncomplete).toBe(true);
-        expect(rowOf(body, 'pro').marginIncomplete).toBe(false);
-        expect(body.warnings).toEqual([{ code: 'usage_cost_pending', count: 1 }]);
-      },
-    );
-
-    it('acertada, liberada ou de outro mês não conta', async () => {
-      await reservation('settled');
-      await reservation('released');
-      await reservation('pending_cost', {
-        createdAt: Timestamp.fromDate(new Date('2041-02-10T12:00:00Z')),
-      });
+    it('open e pending_cost ficam fora do custo e a margem segue completa', async () => {
+      const before = await report();
+      await reservation('pending_cost');
+      await reservation('open');
       const body = await report();
+      expect(body.rows).toEqual(before.rows);
+      expect(body.total).toEqual(before.total);
       expect(rowOf(body, 'plus')).toMatchObject({ usageNanoUsd: 10, marginIncomplete: false });
-      expect(body.warnings).toEqual([]);
-    });
-
-    it('sem pior caso legível, o consumo fica sem dado; sem plano, vai para "sem plano"', async () => {
-      await reservation('pending_cost', { worstCaseNanoUsd: 'x' });
-      await reservation('pending_cost', { planId: null });
-      const body = await report();
-      expect(rowOf(body, 'plus')).toMatchObject({ usageNanoUsd: null, marginBrlCents: null });
-      expect(rowOf(body, 'no_plan').usageNanoUsd).toBe(1_000_000_700);
-      expect(body.warnings).toEqual([{ code: 'usage_cost_pending', count: 2 }]);
     });
   });
 

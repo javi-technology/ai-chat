@@ -1,5 +1,5 @@
 import { FieldValue, Timestamp, type Firestore, type Transaction } from 'firebase-admin/firestore';
-import { planIdSchema, type PlanId } from '@ai-chat/shared';
+import type { PlanId } from '@ai-chat/shared';
 import {
   insufficientBalanceError,
   requestAlreadyProcessedError,
@@ -265,47 +265,5 @@ async function reserveInTransaction(db: Firestore, input: ReservationInput): Pro
       heldMicropoints: wallet.heldMicropoints + held,
     });
     return reservation;
-  });
-}
-
-/** Consumo ainda sem lançamento no ledger, para o relatório mensal (#135). */
-export interface PendingCost {
-  planId: PlanId | null;
-  /** Pior caso reservado, com a parte absorvida; `null` se ilegível. */
-  worstCaseNanoUsd: number | null;
-}
-
-/**
- * Reservas feitas em `[start, end)` que aguardam o acerto: em andamento ou à
- * espera da reconciliação. A consulta é só por `status` (índice automático): as
- * pendentes são poucas. Reserva sem data entra em todo período.
- */
-export async function pendingCostsBetween(
-  db: Firestore,
-  start: Date,
-  end: Date,
-): Promise<PendingCost[]> {
-  const unsettled: ReservationStatus[] = ['open', 'pending_cost'];
-  const { docs } = await db.collection('reservations').where('status', 'in', unsettled).get();
-  return docs.flatMap((doc) => {
-    const createdAt: unknown = doc.get('createdAt');
-    if (createdAt instanceof Timestamp) {
-      const ms = createdAt.toMillis();
-      if (ms < start.getTime() || ms >= end.getTime()) return [];
-    }
-    const { planId, worstCaseNanoUsd, absorbedNanoUsd, fallbacks } =
-      doc.data() as Partial<Reservation>;
-    const plan = planIdSchema.safeParse(planId);
-    const absorbed = Math.max(
-      absorbedNanoUsd ?? 0,
-      ...(Array.isArray(fallbacks) ? fallbacks.map((fallback) => fallback.absorbedNanoUsd) : []),
-    );
-    const worstCase = (worstCaseNanoUsd ?? NaN) + absorbed;
-    return [
-      {
-        planId: plan.success ? plan.data : null,
-        worstCaseNanoUsd: Number.isSafeInteger(worstCase) && worstCase >= 0 ? worstCase : null,
-      },
-    ];
   });
 }

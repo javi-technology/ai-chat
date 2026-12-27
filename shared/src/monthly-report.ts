@@ -80,9 +80,9 @@ export const reportAmountsSchema = z.object({
   /** Margem sobre a receita, em pontos-base; `null` também sem receita positiva. */
   marginBps: amountOrNoData,
   /**
-   * Falta registro de custo ou de receita: a margem fica `null` ou, só com
-   * custo contado pelo pior caso (classificador sem custo informado ou consumo
-   * aguardando o acerto), é uma estimativa. Câmbio e taxas por
+   * Falta registro de custo ou de receita: a margem fica `null` ou, só com o
+   * classificador estimado pelo pior caso, é uma estimativa. Consumo que aguarda
+   * o acerto não conta aqui. Câmbio e taxas por
    * lançar não contam aqui (ver `parameters`).
    */
   marginIncomplete: z.boolean(),
@@ -102,8 +102,6 @@ export const reportWarningCodeSchema = z.enum([
   'cost_partially_recorded',
   /** Há chamada do classificador sem custo informado, contada pelo pior caso. */
   'classifier_cost_estimated',
-  /** Há consumo aguardando o acerto, contado pelo pior caso no mês em que foi feito. */
-  'usage_cost_pending',
   /** Há lançamento de consumo sem custo: `usageNanoUsd` sem dado. */
   'usage_without_cost',
   /** Há estorno sem custo: só o `refundedNanoUsd` fica sem dado. */
