@@ -334,10 +334,17 @@ PLAN_UNAVAILABLE`/`MODEL_UNAVAILABLE`. No emulador, `npm run seed:emulator
   marca, com `409 IMAGE_INTENT_NOT_PENDING` para cartão que não é o pendente.
   A web só mostra o pendente (`toMessage`).
   Na falha da imagem depois do `start`, `failImageRequest` grava
-  `failedImageMessageId` na conversa; `retryOf` (envio ou geração) reaproveita
-  essa descrição pelo `reuse` do `appendUserMessage`, que não grava outra
-  mensagem e recusa com `409 MESSAGE_NOT_RETRYABLE` se o ponteiro mudou. Toda
-  mensagem nova apaga o ponteiro.
+  `failedImageMessageId` na conversa só se a descrição ainda é a última
+  pergunta (nunca no cancelamento antes do `start`); `retryOf` (envio ou
+  geração) reaproveita essa descrição pelo `reuse` do `appendUserMessage`, que
+  não grava outra mensagem e recusa com `409 MESSAGE_NOT_RETRYABLE` se o
+  ponteiro mudou. Toda mensagem nova apaga o ponteiro. A escolha e a nova
+  tentativa valem na transação antes do `beforeWrite` (grátis do dia) e, no
+  envio de texto, antes de abrir o stream da OpenRouter: a perdedora de uma
+  corrida sai com o 409 sem chamada paga. Erro depois do stream aberto libera
+  com `unknownCost`. O schema recusa `intentId` com `retryOf` e, no envio,
+  qualquer um deles com `images`. Testes de corrida em
+  `image-choice-race.spec.ts` (a outra aba entra pelo classificador simulado).
 - **Cobrança (desde a #10)**: Stripe em `functions/src/payments/`, atrás de
   `BILLING_ENABLED` (desligada por padrão; ver README, "Cobrança pela
   Stripe"). O deploy gera `functions/.env.aichat-a7bbe` (não versionado) a
