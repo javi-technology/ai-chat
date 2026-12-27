@@ -223,9 +223,12 @@ const IMAGE_USER_MESSAGES = new Set([
   'INSUFFICIENT_BALANCE',
 ]);
 const NOTHING_CHARGED = 'Nada foi cobrado.';
+/** Abertura de toda falha ou recusa da imagem confirmada pela API (#152, texto da Ateliê). */
+export const IMAGE_NOT_GENERATED = 'A imagem não foi gerada e nada foi cobrado.';
 
 function withNothingCharged(text: string): string {
-  return text.includes(NOTHING_CHARGED) ? text : `${text} ${NOTHING_CHARGED}`;
+  const reason = text.replace(NOTHING_CHARGED, '').replace(/\s+/g, ' ').trim();
+  return reason === '' ? IMAGE_NOT_GENERATED : `${IMAGE_NOT_GENERATED} ${reason}`;
 }
 
 /** Falha de rede antes do `start` da geração de imagem (#126). */
@@ -253,6 +256,6 @@ export function imageStreamErrorMessage(
   modelNames: ReadonlyMap<string, string>,
 ): string {
   if (IMAGE_MODERATION_CODES.has(code)) return withNothingCharged(IMAGE_MODERATION);
-  if (IMAGE_USER_MESSAGES.has(code)) return message;
-  return streamErrorMessage(code, message, modelNames);
+  if (IMAGE_USER_MESSAGES.has(code)) return withNothingCharged(message);
+  return withNothingCharged(streamErrorMessage(code, message, modelNames));
 }
