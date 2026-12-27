@@ -255,7 +255,7 @@
             <div class="flex min-w-0 flex-col gap-1">
               <label [for]="field.id" class="text-sm font-medium">{{ field.label }}</label>
               <div
-                class="flex min-h-11 items-center rounded-md border bg-surface focus-within:outline-2 focus-within:outline-focus"
+                class="flex items-center rounded-md border bg-surface focus-within:outline-2 focus-within:outline-focus"
                 [class.border-danger]="!!error"
                 [class.border-border]="!error"
               >
@@ -270,7 +270,7 @@
                   type="text"
                   inputmode="decimal"
                   autocomplete="off"
-                  class="min-w-0 flex-1 bg-transparent px-3 py-2 text-sm text-text outline-none"
+                  class="min-h-11 min-w-0 flex-1 bg-transparent px-3 text-sm text-text outline-none"
                   [value]="texts()[field.key]"
                   [attr.aria-invalid]="error ? 'true' : null"
                   [attr.aria-describedby]="describedBy(field)"
