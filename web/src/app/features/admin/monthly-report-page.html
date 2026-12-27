@@ -201,17 +201,17 @@
         <dl class="flex flex-col gap-1 text-xs text-text-muted">
           <div>
             <dt class="inline font-semibold">“sem dado”:</dt>
-            <dd class="inline">o valor não está disponível; nunca é zero.</dd>
+            <dd class="ml-1 inline">o valor não está disponível; nunca é zero.</dd>
           </div>
           <div>
             <dt class="inline font-semibold">Margem incompleta:</dt>
-            <dd class="inline">
+            <dd class="ml-1 inline">
               falta registro de custo ou de receita; a margem fica sem dado ou é uma estimativa.
             </dd>
           </div>
           <div>
             <dt class="inline font-semibold">Custo (R$):</dt>
-            <dd class="inline">já com a taxa da OpenRouter.</dd>
+            <dd class="ml-1 inline">já com a taxa da OpenRouter.</dd>
           </div>
         </dl>
       }
@@ -320,19 +320,23 @@
 </ng-template>
 
 <ng-template #margin let-a="a">
-  <ng-container
-    [ngTemplateOutlet]="value"
-    [ngTemplateOutletContext]="{ v: a.marginBrlCents, format: brl }"
-  />
-  @if (a.marginBps !== null) {
-    <span class="block text-xs text-text-muted">{{ percent(a.marginBps) }}</span>
-  }
-  @if (a.marginIncomplete) {
-    <span
-      class="mt-1 inline-block rounded-full border border-warning px-2 py-0.5 text-xs font-medium text-warning"
-      >Margem incompleta</span
-    >
-  }
+  <span class="flex flex-col items-end gap-1">
+    <span>
+      <ng-container
+        [ngTemplateOutlet]="value"
+        [ngTemplateOutletContext]="{ v: a.marginBrlCents, format: brl }"
+      />
+    </span>
+    @if (a.marginBps !== null) {
+      <span class="text-xs text-text-muted">{{ percent(a.marginBps) }}</span>
+    }
+    @if (a.marginIncomplete) {
+      <span
+        class="rounded-full border border-warning px-2 py-0.5 text-xs font-medium whitespace-nowrap text-warning"
+        >Margem incompleta</span
+      >
+    }
+  </span>
 </ng-template>
 
 <ng-template #cells let-a="a">
