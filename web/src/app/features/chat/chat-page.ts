@@ -5,6 +5,7 @@ import {
   computed,
   DestroyRef,
   effect,
+  untracked,
   ElementRef,
   inject,
   Injector,
@@ -35,6 +36,7 @@ import {
   type ModelFallback,
   type ServicePause,
   type StreamEvent,
+  detectImageIntent,
 } from '@ai-chat/shared';
 import { APP_VERSION, versionLabel } from '../../core/app-version';
 import { ApiRequestError } from '../../core/api/account-api';
@@ -164,6 +166,16 @@ function sentences(...parts: string[]): string {
 
 /** Explicação do "Anexar" com o modo imagem ligado (#126). */
 const IMAGE_MODE_ATTACH_HINT = 'Gerar imagem usa só a sua descrição.';
+
+/** Escolha num cartão de desambiguação (#152): o prompt e o id do cartão. */
+interface IntentPick {
+  prompt: string;
+  intentId: string;
+}
+
+/** Anúncio do chip ligado pelo texto (#152). */
+const DETECTED_ANNOUNCEMENT =
+  'Gerar imagem ligado pelo seu texto. Toque no ✕ para enviar como texto.';
 
 /** Envio que ainda não chegou ao `start`, para devolver ao compositor (#121). */
 interface UnsentMessage {
@@ -330,6 +342,24 @@ export class ChatPage {
 
   /** Modo "Gerar imagem" (#126): o próximo envio gera uma imagem pela descrição. */
   protected readonly imageMode = signal(false);
+  /**
+   * Quem ligou o modo (#152): a faísca (`button`), que segue ligada até
+   * desligar, ou o texto (`detected`), que liga e desliga com o pedido claro.
+   */
+  private readonly imageModeSource = signal<'button' | 'detected'>('button');
+  /**
+   * O usuário recusou o chip detectado (✕, faísca ou "Enviar como texto"):
+   * vale até o envio ou a limpeza do campo (#152).
+   */
+  private readonly intentRefused = signal(false);
+  /** Texto do campo, como sinal, para a detecção acompanhar (#152). */
+  private readonly draftText = signal('');
+  /** Cartão de cobrança paga aberto acima do compositor (#152). */
+  protected readonly costConfirmOpen = signal(false);
+  protected readonly costConfirmTitleId = `image-cost-confirm-${String(++nextPanelId)}`;
+  private readonly costCancelButton = viewChild<ElementRef<HTMLButtonElement>>('costCancel');
+  /** Cartões de desambiguação escolhidos aqui, escondidos até o Firestore confirmar (#152). */
+  private readonly chosenIntents = signal<ReadonlySet<string>>(new Set());
   /** A geração passou de 30 s. */
   protected readonly imageSlow = signal(false);
   /** Anúncio do leitor de tela: "Gerando imagem" e "Imagem gerada". */
@@ -464,10 +494,44 @@ export class ChatPage {
       (this.imageMode() || this.imageBlockShown()),
   );
 
+  /**
+   * Por que a geração não está disponível agora (#152), para o cartão de
+   * desambiguação; `null` disponível. Na pausa ou com saldo curto, o prompt
+   * ambíguo nem abre o cartão: só o já salvo (outro dispositivo, saldo que
+   * caiu depois) mostra o motivo.
+   */
+  protected readonly imageUnavailableReason = computed<string | null>(() => {
+    const generation = this.imageGeneration();
+    if (generation === null) return 'A geração de imagem está indisponível agora.';
+    if (this.pause() !== null) return 'A geração de imagem está pausada até a meia-noite.';
+    if (this.imageBlock() === null) return null;
+    const cost = formatPoints(generation.worstCaseMicropoints);
+    const balance = this.balanceMicropoints();
+    return balance === null
+      ? `Saldo insuficiente para gerar uma imagem (até ~${cost} pts).`
+      : `Saldo insuficiente para gerar uma imagem (até ~${cost} pts; você tem ${formatPoints(balance)} pts).`;
+  });
+
+  /** "Gerar imagem" no cartão de desambiguação: com a contagem no Free, com o custo no pago. */
+  protected readonly intentImageLabel = computed(() => {
+    const generation = this.imageGeneration();
+    if (generation === null) return 'Gerar imagem';
+    if (this.dailyFreeAvailable()) return 'Gerar imagem · 1 grátis hoje';
+    return `Gerar imagem · até ~${formatPoints(generation.worstCaseMicropoints)} pts`;
+  });
+
   /** Imagem anexada com o modo imagem ligado: a geração usa só a descrição. */
   protected readonly imageAttachmentConflict = computed(
     () => this.imageMode() && this.attachment() !== null,
   );
+
+  /** Mensagens na tela: o cartão de desambiguação escolhido aqui sai antes de o Firestore confirmar (#152). */
+  protected readonly visibleMessages = computed(() => {
+    const chosen = this.chosenIntents();
+    return this.messages().filter(
+      (message) => message.intent !== 'pending' || !chosen.has(message.id),
+    );
+  });
 
   protected readonly activeTitle = computed(() => {
     const id = this.activeId();
@@ -571,6 +635,18 @@ export class ChatPage {
     afterNextRender(() => {
       this.observeComposer();
     });
+    // Intenção de imagem no texto (#152): acompanha o campo, o anexo, a recusa
+    // e a disponibilidade da geração.
+    effect(() => {
+      const draft = this.draftText();
+      const blocked =
+        this.attachment() !== null ||
+        this.intentRefused() ||
+        this.imageUnavailableReason() !== null;
+      untracked(() => {
+        this.syncDetectedIntent(draft, blocked);
+      });
+    });
     afterRenderEffect(() => {
       // O compositor crescer também esconde o fim: quem acompanha segue nele.
       this.composerHeight();
@@ -583,9 +659,10 @@ export class ChatPage {
     });
     // Cresce com o texto em qualquer navegador (o `field-sizing` não existe no
     // Firefox); o `max-height` do CSS limita e o campo passa a rolar por dentro.
-    this.draft.valueChanges.pipe(takeUntilDestroyed()).subscribe(() => {
+    this.draft.valueChanges.pipe(takeUntilDestroyed()).subscribe((value) => {
       // Texto editado (#123): não é mais o envio devolvido.
       this.restored = null;
+      this.draftText.set(value);
       afterNextRender(
         () => {
           this.fitDraft();
@@ -657,8 +734,10 @@ export class ChatPage {
       )
       .subscribe({
         next: (list) => {
+          const card = this.focusedIntentCard();
           this.messages.set(list);
           this.settleStoppedImage(list);
+          if (card) this.refocusIfRemoved(card);
         },
         error: () => {
           this.error.set('Não foi possível carregar as mensagens.');
@@ -775,6 +854,7 @@ export class ChatPage {
   /** Botão "Gerar imagem": indisponível, explica em vez de ligar. */
   protected toggleImageMode(): void {
     if (this.imageMode()) {
+      this.refuseDetected();
       this.setImageMode(false);
       return;
     }
@@ -788,20 +868,150 @@ export class ChatPage {
 
   /** ✕ do chip: desliga o modo e volta ao campo. */
   protected leaveImageMode(): void {
+    this.refuseDetected();
     this.setImageMode(false);
     this.draftBox().nativeElement.focus();
   }
 
-  private setImageMode(on: boolean): void {
+  private setImageMode(on: boolean, source: 'button' | 'detected' = 'button'): void {
     this.imageMode.set(on);
+    this.imageModeSource.set(source);
+    if (!on) this.costConfirmOpen.set(false);
     this.imageBlockShown.set(false);
     // O aviso do anexo ("usa só a descrição" ou modelo sem visão) é do modo anterior.
     this.attachmentError.set(null);
   }
 
+  /** Desligar o chip que o texto ligou é recusa (#152), até o envio ou a limpeza do campo. */
+  private refuseDetected(): void {
+    if (this.imageMode() && this.imageModeSource() === 'detected') this.intentRefused.set(true);
+  }
+
+  /**
+   * Liga o chip com o pedido claro e o desliga sem ele (#152). A faísca manda:
+   * ligada por ela, o modo fica. Campo vazio encerra a recusa e o cartão de
+   * cobrança.
+   */
+  private syncDetectedIntent(draft: string, blocked: boolean): void {
+    if (draft.trim() === '') {
+      this.intentRefused.set(false);
+      this.costConfirmOpen.set(false);
+    }
+    if (this.imageMode() && this.imageModeSource() === 'button') return;
+    const detected = !blocked && !this.intentRefused() && detectImageIntent(draft) === 'clear';
+    if (detected && !this.imageMode()) {
+      this.setImageMode(true, 'detected');
+      this.imageAnnouncement.set(DETECTED_ANNOUNCEMENT);
+    } else if (!detected && this.imageMode()) {
+      this.setImageMode(false);
+      if (this.imageAnnouncement() === DETECTED_ANNOUNCEMENT) this.imageAnnouncement.set('');
+    }
+  }
+
+  /** Cartão de desambiguação com o foco dentro, antes de a lista mudar. */
+  private focusedIntentCard(): Element | null {
+    return document.activeElement?.closest('[data-testid="image-intent-card"]') ?? null;
+  }
+
+  /** O cartão com o foco saiu da tela (escolhido em outro dispositivo): o foco vai ao campo. */
+  private refocusIfRemoved(card: Element): void {
+    afterNextRender(
+      () => {
+        if (!card.isConnected) this.draftBox().nativeElement.focus();
+      },
+      { injector: this.injector },
+    );
+  }
+
+  private markIntent(id: string, chosen: boolean): void {
+    this.chosenIntents.update((ids) => {
+      const next = new Set(ids);
+      if (chosen) next.add(id);
+      else next.delete(id);
+      return next;
+    });
+  }
+
+  /** "Gerar imagem" no cartão de desambiguação: segue a geração (#126), já confirmada. */
+  protected async chooseIntentImage(message: ChatMessageView): Promise<void> {
+    if (this.sending() || this.imageUnavailableReason() !== null) return;
+    this.markIntent(message.id, true);
+    await this.generateImage({ prompt: message.content, intentId: message.id });
+  }
+
+  /** "Responder em texto": o texto e a imagem guardada vão pelo envio comum. */
+  protected async chooseIntentText(message: ChatMessageView): Promise<void> {
+    if (this.sending() || this.selectedModel() === null) return;
+    this.markIntent(message.id, true);
+    await this.sendText({ prompt: message.content, intentId: message.id });
+  }
+
+  /** "Gerar por até ~X pts" no cartão de cobrança paga. */
+  protected async confirmPaidImage(): Promise<void> {
+    this.costConfirmOpen.set(false);
+    await this.generateImage();
+  }
+
+  /** "Enviar como texto": recusa o chip e envia o texto como mensagem. */
+  protected async sendAsText(): Promise<void> {
+    this.costConfirmOpen.set(false);
+    this.intentRefused.set(true);
+    this.setImageMode(false);
+    await this.sendText();
+  }
+
+  /** Cancelar (ou Esc): nada sai, texto e chip ficam, o foco volta ao campo. */
+  protected cancelCostConfirm(): void {
+    this.costConfirmOpen.set(false);
+    this.draftBox().nativeElement.focus();
+  }
+
+  /**
+   * Prompt ambíguo (#152): grava o cartão na conversa em vez de mandar ao
+   * modelo. Nada é cobrado; o campo e o anexo saem como num envio e voltam se
+   * a gravação falhar. Num chat novo, a conversa nasce com o cartão.
+   */
+  private async askImageIntent(): Promise<void> {
+    const draft = this.draft.value;
+    const image = this.attachment();
+    const conversationId = this.activeId();
+    const unsent: UnsentMessage = {
+      draft,
+      image,
+      conversationId,
+      idempotencyKey: crypto.randomUUID(),
+    };
+    this.following = true;
+    this.conversationsOpen.set(false);
+    this.sending.set(true);
+    this.clearFeedback();
+    this.draft.setValue('');
+    this.attachment.set(null);
+    this.cancelAttaching();
+    this.fitDraft();
+    this.draftBox().nativeElement.focus();
+    try {
+      const created = await this.api.createImageIntent(conversationId, {
+        requestId: crypto.randomUUID(),
+        prompt: draft.trim(),
+        ...(image === null
+          ? {}
+          : { images: [{ dataUrl: image.dataUrl, width: image.width, height: image.height }] }),
+      });
+      if (this.activeId() === conversationId) this.activeId.set(created.conversationId);
+    } catch (error) {
+      const restored = this.restoreUnsent(unsent);
+      // Não é um envio de texto a repetir (#123).
+      this.restored = null;
+      this.error.set(sentences(chatErrorMessage(error, this.modelNames()), restored));
+    } finally {
+      this.sending.set(false);
+    }
+  }
+
   /** Descrição antes da imagem gerada, para o texto alternativo. */
   protected promptBefore(index: number): string {
-    const previous = this.messages()[index - 1];
+    const previous = this.visibleMessages()[index - 1];
     return previous?.role === 'user' ? previous.content : '';
   }
 
@@ -951,12 +1161,38 @@ export class ChatPage {
     }
     if (!this.canSend()) return;
     if (this.imageMode()) {
+      // Ligado pelo texto e pago (#152): confirma a cobrança antes; a faísca não pede.
+      if (this.imageModeSource() === 'detected' && !this.dailyFreeAvailable()) {
+        this.costConfirmOpen.set(true);
+        afterNextRender(
+          () => {
+            this.costCancelButton()?.nativeElement.focus();
+          },
+          { injector: this.injector },
+        );
+        return;
+      }
       await this.generateImage();
       return;
     }
-    const draft = this.draft.value;
-    const content = draft.trim();
-    const image = this.attachment();
+    // Ambíguo (#152): pergunta antes, se a geração está disponível agora.
+    const content = this.draft.value.trim();
+    if (this.imageUnavailableReason() === null && detectImageIntent(content) === 'ambiguous') {
+      await this.askImageIntent();
+      return;
+    }
+    await this.sendText();
+  }
+
+  /**
+   * Envio de texto. Com `intent` (#152), é o "Responder em texto" do cartão: o
+   * prompt é o do cartão, a imagem guardada nele vai pelo servidor e o campo
+   * não muda.
+   */
+  private async sendText(intent?: IntentPick): Promise<void> {
+    const draft = intent ? '' : this.draft.value;
+    const content = intent ? intent.prompt : draft.trim();
+    const image = intent ? null : this.attachment();
     const modelId = this.selectedModelId();
     // Chat novo vai sem conversa: o servidor só a cria se aceitar o envio,
     // e o id chega no evento `start`.
@@ -967,6 +1203,8 @@ export class ChatPage {
       conversationId,
       idempotencyKey: this.idempotencyKeyFor(draft, image, conversationId),
     };
+    // Sem `start`, a escolha não valeu: o cartão volta; o texto do campo não muda.
+    const restore = () => (intent ? this.releaseIntent(intent) : this.restoreUnsent(unsent));
     this.following = true;
     this.conversationsOpen.set(false);
     this.sending.set(true);
@@ -983,10 +1221,12 @@ export class ChatPage {
     });
     // Tudo antes do primeiro await: o campo volta à altura mínima no mesmo
     // quadro e o foco não cai no body quando o Enviar fica desabilitado.
-    this.draft.setValue('');
-    this.attachment.set(null);
-    this.cancelAttaching();
-    this.fitDraft();
+    if (!intent) {
+      this.draft.setValue('');
+      this.attachment.set(null);
+      this.cancelAttaching();
+      this.fitDraft();
+    }
     this.draftBox().nativeElement.focus();
     const controller = new AbortController();
     this.controller = controller;
@@ -1005,6 +1245,7 @@ export class ChatPage {
           modelId,
           content,
           ...(image === null ? {} : { images: [image] }),
+          ...(intent ? { intentId: intent.intentId } : {}),
         },
         (event) => {
           // Só o envio atual mexe na tela: um evento atrasado de um envio
@@ -1018,7 +1259,7 @@ export class ChatPage {
       // Parar antes do `start`: o `ChatApi` termina sem erro.
       if (!hasStarted() && controller.signal.aborted) {
         this.pending.set(null);
-        this.notice.set(sentences('Envio cancelado.', this.restoreUnsent(unsent)));
+        this.notice.set(sentences('Envio cancelado.', restore()));
       }
     } catch (error) {
       this.pending.set(null);
@@ -1029,11 +1270,11 @@ export class ChatPage {
       }
       const pause = hasStarted() ? null : servicePauseOf(error);
       if (pause !== null) {
-        this.pauseService(pause, this.restoreUnsent(unsent));
+        this.pauseService(pause, restore());
         return;
       }
       const message = chatErrorMessage(error, this.modelNames());
-      this.error.set(hasStarted() ? message : sentences(message, this.restoreUnsent(unsent)));
+      this.error.set(hasStarted() ? message : sentences(message, restore()));
       // O conjunto muda quando o saldo acaba (#102): na cota diária valem só os
       // do Free, e com crédito ou recarga volta o conjunto do plano.
       if (error instanceof ApiRequestError && error.code === 'MODEL_NOT_IN_PLAN') {
@@ -1051,9 +1292,9 @@ export class ChatPage {
    * com a descrição se a geração falhar ou for parada antes do `start`.
    * Depois do `start` não há cancelamento remoto: Parar só para a exibição.
    */
-  private async generateImage(): Promise<void> {
-    const draft = this.draft.value;
-    const prompt = draft.trim();
+  private async generateImage(intent?: IntentPick): Promise<void> {
+    const draft = intent ? '' : this.draft.value;
+    const prompt = intent ? intent.prompt : draft.trim();
     const conversationId = this.activeId();
     this.following = true;
     this.conversationsOpen.set(false);
@@ -1068,10 +1309,12 @@ export class ChatPage {
       assistantMessageId: null,
       text: '',
     });
-    this.setImageMode(false);
+    if (!intent) {
+      this.setImageMode(false);
+      this.draft.setValue('');
+      this.fitDraft();
+    }
     this.imageAnnouncement.set('Gerando imagem');
-    this.draft.setValue('');
-    this.fitDraft();
     this.draftBox().nativeElement.focus();
     const slow = setTimeout(() => {
       this.imageSlow.set(true);
@@ -1092,10 +1335,17 @@ export class ChatPage {
       conversationId,
       idempotencyKey: crypto.randomUUID(),
     };
+    // Sem `start`, a escolha do cartão não valeu (#152): ele volta.
+    const restore = () => (intent ? this.releaseIntent(intent) : this.restoreImagePrompt(unsent));
     try {
       await this.api.generateImage(
         conversationId,
-        { requestId: crypto.randomUUID(), prompt, announcedFree },
+        {
+          requestId: crypto.randomUUID(),
+          prompt,
+          announcedFree,
+          ...(intent ? { intentId: intent.intentId } : {}),
+        },
         (event) => {
           if (this.controller !== controller) return;
           if (event.type === 'start') started = event.conversationId;
@@ -1111,9 +1361,7 @@ export class ChatPage {
       if (controller.signal.aborted) {
         if (startedIn() === null) {
           this.pending.set(null);
-          this.notice.set(
-            sentences('Geração cancelada. Nada foi cobrado.', this.restoreImagePrompt(unsent)),
-          );
+          this.notice.set(sentences('Geração cancelada. Nada foi cobrado.', restore()));
         } else if (!outcome.delivered) {
           this.imageStopNotice.set(true);
           // A resposta pode já ter chegado do Firestore antes do Parar terminar.
@@ -1124,7 +1372,7 @@ export class ChatPage {
       this.pending.set(null);
       const pause = startedIn() === null ? servicePauseOf(error) : null;
       if (pause !== null) {
-        const restored = this.restoreImagePrompt(unsent);
+        const restored = restore();
         // Era a grátis do dia: gerar de novo, com o custo à vista, é escolha do usuário.
         this.pauseService(
           pause,
@@ -1143,9 +1391,7 @@ export class ChatPage {
           this.markConversationImage(conversationId);
         }
         this.errorIsAlert.set(true);
-        this.error.set(
-          sentences(imageErrorMessage(error, this.modelNames()), this.restoreImagePrompt(unsent)),
-        );
+        this.error.set(sentences(imageErrorMessage(error, this.modelNames()), restore()));
         await this.refreshIfFreePaused(error);
       }
     } finally {
@@ -1158,6 +1404,12 @@ export class ChatPage {
         this.imageAnnouncement.set('');
       }
     }
+  }
+
+  /** Escolha que não chegou ao `start` (#152): o cartão volta a aparecer; nada volta ao campo. */
+  private releaseIntent(intent: IntentPick): string {
+    this.markIntent(intent.intentId, false);
+    return '';
   }
 
   /** Devolve a descrição (#121) e, se ela voltou, religa o modo imagem. */

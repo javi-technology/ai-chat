@@ -300,7 +300,7 @@
             </p>
           </div>
         }
-        @for (message of messages(); track message.id; let messageIndex = $index) {
+        @for (message of visibleMessages(); track message.id; let messageIndex = $index) {
           <article
             class="max-w-full min-w-0 leading-relaxed [overflow-wrap:anywhere]"
             [class]="
@@ -354,6 +354,48 @@
               <p class="mt-2 text-xs text-danger first:mt-0">Resposta não entregue.</p>
             }
           </article>
+          @if (message.intent === 'pending') {
+            <!--
+              Cartão de desambiguação (#152): gravado no servidor, vale em
+              outro dispositivo e depois de recarregar. Sem opção padrão nem
+              prazo; outra mensagem o descarta. O log (aria-live) o anuncia.
+            -->
+            <section
+              data-testid="image-intent-card"
+              role="group"
+              class="flex max-w-full min-w-0 flex-col gap-2 rounded-xl border border-border-subtle bg-surface px-4 py-3 leading-relaxed sm:max-w-[85%]"
+              [attr.aria-labelledby]="'intent-question-' + message.id"
+            >
+              <p [id]="'intent-question-' + message.id" class="font-medium">
+                Você quer uma imagem ou uma resposta em texto?
+              </p>
+              @let unavailable = imageUnavailableReason();
+              @if (unavailable) {
+                <p [id]="'intent-reason-' + message.id" class="text-sm text-text-muted">
+                  {{ unavailable }}
+                </p>
+              }
+              <div class="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  class="inline-flex min-h-11 items-center rounded-lg border border-border bg-surface px-3 text-sm font-medium hover:bg-surface-raised focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
+                  [attr.aria-label]="intentImageLabel()"
+                  [attr.aria-disabled]="unavailable ? 'true' : null"
+                  [attr.aria-describedby]="unavailable ? 'intent-reason-' + message.id : null"
+                  (click)="chooseIntentImage(message)"
+                >
+                  {{ intentImageLabel() }}
+                </button>
+                <button
+                  type="button"
+                  class="inline-flex min-h-11 items-center rounded-lg border border-border bg-surface px-3 text-sm font-medium hover:bg-surface-raised focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+                  (click)="chooseIntentText(message)"
+                >
+                  Responder em texto
+                </button>
+              </div>
+            </section>
+          }
         }
         @if (pending(); as reply) {
           @if (showPendingUser()) {
@@ -486,6 +528,50 @@
       class="pointer-events-none absolute inset-x-0 bottom-0 flex flex-col gap-1.5 bg-linear-to-t from-canvas from-60% to-transparent px-3 pt-6 pb-3 sm:px-4"
       (submit)="$event.preventDefault(); send()"
     >
+      @if (costConfirmOpen()) {
+        <!--
+          Cobrança paga do pedido detectado no texto (#152): em linha, acima do
+          compositor, sem modal. Nada sai antes da escolha; foco em Cancelar.
+        -->
+        <div
+          data-testid="image-cost-confirm"
+          role="group"
+          class="pointer-events-auto flex flex-col gap-2 rounded-2xl border border-border-subtle bg-surface px-4 py-3 shadow-lg"
+          [attr.aria-labelledby]="costConfirmTitleId"
+          [attr.aria-describedby]="costConfirmTitleId + '-detail'"
+          (keydown.escape)="$event.preventDefault(); cancelCostConfirm()"
+        >
+          <p [id]="costConfirmTitleId" class="font-medium">Esta imagem usa seu saldo</p>
+          <p [id]="costConfirmTitleId + '-detail'" class="text-sm text-text-muted">
+            Custa até ~{{ formatPoints(imageGeneration()?.worstCaseMicropoints ?? 0) }} pts. O saldo
+            só diminui quando a imagem é entregue.
+          </p>
+          <div class="flex flex-wrap gap-2">
+            <button
+              type="button"
+              class="inline-flex min-h-11 items-center rounded-lg bg-primary px-3 text-sm font-medium text-on-primary hover:bg-primary-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+              (click)="confirmPaidImage()"
+            >
+              Gerar por até ~{{ formatPoints(imageGeneration()?.worstCaseMicropoints ?? 0) }} pts
+            </button>
+            <button
+              type="button"
+              class="inline-flex min-h-11 items-center rounded-lg border border-border bg-surface px-3 text-sm font-medium hover:bg-surface-raised focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+              (click)="sendAsText()"
+            >
+              Enviar como texto
+            </button>
+            <button
+              #costCancel
+              type="button"
+              class="inline-flex min-h-11 items-center rounded-lg border border-border bg-surface px-3 text-sm font-medium hover:bg-surface-raised focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+              (click)="cancelCostConfirm()"
+            >
+              Cancelar
+            </button>
+          </div>
+        </div>
+      }
       <div
         class="pointer-events-auto flex flex-col rounded-2xl border border-border-subtle bg-surface shadow-lg focus-within:border-focus focus-within:outline-2 focus-within:outline-focus"
       >
