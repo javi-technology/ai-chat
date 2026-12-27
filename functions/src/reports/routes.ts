@@ -54,7 +54,8 @@ export function reportRoutes({ db, verifyIdToken, now }: ReportRoutesDeps): Rout
     if (!parsed.success) throw invalidRequestError();
     const actor = currentUser(res);
     await writeMonthlyParameters(db, { month, parameters: parsed.data, actor, now: now() });
-    logger.info('reports.parameters_set', { month, actorUid: actor.uid });
+    // Quem lançou fica só no `adminAudit`.
+    logger.info('reports.parameters_set', { month });
     res.json({ month, parameters: parsed.data });
   });
 
