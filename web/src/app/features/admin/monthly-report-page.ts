@@ -165,6 +165,8 @@ export class MonthlyReportPage {
   protected readonly saveStatus = signal<string | null>(null);
   protected readonly confirming = signal(false);
   private pending: MonthlyParameters | null = null;
+  /** Campos que mudam na confirmação: "rótulo: atual → novo". */
+  protected readonly changes = signal<string[]>([]);
   /** Sobe a cada pedido: resposta de um mês que já não está escolhido é descartada. */
   private request = 0;
   private readonly inputs = viewChildren<ElementRef<HTMLInputElement>>('paramInput');
@@ -183,10 +185,10 @@ export class MonthlyReportPage {
   );
 
   protected readonly warnings = computed(() =>
-    (this.report()?.warnings ?? []).map((warning) => ({
-      text: warningText(warning),
-      info: INFO_WARNINGS.has(warning.code),
-    })),
+    (this.report()?.warnings ?? [])
+      .map((warning) => ({ text: warningText(warning), info: INFO_WARNINGS.has(warning.code) }))
+      // O que mexe no número vem antes do que só informa (Ateliê).
+      .sort((a, b) => Number(a.info) - Number(b.info)),
   );
 
   /** Rótulo do mês incompleto, ou `null` no mês fechado com registro. */
@@ -265,6 +267,7 @@ export class MonthlyReportPage {
     }
     if (this.hasSavedParameters()) {
       this.pending = parameters;
+      this.changes.set(changesOf(this.report()?.parameters, parameters));
       this.confirming.set(true);
       return;
     }
@@ -323,6 +326,20 @@ export class MonthlyReportPage {
   }
 }
 
+/** Valor de um campo para a confirmação, com a unidade; vazio é "sem dado". */
+function shown(field: ParameterField, value: number | null): string {
+  if (value === null) return 'sem dado';
+  return `${field.format(value)}${field.suffix ?? ''}`;
+}
+
+function changesOf(saved: MonthlyParameters | undefined, next: MonthlyParameters): string[] {
+  if (!saved) return [];
+  return FIELDS.filter((field) => saved[field.key] !== next[field.key]).map(
+    (field) =>
+      `${field.label}: ${shown(field, saved[field.key])} → ${shown(field, next[field.key])}`,
+  );
+}
+
 function textsOf(parameters: MonthlyParameters): FieldTexts {
   const texts = { ...EMPTY_TEXTS };
   for (const field of FIELDS) texts[field.key] = field.format(parameters[field.key]);
@@ -341,7 +358,8 @@ function errorState(error: unknown): ReportState {
     return {
       kind: 'error',
       reason: 'forbidden',
-      message: 'Este relatório é só para administradores do javi-chat.',
+      message:
+        'Este relatório é só para administradores do javi-chat. Se você é administrador, saia e entre de novo para atualizar a permissão.',
     };
   }
   return {

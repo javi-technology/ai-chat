@@ -88,7 +88,9 @@ describe('MonthlyReportPage (#136)', () => {
 
     const region = query(root, '[data-testid="report"]');
     expect(region.getAttribute('aria-busy')).toBe('true');
-    expect(text(root)).toContain('Carregando o relatório de dezembro de 2026');
+    expect(text(query(region, '[role="status"]'))).toBe(
+      'Carregando o relatório de dezembro de 2026…',
+    );
   });
 
   it('mostra custo, receita e margem por linha, com os nomes das linhas', async () => {
@@ -135,6 +137,20 @@ describe('MonthlyReportPage (#136)', () => {
     expect(text(warnings)).not.toMatch(/_/);
   });
 
+  it('mostra os avisos de atenção antes dos informativos (Ateliê)', async () => {
+    const { root } = await render(() => Promise.resolve(PARTIAL_REPORT));
+
+    const items = [...query(root, '[data-testid="report-warnings"]').querySelectorAll('li')].map(
+      (li) => text(li),
+    );
+    expect(items.map((item) => item.split(':')[0])).toEqual([
+      'Atenção',
+      'Atenção',
+      'Informativo',
+      'Informativo',
+    ]);
+  });
+
   it('marca o mês parcial', async () => {
     const { root } = await render(() => Promise.resolve(PARTIAL_REPORT));
 
@@ -163,6 +179,10 @@ describe('MonthlyReportPage (#136)', () => {
     expect(text(query(root, '[data-testid="report-empty"]'))).toContain(
       'Nenhum custo ou receita registrado',
     );
+    // Só a mensagem e o formulário, sem as linhas zeradas (Ateliê).
+    expect(root.querySelector('table')).toBeNull();
+    expect(root.querySelector('[data-testid="report-cards"]')).toBeNull();
+    expect(root.querySelector('form')).not.toBeNull();
   });
 
   it('troca de mês carrega o relatório dele', async () => {
@@ -213,6 +233,10 @@ describe('MonthlyReportPage (#136)', () => {
     );
 
     expect(text(query(root, '[role="alert"]'))).toContain('só para administradores');
+    expect(text(query(root, '[role="alert"]'))).toContain(
+      'Se você é administrador, saia e entre de novo para atualizar a permissão.',
+    );
+    expect(root.querySelector('select#report-month')).toBeNull();
     expect(root.querySelector('form')).toBeNull();
     expect([...root.querySelectorAll('button')].map((b) => text(b))).not.toContain(
       'Tentar de novo',
@@ -315,8 +339,12 @@ describe('MonthlyReportPage (#136)', () => {
       type(root, '#param-brlPerUsd', '5,40');
       await submit(fixture, root);
 
+      // Continua focável (Ateliê): aria-disabled, com o motivo ligado.
       const button = buttonByText(root, 'Salvando…');
-      expect(button.disabled).toBe(true);
+      expect(button.disabled).toBe(false);
+      expect(button.getAttribute('aria-disabled')).toBe('true');
+      const reason = required(button.getAttribute('aria-describedby'));
+      expect(text(query(root, `#${reason}`))).toContain('Salvando');
     });
 
     it('pede confirmação antes de sobrescrever um mês já lançado', async () => {
@@ -328,6 +356,9 @@ describe('MonthlyReportPage (#136)', () => {
       expect(api.saveParameters).not.toHaveBeenCalled();
       const dialog = query(root, '[role="dialog"]');
       expect(text(dialog)).toContain('Substituir o câmbio e as taxas de dezembro de 2026?');
+      // Só o que muda, com o valor atual e o novo (Ateliê).
+      const changes = [...dialog.querySelectorAll('li')].map((li) => text(li));
+      expect(changes).toEqual(['Câmbio (R$ por US$): 5,40 → 5,50']);
       buttonByText(dialog, 'Substituir');
       buttonByText(root, 'Substituir').click();
       await settle(fixture);
@@ -465,6 +496,19 @@ describe('MonthlyReportPage (#136)', () => {
 
       expect(api.saveParameters).not.toHaveBeenCalled();
       expect(root.querySelector('[role="dialog"]')).not.toBeNull();
+    });
+
+    it('a confirmação mostra "sem dado" no campo esvaziado', async () => {
+      const { fixture, root } = await render(() => Promise.resolve(FULL_REPORT));
+
+      type(root, '#param-tax', '');
+      type(root, '#param-openrouterFee', '0');
+      await submit(fixture, root);
+
+      const changes = [...query(root, '[role="dialog"]').querySelectorAll('li')].map((li) =>
+        text(li),
+      );
+      expect(changes).toEqual(['Taxa da OpenRouter: 5,5% → 0%', 'Impostos: 6% → sem dado']);
     });
 
     it('a confirmação abre com foco no Cancelar e fecha no Escape sem gravar', async () => {
