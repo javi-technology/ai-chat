@@ -23,7 +23,9 @@
       </button>
       <button
         type="button"
-        class="rounded-md bg-danger px-4 py-2 text-sm font-medium text-on-danger disabled:opacity-50"
+        data-testid="confirm-dialog-confirm"
+        class="rounded-md px-4 py-2 text-sm font-medium disabled:opacity-50"
+        [class]="tone() === 'primary' ? 'bg-primary text-on-primary' : 'bg-danger text-on-danger'"
         [disabled]="busy()"
         (click)="confirmed.emit()"
       >
