@@ -61,6 +61,11 @@ import {
   PAID_REPLY_NOTICE,
   formatDate,
   formatPoints,
+  pointsText,
+  withPointsUnit,
+  freeImagesAnnouncement,
+  freeImagesGoneText,
+  freeImagesLeftText,
   imageErrorMessage,
   imageStreamErrorMessage,
   optionLabels,
@@ -111,12 +116,10 @@ type BalanceView =
 const IMAGE_SLOW_MS = 30_000;
 
 /**
- * Por que "Gerar imagem" não está disponível (#126), na ordem de precedência:
- * limite de 1 por conversa no Free (`exhausted` sem grátis nem saldo), grátis
- * do dia já usada no Free sem saldo, e saldo curto no plano pago.
+ * Por que "Gerar imagem" não está disponível (#126): grátis do dia esgotadas
+ * no Free sem saldo (#151), ou saldo curto sem grátis.
  */
-type ImageBlock =
-  { kind: 'conversation'; exhausted: boolean } | { kind: 'free-used' } | { kind: 'balance' };
+type ImageBlock = { kind: 'free-used'; limit: number } | { kind: 'balance' };
 
 /** Resposta em andamento, mostrada até a mensagem gravada chegar do Firestore. */
 interface PendingReply {
@@ -228,6 +231,9 @@ export class ChatPage {
   /** Versão no ar, no rodapé do painel de conversas (#66). */
   protected readonly appVersion = versionLabel(inject(APP_VERSION));
   protected readonly formatPoints = formatPoints;
+  protected readonly freeImagesLeftText = freeImagesLeftText;
+  protected readonly freeImagesGoneText = freeImagesGoneText;
+  protected readonly pointsText = pointsText;
   protected readonly fallbackNotice = fallbackNotice;
   protected readonly paidReplyNotice = PAID_REPLY_NOTICE;
   protected readonly formatDate = formatDate;
@@ -364,14 +370,17 @@ export class ChatPage {
   protected readonly imageSlow = signal(false);
   /** Anúncio do leitor de tela: "Gerando imagem" e "Imagem gerada". */
   protected readonly imageAnnouncement = signal('');
+  /** Contagem das grátis do dia, anunciada uma vez a cada grátis entregue (#151). */
+  protected readonly freeImagesAnnouncement = signal('');
   /** Parou depois do `start`: a imagem segue no servidor. */
   protected readonly imageStopNotice = signal(false);
   /** O usuário tocou no "Gerar imagem" indisponível: o aviso explica por quê. */
   private readonly imageBlockShown = signal(false);
-  /** A grátis do dia foi usada nesta visita (o catálogo só sabe no próximo carregamento). */
-  private readonly dailyFreeUsed = signal(false);
-  /** Conversas que já receberam imagem nesta visita, antes de o Firestore mostrar. */
-  private readonly imageConversations = signal<ReadonlySet<string>>(new Set());
+  /**
+   * Imagens grátis do dia entregues nesta visita (#151): o catálogo só as
+   * conta no próximo carregamento, então a tela desconta na hora.
+   */
+  private readonly dailyFreeUsed = signal(0);
 
   /** Imagem anexada ao próximo envio (#83): uma por mensagem. */
   protected readonly attachment = signal<ImageInput | null>(null);
@@ -432,15 +441,23 @@ export class ChatPage {
     // A grátis do dia está parada (#132): vale o custo real, mesmo com o
     // catálogo de antes da pausa.
     if (generation && this.dailyPause() !== null) return { ...generation, dailyFree: null };
-    if (generation?.dailyFree === 'available' && this.dailyFreeUsed()) {
-      return { ...generation, dailyFree: 'used' };
+    const used = this.dailyFreeUsed();
+    if (generation?.dailyFree && used > 0) {
+      const { remaining, limit } = generation.dailyFree;
+      return { ...generation, dailyFree: { remaining: Math.max(0, remaining - used), limit } };
     }
     return generation;
   });
 
-  protected readonly dailyFreeAvailable = computed(
-    () => this.imageGeneration()?.dailyFree === 'available',
+  /** Imagens grátis que restam hoje; `null` fora do Free e na pausa (sem contagem). */
+  protected readonly dailyFreeRemaining = computed(
+    () => this.imageGeneration()?.dailyFree?.remaining ?? null,
   );
+
+  protected readonly dailyFreeAvailable = computed(() => (this.dailyFreeRemaining() ?? 0) > 0);
+
+  /** Free com as grátis do dia esgotadas: a imagem é paga até a meia-noite. */
+  protected readonly dailyFreeExhausted = computed(() => this.dailyFreeRemaining() === 0);
 
   /** Saldo conhecido em micropontos; sem dado, `null` (nunca zero). */
   protected readonly balanceMicropoints = computed(() => {
@@ -455,35 +472,19 @@ export class ChatPage {
     return generation !== null && balance !== null && balance < generation.worstCaseMicropoints;
   });
 
-  private readonly conversationHasImage = computed(() => {
-    const id = this.activeId();
-    if (id === null) return false;
-    return (
-      this.imageConversations().has(id) ||
-      this.messages().some((m) => m.attachments?.some((a) => a.generated) ?? false)
-    );
-  });
-
   protected readonly imageBlock = computed<ImageBlock | null>(() => {
     const generation = this.imageGeneration();
-    if (!generation) return null;
-    const free = this.dailyFreeAvailable();
-    if (generation.onePerConversation && this.conversationHasImage()) {
-      return {
-        kind: 'conversation',
-        exhausted: generation.dailyFree === 'used' && this.imageUnaffordable(),
-      };
-    }
-    if (free || !this.imageUnaffordable()) return null;
-    return generation.dailyFree === 'used' ? { kind: 'free-used' } : { kind: 'balance' };
+    if (!generation || this.dailyFreeAvailable() || !this.imageUnaffordable()) return null;
+    return generation.dailyFree
+      ? { kind: 'free-used', limit: generation.dailyFree.limit }
+      : { kind: 'balance' };
   });
 
   protected readonly imageToggleLabel = computed(() => {
     if (this.pause()) return 'Gerar imagem (pausado até a meia-noite)';
-    if (this.imageBlock()?.kind === 'conversation') {
-      return 'Gerar imagem (limite de 1 por conversa no Free)';
-    }
-    return this.dailyFreeAvailable() ? 'Gerar imagem (1 grátis por dia)' : 'Gerar imagem';
+    if (this.dailyFreeExhausted()) return 'Gerar imagem (grátis de hoje esgotadas)';
+    const remaining = this.dailyFreeRemaining();
+    return remaining ? `Gerar imagem (${String(remaining)} grátis hoje)` : 'Gerar imagem';
   });
 
   protected readonly imageNoticeVisible = computed(
@@ -505,19 +506,20 @@ export class ChatPage {
     if (generation === null) return 'A geração de imagem está indisponível agora.';
     if (this.pause() !== null) return 'A geração de imagem está pausada até a meia-noite.';
     if (this.imageBlock() === null) return null;
-    const cost = formatPoints(generation.worstCaseMicropoints);
+    const cost = pointsText(generation.worstCaseMicropoints, 'pts');
     const balance = this.balanceMicropoints();
     return balance === null
-      ? `Saldo insuficiente para gerar uma imagem (até ~${cost} pts).`
-      : `Saldo insuficiente para gerar uma imagem (até ~${cost} pts; você tem ${formatPoints(balance)} pts).`;
+      ? `Saldo insuficiente para gerar uma imagem (até ~${cost}).`
+      : `Saldo insuficiente para gerar uma imagem (até ~${cost}; você tem ${pointsText(balance, 'pts')}).`;
   });
 
   /** "Gerar imagem" no cartão de desambiguação: com a contagem no Free, com o custo no pago. */
   protected readonly intentImageLabel = computed(() => {
     const generation = this.imageGeneration();
     if (generation === null) return 'Gerar imagem';
-    if (this.dailyFreeAvailable()) return 'Gerar imagem · 1 grátis hoje';
-    return `Gerar imagem · até ~${formatPoints(generation.worstCaseMicropoints)} pts`;
+    const remaining = this.dailyFreeRemaining();
+    if (remaining) return `Gerar imagem · ${String(remaining)} grátis hoje`;
+    return `Gerar imagem · até ~${pointsText(generation.worstCaseMicropoints, 'pts')}`;
   });
 
   /** Imagem anexada com o modo imagem ligado: a geração usa só a descrição. */
@@ -585,7 +587,9 @@ export class ChatPage {
   protected costText(model: CatalogModel, unit = 'pontos por mensagem'): string {
     const label = this.optionLabels().get(model.id);
     const points = label?.points ?? formatPoints(model.indicativeMicropoints);
-    return `~${points} ${unit}${label?.qualifier ? `, ${label.qualifier.toLowerCase()}` : ''}`;
+    const [first = 'pontos', ...rest] = unit.split(' ');
+    const amount = withPointsUnit(points, first === 'pontos' ? 'pontos' : 'pts');
+    return `~${[amount, ...rest].join(' ')}${label?.qualifier ? `, ${label.qualifier.toLowerCase()}` : ''}`;
   }
 
   constructor() {
@@ -769,8 +773,8 @@ export class ChatPage {
       const catalog = await this.api.catalog();
       const brand = this.selectedModel()?.brand;
       this.catalog.set(catalog);
-      // O catálogo novo já traz o estado da grátis do dia.
-      this.dailyFreeUsed.set(false);
+      // O catálogo novo já conta as grátis do dia.
+      this.dailyFreeUsed.set(0);
       // Escolha que saiu do conjunto (#92): a mesma marca no conjunto novo, se
       // houver; senão a primeira. Conjunto vazio não deixa escolha.
       const kept = catalog.models.some((m) => m.id === this.modelId.value);
@@ -845,12 +849,6 @@ export class ChatPage {
    * "Novo chat" do aviso do limite por conversa (#126): o rascunho fica, o
    * modo imagem segue ligado (a intenção era gerar outra) e o foco vai ao campo.
    */
-  protected newChatForImage(): void {
-    this.newChat();
-    this.setImageMode(true);
-    this.focusAfterRender(() => this.draftBox());
-  }
-
   /** Botão "Gerar imagem": indisponível, explica em vez de ligar. */
   protected toggleImageMode(): void {
     if (this.imageMode()) {
@@ -1352,7 +1350,7 @@ export class ChatPage {
           if (event.type === 'done' && event.image) {
             outcome.delivered = true;
             this.pending.update((p) => p && { ...p, delivered: true });
-            this.imageDelivered(startedIn() ?? conversationId, event.image.dailyFree);
+            this.imageDelivered(event.image.dailyFree);
           }
           this.onEvent(event);
         },
@@ -1383,13 +1381,6 @@ export class ChatPage {
       } else if (startedIn() !== null) {
         this.error.set(chatErrorMessage(error, this.modelNames()));
       } else {
-        if (
-          error instanceof ApiRequestError &&
-          error.code === 'IMAGE_LIMIT_PER_CONVERSATION' &&
-          conversationId !== null
-        ) {
-          this.markConversationImage(conversationId);
-        }
         this.errorIsAlert.set(true);
         this.error.set(sentences(imageErrorMessage(error, this.modelNames()), restore()));
         await this.refreshIfFreePaused(error);
@@ -1421,14 +1412,12 @@ export class ChatPage {
     return sentence;
   }
 
-  private imageDelivered(conversationId: string | null, dailyFree: boolean): void {
+  private imageDelivered(dailyFree: boolean): void {
     this.imageAnnouncement.set('Imagem gerada');
-    if (dailyFree) this.dailyFreeUsed.set(true);
-    if (conversationId !== null) this.markConversationImage(conversationId);
-  }
-
-  private markConversationImage(conversationId: string): void {
-    this.imageConversations.update((ids) => new Set([...ids, conversationId]));
+    if (!dailyFree) return;
+    this.dailyFreeUsed.update((used) => used + 1);
+    const remaining = this.dailyFreeRemaining();
+    if (remaining !== null) this.freeImagesAnnouncement.set(freeImagesAnnouncement(remaining));
   }
 
   /**

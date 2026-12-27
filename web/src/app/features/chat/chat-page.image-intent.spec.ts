@@ -49,10 +49,9 @@ const PAID: ImageGeneration = {
   indicativeMicropoints: 1_500_000,
   worstCaseMicropoints: 2_500_000,
   dailyFree: null,
-  onePerConversation: false,
 };
-/** Free com a grátis do dia disponível. */
-const FREE: ImageGeneration = { ...PAID, dailyFree: 'available', onePerConversation: true };
+/** Free com 4 das 5 grátis do dia (#151). */
+const FREE: ImageGeneration = { ...PAID, dailyFree: { remaining: 4, limit: 5 } };
 
 const CLEAR = 'Gere uma imagem de um gato astronauta';
 const AMBIGUOUS = 'foto de um pôr do sol na praia';
@@ -509,7 +508,7 @@ describe('ChatPage: cartão de desambiguação (#152)', () => {
 
     await openConversation(page, [PENDING_CARD]);
 
-    expect(text(required(intentCard(page.root)))).toContain('Gerar imagem · 1 grátis hoje');
+    expect(text(required(intentCard(page.root)))).toContain('Gerar imagem · 4 grátis hoje');
   });
 
   it('"Gerar imagem" gera pelo cartão, esconde o cartão e leva o foco ao campo', async () => {

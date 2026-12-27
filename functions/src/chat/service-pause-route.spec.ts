@@ -366,7 +366,7 @@ describe('conta Free com saldo pago', () => {
       catalogResponseSchema.parse(
         (await request(app).get('/catalog').set('Authorization', ctx.auth)).body,
       ).imageGeneration;
-    expect((await catalog())?.dailyFree).toBe('available');
+    expect((await catalog())?.dailyFree).toEqual({ remaining: 5, limit: 5 });
     await seedSpend(db, NOW, 0.01 * USD);
 
     const fetch = image();
@@ -565,11 +565,15 @@ describe('GET /catalog', () => {
     const { pause, imageGeneration, balance } = await catalog('free', 10, 50_000_000);
     expect(pause).toEqual({ scope: 'free', paidBalance: true, resumesAt: RESETS_AT });
     expect(balance.availableMicropoints).toBe(50_000_000);
-    expect(imageGeneration).toMatchObject({ dailyFree: null, onePerConversation: true });
+    // Sem contagem de grátis restantes na pausa (#151): vale o texto da #142.
+    expect(imageGeneration?.dailyFree).toBeNull();
   });
 
   it('Free com saldo pago abaixo do nível 1: a imagem grátis segue anunciada', async () => {
-    expect((await catalog('free', 9.99, 50_000_000)).imageGeneration?.dailyFree).toBe('available');
+    expect((await catalog('free', 9.99, 50_000_000)).imageGeneration?.dailyFree).toEqual({
+      remaining: 5,
+      limit: 5,
+    });
   });
 
   it('Free com saldo pago no nível 2: pausa de todos, com a franquia ainda fora do saldo', async () => {

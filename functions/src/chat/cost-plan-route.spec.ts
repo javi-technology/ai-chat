@@ -108,7 +108,11 @@ describe('plano do usuário no custo do chat (#130)', () => {
 
     await generateImage(ctx, () => imageResponse({ bytes: fakePng(), costUsd: 0.0013 }));
 
-    expect((await db.doc(`imageQuotas/${ctx.uid}`).get()).data()).toMatchObject({
+    const holds = (await db.doc(`imageQuotas/${ctx.uid}`).get()).get('holds') as Record<
+      string,
+      unknown
+    >;
+    expect(holds[ctx.requestId]).toMatchObject({
       status: 'used',
       costNanoUsd: 1_300_000,
       planId: 'free',

@@ -38,6 +38,12 @@ export const generateImageRequestSchema = z.strictObject({
 
 export type GenerateImageRequest = z.infer<typeof generateImageRequestSchema>;
 
+/**
+ * Imagens grátis por dia no Free (#151, decisão do dono; eram 1 na #126). Não
+ * há limite por conversa: da 6ª em diante no dia, a imagem é paga.
+ */
+export const FREE_IMAGES_PER_DAY = 5;
+
 /** Custo da imagem no `GET /catalog`, em micropontos pelo fator vigente. */
 export const imageGenerationSchema = z.object({
   /** Imagem típica: a tela mostra "~N pts por imagem". */
@@ -45,14 +51,18 @@ export const imageGenerationSchema = z.object({
   /** Reserva de pior caso: com saldo abaixo dela, o botão explica e não gera. */
   worstCaseMicropoints: z.number().int().nonnegative(),
   /**
-   * Imagem grátis do dia, só no Free (decisão do dono): `available` ainda não
-   * usada hoje (renova à meia-noite de São Paulo, com a franquia diária),
-   * `used` já usada. `null` nos planos pagos, que pagam toda imagem, e
-   * no Free com ela parada pelo limite diário (#132).
+   * Imagens grátis do dia, só no Free (#151): quantas restam hoje, de
+   * `limit` a 0 (esgotadas), renovando à meia-noite de São Paulo com a
+   * franquia diária. `null` nos planos pagos, que pagam toda imagem e não
+   * veem contagem, e no Free com elas paradas pelo limite diário (#132).
    */
-  dailyFree: z.enum(['available', 'used']).nullable(),
-  /** No Free, cada conversa gera uma imagem só (decisão do dono). */
-  onePerConversation: z.boolean(),
+  dailyFree: z
+    .object({
+      remaining: z.number().int().nonnegative(),
+      limit: z.number().int().positive(),
+    })
+    .refine(({ remaining, limit }) => remaining <= limit)
+    .nullable(),
 });
 
 export type ImageGeneration = z.infer<typeof imageGenerationSchema>;

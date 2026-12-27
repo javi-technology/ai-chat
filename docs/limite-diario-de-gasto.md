@@ -18,8 +18,8 @@ No nível 1, a conta do plano Free depende do saldo pago, que é a recarga mais 
 pacotes que sobraram de um plano pago:
 
 - **Com saldo pago**, ela é atendida até o nível 2 e paga só com ele. A franquia
-  do dia não é usada, nem para completar, e toda imagem é cobrada: a grátis do
-  dia fica guardada. Quando o saldo pago não cobre a mensagem, a resposta é o
+  do dia não é usada, nem para completar, e toda imagem é cobrada: as grátis do
+  dia ficam guardadas, e a tela não mostra a contagem delas (#151). Quando o saldo pago não cobre a mensagem, a resposta é o
   `402`, que diz que o saldo pago não cobre a mensagem (`paidOnly: true`).
 - **Sem saldo pago**, ela para até a meia-noite. Um resto que não paga nem a
   menor mensagem no modelo mais barato do Free conta como sem saldo.
@@ -95,7 +95,7 @@ aviso:
   se a tela a anunciou como grátis. Se anunciou, a API recusa com
   `429 SERVICE_PAUSED` em vez de cobrar; a descrição volta ao campo, e gerar de
   novo, com o custo à vista, é a escolha do usuário. Pedido sem o campo é
-  recusado enquanto a grátis do dia não tiver sido usada.
+  recusado enquanto restar alguma das 5 grátis do dia (#151).
 
 Em qualquer pausa, o saldo mostrado a uma conta Free não inclui a franquia parada.
 

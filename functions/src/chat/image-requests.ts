@@ -1,55 +1,86 @@
 import {
-  FieldValue,
   Timestamp,
   type DocumentSnapshot,
   type Firestore,
   type Transaction,
 } from 'firebase-admin/firestore';
-import type { PlanId } from '@ai-chat/shared';
+import { FREE_IMAGES_PER_DAY, type PlanId } from '@ai-chat/shared';
 import { IMAGE_QUOTAS } from '../account/deletion';
 import { saoPauloDate } from '../billing/period';
-import {
-  imageLimitPerConversationError,
-  requestAlreadyProcessedError,
-  requestInProgressError,
-} from '../errors';
+import { requestAlreadyProcessedError, requestInProgressError } from '../errors';
 import {
   appendUserMessage,
-  conversationRef,
   saveAssistantMessage,
   type MessageSlots,
   type StoredAttachment,
 } from './conversations';
 
 /**
- * Regras da geração de imagem no Free (#126, decisões do dono):
+ * Regras da geração de imagem no Free (#126, #151, decisões do dono):
  *
- * - 1 imagem grátis por dia (o produto paga), que renova à meia-noite de São
- *   Paulo como a franquia diária e não usa os pontos dela;
- * - 1 imagem por conversa, paga ou grátis;
- * - falha ou bloqueio sem imagem entregue não gasta nenhuma das duas.
+ * - `FREE_IMAGES_PER_DAY` (5) imagens grátis por dia (o produto paga), que
+ *   renovam à meia-noite de São Paulo como a franquia diária e não usam os
+ *   pontos dela; da 6ª em diante no dia, a imagem é paga, como nos planos
+ *   pagos;
+ * - sem limite por conversa (a trava de uma por conversa da #126 saiu na #151);
+ * - falha ou bloqueio sem imagem entregue não gasta a cota.
  *
- * As duas cotas são conferidas e tomadas na mesma transação que grava o
- * pedido (`claimImageRequest`): dois envios simultâneos não estouram. Ficam
- * `held` durante a geração e viram `used` na entrega, ou são devolvidas na
- * falha. Uma retida por processo que caiu vence com o mesmo prazo da reserva.
+ * A contagem e a tomada da cota ficam na mesma transação que grava o pedido
+ * (`claimImageRequest`): envios simultâneos não passam do limite (#150). Cada
+ * pedido fica `held` durante a geração e vira `used` na entrega, ou é
+ * devolvido na falha. Um retido por processo que caiu vence com o mesmo prazo
+ * da reserva.
  */
 
 /** Prazo de uma cota retida: o timeout da `api` mais a margem da reserva. */
 const HOLD_MS = 900_000 + 120_000;
 
-export type DailyFreeState = 'available' | 'used';
-
 interface Hold {
-  requestId: string;
   /** `released`: devolvida sem imagem; fica só para recusar o reenvio do mesmo pedido. */
   status: 'held' | 'used' | 'released';
   expiresAt: Timestamp;
+  /** Plano no momento do uso (#130). */
+  planId: PlanId;
+  costNanoUsd?: number | null;
+  generationId?: string | null;
 }
 
-/** `imageQuotas/{uid}`: a imagem grátis do dia do Free. Só as Functions leem e gravam. */
+/**
+ * `imageQuotas/{uid}`: as imagens grátis do dia do Free, um pedido por
+ * `requestId` em `holds`, só do dia (de São Paulo) em `day`. Só as Functions
+ * leem e gravam.
+ */
+interface Quota {
+  day: string | null;
+  holds: Record<string, Partial<Hold>>;
+}
+
+/** Imagens grátis que restam hoje no Free, de `limit` a 0 (esgotadas). */
+export interface DailyFreeRemaining {
+  remaining: number;
+  limit: number;
+}
+
 function quotaRef(db: Firestore, uid: string) {
   return db.collection(IMAGE_QUOTAS).doc(uid);
+}
+
+/**
+ * Lê a cota. O registro da #126 (um pedido só, no topo do documento) vira um
+ * pedido em `holds`: a grátis já usada hoje conta como uma das cinco.
+ */
+function readQuota(doc: DocumentSnapshot): Quota {
+  const data = doc.data();
+  if (!data) return { day: null, holds: {} };
+  const day = typeof data['day'] === 'string' ? data['day'] : null;
+  const holds = data['holds'] as Quota['holds'] | undefined;
+  if (holds) return { day, holds };
+  const requestId: unknown = data['requestId'];
+  if (typeof requestId !== 'string') return { day, holds: {} };
+  const legacy = Object.fromEntries(
+    Object.entries(data).filter(([field]) => field !== 'requestId' && field !== 'day'),
+  );
+  return { day, holds: { [requestId]: legacy } };
 }
 
 /** Cota ocupada: usada, ou retida por outro pedido ainda no prazo. */
@@ -59,45 +90,33 @@ function occupied(hold: Partial<Hold> | undefined, now: Date): boolean {
   return (hold.expiresAt?.toMillis() ?? 0) > now.getTime();
 }
 
-function dailyOccupied(doc: DocumentSnapshot, now: Date): boolean {
-  if (!doc.exists || doc.get('day') !== saoPauloDate(now.getTime())) return false;
-  return occupied(doc.data(), now);
+/** Pedidos de hoje que ocupam a cota; os de outro dia não contam. */
+function holdsToday(quota: Quota, now: Date): Quota['holds'] {
+  return quota.day === saoPauloDate(now.getTime()) ? quota.holds : {};
 }
 
-function slotOf(conversation: DocumentSnapshot | null): Partial<Hold> | undefined {
-  return conversation?.get('imageSlot') as Partial<Hold> | undefined;
+function remainingOf(quota: Quota, now: Date): number {
+  const taken = Object.values(holdsToday(quota, now)).filter((hold) => occupied(hold, now)).length;
+  return Math.max(0, FREE_IMAGES_PER_DAY - taken);
 }
 
-/** Imagem grátis do dia (Free): disponível ou já usada (ou em uso) hoje. */
-export async function dailyFreeState(
+/** Imagens grátis do dia (Free) que ainda restam; as retidas no prazo já contam. */
+export async function dailyFreeRemaining(
   db: Firestore,
   uid: string,
   now: Date,
-): Promise<DailyFreeState> {
-  return dailyOccupied(await quotaRef(db, uid).get(), now) ? 'used' : 'available';
-}
-
-/**
- * Conferência antecipada do limite por conversa, antes do classificador e da
- * reserva: a recusa sai sem custo. A transação confere de novo.
- */
-export async function checkConversationSlot(
-  db: Firestore,
-  conversationId: string,
-  now: Date,
-): Promise<void> {
-  const conversation = await conversationRef(db, conversationId).get();
-  if (occupied(slotOf(conversation), now)) throw imageLimitPerConversationError();
+): Promise<DailyFreeRemaining> {
+  const quota = readQuota(await quotaRef(db, uid).get());
+  return { remaining: remainingOf(quota, now), limit: FREE_IMAGES_PER_DAY };
 }
 
 /**
  * Reenvio do mesmo `requestId` (#126): a grátis do dia não passa pela reserva,
- * que é o que torna o caminho pago idempotente, então a cota do dia e a vaga da
- * conversa guardam o pedido. Retido no prazo: `409 REQUEST_IN_PROGRESS`;
- * entregue, devolvido ou vencido: `409 REQUEST_ALREADY_PROCESSED`.
+ * que é o que torna o caminho pago idempotente, então a cota guarda o pedido.
+ * Retido no prazo: `409 REQUEST_IN_PROGRESS`; entregue, devolvido ou vencido:
+ * `409 REQUEST_ALREADY_PROCESSED`.
  */
-function refuseReplay(holds: (Partial<Hold> | undefined)[], requestId: string, now: Date): void {
-  const own = holds.find((hold) => hold?.requestId === requestId);
+function refuseReplay(own: Partial<Hold> | undefined, now: Date): void {
   if (!own) return;
   const inProgress = own.status === 'held' && (own.expiresAt?.toMillis() ?? 0) > now.getTime();
   throw inProgress ? requestInProgressError() : requestAlreadyProcessedError();
@@ -106,24 +125,16 @@ function refuseReplay(holds: (Partial<Hold> | undefined)[], requestId: string, n
 /** Conferência antecipada do reenvio, antes do classificador e da reserva. */
 export async function checkImageReplay(
   db: Firestore,
-  {
-    uid,
-    conversationId,
-    requestId,
-  }: { uid: string; conversationId: string | null; requestId: string },
+  { uid, requestId }: { uid: string; requestId: string },
   now: Date,
 ): Promise<void> {
-  const [quota, conversation] = await Promise.all([
-    quotaRef(db, uid).get(),
-    conversationId === null ? null : conversationRef(db, conversationId).get(),
-  ]);
-  refuseReplay([quota.data(), slotOf(conversation)], requestId, now);
+  refuseReplay(readQuota(await quotaRef(db, uid).get()).holds[requestId], now);
 }
 
-/** A imagem grátis do dia foi tomada por outro pedido entre a leitura e a transação. */
+/** As imagens grátis do dia acabaram entre a leitura e a transação. */
 export class DailyFreeTaken extends Error {
   constructor() {
-    super('Imagem grátis do dia já tomada.');
+    super('Imagens grátis do dia esgotadas.');
     this.name = 'DailyFreeTaken';
   }
 }
@@ -135,12 +146,9 @@ export interface ImageRequestInput {
   requestId: string;
   prompt: string;
   modelId: string;
-  /**
-   * Plano do usuário agora. No Free vale o limite de uma imagem por conversa, e
-   * a grátis do dia o guarda junto do custo (#130).
-   */
+  /** Plano do usuário agora; a grátis do dia o guarda junto do custo (#130). */
   planId: PlanId;
-  /** Usa a imagem grátis do dia (só no Free). */
+  /** Usa uma das imagens grátis do dia (só no Free). */
   dailyFree: boolean;
   /** "Gerar imagem" no cartão de desambiguação (#152): marcado na mesma transação. */
   intentId?: string;
@@ -148,22 +156,15 @@ export interface ImageRequestInput {
 }
 
 /**
- * Grava a descrição como mensagem do usuário e toma, na mesma transação, a
- * vaga da conversa (Free) e a imagem grátis do dia (quando pedida). Conversa
- * com a vaga ocupada: `409 IMAGE_LIMIT_PER_CONVERSATION`. Grátis do dia já
- * tomada: `DailyFreeTaken`, para o chamador seguir pelo caminho pago.
+ * Grava a descrição como mensagem do usuário e, na mesma transação, confere e
+ * toma uma das imagens grátis do dia (quando pedida). Esgotadas:
+ * `DailyFreeTaken`, para o chamador seguir pelo caminho pago.
  */
 export async function claimImageRequest(
   db: Firestore,
   input: ImageRequestInput,
 ): Promise<MessageSlots> {
   const { uid, requestId, planId, now } = input;
-  const freePlan = planId === 'free';
-  const hold: Hold = {
-    requestId,
-    status: 'held',
-    expiresAt: Timestamp.fromMillis(now.getTime() + HOLD_MS),
-  };
   return appendUserMessage(
     db,
     uid,
@@ -177,17 +178,24 @@ export async function claimImageRequest(
         : { intent: { id: input.intentId, choice: 'image' as const } }),
     },
     now,
-    async (tx, existing) => {
-      const quota = freePlan ? await tx.get(quotaRef(db, uid)) : null;
+    async (tx) => {
+      if (planId !== 'free') return undefined;
+      const quota = readQuota(await tx.get(quotaRef(db, uid)));
       // Na transação, de novo: dois envios simultâneos do mesmo pedido.
-      refuseReplay([quota?.data(), slotOf(existing)], requestId, now);
-      if (freePlan && occupied(slotOf(existing), now)) {
-        throw imageLimitPerConversationError();
-      }
-      if (input.dailyFree && quota && dailyOccupied(quota, now)) throw new DailyFreeTaken();
-      if (input.dailyFree)
-        tx.set(quotaRef(db, uid), { ...hold, planId, day: saoPauloDate(now.getTime()) });
-      return freePlan ? { imageSlot: hold } : undefined;
+      refuseReplay(quota.holds[requestId], now);
+      if (!input.dailyFree) return undefined;
+      if (remainingOf(quota, now) === 0) throw new DailyFreeTaken();
+      const hold: Hold = {
+        status: 'held',
+        expiresAt: Timestamp.fromMillis(now.getTime() + HOLD_MS),
+        planId,
+      };
+      // Virada do dia: os pedidos de ontem saem com o dia.
+      tx.set(quotaRef(db, uid), {
+        day: saoPauloDate(now.getTime()),
+        holds: { ...holdsToday(quota, now), [requestId]: hold },
+      });
+      return undefined;
     },
   );
 }
@@ -197,35 +205,33 @@ export interface ImageRequestKey {
   requestId: string;
   modelId: string;
   slots: MessageSlots;
-  freePlan: boolean;
   dailyFree: boolean;
   now: Date;
 }
 
-/** Na transação da resposta: marca como usadas as cotas que este pedido reteve. */
-async function settleHolds(
+/** Na transação: marca o pedido deste `requestId` na cota como usado ou devolvido. */
+async function settleHold(
   db: Firestore,
   tx: Transaction,
-  key: ImageRequestKey,
+  key: Pick<ImageRequestKey, 'uid' | 'requestId' | 'dailyFree'>,
   outcome: 'used' | 'released',
   cost: { costNanoUsd: number | null; generationId: string | null },
 ): Promise<void> {
-  const conversation = conversationRef(db, key.slots.conversationId);
-  const quota = key.dailyFree ? await tx.get(quotaRef(db, key.uid)) : null;
-  const slot = slotOf(await tx.get(conversation));
-  if (key.freePlan && slot?.requestId === key.requestId) {
-    tx.update(conversation, {
-      imageSlot: outcome === 'used' ? { ...slot, status: 'used' } : FieldValue.delete(),
-    });
-  }
-  if (quota?.exists && quota.get('requestId') === key.requestId) {
-    tx.update(quota.ref, outcome === 'used' ? { status: 'used', ...cost } : { status: 'released' });
-  }
+  if (!key.dailyFree) return;
+  const quota = readQuota(await tx.get(quotaRef(db, key.uid)));
+  const own = quota.holds[key.requestId];
+  if (!own) return;
+  const settled =
+    outcome === 'used' ? { ...own, status: outcome, ...cost } : { ...own, status: outcome };
+  tx.set(quotaRef(db, key.uid), {
+    day: quota.day,
+    holds: { ...quota.holds, [key.requestId]: settled },
+  });
 }
 
 /**
- * Entrega: grava a imagem como anexo da resposta e marca as cotas como
- * usadas. Conversa apagada durante a geração: nada é gravado (`false`).
+ * Entrega: grava a imagem como anexo da resposta e marca a grátis do dia
+ * como usada. Conversa apagada durante a geração: nada é gravado (`false`).
  */
 export async function completeImageRequest(
   db: Firestore,
@@ -255,11 +261,11 @@ export async function completeImageRequest(
       attachments: [attachment],
     },
     key.now,
-    (tx) => settleHolds(db, tx, key, 'used', { costNanoUsd, generationId }),
+    (tx) => settleHold(db, tx, key, 'used', { costNanoUsd, generationId }),
   );
 }
 
-/** Falha sem imagem: resposta com erro e as cotas devolvidas (nada gasto). */
+/** Falha sem imagem: resposta com erro e a grátis do dia devolvida (nada gasto). */
 export async function failImageRequest(db: Firestore, key: ImageRequestKey): Promise<void> {
   const saved = await saveAssistantMessage(
     db,
@@ -273,15 +279,12 @@ export async function failImageRequest(db: Firestore, key: ImageRequestKey): Pro
       servedModel: null,
     },
     key.now,
-    (tx) => settleHolds(db, tx, key, 'released', { costNanoUsd: null, generationId: null }),
+    (tx) => settleHold(db, tx, key, 'released', { costNanoUsd: null, generationId: null }),
   );
   // Conversa apagada no meio: devolve ainda a grátis do dia.
   if (!saved && key.dailyFree) {
-    await db.runTransaction(async (tx) => {
-      const quota = await tx.get(quotaRef(db, key.uid));
-      if (quota.exists && quota.get('requestId') === key.requestId) {
-        tx.update(quota.ref, { status: 'released' });
-      }
-    });
+    await db.runTransaction((tx) =>
+      settleHold(db, tx, key, 'released', { costNanoUsd: null, generationId: null }),
+    );
   }
 }

@@ -5,11 +5,44 @@ import {
   fallbackNotice,
   formatDate,
   formatPoints,
+  freeImagesLeftText,
+  freeImagesAnnouncement,
+  freeImagesGoneText,
+  pointsText,
   imageErrorMessage,
   imageStreamErrorMessage,
   optionLabels,
   streamErrorMessage,
 } from './chat-format';
+
+describe('imagens grátis do dia (#151)', () => {
+  it('quantas restam hoje, com singular e plural', () => {
+    expect(freeImagesLeftText(5)).toBe('5 imagens grátis hoje.');
+    expect(freeImagesLeftText(2)).toBe('2 imagens grátis hoje.');
+    expect(freeImagesLeftText(1)).toBe('1 imagem grátis hoje.');
+  });
+
+  it('as do dia acabaram, pelo limite', () => {
+    expect(freeImagesGoneText(5)).toBe('As 5 imagens grátis de hoje acabaram.');
+    expect(freeImagesGoneText(1)).toBe('A imagem grátis de hoje acabou.');
+  });
+
+  it('anúncio do leitor de tela depois de uma grátis entregue', () => {
+    expect(freeImagesAnnouncement(4)).toBe('Restam 4 imagens grátis hoje.');
+    expect(freeImagesAnnouncement(1)).toBe('Resta 1 imagem grátis hoje.');
+    expect(freeImagesAnnouncement(0)).toBe('As imagens grátis de hoje acabaram.');
+  });
+});
+
+describe('pointsText (#151)', () => {
+  it('um ponto exato no singular, por extenso; o resto com a unidade pedida', () => {
+    expect(pointsText(1_000_000)).toBe('1 ponto');
+    expect(pointsText(1_000_000, 'pts')).toBe('1 ponto');
+    expect(pointsText(1_500_000, 'pts')).toBe('1,5 pts');
+    expect(pointsText(0)).toBe('0 pontos');
+    expect(pointsText(2_000_000)).toBe('2 pontos');
+  });
+});
 
 describe('formatPoints', () => {
   it('mostra pontos com até duas casas em pt-BR', () => {

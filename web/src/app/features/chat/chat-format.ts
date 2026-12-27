@@ -20,6 +20,19 @@ export function formatPoints(micropoints: number, decimals = POINTS_DECIMALS): s
   return POINTS.format(Math.ceil(micropoints / (MICROPOINTS_PER_POINT / scale)) / scale);
 }
 
+/**
+ * Pontos com a unidade (#151): um ponto exato fica no singular e por extenso
+ * ("1 ponto"); o resto usa a unidade pedida ("1,5 pts", "0 pontos").
+ */
+export function pointsText(micropoints: number, unit: 'pontos' | 'pts' = 'pontos'): string {
+  return withPointsUnit(formatPoints(micropoints), unit);
+}
+
+/** Pontos já formatados com a unidade, no singular quando são exatamente 1. */
+export function withPointsUnit(points: string, unit: 'pontos' | 'pts' = 'pontos'): string {
+  return `${points} ${points === '1' ? 'ponto' : unit}`;
+}
+
 /** O que distingue uma opção das outras da mesma marca (#102). */
 export interface OptionLabel {
   /** Custo em pontos, com as casas que o separam dos vizinhos. */
@@ -211,6 +224,26 @@ export function streamErrorMessage(
   return chatErrorMessage(new ApiRequestError(code, message, 503), modelNames);
 }
 
+/** Imagens grátis que restam hoje no Free (#151): "5 imagens grátis hoje.". */
+export function freeImagesLeftText(remaining: number): string {
+  return remaining === 1 ? '1 imagem grátis hoje.' : `${String(remaining)} imagens grátis hoje.`;
+}
+
+/** As imagens grátis do dia acabaram, pelo limite: "As 5 imagens grátis de hoje acabaram.". */
+export function freeImagesGoneText(limit: number): string {
+  return limit === 1
+    ? 'A imagem grátis de hoje acabou.'
+    : `As ${String(limit)} imagens grátis de hoje acabaram.`;
+}
+
+/** Anúncio do leitor de tela depois de uma imagem grátis entregue (#151). */
+export function freeImagesAnnouncement(remaining: number): string {
+  if (remaining === 0) return 'As imagens grátis de hoje acabaram.';
+  return remaining === 1
+    ? 'Resta 1 imagem grátis hoje.'
+    : `Restam ${String(remaining)} imagens grátis hoje.`;
+}
+
 /** Recusa da moderação na geração de imagem (#126), com ou sem categoria. */
 const IMAGE_MODERATION = 'Não foi possível gerar esta imagem. Tente descrever de outro jeito.';
 const IMAGE_MODERATION_CODES = new Set(['REQUEST_REFUSED', 'CONTENT_BLOCKED']);
@@ -219,7 +252,6 @@ const IMAGE_USER_MESSAGES = new Set([
   'IMAGE_NOT_GENERATED',
   'IMAGE_GENERATION_TIMEOUT',
   'IMAGE_GENERATION_UNAVAILABLE',
-  'IMAGE_LIMIT_PER_CONVERSATION',
   'INSUFFICIENT_BALANCE',
 ]);
 const NOTHING_CHARGED = 'Nada foi cobrado.';

@@ -310,9 +310,13 @@ PLAN_UNAVAILABLE`/`MODEL_UNAVAILABLE`. No emulador, `npm run seed:emulator
   descrição atual. A imagem vai para o Storage pelo `ImageStore`
   (`functions/src/storage/image-store.ts`), injetado no `createApp`; nos
   testes, `testImageStore()` no emulador do Storage e a OpenRouter simulada
-  com `imageResponse`. `storage.rules` nega tudo ao cliente. Free: grátis do
-  dia em `imageQuotas/{uid}` e `imageSlot` na conversa, na transação da
-  mensagem (`chat/image-requests.ts`). O `imageQuotas/{uid}` **sobrevive à
+  com `imageResponse`. `storage.rules` nega tudo ao cliente. Free: desde a
+  #151, 5 grátis por dia (`FREE_IMAGES_PER_DAY` em `shared`), sem limite por
+  conversa; `imageQuotas/{uid}` guarda o `day` de São Paulo e um pedido por
+  `requestId` em `holds`, contados e tomados na transação da mensagem
+  (`chat/image-requests.ts`); o registro antigo, de um pedido só, conta como
+  uma das cinco. O catálogo devolve `dailyFree: { remaining, limit }` só no
+  Free fora da pausa do nível 1. O `imageQuotas/{uid}` **sobrevive à
   exclusão da conta**, como o marcador de franquia no ledger: o login não é
   apagado, quem se recadastra volta no mesmo uid e, sem ele, ganharia outra
   grátis no mesmo dia; não tem dado pessoal (`deletion.spec.ts` confere). Estorno total sem imagem

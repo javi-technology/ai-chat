@@ -1,10 +1,17 @@
 import { randomUUID } from 'node:crypto';
+import { Timestamp } from 'firebase-admin/firestore';
 import { logger } from 'firebase-functions';
 import request from 'supertest';
-import { streamEventSchema, type PlanId, type StreamEvent } from '@ai-chat/shared';
+import {
+  FREE_IMAGES_PER_DAY,
+  streamEventSchema,
+  type PlanId,
+  type StreamEvent,
+} from '@ai-chat/shared';
 import { creditTopUp, readWallet } from '../billing/credits';
 import * as costRecords from '../reports/cost-records';
 import { conversationImagesPrefix, generatedImagePath } from '../storage/image-store';
+import { dailyFreeRemaining } from './image-requests';
 import {
   BROWSER_UA,
   chatApp,
@@ -136,6 +143,33 @@ async function messagesOf(conversationId: string) {
 async function reservationOf(uid: string, requestId: string) {
   return (await db.doc(`reservations/${uid}_${requestId}`).get()).data();
 }
+
+/** O pedido na cota de imagens grátis do dia (`imageQuotas/{uid}.holds`, #151). */
+async function freeHoldOf(uid: string, requestId: string) {
+  const holds = (await db.doc(`imageQuotas/${uid}`).get()).get('holds') as
+    Record<string, Record<string, unknown>> | undefined;
+  return holds?.[requestId];
+}
+
+/** Imagens grátis que restam no dia, pela mesma leitura do catálogo. */
+async function remainingOf(uid: string, now: Date = NOW) {
+  return (await dailyFreeRemaining(db, uid, now)).remaining;
+}
+
+/** Grava `count` imagens grátis já entregues no dia (de São Paulo) `day`. */
+async function seedUsedFree(uid: string, count: number, day = '2026-12-20') {
+  const expiresAt = Timestamp.fromMillis(NOW.getTime() + 60_000);
+  const holds = Object.fromEntries(
+    Array.from({ length: count }, () => [
+      randomUUID(),
+      { status: 'used', expiresAt, planId: 'free' },
+    ]),
+  );
+  await db.doc(`imageQuotas/${uid}`).set({ day, holds });
+}
+
+/** Veredictos `allow` do classificador para `count` pedidos. */
+const allow = (count: number): FakeVerdict[] => Array.from({ length: count }, () => 'allow');
 
 describe('POST /conversations/:id/images (Plus e Pro, #126)', () => {
   it('gera, grava no Storage como anexo da resposta e acerta o custo real', async () => {
@@ -343,11 +377,12 @@ describe('guardrails e estorno (#126)', () => {
   });
 });
 
-describe('plano Free: 1 imagem grátis por dia e 1 por conversa (#126)', () => {
+describe('plano Free: 5 imagens grátis por dia, sem limite por conversa (#151)', () => {
   it('a primeira do dia é grátis: não reserva nem debita, e marca a cota do dia', async () => {
     const ctx = await setup('free');
+    const requestId = randomUUID();
 
-    const response = await generate(app(ctx, fakeImages(okImage())).app, ctx);
+    const response = await generate(app(ctx, fakeImages(okImage())).app, ctx, undefined, requestId);
 
     const done = parseEvents(response.text).at(-1);
     expect(done).toMatchObject({ type: 'done', image: { dailyFree: true } });
@@ -356,77 +391,99 @@ describe('plano Free: 1 imagem grátis por dia e 1 por conversa (#126)', () => {
     expect(after.franchiseMicropoints).toBe(1_000_000);
     expect(after.heldMicropoints).toBe(0);
     expect(await ledgerSum(db, ctx.uid)).toBe(1_000_000);
-    expect((await db.doc(`imageQuotas/${ctx.uid}`).get()).data()).toMatchObject({
-      day: '2026-12-20',
+    expect((await db.doc(`imageQuotas/${ctx.uid}`).get()).get('day')).toBe('2026-12-20');
+    expect(await freeHoldOf(ctx.uid, requestId)).toMatchObject({
       status: 'used',
       costNanoUsd: COST_USD * 1e9,
     });
+    expect(await remainingOf(ctx.uid)).toBe(4);
   });
 
-  it('segunda imagem na mesma conversa: 409, sem classificar nem gerar', async () => {
-    const ctx = await setup('free', { topUp: 10_000_000 });
-    const images = fakeImages(okImage(), okImage());
-    const { app: target, classifier } = app(ctx, images, ['allow', 'allow']);
-    await generate(target, ctx);
-
-    const second = await generate(target, ctx);
-
-    expect(second.status).toBe(409);
-    expect(bodyOf(second)).toMatchObject({
-      code: 'IMAGE_LIMIT_PER_CONVERSATION',
-      message:
-        'No plano Free, cada conversa gera uma imagem. Comece um novo chat para gerar outra.',
-    });
-    expect(classifier.fetch).toHaveBeenCalledOnce();
-    expect(images.fetch).toHaveBeenCalledOnce();
-  });
-
-  it('depois da grátis do dia, num chat novo, sem saldo que cubra a reserva: 402', async () => {
+  it('5 grátis na mesma conversa, sem trava por conversa; a 6ª sem saldo: 402', async () => {
     const ctx = await setup('free');
-    const target = app(ctx, fakeImages(okImage(), okImage()), ['allow', 'allow']).app;
-    await generate(target, ctx);
+    const images = fakeImages(okImage());
+    const target = app(ctx, images, allow(6)).app;
 
-    const second = await generate(target, { ...ctx, conversationId: null });
+    for (let i = 0; i < FREE_IMAGES_PER_DAY; i += 1) {
+      const response = await generate(target, ctx);
+      expect(parseEvents(response.text).at(-1)).toMatchObject({ image: { dailyFree: true } });
+    }
+    expect(await remainingOf(ctx.uid)).toBe(0);
 
-    expect(second.status).toBe(402);
-    expect(bodyOf(second).code).toBe('INSUFFICIENT_BALANCE');
-  });
+    const sixth = await generate(target, ctx);
+    expect(sixth.status).toBe(402);
+    expect(bodyOf(sixth).code).toBe('INSUFFICIENT_BALANCE');
+    expect(images.fetch).toHaveBeenCalledTimes(5);
+    expect(await ledgerSum(db, ctx.uid)).toBe(1_000_000);
+  }, 30_000);
 
-  it('depois da grátis do dia, num chat novo e com recarga: cobra o custo real', async () => {
+  it('a 6ª do dia, na mesma conversa e com recarga: cobra o custo real', async () => {
     const ctx = await setup('free', { topUp: 10_000_000 });
-    const target = app(ctx, fakeImages(okImage(), okImage()), ['allow', 'allow']).app;
-    await generate(target, ctx);
+    await seedUsedFree(ctx.uid, FREE_IMAGES_PER_DAY);
+    const target = app(ctx, fakeImages(okImage())).app;
     const requestId = randomUUID();
 
-    const second = await generate(target, { ...ctx, conversationId: null }, undefined, requestId);
+    const sixth = await generate(target, ctx, undefined, requestId);
 
-    expect(parseEvents(second.text).at(-1)).toMatchObject({
+    expect(parseEvents(sixth.text).at(-1)).toMatchObject({
       type: 'done',
       image: { dailyFree: false },
     });
     expect(await reservationOf(ctx.uid, requestId)).toMatchObject({ status: 'settled' });
+    expect(await freeHoldOf(ctx.uid, requestId)).toBeUndefined();
   });
 
-  it('a cota grátis renova à meia-noite de São Paulo', async () => {
+  it('com 4 usadas, a 5ª ainda é grátis', async () => {
+    const ctx = await setup('free');
+    await seedUsedFree(ctx.uid, 4);
+
+    const fifth = await generate(app(ctx, fakeImages(okImage())).app, ctx);
+
+    expect(parseEvents(fifth.text).at(-1)).toMatchObject({ image: { dailyFree: true } });
+    expect(await remainingOf(ctx.uid)).toBe(0);
+  });
+
+  it('as 5 grátis renovam à meia-noite de São Paulo', async () => {
     const ctx = await setup('free');
     let now = new Date('2026-12-20T02:59:00Z'); // 23:59 do dia 19 em São Paulo
-    const target = app(ctx, fakeImages(okImage(), okImage()), ['allow', 'allow'], () => now).app;
-    await generate(target, { ...ctx, conversationId: null });
+    await seedUsedFree(ctx.uid, FREE_IMAGES_PER_DAY, '2026-12-19');
+    const target = app(ctx, fakeImages(okImage()), allow(2), () => now).app;
+    const late = await generate(target, ctx);
+    expect(bodyOf(late).code).toBe('INSUFFICIENT_BALANCE');
 
     now = new Date('2026-12-20T03:01:00Z'); // 00:01 do dia 20
-    const next = await generate(target, { ...ctx, conversationId: null });
+    const next = await generate(target, ctx);
 
     expect(parseEvents(next.text).at(-1)).toMatchObject({ image: { dailyFree: true } });
+    expect(await remainingOf(ctx.uid, now)).toBe(4);
   });
 
-  it('falha sem imagem não consome a cota do dia nem a da conversa', async () => {
+  it('registro antigo (#126, uma grátis só) usada hoje conta como 1 das 5', async () => {
+    const ctx = await setup('free');
+    await db.doc(`imageQuotas/${ctx.uid}`).set({
+      requestId: randomUUID(),
+      status: 'used',
+      day: '2026-12-20',
+      planId: 'free',
+      expiresAt: Timestamp.fromMillis(NOW.getTime() + 60_000),
+    });
+
+    expect(await remainingOf(ctx.uid)).toBe(4);
+    const response = await generate(app(ctx, fakeImages(okImage())).app, ctx);
+    expect(parseEvents(response.text).at(-1)).toMatchObject({ image: { dailyFree: true } });
+    expect(await remainingOf(ctx.uid)).toBe(3);
+  });
+
+  it('falha sem imagem não consome a cota do dia', async () => {
     const ctx = await setup('free');
     const images = fakeImages(() => new Response('{}', { status: 403 }), okImage());
-    const target = app(ctx, images, ['allow', 'allow']).app;
+    const target = app(ctx, images, allow(2)).app;
+    const requestId = randomUUID();
 
-    const failed = await generate(target, ctx);
+    const failed = await generate(target, ctx, undefined, requestId);
     expect(parseEvents(failed.text).at(-1)).toMatchObject({ code: 'IMAGE_NOT_GENERATED' });
-    expect((await db.doc(`imageQuotas/${ctx.uid}`).get()).get('status')).toBe('released');
+    expect(await freeHoldOf(ctx.uid, requestId)).toMatchObject({ status: 'released' });
+    expect(await remainingOf(ctx.uid)).toBe(5);
 
     const retry = await generate(target, ctx);
     expect(parseEvents(retry.text).at(-1)).toMatchObject({ image: { dailyFree: true } });
@@ -498,7 +555,7 @@ describe('plano Free: 1 imagem grátis por dia e 1 por conversa (#126)', () => {
     it('falhou sem imagem: REQUEST_ALREADY_PROCESSED, e outro requestId segue grátis', async () => {
       const ctx = await setup('free', { topUp: 10_000_000 });
       const images = fakeImages(() => new Response('{}', { status: 403 }), okImage());
-      const target = app(ctx, images, ['allow', 'allow', 'allow']).app;
+      const target = app(ctx, images, allow(3)).app;
       const requestId = randomUUID();
       await generate(target, ctx, undefined, requestId);
 
@@ -530,28 +587,48 @@ describe('plano Free: 1 imagem grátis por dia e 1 por conversa (#126)', () => {
     }, 30_000);
   });
 
-  it('dois envios simultâneos na mesma conversa: só um gera', async () => {
-    const ctx = await setup('free', { topUp: 10_000_000 });
-    const images = fakeImages(okImage(), okImage());
-    const target = app(ctx, images, ['allow', 'allow']).app;
+  it('dois envios simultâneos na mesma conversa: os dois saem grátis', async () => {
+    const ctx = await setup('free');
+    const images = fakeImages(okImage());
+    const target = app(ctx, images, allow(2)).app;
 
     const [a, b] = await Promise.all([generate(target, ctx), generate(target, ctx)]);
 
-    const statuses = [a, b].map((r) => (r.status === 200 ? 'ok' : bodyOf(r).code));
-    expect(statuses.sort()).toEqual(['IMAGE_LIMIT_PER_CONVERSATION', 'ok']);
-    expect(images.fetch).toHaveBeenCalledOnce();
+    for (const response of [a, b]) {
+      expect(parseEvents(response.text).at(-1)).toMatchObject({ image: { dailyFree: true } });
+    }
+    expect(await remainingOf(ctx.uid)).toBe(3);
   }, 30_000);
 
-  it('dois chats novos simultâneos: só um usa a grátis do dia; sem saldo, o outro recebe 402', async () => {
+  it('com 4 usadas, dois chats novos simultâneos: só um usa a última grátis (#150)', async () => {
     const ctx = await setup('free');
-    const images = fakeImages(okImage(), okImage());
-    const target = app(ctx, images, ['allow', 'allow']).app;
+    await seedUsedFree(ctx.uid, 4);
+    const images = fakeImages(okImage());
+    const target = app(ctx, images, allow(2)).app;
     const fresh = { ...ctx, conversationId: null };
 
     const [a, b] = await Promise.all([generate(target, fresh), generate(target, fresh)]);
 
     const statuses = [a, b].map((r) => (r.status === 200 ? 'ok' : bodyOf(r).code));
     expect(statuses.sort()).toEqual(['INSUFFICIENT_BALANCE', 'ok']);
+    expect(images.fetch).toHaveBeenCalledOnce();
+    expect(await remainingOf(ctx.uid)).toBe(0);
+  }, 30_000);
+
+  it('cinco pedidos simultâneos com 2 grátis restantes: nunca passa de 5 no dia (#150)', async () => {
+    const ctx = await setup('free');
+    await seedUsedFree(ctx.uid, 3);
+    const images = fakeImages(okImage());
+    const target = app(ctx, images, allow(5)).app;
+    const fresh = { ...ctx, conversationId: null };
+
+    const responses = await Promise.all(Array.from({ length: 5 }, () => generate(target, fresh)));
+
+    const free = responses.filter((r) =>
+      parseEvents(r.text).some((e) => e.type === 'done' && e.image?.dailyFree === true),
+    );
+    expect(free).toHaveLength(2);
+    expect(await remainingOf(ctx.uid)).toBe(0);
   }, 30_000);
 });
 
@@ -809,11 +886,14 @@ describe('falhas da OpenRouter depois do start (#126)', () => {
     expect(await reservationOf(ctx.uid, requestId)).toMatchObject({ status: 'released' });
   });
 
-  it('timeout no Free: a grátis do dia e a vaga da conversa voltam', async () => {
+  it('timeout no Free: a grátis do dia volta', async () => {
     const ctx = await setup('free');
+    const requestId = randomUUID();
     const response = await generate(
       app(ctx, { fetch: hanging() }, ['allow'], () => NOW, 50).app,
       ctx,
+      undefined,
+      requestId,
     );
 
     expect(parseEvents(response.text).at(-1)).toMatchObject({
@@ -821,11 +901,10 @@ describe('falhas da OpenRouter depois do start (#126)', () => {
       code: 'IMAGE_GENERATION_TIMEOUT',
     });
     expect((await readWallet(db, ctx.uid)).heldMicropoints).toBe(0);
-    expect((await db.doc(`imageQuotas/${ctx.uid}`).get()).get('status')).toBe('released');
-    const conversation = await db.doc(`conversations/${ctx.conversationId}`).get();
-    expect(conversation.get('imageSlot')).toBeUndefined();
+    expect(await freeHoldOf(ctx.uid, requestId)).toMatchObject({ status: 'released' });
+    expect(await remainingOf(ctx.uid)).toBe(5);
 
-    // As duas cotas seguem livres: outro pedido gera grátis na mesma conversa.
+    // A cota segue livre: outro pedido gera grátis na mesma conversa.
     const retry = await generate(app(ctx, fakeImages(okImage())).app, ctx);
     expect(parseEvents(retry.text).at(-1)).toMatchObject({ image: { dailyFree: true } });
   });
@@ -882,7 +961,7 @@ describe('falhas da OpenRouter depois do start (#126)', () => {
     const response = await generate(app(ctx, fakeImages(spendLimit)).app, ctx);
 
     expect(parseEvents(response.text).at(-1)).toMatchObject({ code: 'SERVICE_UNAVAILABLE' });
-    expect((await db.doc(`imageQuotas/${ctx.uid}`).get()).get('status')).toBe('released');
+    expect(await remainingOf(ctx.uid)).toBe(5);
   });
 
   describe.each([
@@ -929,15 +1008,15 @@ describe('falhas da OpenRouter depois do start (#126)', () => {
       expect(await reservationOf(ctx.uid, requestId)).toMatchObject({ status: 'released' });
     });
 
-    it('Free: SERVICE_BUSY, e a grátis do dia e a vaga da conversa voltam', async () => {
+    it('Free: SERVICE_BUSY, e a grátis do dia volta', async () => {
       const ctx = await setup('free');
 
-      const { conversationId } = await refuse(ctx);
+      const { requestId, conversationId } = await refuse(ctx);
 
-      expect((await db.doc(`imageQuotas/${ctx.uid}`).get()).get('status')).toBe('released');
+      expect(await freeHoldOf(ctx.uid, requestId)).toMatchObject({ status: 'released' });
+      expect(await remainingOf(ctx.uid)).toBe(5);
       const conversation = await db.doc(`conversations/${conversationId}`).get();
       expect(conversation.exists).toBe(true);
-      expect(conversation.get('imageSlot')).toBeUndefined();
     });
   });
 });
@@ -1046,6 +1125,9 @@ describe('GET /conversations/:id/images/:aid (#126)', () => {
 });
 
 describe('GET /catalog: custo e estado da geração de imagem (#126)', () => {
+  const imageGenerationOf = (response: request.Response) =>
+    (response.body as { imageGeneration: unknown }).imageGeneration;
+
   function catalog(target: Parameters<typeof request>[0], ctx: Pick<Ctx, 'auth'>) {
     return request(target)
       .get('/catalog')
@@ -1053,7 +1135,7 @@ describe('GET /catalog: custo e estado da geração de imagem (#126)', () => {
       .set('User-Agent', BROWSER_UA);
   }
 
-  it('Plus: indicativo (descrição típica) e teto da reserva, sem cota grátis nem limite', async () => {
+  it('Plus: indicativo (descrição típica) e teto da reserva, sem cota grátis nem contagem', async () => {
     const ctx = await setup('plus');
     const response = await catalog(app(ctx, fakeImages(okImage())).app, ctx);
 
@@ -1066,25 +1148,36 @@ describe('GET /catalog: custo e estado da geração de imagem (#126)', () => {
         indicativeMicropoints: 1_290_104,
         worstCaseMicropoints: 2_049_338,
         dailyFree: null,
-        onePerConversation: false,
       },
     });
+    expect(imageGenerationOf(response)).not.toHaveProperty('onePerConversation');
   });
 
-  it('Free: a grátis do dia aparece disponível e, depois de usada, como usada', async () => {
+  it('Free: as 5 grátis do dia aparecem e diminuem a cada imagem entregue (#151)', async () => {
     const ctx = await setup('free');
     const target = app(ctx, fakeImages(okImage())).app;
 
     const before = await catalog(target, ctx);
-    expect(before.body).toMatchObject({
-      imageGeneration: { dailyFree: 'available', onePerConversation: true },
-    });
+    expect(imageGenerationOf(before)).toEqual(
+      expect.objectContaining({ dailyFree: { remaining: 5, limit: 5 } }),
+    );
 
     expect((await generate(target, ctx)).status).toBe(200);
     const after = await catalog(target, ctx);
-    expect(after.body).toMatchObject({
-      imageGeneration: { dailyFree: 'used', onePerConversation: true },
-    });
+    expect(imageGenerationOf(after)).toEqual(
+      expect.objectContaining({ dailyFree: { remaining: 4, limit: 5 } }),
+    );
+  });
+
+  it('Free com as 5 usadas: esgotadas (0 de 5)', async () => {
+    const ctx = await setup('free');
+    await seedUsedFree(ctx.uid, FREE_IMAGES_PER_DAY);
+
+    const response = await catalog(app(ctx, fakeImages(okImage())).app, ctx);
+
+    expect(imageGenerationOf(response)).toEqual(
+      expect.objectContaining({ dailyFree: { remaining: 0, limit: 5 } }),
+    );
   });
 
   it('sem modelo de imagem configurado: imageGeneration nulo, o resto do catálogo segue', async () => {

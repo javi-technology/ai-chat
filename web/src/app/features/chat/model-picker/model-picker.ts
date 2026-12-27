@@ -19,7 +19,7 @@ import {
   type FreeModelsReason,
 } from '@ai-chat/shared';
 import { BrandIcon } from '../brand-icon/brand-icon';
-import { optionLabels } from '../chat-format';
+import { optionLabels, withPointsUnit } from '../chat-format';
 import { PANEL_WIDTH_PX, panelPlacement, revealScrollTop } from './panel-position';
 
 /** Gera IDs únicos entre as instâncias do seletor. */
@@ -73,6 +73,7 @@ function isCheapest(model: CatalogModel, siblings: readonly CatalogModel[]): boo
   },
 })
 export class ModelPicker implements ControlValueAccessor {
+  protected readonly withPointsUnit = withPointsUnit;
   readonly models = input.required<readonly CatalogModel[]>();
   /** `free_quota` na cota diária do Free (#92); `null` com o saldo do plano. */
   readonly freeModels = input<FreeModelsReason | null>(null);
