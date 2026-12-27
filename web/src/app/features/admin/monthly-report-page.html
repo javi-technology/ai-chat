@@ -1,0 +1,407 @@
+<main class="mx-auto flex max-w-6xl flex-col gap-4 p-4 sm:p-6">
+  <a
+    routerLink="/account"
+    class="inline-flex min-h-11 items-center gap-1 self-start rounded-md text-sm font-medium text-primary hover:underline"
+  >
+    <svg
+      aria-hidden="true"
+      viewBox="0 0 16 16"
+      class="size-4 shrink-0"
+      fill="none"
+      stroke="currentColor"
+      stroke-width="1.5"
+      stroke-linecap="round"
+      stroke-linejoin="round"
+    >
+      <path d="M10 3.5 5.5 8l4.5 4.5" />
+    </svg>
+    Voltar à conta
+  </a>
+  <div class="flex flex-col gap-1">
+    <h1 class="text-2xl font-semibold">Relatório mensal</h1>
+    <p class="text-sm text-text-muted">
+      Custo de inferência, receita e margem por plano. Área restrita a administradores.
+    </p>
+  </div>
+
+  <div class="flex flex-col gap-1 sm:max-w-xs">
+    <label for="report-month" class="text-sm font-medium">Mês (horário de São Paulo)</label>
+    <select
+      id="report-month"
+      class="min-h-11 rounded-md border border-border bg-surface px-3 text-sm text-text"
+      [value]="month()"
+      (change)="selectMonth($event)"
+    >
+      @for (option of months; track option.value) {
+        <option [value]="option.value" [selected]="option.value === month()">
+          {{ option.label }}
+        </option>
+      }
+    </select>
+  </div>
+
+  @let current = state();
+  <section
+    data-testid="report"
+    aria-labelledby="report-title"
+    class="flex min-w-0 flex-col gap-4 rounded-md border border-border-subtle bg-surface p-4 sm:p-6"
+    [attr.aria-busy]="current.kind === 'loading' ? 'true' : null"
+  >
+    <div class="flex flex-wrap items-center gap-2">
+      <h2 id="report-title" class="text-lg font-semibold first-letter:uppercase">
+        {{ monthName() }}
+      </h2>
+      @if (monthStatus(); as status) {
+        <span
+          data-testid="report-status"
+          class="rounded-full border border-warning px-2 py-0.5 text-xs font-medium text-warning"
+        >
+          {{ status }}
+        </span>
+      }
+    </div>
+
+    @switch (current.kind) {
+      @case ('loading') {
+        <p class="text-sm text-text-muted">Carregando o relatório de {{ monthName() }}…</p>
+        <div aria-hidden="true" class="flex flex-col gap-2">
+          @for (i of [1, 2, 3, 4, 5]; track i) {
+            <div class="h-10 animate-pulse rounded-md bg-surface-raised"></div>
+          }
+        </div>
+      }
+      @case ('error') {
+        @if (current.kind === 'error') {
+          <div
+            role="alert"
+            class="flex flex-col gap-3 rounded-md border border-danger bg-danger-soft p-4 text-sm text-danger"
+          >
+            <p>{{ current.message }}</p>
+            @if (current.reason === 'unauthenticated') {
+              <a
+                routerLink="/login"
+                class="inline-flex min-h-11 items-center self-start font-medium underline"
+                >Entrar de novo</a
+              >
+            } @else if (current.reason === 'other') {
+              <button
+                type="button"
+                class="inline-flex min-h-11 items-center justify-center self-start rounded-md border border-border bg-surface px-4 font-medium text-text hover:bg-surface-raised"
+                (click)="retry()"
+              >
+                Tentar de novo
+              </button>
+            }
+          </div>
+        }
+      }
+      @case ('ready') {
+        @if (warnings().length > 0) {
+          <ul data-testid="report-warnings" aria-label="Avisos do mês" class="flex flex-col gap-2">
+            @for (warning of warnings(); track $index) {
+              <li
+                class="rounded-md border-l-4 p-3 text-sm"
+                [class]="
+                  warning.info
+                    ? 'border-primary bg-primary-soft text-text'
+                    : 'border-warning bg-warning-soft text-text'
+                "
+              >
+                <span class="font-semibold">{{
+                  warning.info ? 'Informativo: ' : 'Atenção: '
+                }}</span>{{ warning.text }}
+              </li>
+            }
+          </ul>
+        }
+        @if (parametersMissing()) {
+          <p
+            data-testid="parameters-missing"
+            class="rounded-md border border-border bg-surface-raised p-3 text-sm"
+          >
+            Câmbio e taxas de {{ monthName() }} ainda não foram lançados por completo: custo em
+            reais, taxas e margem ficam “sem dado” até você preencher o formulário abaixo.
+          </p>
+        }
+        @if (empty()) {
+          <p data-testid="report-empty" class="text-sm text-text-muted">
+            Nenhum custo ou receita registrado em {{ monthName() }}.
+          </p>
+        }
+
+        <!-- Tabela a partir de 1024 px; abaixo disso, um cartão por linha. -->
+        <div class="hidden min-w-0 overflow-x-auto lg:block">
+          <table class="w-full border-collapse text-sm">
+            <caption class="sr-only">
+              Custo, receita e margem de
+              {{
+                monthName()
+              }}
+              por plano
+            </caption>
+            <thead>
+              <tr class="border-b border-border text-left text-text-muted">
+                <th scope="col" class="py-2 pr-3 font-medium">Linha</th>
+                <th scope="col" class="px-3 py-2 text-right font-medium">Custo (US$)</th>
+                <th scope="col" class="px-3 py-2 text-right font-medium">Custo (R$)</th>
+                <th scope="col" class="px-3 py-2 text-right font-medium">Receita</th>
+                <th scope="col" class="px-3 py-2 text-right font-medium">Taxas e impostos</th>
+                <th scope="col" class="py-2 pl-3 text-right font-medium">Margem</th>
+              </tr>
+            </thead>
+            <tbody>
+              @for (line of lines(); track line.label) {
+                <tr class="border-b border-border-subtle">
+                  <th scope="row" class="py-3 pr-3 text-left font-medium">
+                    {{ line.label }}
+                    @if (line.hint) {
+                      <span class="block text-xs font-normal text-text-muted">{{ line.hint }}</span>
+                    }
+                  </th>
+                  <ng-container
+                    [ngTemplateOutlet]="cells"
+                    [ngTemplateOutletContext]="{ a: line.amounts }"
+                  />
+                </tr>
+              }
+            </tbody>
+            @if (report(); as r) {
+              <tfoot>
+                <tr class="font-semibold">
+                  <th scope="row" class="py-3 pr-3 text-left">Total</th>
+                  <ng-container
+                    [ngTemplateOutlet]="cells"
+                    [ngTemplateOutletContext]="{ a: r.total }"
+                  />
+                </tr>
+              </tfoot>
+            }
+          </table>
+        </div>
+
+        <ul class="flex flex-col gap-3 lg:hidden" aria-label="Linhas do relatório">
+          @for (line of lines(); track line.label) {
+            <li class="rounded-md border border-border-subtle p-3">
+              <ng-container
+                [ngTemplateOutlet]="card"
+                [ngTemplateOutletContext]="{ label: line.label, hint: line.hint, a: line.amounts }"
+              />
+            </li>
+          }
+          @if (report(); as r) {
+            <li class="rounded-md border border-border p-3">
+              <ng-container
+                [ngTemplateOutlet]="card"
+                [ngTemplateOutletContext]="{ label: 'Total', hint: null, a: r.total }"
+              />
+            </li>
+          }
+        </ul>
+
+        <dl class="flex flex-col gap-1 text-xs text-text-muted">
+          <div>
+            <dt class="inline font-semibold">“sem dado”:</dt>
+            <dd class="inline">o valor não está disponível; nunca é zero.</dd>
+          </div>
+          <div>
+            <dt class="inline font-semibold">Margem incompleta:</dt>
+            <dd class="inline">
+              falta registro de custo ou de receita; a margem fica sem dado ou é uma estimativa.
+            </dd>
+          </div>
+          <div>
+            <dt class="inline font-semibold">Custo (R$):</dt>
+            <dd class="inline">já com a taxa da OpenRouter.</dd>
+          </div>
+        </dl>
+      }
+    }
+  </section>
+
+  @if (current.kind === 'ready') {
+    <section
+      aria-labelledby="parameters-title"
+      class="flex flex-col gap-4 rounded-md border border-border-subtle bg-surface p-4 sm:p-6"
+    >
+      <div class="flex flex-col gap-1">
+        <h2 id="parameters-title" class="text-lg font-semibold">Câmbio e taxas do mês</h2>
+        <p class="text-sm text-text-muted">
+          Valores de {{ monthName() }}. Zero vale zero; campo vazio fica “sem dado”.
+        </p>
+      </div>
+      <form novalidate class="flex flex-col gap-4" (submit)="submit($event)">
+        <div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          @for (field of fields; track field.key) {
+            @let error = errors()[field.key];
+            <div class="flex min-w-0 flex-col gap-1">
+              <label [for]="field.id" class="text-sm font-medium">{{ field.label }}</label>
+              <div
+                class="flex min-h-11 items-center rounded-md border bg-surface focus-within:outline-2 focus-within:outline-focus"
+                [class.border-danger]="!!error"
+                [class.border-border]="!error"
+              >
+                @if (field.prefix) {
+                  <span aria-hidden="true" class="pl-3 text-sm text-text-muted">{{
+                    field.prefix
+                  }}</span>
+                }
+                <input
+                  #paramInput
+                  [id]="field.id"
+                  type="text"
+                  inputmode="decimal"
+                  autocomplete="off"
+                  class="min-w-0 flex-1 bg-transparent px-3 py-2 text-sm text-text outline-none"
+                  [value]="texts()[field.key]"
+                  [attr.aria-invalid]="error ? 'true' : null"
+                  [attr.aria-describedby]="describedBy(field)"
+                  (input)="onInput(field, $event)"
+                />
+                @if (field.suffix) {
+                  <span aria-hidden="true" class="pr-3 text-sm text-text-muted">{{
+                    field.suffix
+                  }}</span>
+                }
+              </div>
+              <p [id]="field.id + '-hint'" class="text-xs text-text-muted">{{ field.hint }}</p>
+              @if (error) {
+                <p [id]="field.id + '-error'" class="text-xs font-medium text-danger">
+                  {{ error }}
+                </p>
+              }
+            </div>
+          }
+        </div>
+        <div class="flex flex-col gap-3 sm:flex-row sm:items-center">
+          <button
+            type="submit"
+            class="inline-flex min-h-11 w-full items-center justify-center rounded-md bg-primary px-4 text-sm font-medium text-on-primary hover:bg-primary-hover disabled:opacity-60 sm:w-auto"
+            [disabled]="saving()"
+          >
+            {{ saving() ? 'Salvando…' : 'Salvar câmbio e taxas' }}
+          </button>
+          <p data-testid="parameters-status" role="status" class="text-sm text-success">
+            {{ saveStatus() }}
+          </p>
+        </div>
+        @if (saveError(); as message) {
+          <p
+            data-testid="parameters-error"
+            role="alert"
+            class="rounded-md border border-danger bg-danger-soft p-3 text-sm text-danger"
+          >
+            {{ message }}
+          </p>
+        }
+      </form>
+    </section>
+  }
+
+  @if (confirming()) {
+    <app-confirm-dialog
+      [title]="'Substituir o câmbio e as taxas de ' + monthName() + '?'"
+      confirmLabel="Substituir"
+      (confirmed)="confirmOverwrite()"
+      (cancelled)="cancelOverwrite()"
+    >
+      O mês já tem valores lançados. O relatório passa a usar os novos; a alteração fica registrada
+      na auditoria.
+    </app-confirm-dialog>
+  }
+</main>
+
+<!-- Valor ou "sem dado", por extenso para o leitor de tela. -->
+<ng-template #value let-v="v" let-format="format">
+  @if (v === null) {
+    <span class="text-text-muted italic">sem dado</span>
+  } @else {
+    {{ format(v) }}
+  }
+</ng-template>
+
+<ng-template #margin let-a="a">
+  <ng-container
+    [ngTemplateOutlet]="value"
+    [ngTemplateOutletContext]="{ v: a.marginBrlCents, format: brl }"
+  />
+  @if (a.marginBps !== null) {
+    <span class="block text-xs text-text-muted">{{ percent(a.marginBps) }}</span>
+  }
+  @if (a.marginIncomplete) {
+    <span
+      class="mt-1 inline-block rounded-full border border-warning px-2 py-0.5 text-xs font-medium text-warning"
+      >Margem incompleta</span
+    >
+  }
+</ng-template>
+
+<ng-template #cells let-a="a">
+  <td class="px-3 py-3 text-right tabular-nums">
+    <ng-container
+      [ngTemplateOutlet]="value"
+      [ngTemplateOutletContext]="{ v: a.totalCostNanoUsd, format: usd }"
+    />
+  </td>
+  <td class="px-3 py-3 text-right tabular-nums">
+    <ng-container
+      [ngTemplateOutlet]="value"
+      [ngTemplateOutletContext]="{ v: a.totalCostBrlCents, format: brl }"
+    />
+  </td>
+  <td class="px-3 py-3 text-right tabular-nums">
+    <ng-container
+      [ngTemplateOutlet]="value"
+      [ngTemplateOutletContext]="{ v: a.revenueBrlCents, format: brl }"
+    />
+  </td>
+  <td class="px-3 py-3 text-right tabular-nums">
+    <ng-container
+      [ngTemplateOutlet]="value"
+      [ngTemplateOutletContext]="{ v: fees(a), format: brl }"
+    />
+  </td>
+  <td class="py-3 pl-3 text-right tabular-nums">
+    <ng-container [ngTemplateOutlet]="margin" [ngTemplateOutletContext]="{ a }" />
+  </td>
+</ng-template>
+
+<ng-template #card let-label="label" let-hint="hint" let-a="a">
+  <h3 class="font-semibold">{{ label }}</h3>
+  @if (hint) {
+    <p class="text-xs text-text-muted">{{ hint }}</p>
+  }
+  <dl class="mt-2 grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 gap-y-1 text-sm">
+    <dt class="text-text-muted">Custo (US$)</dt>
+    <dd class="text-right tabular-nums">
+      <ng-container
+        [ngTemplateOutlet]="value"
+        [ngTemplateOutletContext]="{ v: a.totalCostNanoUsd, format: usd }"
+      />
+    </dd>
+    <dt class="text-text-muted">Custo (R$)</dt>
+    <dd class="text-right tabular-nums">
+      <ng-container
+        [ngTemplateOutlet]="value"
+        [ngTemplateOutletContext]="{ v: a.totalCostBrlCents, format: brl }"
+      />
+    </dd>
+    <dt class="text-text-muted">Receita</dt>
+    <dd class="text-right tabular-nums">
+      <ng-container
+        [ngTemplateOutlet]="value"
+        [ngTemplateOutletContext]="{ v: a.revenueBrlCents, format: brl }"
+      />
+    </dd>
+    <dt class="text-text-muted">Taxas e impostos</dt>
+    <dd class="text-right tabular-nums">
+      <ng-container
+        [ngTemplateOutlet]="value"
+        [ngTemplateOutletContext]="{ v: fees(a), format: brl }"
+      />
+    </dd>
+    <dt class="font-medium">Margem</dt>
+    <dd class="text-right font-medium tabular-nums">
+      <ng-container [ngTemplateOutlet]="margin" [ngTemplateOutletContext]="{ a }" />
+    </dd>
+  </dl>
+</ng-template>
