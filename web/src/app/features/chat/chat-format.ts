@@ -236,6 +236,26 @@ export function freeImagesGoneText(limit: number): string {
     : `As ${String(limit)} imagens grátis de hoje acabaram.`;
 }
 
+/**
+ * Por que a imagem não pode ser gerada agora (#126, #151): o aviso do
+ * compositor e o motivo dos botões indisponíveis (#152) usam este mesmo texto.
+ */
+export function imageBlockText(
+  block: { kind: 'free-used'; limit: number } | { kind: 'balance' },
+  worstCaseMicropoints: number,
+  balanceMicropoints: number,
+): string {
+  const cost = pointsText(worstCaseMicropoints, 'pts');
+  const balance = pointsText(balanceMicropoints, 'pts');
+  if (block.kind === 'free-used') {
+    return (
+      `${freeImagesGoneText(block.limit)} Uma nova custa até ~${cost} e você tem ${balance}. ` +
+      'As grátis voltam à meia-noite (horário de Brasília). Faça uma recarga para continuar.'
+    );
+  }
+  return `Saldo insuficiente para gerar uma imagem (até ~${cost}; você tem ${balance}). Recarregue para gerar.`;
+}
+
 /** Anúncio do leitor de tela depois de uma imagem grátis entregue (#151). */
 export function freeImagesAnnouncement(remaining: number): string {
   if (remaining === 0) return 'As imagens grátis de hoje acabaram.';
@@ -255,9 +275,12 @@ const IMAGE_USER_MESSAGES = new Set([
   'INSUFFICIENT_BALANCE',
 ]);
 const NOTHING_CHARGED = 'Nada foi cobrado.';
+/** Abertura de toda falha ou recusa da imagem confirmada pela API (#152, texto da Ateliê). */
+export const IMAGE_NOT_GENERATED = 'A imagem não foi gerada e nada foi cobrado.';
 
 function withNothingCharged(text: string): string {
-  return text.includes(NOTHING_CHARGED) ? text : `${text} ${NOTHING_CHARGED}`;
+  const reason = text.replace(NOTHING_CHARGED, '').replace(/\s+/g, ' ').trim();
+  return reason === '' ? IMAGE_NOT_GENERATED : `${IMAGE_NOT_GENERATED} ${reason}`;
 }
 
 /** Falha de rede antes do `start` da geração de imagem (#126). */
@@ -285,6 +308,6 @@ export function imageStreamErrorMessage(
   modelNames: ReadonlyMap<string, string>,
 ): string {
   if (IMAGE_MODERATION_CODES.has(code)) return withNothingCharged(IMAGE_MODERATION);
-  if (IMAGE_USER_MESSAGES.has(code)) return message;
-  return streamErrorMessage(code, message, modelNames);
+  if (IMAGE_USER_MESSAGES.has(code)) return withNothingCharged(message);
+  return withNothingCharged(streamErrorMessage(code, message, modelNames));
 }

@@ -48,6 +48,14 @@ describe('generateImageRequestSchema (#126)', () => {
   });
 });
 
+describe('nova tentativa na geração (#152)', () => {
+  it('aceita retryOf; o intentId do cartão retirado é recusado', () => {
+    const base = { requestId: REQUEST_ID, prompt: 'um gato' };
+    expect(generateImageRequestSchema.safeParse({ ...base, retryOf: 'm1' }).success).toBe(true);
+    expect(generateImageRequestSchema.safeParse({ ...base, intentId: 'i1' }).success).toBe(false);
+  });
+});
+
 describe('limites da geração de imagem (#126)', () => {
   it('reserva 2048 tokens de saída e aceita imagem de até 4 MB', () => {
     expect(IMAGE_GENERATION_MAX_OUTPUT_TOKENS).toBe(2048);

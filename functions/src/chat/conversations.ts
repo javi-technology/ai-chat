@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import {
+  FieldValue,
   Timestamp,
   type DocumentReference,
   type DocumentSnapshot,
@@ -13,6 +14,8 @@ import { titleFromFirstMessage, type AcceptedImageType, type ModelFallback } fro
 import {
   accountDeletionPendingError,
   HttpError,
+  invalidRequestError,
+  messageNotRetryableError,
   messageAlreadySentError,
   profileRequiredError,
 } from '../errors';
@@ -139,13 +142,55 @@ export async function deleteConversation(
   await db.recursiveDelete(conversationRef(db, id));
 }
 
-/** Mensagens da conversa em ordem, para montar o contexto. */
+/**
+ * Mensagens da conversa em ordem, para montar o contexto. Documento com
+ * `kind` não é pergunta nem resposta e fica de fora: o cartão de
+ * desambiguação, retirado ainda na #152, só existiu em ambiente de teste.
+ */
 export async function listMessages(
   db: Firestore,
   conversationId: string,
 ): Promise<StoredMessage[]> {
   const snapshot = await messagesOf(db, conversationId).orderBy('position').get();
-  return snapshot.docs.map((doc) => doc.data() as StoredMessage);
+  return snapshot.docs
+    .filter((doc) => doc.get('kind') === undefined)
+    .map((doc) => doc.data() as StoredMessage);
+}
+
+/**
+ * Descrição que pode ser reaproveitada (#152): a falha da imagem aponta a
+ * mensagem em `failedImageMessageId` na conversa, e qualquer mensagem nova o
+ * apaga. Assim só vale enquanto ela é a última pergunta, e só uma vez.
+ */
+function retryable(conversation: DocumentSnapshot, messageId: string): boolean {
+  return conversation.get(FAILED_IMAGE_FIELD) === messageId;
+}
+
+/** Campo da conversa com a descrição cuja imagem falhou (#152). */
+export const FAILED_IMAGE_FIELD = 'failedImageMessageId';
+
+/**
+ * Conferência antecipada da nova tentativa, antes do classificador e da
+ * reserva: a recusa sai sem custo. A que vale contra cliques duplos é a da
+ * transação que grava (`appendUserMessage` com `reuse`). O texto mandado
+ * precisa ser o da descrição. Devolve a posição dela, para o contexto.
+ */
+export async function requireRetryable(
+  db: Firestore,
+  conversationId: string | null,
+  messageId: string,
+  content: string,
+): Promise<number> {
+  if (conversationId === null) throw messageNotRetryableError();
+  const [conversation, message] = await Promise.all([
+    conversationRef(db, conversationId).get(),
+    messagesOf(db, conversationId).doc(messageId).get(),
+  ]);
+  if (!retryable(conversation, messageId) || message.get('role') !== 'user') {
+    throw messageNotRetryableError();
+  }
+  if (message.get('content') !== content.trim()) throw invalidRequestError();
+  return message.get('position') as number;
 }
 
 /**
@@ -163,7 +208,7 @@ export type BeforeAppend = (
  * nova, no chat novo, e o da mensagem do usuário. Inclui o `uid`, para a chave
  * de um usuário nunca apontar o documento de outro.
  */
-function idempotentId(uid: string, idempotencyKey: string): string {
+export function idempotentId(uid: string, idempotencyKey: string): string {
   return createHash('sha256').update(`${uid}:${idempotencyKey}`).digest('hex');
 }
 
@@ -229,6 +274,7 @@ export async function appendUserMessage(
   {
     images = [],
     idempotencyKey,
+    reuse,
     ...message
   }: {
     content: string;
@@ -236,18 +282,30 @@ export async function appendUserMessage(
     modelId: string;
     idempotencyKey?: string;
     images?: readonly NewAttachment[];
+    /**
+     * Nova tentativa (#152): reaproveita esta descrição já gravada em vez de
+     * gravar outra; a resposta vai logo depois da resposta com erro.
+     */
+    reuse?: string;
   },
   now: Date,
   beforeWrite?: BeforeAppend,
 ): Promise<MessageSlots> {
   const marker =
-    idempotencyKey === undefined ? null : sentMarker(db, uid, conversationId, idempotencyKey);
+    idempotencyKey === undefined || reuse !== undefined
+      ? null
+      : sentMarker(db, uid, conversationId, idempotencyKey);
   const conversation =
     conversationId === null
       ? (marker?.ref ?? db.collection(CONVERSATIONS).doc())
       : conversationRef(db, conversationId);
   const messages = conversation.collection('messages');
-  const user = conversationId !== null && marker ? marker.ref : messages.doc();
+  const user =
+    reuse !== undefined
+      ? messages.doc(reuse)
+      : conversationId !== null && marker
+        ? marker.ref
+        : messages.doc();
   const assistant = messages.doc();
   const at = Timestamp.fromDate(now);
   const attachments = images.map((image) => ({
@@ -265,6 +323,12 @@ export async function appendUserMessage(
       existing = await tx.get(conversation);
       if (!existing.exists || existing.get('uid') !== uid) throw conversationNotFoundError();
       position = (existing.get('messageCount') as number | undefined) ?? 0;
+    }
+    // A nova tentativa vale antes do `beforeWrite` (#152): a perdedora de uma
+    // corrida recebe o 409 certo, sem tomar a grátis do dia nem cair no
+    // caminho pago.
+    if (reuse !== undefined && (existing === null || !retryable(existing, reuse))) {
+      throw messageNotRetryableError();
     }
     const extra = (await beforeWrite?.(tx, existing)) ?? {};
     const stored: StoredMessage = {
@@ -284,7 +348,11 @@ export async function appendUserMessage(
             })),
           }),
     };
-    tx.create(user, stored);
+    // Nova tentativa (#152): a descrição fica como está.
+    if (reuse === undefined) tx.create(user, stored);
+
+    // A descrição reaproveitada não ocupa posição nova: a resposta vem logo depois.
+    const assistantPosition = reuse === undefined ? position + 1 : position;
     for (const { ref, image } of attachments) {
       tx.create(ref, { ...image, messageId: user.id, createdAt: at });
     }
@@ -298,13 +366,19 @@ export async function appendUserMessage(
         ...extra,
       });
     } else {
-      tx.update(conversation, { messageCount: position + 2, updatedAt: at, ...extra });
+      tx.update(conversation, {
+        messageCount: assistantPosition + 1,
+        updatedAt: at,
+        // Mensagem nova (ou a tentativa): a descrição que falhou deixa de valer.
+        [FAILED_IMAGE_FIELD]: FieldValue.delete(),
+        ...extra,
+      });
     }
     return {
       conversationId: conversation.id,
       userMessageId: user.id,
       assistantMessageId: assistant.id,
-      assistantPosition: position + 1,
+      assistantPosition,
     };
   });
 }
@@ -325,7 +399,7 @@ export interface AssistantMessage {
 /**
  * Grava a resposta na posição reservada. Se a conversa foi apagada durante o
  * stream, não recria nada e devolve `false`. `alsoWrite` roda na mesma
- * transação, antes da gravação, com a conversa existente (lê antes de
+ * transação, antes da gravação, com a conversa lida nela (lê antes de
  * escrever, como pede o Firestore).
  */
 export async function saveAssistantMessage(
@@ -334,13 +408,14 @@ export async function saveAssistantMessage(
   slots: MessageSlots,
   message: AssistantMessage,
   now: Date,
-  alsoWrite?: (tx: Transaction) => Promise<void>,
+  alsoWrite?: (tx: Transaction, conversation: DocumentSnapshot) => Promise<void>,
 ): Promise<boolean> {
   const conversation = conversationRef(db, conversationId);
   const at = Timestamp.fromDate(now);
   return db.runTransaction(async (tx) => {
-    if (!(await tx.get(conversation)).exists) return false;
-    await alsoWrite?.(tx);
+    const current = await tx.get(conversation);
+    if (!current.exists) return false;
+    await alsoWrite?.(tx, current);
     tx.set(messagesOf(db, conversationId).doc(slots.assistantMessageId), {
       role: 'assistant',
       position: slots.assistantPosition,

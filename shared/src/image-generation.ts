@@ -32,6 +32,8 @@ export const generateImageRequestSchema = z.strictObject({
    * parada pelo limite diário, a API recusa em vez de cobrar o saldo pago.
    */
   announcedFree: z.boolean().optional(),
+  /** "Tentar de novo" depois da falha (#152): gera pela descrição já gravada. */
+  retryOf: z.string().min(1).optional(),
 });
 
 export type GenerateImageRequest = z.infer<typeof generateImageRequestSchema>;

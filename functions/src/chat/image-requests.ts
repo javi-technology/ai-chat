@@ -10,6 +10,8 @@ import { saoPauloDate } from '../billing/period';
 import { requestAlreadyProcessedError, requestInProgressError } from '../errors';
 import {
   appendUserMessage,
+  conversationRef,
+  FAILED_IMAGE_FIELD,
   saveAssistantMessage,
   type MessageSlots,
   type StoredAttachment,
@@ -150,6 +152,8 @@ export interface ImageRequestInput {
   planId: PlanId;
   /** Usa uma das imagens grátis do dia (só no Free). */
   dailyFree: boolean;
+  /** "Tentar de novo" (#152): reaproveita a descrição gravada da falha. */
+  retryOf?: string;
   now: Date;
 }
 
@@ -167,7 +171,12 @@ export async function claimImageRequest(
     db,
     uid,
     input.conversationId,
-    { content: input.prompt, requestId, modelId: input.modelId },
+    {
+      content: input.prompt,
+      requestId,
+      modelId: input.modelId,
+      ...(input.retryOf === undefined ? {} : { reuse: input.retryOf }),
+    },
     now,
     async (tx) => {
       if (planId !== 'free') return undefined;
@@ -256,8 +265,17 @@ export async function completeImageRequest(
   );
 }
 
-/** Falha sem imagem: resposta com erro e a grátis do dia devolvida (nada gasto). */
-export async function failImageRequest(db: Firestore, key: ImageRequestKey): Promise<void> {
+/**
+ * Falha sem imagem: resposta com erro e a grátis do dia devolvida (nada gasto).
+ * A descrição fica à espera de "Responder em texto" ou "Tentar de novo" (#152)
+ * só se ainda for a última pergunta da conversa (nada veio depois) e se a
+ * pessoa não cancelou antes do `start` (`retryable: false`).
+ */
+export async function failImageRequest(
+  db: Firestore,
+  key: ImageRequestKey,
+  { retryable = true }: { retryable?: boolean } = {},
+): Promise<void> {
   const saved = await saveAssistantMessage(
     db,
     key.slots.conversationId,
@@ -270,7 +288,15 @@ export async function failImageRequest(db: Firestore, key: ImageRequestKey): Pro
       servedModel: null,
     },
     key.now,
-    (tx) => settleHold(db, tx, key, 'released', { costNanoUsd: null, generationId: null }),
+    async (tx, conversation) => {
+      await settleHold(db, tx, key, 'released', { costNanoUsd: null, generationId: null });
+      const last = conversation.get('messageCount') === key.slots.assistantPosition + 1;
+      if (retryable && last) {
+        tx.update(conversationRef(db, key.slots.conversationId), {
+          [FAILED_IMAGE_FIELD]: key.slots.userMessageId,
+        });
+      }
+    },
   );
   // Conversa apagada no meio: devolve ainda a grátis do dia.
   if (!saved && key.dailyFree) {

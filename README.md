@@ -557,6 +557,11 @@ descrição atual vai ao modelo, em 1:1 e 1K. Código em
   conversa; da 6ª em diante no dia, cobra o custo real. O `GET /catalog`
   devolve quantas restam em `imageGeneration.dailyFree` (`null` nos planos
   pagos e na pausa do nível 1).
+- **Intenção pelo prompt (#152):** o navegador lê o texto
+  (`detectImageIntent`, `shared/src/image-intent.ts`) e, se parece pedir
+  imagem, mostra a sugestão "Gerar imagem?". Só o clique nela (ou na faísca)
+  liga o modo imagem; enviar sem clicar vai como texto. A API não lê
+  intenção: a rota de texto nunca chama a de imagem.
 - **Preço:** a `sincronizarModelos` grava o `imageOutputNanoUsdPerMTokens`
   do documento, que precisa existir antes (criado à mão, como os demais).
 

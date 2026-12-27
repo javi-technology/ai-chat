@@ -56,6 +56,7 @@ import {
   appendUserMessage,
   listMessages,
   requireOwnConversation,
+  requireRetryable,
   requireUnsentMessage,
   saveAssistantMessage,
   type MessageSlots,
@@ -136,8 +137,12 @@ async function buildContext(
   db: Firestore,
   conversationId: string | null,
   current: { content: string; images: readonly string[] },
+  /** Descrição reaproveitada (#152): sai do histórico, porque é a mensagem atual. */
+  reusedPosition: number | null = null,
 ): Promise<ContextMessage[]> {
-  const history = conversationId === null ? [] : await listMessages(db, conversationId);
+  const history = (conversationId === null ? [] : await listMessages(db, conversationId)).filter(
+    (message) => message.position !== reusedPosition,
+  );
   return [
     ...history
       .map(({ role, content, attachments = [] }) => ({
@@ -330,9 +335,18 @@ export function sendMessage({
     const conversationId = typeof param === 'string' ? param : null;
     const body = parseBody(req.body);
     if (conversationId !== null) await requireOwnConversation(db, uid, conversationId);
+    // "Responder em texto" depois da falha da imagem (#152): a descrição gravada
+    // é a pergunta, sem outra mensagem no histórico (o schema já recusa o
+    // `retryOf` com imagem).
+    const reusedPosition =
+      body.retryOf === undefined
+        ? null
+        : await requireRetryable(db, conversationId, body.retryOf, body.content);
     // Reenvio de mensagem já gravada (#123): antes de franquia, saldo,
     // verificação e reserva, para não cobrar nem chamar nada de novo.
-    await requireUnsentMessage(db, uid, conversationId, body.idempotencyKey);
+    if (reusedPosition === null) {
+      await requireUnsentMessage(db, uid, conversationId, body.idempotencyKey);
+    }
 
     const { planId, source } = await readPlanAssignment(db, uid);
     // Mesmo instante no limite do dia (#132), na franquia (baixa dos vencidos,
@@ -352,10 +366,12 @@ export function sendMessage({
     const limits = effectivePlan(plan, active);
     if (body.attachments.length > 0 && !acceptsImages(model)) throw imageNotSupportedError();
 
-    const context = await buildContext(db, conversationId, {
-      content: body.content,
-      images: body.attachments.map((image) => image.dataUrl),
-    });
+    const context = await buildContext(
+      db,
+      conversationId,
+      { content: body.content, images: body.attachments.map((image) => image.dataUrl) },
+      reusedPosition,
+    );
     // Só a imagem da mensagem atual vai ao modelo e é contada (#105).
     const images = body.attachments.length;
     const turns = safetyTurns(context);
@@ -438,10 +454,8 @@ export function sendMessage({
       return;
     }
 
-    let stream: ReadableStream<Uint8Array>;
-    let slots: MessageSlots;
-    try {
-      stream = await openChatStream(
+    const open = () =>
+      openChatStream(
         chatCompletionBody({
           model: model.openrouterId,
           fallbacks: fallbacks.map((entry) => entry.openrouterId),
@@ -456,7 +470,8 @@ export function sendMessage({
           ...(openrouterFetch ? { fetch: openrouterFetch } : {}),
         },
       );
-      slots = await appendUserMessage(
+    const append = () =>
+      appendUserMessage(
         db,
         uid,
         conversationId,
@@ -466,13 +481,34 @@ export function sendMessage({
           modelId: model.id,
           images: body.attachments,
           ...(body.idempotencyKey === undefined ? {} : { idempotencyKey: body.idempotencyKey }),
+          ...(body.retryOf === undefined ? {} : { reuse: body.retryOf }),
         },
         now(),
       );
+    // Nova tentativa (#152): a transação que a toma vem antes do stream pago,
+    // e a perdedora de uma corrida sai sem chamar a OpenRouter. A falha ao
+    // abrir vira a resposta com erro.
+    const exclusive = body.retryOf !== undefined;
+    let stream: ReadableStream<Uint8Array> | null = null;
+    let openError: unknown = null;
+    let slots: MessageSlots;
+    try {
+      if (exclusive) {
+        slots = await append();
+        stream = await open().catch((error: unknown) => {
+          openError = error;
+          return null;
+        });
+      } else {
+        stream = await open();
+        slots = await append();
+      }
     } catch (error) {
       const wasGone = clientGone();
       upstream.abort();
-      await releaseReservation(db, { ...key, now: now() });
+      // Com o stream já aberto, a OpenRouter pode ter começado a cobrar: o
+      // pior caso fica no gasto do dia (#132), sem cobrar o usuário.
+      await releaseReservation(db, { ...key, unknownCost: stream !== null, now: now() });
       if (wasGone) return;
       if (error instanceof HttpError) throw error;
       logger.error('chat.open_failed', { requestId: key.requestId, ...errorLogFields(error) });
@@ -513,8 +549,20 @@ export function sendMessage({
     // o primeiro token; o custo só fecha depois dela. Falhar aqui não derruba a
     // resposta: sem o id na reserva, o fechamento ainda tem o `outcome`.
     let generationRecorded: Promise<void> = Promise.resolve();
+    if (stream === null) {
+      if (clientGone()) outcome.aborted = true;
+      else {
+        outcome.failed = true;
+        if (!(openError instanceof HttpError)) {
+          logger.error('chat.open_failed', {
+            requestId: key.requestId,
+            ...errorLogFields(openError),
+          });
+        }
+      }
+    }
     try {
-      for await (const chunk of readChatStream(stream)) {
+      for await (const chunk of stream === null ? [] : readChatStream(stream)) {
         const firstGenerationId = outcome.generationId === null ? chunk.generationId : null;
         outcome.servedModel = chunk.model ?? outcome.servedModel;
         outcome.finishReason = chunk.finishReason ?? outcome.finishReason;
@@ -622,7 +670,9 @@ export function sendMessage({
       const { code, message } = decision.error;
       writeEvent(res, { type: 'error', code, message });
     } else if (!deliver) {
-      const { code, message } = modelUnavailableError();
+      // A recusa ao abrir (ex.: `503 SERVICE_BUSY`) segue com o código dela.
+      const { code, message } =
+        openError instanceof HttpError ? openError : modelUnavailableError();
       writeEvent(res, { type: 'error', code, message });
     } else {
       if (outcome.text !== '') writeEvent(res, { type: 'delta', text: outcome.text });

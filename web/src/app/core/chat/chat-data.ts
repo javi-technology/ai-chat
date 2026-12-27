@@ -76,6 +76,9 @@ export function toMessage(id: string, data: Data): ChatMessageView | null {
   const fallback = modelFallbackSchema.safeParse(data['fallback']);
   if (role !== 'user' && role !== 'assistant') return null;
   if (typeof content !== 'string') return null;
+  // Documento com `kind` não é pergunta nem resposta: o cartão de
+  // desambiguação, retirado ainda na #152, só existiu em ambiente de teste.
+  if (data['kind'] !== undefined) return null;
   const images = Array.isArray(attachments)
     ? attachments.map(toAttachment).filter((attachment) => attachment !== null)
     : [];

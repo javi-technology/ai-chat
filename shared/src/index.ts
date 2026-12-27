@@ -10,3 +10,4 @@ export * from './billing';
 export * from './image-generation';
 export * from './monthly-report';
 export * from './service-pause';
+export * from './image-intent';

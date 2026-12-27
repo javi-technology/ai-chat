@@ -272,3 +272,19 @@ describe('carteira fora do formato na web (#91, falha fechado)', () => {
     expect(nextExpirationOf(data, NOW)).toBeNull();
   });
 });
+
+describe('toMessage: resto do cartão de desambiguação retirado (#152)', () => {
+  it('documento com kind some da conversa, em qualquer estado', () => {
+    for (const intent of ['pending', 'image', 'text', 'dismissed', undefined]) {
+      expect(
+        toMessage('i1', {
+          role: 'user',
+          kind: 'image_intent',
+          intent,
+          content: 'foto de um gato',
+          status: 'complete',
+        }),
+      ).toBeNull();
+    }
+  });
+});

@@ -52,17 +52,29 @@ export type ImageInput = z.infer<typeof imageInputSchema>;
  * do mesmo rascunho devolvido ao compositor repete a chave, com outro
  * `requestId` (a reserva é por requisição). Opcional só para a aba aberta
  * antes do deploy, que segue enviando sem ela.
+ *
+ * Campo desconhecido é recusado, como o `intentId` do cartão de
+ * desambiguação, retirado ainda na #152.
  */
 export const sendMessageRequestSchema = z
-  .object({
+  .strictObject({
     requestId: z.uuid(),
     idempotencyKey: z.uuid().optional(),
     modelId: z.string().min(1),
     content: z.string().trim(),
     images: z.array(imageInputSchema).max(MAX_IMAGES_PER_MESSAGE).optional(),
+    /**
+     * "Responder em texto" depois da falha da imagem (#152): a descrição já
+     * gravada (o id da mensagem) é a pergunta, sem gravar outra.
+     */
+    retryOf: z.string().min(1).optional(),
   })
   .refine((body) => body.content !== '' || (body.images?.length ?? 0) > 0, {
     path: ['content'],
+  })
+  // A descrição da falha (#152) não tem imagem: `images` junto é recusado.
+  .refine((body) => body.retryOf === undefined || (body.images?.length ?? 0) === 0, {
+    path: ['images'],
   });
 
 export type SendMessageRequest = z.infer<typeof sendMessageRequestSchema>;

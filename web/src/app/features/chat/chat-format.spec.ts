@@ -118,7 +118,9 @@ describe('chatErrorMessage', () => {
       topupAvailable: true,
       paidOnly: true,
     });
-    expect(imageErrorMessage(error, names)).toBe(`${message} Nada foi cobrado.`);
+    expect(imageErrorMessage(error, names)).toBe(
+      `A imagem não foi gerada e nada foi cobrado. ${message}`,
+    );
   });
 
   it('usa a mensagem da API nos 4xx (ex.: RATE_LIMITED)', () => {
@@ -132,7 +134,7 @@ describe('chatErrorMessage', () => {
       text,
     );
     expect(imageErrorMessage(new ApiRequestError('SERVICE_BUSY', 'genérica', 503), names)).toBe(
-      `${text} Nada foi cobrado.`,
+      `A imagem não foi gerada e nada foi cobrado. ${text}`,
     );
   });
 
@@ -255,13 +257,13 @@ describe('optionLabels (#102)', () => {
 describe('mensagens da geração de imagem (#126)', () => {
   const names = new Map<string, string>();
 
-  it('resposta da API antes do start diz que nada foi cobrado, sem repetir', () => {
+  it('resposta da API antes do start abre com o texto da Ateliê (#152), sem repetir', () => {
     expect(
       imageErrorMessage(
         new ApiRequestError('TOO_MANY_STREAMS', 'Aguarde uma resposta.', 429),
         names,
       ),
-    ).toBe('Aguarde uma resposta. Nada foi cobrado.');
+    ).toBe('A imagem não foi gerada e nada foi cobrado. Aguarde uma resposta.');
     expect(
       imageErrorMessage(
         new ApiRequestError(
@@ -271,7 +273,7 @@ describe('mensagens da geração de imagem (#126)', () => {
         ),
         names,
       ),
-    ).toBe('Demorou. Nada foi cobrado. Tente de novo.');
+    ).toBe('A imagem não foi gerada e nada foi cobrado. Demorou. Tente de novo.');
   });
 
   it('falha de rede antes do start: pede para conferir a conversa, sem garantir nada', () => {
@@ -285,16 +287,16 @@ describe('mensagens da geração de imagem (#126)', () => {
     expect(imageErrorMessage(new TypeError('Failed to fetch'), names)).toBe(network);
   });
 
-  it('erro no stream: moderação vira o texto da Ateliê; o resto segue a regra do chat', () => {
+  it('erro no stream: abre com o texto da Ateliê (#152); moderação e o resto como antes', () => {
     expect(imageStreamErrorMessage('CONTENT_BLOCKED', 'x', names)).toBe(
-      'Não foi possível gerar esta imagem. Tente descrever de outro jeito. Nada foi cobrado.',
+      'A imagem não foi gerada e nada foi cobrado. Não foi possível gerar esta imagem. Tente descrever de outro jeito.',
     );
     expect(
       imageStreamErrorMessage('IMAGE_NOT_GENERATED', 'Sem imagem. Nada foi cobrado.', names),
-    ).toBe('Sem imagem. Nada foi cobrado.');
-    expect(imageStreamErrorMessage('INTERNAL', 'detalhe interno', names)).not.toContain(
-      'detalhe interno',
-    );
+    ).toBe('A imagem não foi gerada e nada foi cobrado. Sem imagem.');
+    const internal = imageStreamErrorMessage('INTERNAL', 'detalhe interno', names);
+    expect(internal).not.toContain('detalhe interno');
+    expect(internal.startsWith('A imagem não foi gerada e nada foi cobrado.')).toBe(true);
   });
 });
 

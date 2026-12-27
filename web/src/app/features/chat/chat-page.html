@@ -464,6 +464,37 @@
             class="rounded-lg border border-danger/30 bg-danger-soft px-3 py-2 text-sm text-danger"
           >
             {{ message }}
+            <!--
+              Imagem que falhou depois do start (#152): a descrição já está na
+              conversa, então segue por ela sem redigitar. Foco no primeiro botão.
+            -->
+            @if (failedImage()) {
+              @let retryBlocked = imageUnavailableReason();
+              @if (retryBlocked) {
+                <span id="failed-image-reason" class="mt-2 block text-text-muted">
+                  {{ retryBlocked }}
+                </span>
+              }
+              <span class="mt-2 flex flex-wrap gap-2">
+                <button
+                  #failureFirstAction
+                  type="button"
+                  class="inline-flex min-h-11 items-center rounded-lg border border-border bg-surface px-3 text-sm font-medium text-text hover:bg-surface-raised focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+                  (click)="replyFailedAsText()"
+                >
+                  Responder em texto
+                </button>
+                <button
+                  type="button"
+                  class="inline-flex min-h-11 items-center rounded-lg border border-border bg-surface px-3 text-sm font-medium text-text hover:bg-surface-raised focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
+                  [attr.aria-disabled]="retryBlocked ? 'true' : null"
+                  [attr.aria-describedby]="retryBlocked ? 'failed-image-reason' : null"
+                  (click)="retryFailedImage()"
+                >
+                  Tentar de novo
+                </button>
+              </span>
+            }
           </p>
         }
         <!-- Mensagem que falhou antes do start e não voltou ao campo (#121). -->
@@ -488,6 +519,50 @@
       class="pointer-events-none absolute inset-x-0 bottom-0 flex flex-col gap-1.5 bg-linear-to-t from-canvas from-60% to-transparent px-3 pt-6 pb-3 sm:px-4"
       (submit)="$event.preventDefault(); send()"
     >
+      @if (costConfirmRetry()) {
+        <!--
+          Cobrança paga do "Tentar de novo" (#152): em linha, acima do
+          compositor, sem modal. Nada sai antes da escolha; foco em Cancelar.
+        -->
+        <div
+          data-testid="image-cost-confirm"
+          role="group"
+          class="pointer-events-auto flex flex-col gap-2 rounded-2xl border border-border-subtle bg-surface px-4 py-3 shadow-lg"
+          [attr.aria-labelledby]="costConfirmTitleId"
+          [attr.aria-describedby]="costConfirmTitleId + '-detail'"
+          (keydown.escape)="$event.preventDefault(); cancelCostConfirm()"
+        >
+          <p [id]="costConfirmTitleId" class="font-medium">Esta imagem usa seu saldo</p>
+          <p [id]="costConfirmTitleId + '-detail'" class="text-sm text-text-muted">
+            Custa até ~{{ pointsText(imageGeneration()?.worstCaseMicropoints ?? 0, 'pts') }}. O
+            saldo só diminui quando a imagem é entregue.
+          </p>
+          <div class="flex flex-wrap gap-2">
+            <button
+              type="button"
+              class="inline-flex min-h-11 items-center rounded-lg bg-primary px-3 text-sm font-medium text-on-primary hover:bg-primary-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+              (click)="confirmPaidImage()"
+            >
+              Gerar por até ~{{ pointsText(imageGeneration()?.worstCaseMicropoints ?? 0, 'pts') }}
+            </button>
+            <button
+              type="button"
+              class="inline-flex min-h-11 items-center rounded-lg border border-border bg-surface px-3 text-sm font-medium hover:bg-surface-raised focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+              (click)="sendAsText()"
+            >
+              Enviar como texto
+            </button>
+            <button
+              #costCancel
+              type="button"
+              class="inline-flex min-h-11 items-center rounded-lg border border-border bg-surface px-3 text-sm font-medium hover:bg-surface-raised focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+              (click)="cancelCostConfirm()"
+            >
+              Cancelar
+            </button>
+          </div>
+        </div>
+      }
       <div
         class="pointer-events-auto flex flex-col rounded-2xl border border-border-subtle bg-surface shadow-lg focus-within:border-focus focus-within:outline-2 focus-within:outline-focus"
       >
@@ -551,26 +626,14 @@
             >
               @switch (block.kind) {
                 @case ('free-used') {
-                  <p class="min-w-0 flex-1 basis-48">
-                    {{ block.kind === 'free-used' ? freeImagesGoneText(block.limit) : '' }} Uma nova
-                    custa até ~{{
-                      pointsText(imageGeneration()?.worstCaseMicropoints ?? 0, 'pts')
-                    }}
-                    e você tem {{ pointsText(balanceMicropoints() ?? 0, 'pts') }}. As grátis voltam
-                    à meia-noite (horário de Brasília). Faça uma recarga para continuar.
-                  </p>
+                  <p class="min-w-0 flex-1 basis-48">{{ imageBlockMessage(block) }}</p>
                   <ng-container
                     [ngTemplateOutlet]="topUpLink"
                     [ngTemplateOutletContext]="{ label: 'Ver recarga' }"
                   />
                 }
                 @case ('balance') {
-                  <p class="min-w-0 flex-1 basis-48">
-                    Saldo insuficiente para gerar uma imagem (até ~{{
-                      pointsText(imageGeneration()?.worstCaseMicropoints ?? 0, 'pts')
-                    }}; você tem {{ pointsText(balanceMicropoints() ?? 0, 'pts') }}). Recarregue
-                    para gerar.
-                  </p>
+                  <p class="min-w-0 flex-1 basis-48">{{ imageBlockMessage(block) }}</p>
                   <ng-container
                     [ngTemplateOutlet]="topUpLink"
                     [ngTemplateOutletContext]="{ label: 'Ver recarga e planos' }"
@@ -603,6 +666,55 @@
           (compositionstart)="setComposing(true)"
           (compositionend)="setComposing(false)"
         ></textarea>
+        @if (imageSuggested()) {
+          <!--
+            Sugestão de imagem (#152): só sugere. O clique liga o modo como a
+            faísca; sem ele, o envio vai como texto. Contorno, fundo neutro e
+            "?" a distinguem do chip ligado, preenchido e com ✕. Linha própria:
+            o ✕ não cabe ao lado do seletor de modelo em 320 e 360 px.
+          -->
+          <div data-testid="image-suggestion-row" class="flex items-start gap-1 px-2 pt-1">
+            <div class="flex min-w-0 flex-1 flex-col items-start gap-1">
+              <button
+                type="button"
+                data-testid="image-suggestion"
+                class="inline-flex min-h-11 items-center gap-1.5 rounded-full border border-border bg-surface px-3 text-sm font-medium text-text hover:bg-surface-raised focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
+                [attr.aria-label]="suggestionLabel()"
+                [attr.aria-disabled]="imageBlock() !== null || pause() !== null ? 'true' : null"
+                [attr.aria-describedby]="pause() ? pauseId : null"
+                (click)="acceptSuggestion()"
+              >
+                <svg
+                  aria-hidden="true"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.8"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  class="size-4 text-primary"
+                >
+                  <path d="M12 3.5 13.8 8.2 18.5 10 13.8 11.8 12 16.5 10.2 11.8 5.5 10 10.2 8.2Z" />
+                  <path
+                    d="M18.5 15.5 19.3 17.7 21.5 18.5 19.3 19.3 18.5 21.5 17.7 19.3 15.5 18.5 17.7 17.7Z"
+                  />
+                </svg>
+                Gerar imagem?
+              </button>
+              <p data-testid="image-suggestion-hint" class="px-1 text-xs text-text-muted">
+                {{ suggestionHint() }}
+              </p>
+            </div>
+            <button
+              type="button"
+              aria-label="Dispensar sugestão"
+              class="flex size-11 shrink-0 items-center justify-center rounded-full text-sm text-text-muted hover:bg-surface-raised hover:text-text focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+              (click)="dismissSuggestion()"
+            >
+              <span aria-hidden="true">✕</span>
+            </button>
+          </div>
+        }
         <div data-testid="composer-actions" class="flex flex-wrap items-center gap-2 p-2">
           <!--
             Anexar imagem (#83): redondo, 44 px no celular. Com modelo sem
@@ -778,7 +890,7 @@
         </div>
       </div>
       <!-- Anúncio da geração de imagem (#126) para o leitor de tela. -->
-      <p data-testid="image-announcer" class="sr-only" aria-live="polite">
+      <p data-testid="image-announcer" class="sr-only" role="status" aria-live="polite">
         {{ imageAnnouncement() }}
       </p>
       <!-- Contagem das grátis do dia (#151): a região já existe antes da mudança. -->

@@ -4068,15 +4068,15 @@ describe('ChatPage: gerar imagem (#126)', () => {
         'Saldo insuficiente para gerar uma imagem. Recarregue para gerar.',
         402,
       ),
-      'Saldo insuficiente para gerar uma imagem. Recarregue para gerar. Nada foi cobrado.',
+      'A imagem não foi gerada e nada foi cobrado. Saldo insuficiente para gerar uma imagem. Recarregue para gerar.',
     ],
     [
       new ApiRequestError('REQUEST_REFUSED', 'Não posso ajudar com esse pedido.', 422),
-      'Não foi possível gerar esta imagem. Tente descrever de outro jeito. Nada foi cobrado.',
+      'A imagem não foi gerada e nada foi cobrado. Não foi possível gerar esta imagem. Tente descrever de outro jeito.',
     ],
     [
       new ApiRequestError('CONTENT_BLOCKED', 'Conteúdo bloqueado.', 422),
-      'Não foi possível gerar esta imagem. Tente descrever de outro jeito. Nada foi cobrado.',
+      'A imagem não foi gerada e nada foi cobrado. Não foi possível gerar esta imagem. Tente descrever de outro jeito.',
     ],
   ])(
     'recusa do servidor (%s): alerta, devolve a descrição e mantém o modo',

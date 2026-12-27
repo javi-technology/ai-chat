@@ -28,7 +28,7 @@ import { safetyDay } from '../safety/day';
 import { requireServiceOpen } from './service-gate';
 import { generatedImagePath, type ImageStore } from '../storage/image-store';
 import { ensureAllowance } from './allowance';
-import { requireOwnConversation, type MessageSlots } from './conversations';
+import { requireOwnConversation, requireRetryable, type MessageSlots } from './conversations';
 import { validateGeneratedImage, type GeneratedImage } from './generated-image';
 import { IMAGE_MODEL_ID, imagePrice, promptTokens, readImageModel } from './image-model';
 import {
@@ -229,6 +229,15 @@ export function generateImage(deps: GenerateImageDeps): RequestHandler {
     const conversationId = typeof param === 'string' ? param : null;
     const body = parseBody(req.body);
     if (conversationId !== null) await requireOwnConversation(db, uid, conversationId);
+    // "Tentar de novo" (#152): a descrição da falha ainda está à espera. Antes
+    // de tudo que custa e de novo antes do saldo pago: a perdedora de uma
+    // corrida recebe o 409, não a recusa por saldo.
+    const requireStillChoosable = async () => {
+      if (body.retryOf !== undefined) {
+        await requireRetryable(db, conversationId, body.retryOf, body.prompt);
+      }
+    };
+    await requireStillChoosable();
 
     const { planId, source } = await readPlanAssignment(db, uid);
     const at = now();
@@ -269,6 +278,7 @@ export function generateImage(deps: GenerateImageDeps): RequestHandler {
       prompt: body.prompt,
       modelId: model.id,
       planId,
+      ...(body.retryOf === undefined ? {} : { retryOf: body.retryOf }),
     };
     // No nível 1 (#132), a grátis do dia fica guardada e a imagem sai do saldo pago.
     let dailyFree =
@@ -283,6 +293,7 @@ export function generateImage(deps: GenerateImageDeps): RequestHandler {
       }
     }
     if (!slots) {
+      await requireStillChoosable();
       try {
         await reserve(db, {
           ...key,
@@ -295,6 +306,7 @@ export function generateImage(deps: GenerateImageDeps): RequestHandler {
         });
       } catch (error) {
         if (error instanceof HttpError && error.code === 'INSUFFICIENT_BALANCE') {
+          await requireStillChoosable();
           throw insufficientImageBalanceError(billingEnabled(), paidOnly);
         }
         throw error;
@@ -316,7 +328,8 @@ export function generateImage(deps: GenerateImageDeps): RequestHandler {
     };
     // Saiu antes do `start`: desfaz tudo, sem chamar a OpenRouter.
     if (clientGone()) {
-      await failImageRequest(db, holds);
+      // Cancelada pela pessoa: nada a oferecer de novo (#152).
+      await failImageRequest(db, holds, { retryable: false });
       if (!dailyFree) await releaseReservation(db, { ...key, now: now() });
       return;
     }
