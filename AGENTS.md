@@ -321,40 +321,38 @@ PLAN_UNAVAILABLE`/`MODEL_UNAVAILABLE`. No emulador, `npm run seed:emulator
   apagado, quem se recadastra volta no mesmo uid e, sem ele, ganharia outra
   grátis no mesmo dia; não tem dado pessoal (`deletion.spec.ts` confere). Estorno total sem imagem
   (`refund` no `settle`, `refundOnSettle` na reconciliação).
-- **Intenção de imagem no prompt (desde a #152)**: `detectImageIntent`
-  (`shared/src/image-intent.ts`) roda só no navegador e devolve `clear`,
-  `ambiguous` ou `none`; nos casos novos, acrescente o exemplo em
-  `image-intent.spec.ts`, sempre errando para o `none`. `clear` só com o
-  imperativo de geração no início da frase, no máximo depois da cortesia de
-  `COURTESY_PREFIX` (lista fechada; não amplie listas de negação), e sem
-  recusa, pergunta de como fazer ou termo técnico em nenhum ponto antes do
-  verbo, mesmo em outra frase: qualquer outra coisa antes dele rebaixa para
-  `ambiguous`, ou `none` quando a recusa ou a pergunta fica colada ao verbo.
-  Só "." "!" "?" abrem frase nova; vírgula e ";" separam a oração (o caso fica
-  `ambiguous`); ":", travessão, hífen e quebra de linha não separam nada.
-  Negação com outro pedido explícito é
+- **Intenção de imagem no prompt (desde a #152)**: a detecção só sugere.
+  `detectImageIntent` (`shared/src/image-intent.ts`) roda só no navegador e
+  devolve `clear`, `ambiguous` ou `none`; os dois primeiros mostram a sugestão
+  "Gerar imagem?", que só liga o modo imagem com o clique (igual à faísca).
+  Enviar sem clicar vai sempre como texto, e a API não lê intenção no texto.
+  As sondas ficam em `shared/src/image-intent-probes.ts`
+  (`@ai-chat/shared/image-intent-probes`, fora do `index.ts`), usadas pelo
+  detector, pela web e pela API; nos casos novos, acrescente ali o exemplo,
+  sempre errando para o `none`. `clear` só com o imperativo de geração no
+  início da frase, no máximo depois da cortesia de `COURTESY_PREFIX` (lista
+  fechada; não amplie listas de negação). Recusa, pergunta de como fazer ou
+  termo técnico em qualquer ponto antes do verbo, mesmo em outra frase e com
+  qualquer separador, dão `none`; outro texto antes do verbo dá `ambiguous`.
+  Negação que leva o próprio verbo, seguida de outro pedido explícito, é
   `ambiguous`, e o verbo explícito vence os filtros técnico e de texto que vêm
-  depois dele. O cartão de
-  desambiguação é uma mensagem `kind: 'image_intent'` com `intent`
-  (`pending`, `image`, `text`, `dismissed`) e a conversa aponta o pendente em
-  `pendingIntentId`; ele fica fora do `listMessages` (contexto). Toda
-  transação que grava mensagem passa pelo `resolvePendingIntent`
-  (`chat/conversations.ts`): mensagem nova do usuário ou cartão novo
-  descartam o pendente, e a escolha (`intentId` no envio ou na geração) o
-  marca, com `409 IMAGE_INTENT_NOT_PENDING` para cartão que não é o pendente.
-  A web só mostra o pendente (`toMessage`).
+  depois dele. O cartão de desambiguação e o cartão de cobrança do envio
+  detectado saíram antes do merge (rotas 404, schemas estritos recusam
+  `intentId`). `listMessages` e o `toMessage` da web ignoram documento com
+  `kind`, sem migração.
   Na falha da imagem depois do `start`, `failImageRequest` grava
   `failedImageMessageId` na conversa só se a descrição ainda é a última
   pergunta (nunca no cancelamento antes do `start`); `retryOf` (envio ou
   geração) reaproveita essa descrição pelo `reuse` do `appendUserMessage`, que
   não grava outra mensagem e recusa com `409 MESSAGE_NOT_RETRYABLE` se o
-  ponteiro mudou. Toda mensagem nova apaga o ponteiro. A escolha e a nova
-  tentativa valem na transação antes do `beforeWrite` (grátis do dia) e, no
-  envio de texto, antes de abrir o stream da OpenRouter: a perdedora de uma
-  corrida sai com o 409 sem chamada paga. Erro depois do stream aberto libera
-  com `unknownCost`. O schema recusa `intentId` com `retryOf` e, no envio,
-  qualquer um deles com `images`. Testes de corrida em
-  `image-choice-race.spec.ts` (a outra aba entra pelo classificador simulado).
+  ponteiro mudou. Toda mensagem nova apaga o ponteiro. A nova tentativa vale
+  na transação antes do `beforeWrite` (grátis do dia) e, no envio de texto,
+  antes de abrir o stream da OpenRouter: a perdedora de uma corrida sai com o
+  409 sem chamada paga. Erro depois do stream aberto libera com
+  `unknownCost`. O schema recusa `retryOf` com `images`. Paga, a nova
+  tentativa passa antes pelo cartão de cobrança acima do compositor. Testes
+  de corrida em `image-choice-race.spec.ts` (a outra aba entra pelo
+  classificador simulado).
 - **Cobrança (desde a #10)**: Stripe em `functions/src/payments/`, atrás de
   `BILLING_ENABLED` (desligada por padrão; ver README, "Cobrança pela
   Stripe"). O deploy gera `functions/.env.aichat-a7bbe` (não versionado) a
