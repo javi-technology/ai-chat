@@ -116,6 +116,23 @@ describe('fetchOpenRouterModels', () => {
     expect(model).not.toHaveProperty('imageOutputNanoUsdPerMTokens');
   });
 
+  it.each([
+    [
+      'os dois',
+      { image: '0', image_output: '0' },
+      ['imageNanoUsdPerImage', 'imageOutputNanoUsdPerMTokens'],
+    ],
+    ['só a entrada', { image: '0.0', image_output: '0.00003' }, ['imageNanoUsdPerImage']],
+    ['nenhum: ausente ou nulo não é zero', { image: null }, undefined],
+  ])('informa à parte os preços de imagem que vieram 0: %s (#134)', async (_caso, image, zeros) => {
+    const pricing = { prompt: '0.0000001', completion: '0.0000002', ...image };
+    const fakeFetch = fakeFetchWith(jsonResponse(200, { data: [item({ pricing })] }));
+
+    const result = await fetchOpenRouterModels({ fetch: fakeFetch });
+
+    expect(result.kind === 'ok' && result.models[0]?.zeroPriceFields).toEqual(zeros);
+  });
+
   it('trata como inválido o preço de saída de imagem negativo (#126)', async () => {
     vi.spyOn(logger, 'warn').mockImplementation(() => undefined);
     const pricing = { prompt: '0', completion: '0', image_output: '-1' };

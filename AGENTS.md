@@ -183,7 +183,9 @@ PLAN_UNAVAILABLE`/`MODEL_UNAVAILABLE`. No emulador, `npm run seed:emulator
   (`functions/src/openrouter/zdr.ts`), e falha nessa lista só deixa o `hidden`
   como está, sem lançar. Falha do catálogo não grava nada e lança (retry do
   agendador). Preço da OpenRouter (string em USD) vira nano-USD só
-  por `decimalUsdToNanoUsd`, arredondando para cima. Nos testes, `fetch`
+  por `decimalUsdToNanoUsd`, arredondando para cima. Desde a #134, preço que
+  varia mais que `config/catalog.priceAlertPercent` (padrão 20) entra sozinho e
+  gera `catalog.sync_price_alert` por modelo (`catalog/price-alert.ts`). Nos testes, `fetch`
   simulado; o `sync.spec.ts` limpa a coleção `models` antes de cada teste.
 - **Pacotes de franquia (desde a #91)**: `wallets/{uid}.franchiseLots` guarda
   um pacote por concessão (`functions/src/billing/lots.ts`, funções puras);
