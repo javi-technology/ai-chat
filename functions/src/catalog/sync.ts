@@ -8,6 +8,12 @@ import {
 import { logger } from 'firebase-functions';
 import { fetchOpenRouterModels, type OpenRouterModel } from '../openrouter/models';
 import { fetchZdrModelIds } from '../openrouter/zdr';
+import {
+  comparePrices,
+  readPriceAlertPercent,
+  type InvalidPrice,
+  type PriceChange,
+} from './price-alert';
 
 /** Campos que a sincronização copia da OpenRouter; o resto do documento é editorial. */
 const SYNCED_FIELDS = [
@@ -18,6 +24,7 @@ const SYNCED_FIELDS = [
   'outputModalities',
   'imageNanoUsdPerImage',
   'imageOutputNanoUsdPerMTokens',
+  'zeroPriceFields',
 ] as const satisfies readonly (keyof OpenRouterModel)[];
 
 export interface SyncSummary {
@@ -76,6 +83,8 @@ export interface SyncOptions {
  * - Qualquer falha da API não grava nada: o catálogo fica como estava e a
  *   próxima execução tenta de novo. A escrita é um lote único, com
  *   precondição de `updateTime`: documento editado no meio derruba o lote.
+ * - O preço novo entra sozinho; variação acima do percentual configurado gera
+ *   um `catalog.sync_price_alert` por modelo, só depois da gravação (#134).
  */
 export async function syncModels(db: Firestore, options: SyncOptions = {}): Promise<SyncResult> {
   const docs = (await db.collection('models').get()).docs.filter(
@@ -119,6 +128,9 @@ export async function syncModels(db: Firestore, options: SyncOptions = {}): Prom
   const zdr = await zdrModelIds(curatedIds, options);
   summary.zdr = zdr === null ? 'unavailable' : 'checked';
   const withoutZdr: string[] = [];
+  const thresholdPercent = await readPriceAlertPercent(db);
+  const priceAlerts: { modelId: string; openrouterId: string; prices: PriceChange[] }[] = [];
+  const invalidPrices: { modelId: string; openrouterId: string; prices: InvalidPrice[] }[] = [];
 
   const batch = db.batch();
   let writes = 0;
@@ -133,6 +145,13 @@ export async function syncModels(db: Firestore, options: SyncOptions = {}): Prom
     // `null`: lista de ZDR indisponível; o `hidden` fica como está.
     const hasZdr = zdr === null ? null : zdr.has(openrouterId);
     if (model && hasZdr === false) withoutZdr.push(doc.id);
+    if (model) {
+      const { changes: prices, invalid } = comparePrices(doc.data(), model, thresholdPercent);
+      if (prices.length > 0) priceAlerts.push({ modelId: doc.id, openrouterId, prices });
+      if (invalid.length > 0) {
+        invalidPrices.push({ modelId: doc.id, openrouterId, prices: invalid });
+      }
+    }
     const changes = model ? present(doc.data(), model, hasZdr, summary) : hide(doc.data(), summary);
     if (Object.keys(changes).length === 0) {
       summary.unchanged++;
@@ -167,6 +186,12 @@ export async function syncModels(db: Firestore, options: SyncOptions = {}): Prom
         ...(typeof code === 'number' || typeof code === 'string' ? { code } : {}),
       });
     }
+  }
+  for (const invalid of invalidPrices) {
+    logger.warn('catalog.sync_invalid_price', invalid);
+  }
+  for (const alert of priceAlerts) {
+    logger.warn('catalog.sync_price_alert', { ...alert, thresholdPercent });
   }
   logger.info('catalog.sync_done', { ...summary });
   return summary;
