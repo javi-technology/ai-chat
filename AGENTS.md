@@ -324,7 +324,9 @@ PLAN_UNAVAILABLE`/`MODEL_UNAVAILABLE`. No emulador, `npm run seed:emulator
 - **Intenção de imagem no prompt (desde a #152)**: `detectImageIntent`
   (`shared/src/image-intent.ts`) roda só no navegador e devolve `clear`,
   `ambiguous` ou `none`; nos casos novos, acrescente o exemplo em
-  `image-intent.spec.ts`, sempre errando para o `none`. O cartão de
+  `image-intent.spec.ts`, sempre errando para o `none`. Negação nunca é
+  `clear` (sozinha `none`; com outro pedido explícito, `ambiguous`), e o verbo
+  explícito vence os filtros técnico e de texto que vêm depois dele. O cartão de
   desambiguação é uma mensagem `kind: 'image_intent'` com `intent`
   (`pending`, `image`, `text`, `dismissed`) e a conversa aponta o pendente em
   `pendingIntentId`; ele fica fora do `listMessages` (contexto). Toda
