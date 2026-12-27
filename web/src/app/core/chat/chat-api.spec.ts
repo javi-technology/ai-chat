@@ -251,8 +251,8 @@ describe('ChatApi.generateImage (#126)', () => {
     const fetchFn = vi.fn<typeof fetch>().mockResolvedValue(
       Response.json(
         {
-          code: 'IMAGE_LIMIT_PER_CONVERSATION',
-          message: 'No plano Free, cada conversa gera uma imagem.',
+          code: 'REQUEST_IN_PROGRESS',
+          message: 'Este pedido ainda está em andamento.',
         },
         { status: 409 },
       ),
@@ -261,7 +261,7 @@ describe('ChatApi.generateImage (#126)', () => {
 
     await expect(
       api.generateImage(null, REQUEST, () => undefined, new AbortController().signal),
-    ).rejects.toMatchObject({ code: 'IMAGE_LIMIT_PER_CONVERSATION', status: 409 });
+    ).rejects.toMatchObject({ code: 'REQUEST_IN_PROGRESS', status: 409 });
     expect(fetchFn.mock.calls[0]?.[0]).toBe('https://api.test/images');
   });
 });

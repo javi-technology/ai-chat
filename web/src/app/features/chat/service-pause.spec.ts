@@ -20,7 +20,6 @@ const CATALOG: CatalogResponse = {
     indicativeMicropoints: 1_500_000,
     worstCaseMicropoints: 2_500_000,
     dailyFree: null,
-    onePerConversation: false,
   },
   pause: null,
   models: [
@@ -247,11 +246,11 @@ describe('ChatPage: limite diário global (#132)', () => {
     const IMAGE = required(CATALOG.imageGeneration);
     const FREE: Partial<CatalogResponse> = {
       planId: 'free',
-      imageGeneration: { ...IMAGE, dailyFree: 'available', onePerConversation: true },
+      imageGeneration: { ...IMAGE, dailyFree: { remaining: 5, limit: 5 } },
     };
     const FREE_PAID: Partial<CatalogResponse> = {
       planId: 'free',
-      imageGeneration: { ...IMAGE, dailyFree: null, onePerConversation: true },
+      imageGeneration: { ...IMAGE, dailyFree: null },
     };
     const START: Extract<StreamEvent, { type: 'start' }> = {
       type: 'start',
@@ -348,7 +347,7 @@ describe('ChatPage: limite diário global (#132)', () => {
       toggle(root).click();
       type(root, 'Um gato');
       await update();
-      expect(flat(query(root, '[data-testid="image-cost"]'))).toContain('1 imagem grátis hoje');
+      expect(flat(query(root, '[data-testid="image-cost"]'))).toContain('5 imagens grátis hoje');
       send(root).click();
       await update();
 
@@ -356,9 +355,11 @@ describe('ChatPage: limite diário global (#132)', () => {
       expect(box(root).value).toBe('Um gato');
       expect(toggle(root).getAttribute('aria-pressed')).toBe('true');
       expect(banner(root)).toBe(INFO);
+      // Na pausa do nível 1, sem contagem de grátis (#151): só o custo real.
       expect(flat(query(root, '[data-testid="image-cost"]'))).toBe(
         'até ~2,5 pts por imagem · saldo 4 pts',
       );
+      expect(toggle(root).getAttribute('aria-label')).not.toContain('grátis');
       expect(flat(query(root, '[data-testid="chat-notice"]'))).toContain(
         'A imagem não foi gerada e nada foi cobrado.',
       );

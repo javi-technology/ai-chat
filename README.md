@@ -551,9 +551,12 @@ descrição atual vai ao modelo, em 1:1 e 1K. Código em
 - **Custo:** reserva de pior caso só com a descrição e 2.048 tokens de
   imagem, acerto pelo `usage.cost`. Bloqueio do provedor ou resposta sem
   imagem estorna tudo.
-- **Free:** 1 imagem grátis por dia (renova à meia-noite de São Paulo, fora
-  da franquia de texto, registrada em `imageQuotas/{uid}`) e 1 imagem por
-  conversa, mesmo com recarga; depois da grátis do dia, cobra o custo real.
+- **Free:** 5 imagens grátis por dia (`FREE_IMAGES_PER_DAY`, #151; renovam à
+  meia-noite de São Paulo, fora da franquia de texto, registradas em
+  `imageQuotas/{uid}`, um pedido por `requestId` em `holds`), sem limite por
+  conversa; da 6ª em diante no dia, cobra o custo real. O `GET /catalog`
+  devolve quantas restam em `imageGeneration.dailyFree` (`null` nos planos
+  pagos e na pausa do nível 1).
 - **Preço:** a `sincronizarModelos` grava o `imageOutputNanoUsdPerMTokens`
   do documento, que precisa existir antes (criado à mão, como os demais).
 

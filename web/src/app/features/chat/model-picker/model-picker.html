@@ -24,7 +24,7 @@
     @if (selected(); as item) {
       {{ item.label
       }}<span class="sr-only"
-        >, ~{{ item.points }} pontos por mensagem{{
+        >, ~{{ withPointsUnit(item.points) }} por mensagem{{
           item.qualifier ? ', ' + item.qualifier : ''
         }}</span
       >
@@ -110,7 +110,7 @@
                 <!-- Nem todo leitor anuncia o grupo: a marca também vai no nome da opção. -->
                 <span class="sr-only">{{ item.label }}, </span>
                 <span class="block" [class.font-medium]="item.model.id === value()"
-                  >~{{ item.points }} pontos por mensagem</span
+                  >~{{ withPointsUnit(item.points) }} por mensagem</span
                 >
                 @if (item.qualifier) {
                   <span class="sr-only">, </span>

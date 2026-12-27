@@ -9,7 +9,7 @@ import { nanoUsdToMicropoints } from '../billing/conversion';
 import { imageGenerationNanoUsd, type ImageModelPrice } from '../billing/worst-case';
 import { generatesImages, readModel, type CatalogEntry } from '../catalog/catalog';
 import { HttpError, imageGenerationUnavailableError } from '../errors';
-import type { DailyFreeState } from './image-requests';
+import type { DailyFreeRemaining } from './image-requests';
 
 /**
  * `models/{id}` do modelo de imagem (#126): `google/gemini-3.1-flash-lite-image`
@@ -59,19 +59,18 @@ const TYPICAL_PROMPT_TOKENS = promptTokens('x'.repeat(300));
 
 /**
  * Custo da imagem no `GET /catalog`: o indicativo (imagem típica) e o pior
- * caso da maior descrição aceita, que é o teto da reserva. No Free, o estado
- * da imagem grátis do dia (`null` com ela parada pelo limite diário, #132) e
- * o limite de uma por conversa.
+ * caso da maior descrição aceita, que é o teto da reserva. No Free, quantas
+ * imagens grátis restam hoje (#151; `null` nos planos pagos e com elas paradas
+ * pelo limite diário, #132).
  */
 export function imageGenerationCatalog(
   model: ImageModel | null,
   pointsPerUsd: number,
   planId: PlanId,
-  dailyFree: DailyFreeState | null,
+  dailyFree: DailyFreeRemaining | null,
 ): ImageGeneration | null {
   if (!model) return null;
   const price = imagePrice(model);
-  const free = planId === 'free';
   return {
     indicativeMicropoints: nanoUsdToMicropoints(
       imageGenerationNanoUsd({
@@ -88,7 +87,6 @@ export function imageGenerationCatalog(
       }),
       pointsPerUsd,
     ),
-    dailyFree,
-    onePerConversation: free,
+    dailyFree: planId === 'free' ? dailyFree : null,
   };
 }
