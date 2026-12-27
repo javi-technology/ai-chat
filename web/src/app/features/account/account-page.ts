@@ -76,7 +76,25 @@ export class AccountPage {
     return user ? PROVIDER_LABELS[user.signInProvider] : null;
   });
 
+  /** Só o admin vê o atalho do relatório mensal (#136); a rota e a API conferem de novo. */
+  protected readonly isAdmin = signal(false);
+
   constructor() {
+    // Papel do token da sessão atual; ao trocar de usuário, o atalho some até
+    // o papel do novo chegar.
+    effect(() => {
+      const uid = this.user()?.uid ?? null;
+      untracked(() => {
+        this.isAdmin.set(false);
+        if (uid === null) return;
+        void this.auth
+          .staffRole()
+          .then((role) => {
+            if (this.user()?.uid === uid) this.isAdmin.set(role === 'admin');
+          })
+          .catch(() => undefined);
+      });
+    });
     this.billingOwner = this.user()?.uid;
     this.loadBilling();
     // A página segue o usuário atual (#115): trocou de conta, volta a pending

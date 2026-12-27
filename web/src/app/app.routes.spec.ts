@@ -1,5 +1,5 @@
 import type { Route } from '@angular/router';
-import { guestGuard, signedInGuard, verifiedGuard } from './core/routing/guards';
+import { adminGuard, guestGuard, signedInGuard, verifiedGuard } from './core/routing/guards';
 import { routes } from './app.routes';
 
 function route(path: string): Route {
@@ -16,6 +16,10 @@ describe('routes', () => {
     },
   );
 
+  it('deixa o relatório mensal só para o admin (#136)', () => {
+    expect(route('admin/relatorio-mensal').canActivate).toEqual([adminGuard]);
+  });
+
   it('deixa a verificação de e-mail para quem tem sessão', () => {
     expect(route('verify-email').canActivate).toEqual([signedInGuard]);
   });
@@ -28,6 +32,7 @@ describe('routes', () => {
     ['', 'javi-chat'],
     ['account', 'Minha conta · javi-chat'],
     ['planos', 'Planos e pagamento · javi-chat'],
+    ['admin/relatorio-mensal', 'Relatório mensal · javi-chat'],
     ['complete-signup', 'Concluir cadastro · javi-chat'],
     ['verify-phone', 'Confirme seu celular · javi-chat'],
     ['verify-email', 'Confirme seu e-mail · javi-chat'],

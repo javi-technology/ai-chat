@@ -2,7 +2,7 @@ import { TestBed } from '@angular/core/testing';
 import { Router, provideRouter } from '@angular/router';
 import { AccountApi, ApiRequestError } from '../../core/api/account-api';
 import { BillingApi } from '../../core/billing/billing-api';
-import { AuthGateway, type SessionUser } from '../../core/auth/auth-gateway';
+import { AuthGateway, type SessionUser, type StaffRole } from '../../core/auth/auth-gateway';
 import { buttonByText, input, query, required, type } from '../../../testing/dom';
 import {
   FakeAuthGateway,
@@ -23,15 +23,18 @@ interface RenderOptions {
     | (() => Promise<{ enabled: boolean }>);
   /** Estado do Auth: `undefined` carregando, `null` indisponível. */
   user?: SessionUser | null | undefined;
+  /** Papel da equipe no token (#136). */
+  role?: StaffRole | null;
 }
 
 async function render(
   provider: 'password' | 'google.com' = 'password',
   billingEnabled: RenderOptions['billing'] = false,
-  options: Pick<RenderOptions, 'user'> = {},
+  options: Pick<RenderOptions, 'user' | 'role'> = {},
 ) {
   const auth = new FakeAuthGateway();
   auth.state.set('user' in options ? options.user : { ...VERIFIED_USER, signInProvider: provider });
+  auth.staffRole.mockResolvedValue(options.role ?? null);
   const api = { deleteAccount: vi.fn(() => Promise.resolve()) };
   const confirm = vi.spyOn(window, 'confirm');
   const status = vi.fn(() => {
@@ -105,6 +108,23 @@ describe('AccountPage', () => {
     await settle(on.fixture);
     expect(on.root.querySelector('a[href="/planos"]')?.textContent).toContain('Planos e pagamento');
   });
+
+  it('mostra o relatório mensal só para o admin (#136)', async () => {
+    const { root } = await render('password', false, { role: 'admin' });
+
+    const link = query(card(root, 'Administração'), 'a[href="/admin/relatorio-mensal"]');
+    expect(link.textContent.trim()).toBe('Relatório mensal');
+  });
+
+  it.each([null, 'support'] as const)(
+    'esconde o relatório mensal do papel %s (#136)',
+    async (role) => {
+      const { root } = await render('password', false, { role });
+
+      expect(root.querySelector('a[href="/admin/relatorio-mensal"]')).toBeNull();
+      expect(root.textContent).not.toContain('Administração');
+    },
+  );
 
   it('topo com "Voltar ao chat" para / e o h1 direto no main', async () => {
     const { root } = await render();
