@@ -65,6 +65,11 @@ export const sendMessageRequestSchema = z
      * cartão e a imagem guardada nele vai junto; a mensagem não manda `images`.
      */
     intentId: z.string().min(1).optional(),
+    /**
+     * "Responder em texto" depois da falha da imagem (#152): a descrição já
+     * gravada (o id da mensagem) é a pergunta, sem gravar outra.
+     */
+    retryOf: z.string().min(1).optional(),
   })
   .refine((body) => body.content !== '' || (body.images?.length ?? 0) > 0, {
     path: ['content'],

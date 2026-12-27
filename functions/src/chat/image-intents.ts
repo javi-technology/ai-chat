@@ -1,4 +1,4 @@
-import { Timestamp, type Firestore } from 'firebase-admin/firestore';
+import { FieldValue, Timestamp, type Firestore } from 'firebase-admin/firestore';
 import {
   IMAGE_INTENT_KIND,
   imageIntentRequestSchema,
@@ -11,6 +11,7 @@ import {
   attachmentsOf,
   conversationNotFoundError,
   conversationRef,
+  FAILED_IMAGE_FIELD,
   idempotentId,
   messagesOf,
   requireActiveAccount,
@@ -130,7 +131,12 @@ export async function createImageIntent(
         ...fields,
       });
     } else {
-      tx.update(conversation, { ...replaced, ...fields });
+      tx.update(conversation, {
+        ...replaced,
+        ...fields,
+        // Outra mensagem (#152): a descrição que falhou deixa de valer.
+        [FAILED_IMAGE_FIELD]: FieldValue.delete(),
+      });
     }
     return { conversationId: conversation.id, intentId: id };
   });

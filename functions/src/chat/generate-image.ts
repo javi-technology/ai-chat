@@ -29,7 +29,7 @@ import { readPendingIntent } from './image-intents';
 import { requireServiceOpen } from './service-gate';
 import { generatedImagePath, type ImageStore } from '../storage/image-store';
 import { ensureAllowance } from './allowance';
-import { requireOwnConversation, type MessageSlots } from './conversations';
+import { requireOwnConversation, requireRetryable, type MessageSlots } from './conversations';
 import { validateGeneratedImage, type GeneratedImage } from './generated-image';
 import { IMAGE_MODEL_ID, imagePrice, promptTokens, readImageModel } from './image-model';
 import {
@@ -234,6 +234,10 @@ export function generateImage(deps: GenerateImageDeps): RequestHandler {
     if (body.intentId !== undefined) {
       await readPendingIntent(db, conversationId, body.intentId, body.prompt);
     }
+    // "Tentar de novo" (#152): a descrição gravada da falha ainda está à espera.
+    if (body.retryOf !== undefined) {
+      await requireRetryable(db, conversationId, body.retryOf, body.prompt);
+    }
 
     const { planId, source } = await readPlanAssignment(db, uid);
     const at = now();
@@ -275,6 +279,7 @@ export function generateImage(deps: GenerateImageDeps): RequestHandler {
       modelId: model.id,
       planId,
       ...(body.intentId === undefined ? {} : { intentId: body.intentId }),
+      ...(body.retryOf === undefined ? {} : { retryOf: body.retryOf }),
     };
     // No nível 1 (#132), a grátis do dia fica guardada e a imagem sai do saldo pago.
     let dailyFree =

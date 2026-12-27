@@ -10,6 +10,8 @@ import { saoPauloDate } from '../billing/period';
 import { requestAlreadyProcessedError, requestInProgressError } from '../errors';
 import {
   appendUserMessage,
+  conversationRef,
+  FAILED_IMAGE_FIELD,
   saveAssistantMessage,
   type MessageSlots,
   type StoredAttachment,
@@ -152,6 +154,8 @@ export interface ImageRequestInput {
   dailyFree: boolean;
   /** "Gerar imagem" no cartão de desambiguação (#152): marcado na mesma transação. */
   intentId?: string;
+  /** "Tentar de novo" (#152): reaproveita a descrição gravada da falha. */
+  retryOf?: string;
   now: Date;
 }
 
@@ -176,6 +180,7 @@ export async function claimImageRequest(
       ...(input.intentId === undefined
         ? {}
         : { intent: { id: input.intentId, choice: 'image' as const } }),
+      ...(input.retryOf === undefined ? {} : { reuse: input.retryOf }),
     },
     now,
     async (tx) => {
@@ -279,7 +284,13 @@ export async function failImageRequest(db: Firestore, key: ImageRequestKey): Pro
       servedModel: null,
     },
     key.now,
-    (tx) => settleHold(db, tx, key, 'released', { costNanoUsd: null, generationId: null }),
+    async (tx) => {
+      await settleHold(db, tx, key, 'released', { costNanoUsd: null, generationId: null });
+      // Sem imagem, a descrição fica à espera de "Responder em texto" ou "Tentar de novo" (#152).
+      tx.update(conversationRef(db, key.slots.conversationId), {
+        [FAILED_IMAGE_FIELD]: key.slots.userMessageId,
+      });
+    },
   );
   // Conversa apagada no meio: devolve ainda a grátis do dia.
   if (!saved && key.dailyFree) {

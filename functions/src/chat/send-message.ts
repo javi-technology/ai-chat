@@ -57,6 +57,7 @@ import {
   appendUserMessage,
   listMessages,
   requireOwnConversation,
+  requireRetryable,
   requireUnsentMessage,
   saveAssistantMessage,
   type MessageSlots,
@@ -137,8 +138,12 @@ async function buildContext(
   db: Firestore,
   conversationId: string | null,
   current: { content: string; images: readonly string[] },
+  /** Descrição reaproveitada (#152): sai do histórico, porque é a mensagem atual. */
+  reusedPosition: number | null = null,
 ): Promise<ContextMessage[]> {
-  const history = conversationId === null ? [] : await listMessages(db, conversationId);
+  const history = (conversationId === null ? [] : await listMessages(db, conversationId)).filter(
+    (message) => message.position !== reusedPosition,
+  );
   return [
     ...history
       .map(({ role, content, attachments = [] }) => ({
@@ -341,9 +346,20 @@ export function sendMessage({
             .images,
         }
       : parsed;
+    // "Responder em texto" depois da falha da imagem (#152): a descrição gravada
+    // é a pergunta; sem imagem, e sem outra mensagem no histórico.
+    if (parsed.retryOf !== undefined && (intent || parsed.attachments.length > 0)) {
+      throw invalidRequestError();
+    }
+    const reusedPosition =
+      parsed.retryOf === undefined
+        ? null
+        : await requireRetryable(db, conversationId, parsed.retryOf, parsed.content);
     // Reenvio de mensagem já gravada (#123): antes de franquia, saldo,
     // verificação e reserva, para não cobrar nem chamar nada de novo.
-    await requireUnsentMessage(db, uid, conversationId, body.idempotencyKey);
+    if (reusedPosition === null) {
+      await requireUnsentMessage(db, uid, conversationId, body.idempotencyKey);
+    }
 
     const { planId, source } = await readPlanAssignment(db, uid);
     // Mesmo instante no limite do dia (#132), na franquia (baixa dos vencidos,
@@ -363,10 +379,12 @@ export function sendMessage({
     const limits = effectivePlan(plan, active);
     if (body.attachments.length > 0 && !acceptsImages(model)) throw imageNotSupportedError();
 
-    const context = await buildContext(db, conversationId, {
-      content: body.content,
-      images: body.attachments.map((image) => image.dataUrl),
-    });
+    const context = await buildContext(
+      db,
+      conversationId,
+      { content: body.content, images: body.attachments.map((image) => image.dataUrl) },
+      reusedPosition,
+    );
     // Só a imagem da mensagem atual vai ao modelo e é contada (#105).
     const images = body.attachments.length;
     const turns = safetyTurns(context);
@@ -478,6 +496,7 @@ export function sendMessage({
           images: body.attachments,
           ...(body.idempotencyKey === undefined ? {} : { idempotencyKey: body.idempotencyKey }),
           ...(intent ? { intent } : {}),
+          ...(parsed.retryOf === undefined ? {} : { reuse: parsed.retryOf }),
         },
         now(),
       );

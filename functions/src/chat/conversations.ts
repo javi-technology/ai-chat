@@ -21,6 +21,8 @@ import {
   accountDeletionPendingError,
   HttpError,
   imageIntentNotPendingError,
+  invalidRequestError,
+  messageNotRetryableError,
   messageAlreadySentError,
   profileRequiredError,
 } from '../errors';
@@ -168,6 +170,42 @@ export async function listMessages(
     .filter((message) => message.kind !== IMAGE_INTENT_KIND);
 }
 
+/**
+ * Descrição que pode ser reaproveitada (#152): a falha da imagem aponta a
+ * mensagem em `failedImageMessageId` na conversa, e qualquer mensagem nova o
+ * apaga. Assim só vale enquanto ela é a última pergunta, e só uma vez.
+ */
+function retryable(conversation: DocumentSnapshot, messageId: string): boolean {
+  return conversation.get(FAILED_IMAGE_FIELD) === messageId;
+}
+
+/** Campo da conversa com a descrição cuja imagem falhou (#152). */
+export const FAILED_IMAGE_FIELD = 'failedImageMessageId';
+
+/**
+ * Conferência antecipada da nova tentativa, antes do classificador e da
+ * reserva: a recusa sai sem custo. A que vale contra cliques duplos é a da
+ * transação que grava (`appendUserMessage` com `reuse`). O texto mandado
+ * precisa ser o da descrição. Devolve a posição dela, para o contexto.
+ */
+export async function requireRetryable(
+  db: Firestore,
+  conversationId: string | null,
+  messageId: string,
+  content: string,
+): Promise<number> {
+  if (conversationId === null) throw messageNotRetryableError();
+  const [conversation, message] = await Promise.all([
+    conversationRef(db, conversationId).get(),
+    messagesOf(db, conversationId).doc(messageId).get(),
+  ]);
+  if (!retryable(conversation, messageId) || message.get('role') !== 'user') {
+    throw messageNotRetryableError();
+  }
+  if (message.get('content') !== content.trim()) throw invalidRequestError();
+  return message.get('position') as number;
+}
+
 /** Escolha feita num cartão de desambiguação (#152). */
 export interface IntentChoice {
   id: string;
@@ -278,6 +316,7 @@ export async function appendUserMessage(
     images = [],
     idempotencyKey,
     intent,
+    reuse,
     ...message
   }: {
     content: string;
@@ -287,18 +326,30 @@ export async function appendUserMessage(
     images?: readonly NewAttachment[];
     /** Esta mensagem é a escolha de um cartão de desambiguação (#152). */
     intent?: IntentChoice;
+    /**
+     * Nova tentativa (#152): reaproveita esta descrição já gravada em vez de
+     * gravar outra; a resposta vai logo depois da resposta com erro.
+     */
+    reuse?: string;
   },
   now: Date,
   beforeWrite?: BeforeAppend,
 ): Promise<MessageSlots> {
   const marker =
-    idempotencyKey === undefined ? null : sentMarker(db, uid, conversationId, idempotencyKey);
+    idempotencyKey === undefined || reuse !== undefined
+      ? null
+      : sentMarker(db, uid, conversationId, idempotencyKey);
   const conversation =
     conversationId === null
       ? (marker?.ref ?? db.collection(CONVERSATIONS).doc())
       : conversationRef(db, conversationId);
   const messages = conversation.collection('messages');
-  const user = conversationId !== null && marker ? marker.ref : messages.doc();
+  const user =
+    reuse !== undefined
+      ? messages.doc(reuse)
+      : conversationId !== null && marker
+        ? marker.ref
+        : messages.doc();
   const assistant = messages.doc();
   const at = Timestamp.fromDate(now);
   const attachments = images.map((image) => ({
@@ -318,6 +369,9 @@ export async function appendUserMessage(
       position = (existing.get('messageCount') as number | undefined) ?? 0;
     }
     if (intent && conversationId === null) throw imageIntentNotPendingError();
+    if (reuse !== undefined && (existing === null || !retryable(existing, reuse))) {
+      throw messageNotRetryableError();
+    }
     const extra = (await beforeWrite?.(tx, existing)) ?? {};
     // Depois do `beforeWrite`, que ainda lê: daqui em diante só gravações.
     const intentFields = resolvePendingIntent(tx, db, existing, intent);
@@ -338,7 +392,11 @@ export async function appendUserMessage(
             })),
           }),
     };
-    tx.create(user, stored);
+    // Nova tentativa (#152): a descrição fica como está.
+    if (reuse === undefined) tx.create(user, stored);
+
+    // A descrição reaproveitada não ocupa posição nova: a resposta vem logo depois.
+    const assistantPosition = reuse === undefined ? position + 1 : position;
     for (const { ref, image } of attachments) {
       tx.create(ref, { ...image, messageId: user.id, createdAt: at });
     }
@@ -353,8 +411,10 @@ export async function appendUserMessage(
       });
     } else {
       tx.update(conversation, {
-        messageCount: position + 2,
+        messageCount: assistantPosition + 1,
         updatedAt: at,
+        // Mensagem nova (ou a tentativa): a descrição que falhou deixa de valer.
+        [FAILED_IMAGE_FIELD]: FieldValue.delete(),
         ...extra,
         ...intentFields,
       });
@@ -363,7 +423,7 @@ export async function appendUserMessage(
       conversationId: conversation.id,
       userMessageId: user.id,
       assistantMessageId: assistant.id,
-      assistantPosition: position + 1,
+      assistantPosition,
     };
   });
 }

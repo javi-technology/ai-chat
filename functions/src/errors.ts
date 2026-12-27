@@ -86,6 +86,19 @@ export function imageIntentNotPendingError(): HttpError {
   );
 }
 
+/**
+ * Nova tentativa (#152) de uma descrição que não está mais à espera: já
+ * respondida, tentada de novo (inclusive por outro clique) ou com outra
+ * mensagem depois. Nada é reservado nem gerado.
+ */
+export function messageNotRetryableError(): HttpError {
+  return new HttpError(
+    409,
+    'MESSAGE_NOT_RETRYABLE',
+    'Essa mensagem já foi respondida. Envie de novo para tentar outra vez.',
+  );
+}
+
 /** Já há `MAX_OPEN_STREAMS` respostas em andamento para o usuário (ADR 0001). */
 export function tooManyStreamsError(): HttpError {
   return new HttpError(

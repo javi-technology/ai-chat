@@ -34,6 +34,8 @@ export const generateImageRequestSchema = z.strictObject({
   announcedFree: z.boolean().optional(),
   /** "Gerar imagem" no cartão de desambiguação (#152): a descrição é a do cartão. */
   intentId: z.string().min(1).optional(),
+  /** "Tentar de novo" depois da falha (#152): gera pela descrição já gravada. */
+  retryOf: z.string().min(1).optional(),
 });
 
 export type GenerateImageRequest = z.infer<typeof generateImageRequestSchema>;
