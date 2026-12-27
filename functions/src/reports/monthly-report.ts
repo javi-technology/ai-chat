@@ -5,11 +5,11 @@ import {
   type QueryDocumentSnapshot,
 } from 'firebase-admin/firestore';
 import { REPORT_BUCKETS, type MonthlyReport, type ReportBucket } from '@ai-chat/shared';
-import { usageCostsBetween } from '../billing/ledger';
+import { MAX_COST_NANO_USD, usageCostsBetween } from '../billing/ledger';
 import { countUnsettledBetween } from '../billing/reservation';
 import { addTo, bucketOfPlan, totalOf, type BucketTotals } from './bucket-totals';
 import { CLASSIFIER_COSTS, IMAGE_COSTS } from './cost-records';
-import { amountOrNull, MAX_COST_NANO_USD, ReportIssues } from './issues';
+import { amountOrNull, ReportIssues } from './issues';
 import { rowAmounts, sumRows, type RowInputs } from './margin';
 import { dayStart, monthRange } from './month';
 import { readMonthlyParameters } from './parameters';
@@ -64,7 +64,10 @@ async function readClassifier(db: Firestore, month: string, issues: ReportIssues
   return { cost, estimated };
 }
 
-/** Imagens do mês pela data e, sem ela, pelo mês gravado; sem nenhum dos dois, em todo mês. */
+/**
+ * Imagens do mês pela data e, sem ela, pelo mês gravado; sem nenhum dos dois, em
+ * todo mês. Data gravada mas ilegível é registro malformado (`undated`).
+ */
 async function* imagesOf(db: Firestore, month: string, start: Date, end: Date) {
   const dated = db
     .collection(IMAGE_COSTS)
@@ -74,8 +77,9 @@ async function* imagesOf(db: Firestore, month: string, start: Date, end: Date) {
   for await (const record of dated) yield { record, undated: false };
   for (const record of await undatedDocs(db, IMAGE_COSTS, 'createdAt', EPOCH)) {
     const recordedMonth: unknown = record.get('month');
-    const undated = typeof recordedMonth !== 'string';
-    if (undated || recordedMonth === month) yield { record, undated };
+    const anyMonth = typeof recordedMonth !== 'string';
+    const undated = anyMonth || (record.get('createdAt') ?? null) !== null;
+    if (anyMonth || recordedMonth === month) yield { record, undated };
   }
 }
 

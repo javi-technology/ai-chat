@@ -5,8 +5,7 @@ import {
   type ReportWarningCode,
 } from '@ai-chat/shared';
 
-/** Tetos por registro: acima deles o valor é ilegível, não um gasto ou pagamento real. */
-export const MAX_COST_NANO_USD = 1_000_000_000_000;
+/** Teto por pagamento: acima dele o valor é ilegível, não um pagamento real. */
 export const MAX_PAYMENT_BRL_CENTS = 100_000_000;
 
 /** Inteiro não negativo até `max`; qualquer outra coisa, inclusive ausente, é `null`. */

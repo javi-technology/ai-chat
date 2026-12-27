@@ -103,8 +103,19 @@ export function createLedgerEntry(tx: Transaction, db: Firestore, entry: LedgerE
   });
 }
 
+/**
+ * Teto por registro de custo no relatório mensal (US$ 1.000): acima dele o valor
+ * é ilegível, não um gasto real, e poderia estourar a soma do mês.
+ */
+export const MAX_COST_NANO_USD = 1_000_000_000_000;
+
 function isAmount(value: unknown): value is number {
-  return Number.isSafeInteger(value) && (value as number) >= 0;
+  return (
+    typeof value === 'number' &&
+    Number.isSafeInteger(value) &&
+    value >= 0 &&
+    value <= MAX_COST_NANO_USD
+  );
 }
 
 /** Custo de um lançamento, sem usuário nem pedido, para o relatório mensal (#135). */

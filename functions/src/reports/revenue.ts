@@ -89,6 +89,8 @@ function parsePayment(data: DocumentData): ParsedPayment {
   const malformed =
     (topUp ? paidAtMs === null : kind !== 'subscription' || !parsedInterval.success) ||
     (periodStartMs === null && paidAtMs === null) ||
+    // Data gravada mas ilegível; ausente, vale o início do período.
+    (paidAtMs === null && (data['paidAtMs'] ?? null) !== null) ||
     (reversed && reversedAtMs === null);
   return {
     payment: {

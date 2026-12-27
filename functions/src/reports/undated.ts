@@ -1,7 +1,14 @@
 import { Timestamp, type Firestore, type QueryDocumentSnapshot } from 'firebase-admin/firestore';
 
+/** O mesmo critério do `where(field, '>=', earliest)`: tipo igual e valor no intervalo. */
+function isDated(value: unknown, earliest: number | Timestamp): boolean {
+  // `NaN >= n` é falso, como na consulta.
+  if (typeof earliest === 'number') return typeof value === 'number' && value >= earliest;
+  return value instanceof Timestamp && value.toMillis() >= earliest.toMillis();
+}
+
 /**
- * Registros sem a data `field`, que nenhuma consulta por período acha (o
+ * Registros sem a data `field`, ou com ela ilegível, que nenhuma consulta por período acha (o
  * Firestore não indexa campo ausente). Duas contagens dizem se existe algum; só
  * então a coleção é lida inteira.
  */
@@ -18,10 +25,7 @@ export async function undatedDocs(
   if (total.data().count <= withDate.data().count) return [];
   const undated: QueryDocumentSnapshot[] = [];
   for await (const doc of records.stream() as AsyncIterable<QueryDocumentSnapshot>) {
-    const value: unknown = doc.get(field);
-    const hasDate =
-      typeof earliest === 'number' ? typeof value === 'number' : value instanceof Timestamp;
-    if (!hasDate) undated.push(doc);
+    if (!isDated(doc.get(field), earliest)) undated.push(doc);
   }
   return undated;
 }

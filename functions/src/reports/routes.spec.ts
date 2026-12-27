@@ -449,6 +449,8 @@ describe('GET /admin/reports/monthly/:month (#135)', () => {
       ['custo negativo', { costNanoUsd: -1 }, 'free_image_without_cost'],
       ['sem quem paga', { paidBy: DEL }, 'invalid_document'],
       ['sem nenhuma data', { createdAt: DEL, month: DEL }, 'invalid_document'],
+      ['data anterior a 1970', { createdAt: Timestamp.fromMillis(-1000) }, 'invalid_document'],
+      ['data em texto', { createdAt: 'ontem' }, 'invalid_document'],
       ['data nula e sem mês', { createdAt: null, month: DEL }, 'invalid_document'],
     ])('imagem com %s', async (_, change, code) => {
       const error = errors();
@@ -484,6 +486,14 @@ describe('GET /admin/reports/monthly/:month (#135)', () => {
       ['intervalo ausente', { interval: DEL }, 'plus', 'invalid_document'],
       ['reversão ilegível', { reversal: { cause: 'refund' } }, 'plus', 'invalid_document'],
       ['nenhuma data', { periodStartMs: DEL, paidAtMs: DEL }, 'plus', 'invalid_document'],
+      [
+        'data negativa e sem período',
+        { periodStartMs: DEL, paidAtMs: -1 },
+        'plus',
+        'invalid_document',
+      ],
+      ['data NaN e sem período', { periodStartMs: DEL, paidAtMs: NaN }, 'plus', 'invalid_document'],
+      ['data negativa, com período', { paidAtMs: -1 }, 'plus', 'invalid_document'],
       ['plano desconhecido', { planId: 'max', amountBrlCents: null }, 'no_plan', null],
     ] as const)('pagamento com %s', async (_, change, bucket, code) => {
       const error = errors();
@@ -504,6 +514,20 @@ describe('GET /admin/reports/monthly/:month (#135)', () => {
       await malformed('stripePayments/pi_r', topUp, { paidAtMs: DEL });
       const body = await report();
       expect(rowOf(body, 'top_ups')).toMatchObject({ revenueBrlCents: null, ...INCOMPLETE });
+    });
+
+    it('imagem com data ilegível e gravada em outro mês não afeta este', async () => {
+      const other = { ...IMAGE, month: '2041-02' };
+      await malformed('imageCosts/a', other, { createdAt: Timestamp.fromMillis(-1000) });
+      expect((await report()).warnings).toEqual([]);
+    });
+
+    it('consumo com custo absurdo fica sem dado, em vez de estourar a soma', async () => {
+      await ledger('usage', Number.MAX_SAFE_INTEGER, { planId: 'plus' });
+      await ledger('usage', Number.MAX_SAFE_INTEGER, { planId: 'plus' });
+      const body = await report();
+      expect(rowOf(body, 'plus')).toMatchObject({ usageNanoUsd: null, ...INCOMPLETE });
+      expect(body.warnings).toEqual([{ code: 'usage_without_cost', count: 2 }]);
     });
 
     it('pagamento sem a chave da reversão conta como não revertido', async () => {
