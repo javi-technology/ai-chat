@@ -287,9 +287,9 @@ describe('MonthlyReportPage (#136)', () => {
       const rate = input(root, '#param-brlPerUsd');
       expect(rate.getAttribute('aria-invalid')).toBe('true');
       const describedBy = required(rate.getAttribute('aria-describedby'));
-      expect(text(root.ownerDocument.getElementById(describedBy.split(' ').at(-1) ?? '')!)).toBe(
-        'Informe um câmbio entre R$ 1,00 e R$ 100,00.',
-      );
+      expect(
+        text(required(root.ownerDocument.getElementById(describedBy.split(' ').at(-1) ?? ''))),
+      ).toBe('Informe um câmbio entre R$ 1,00 e R$ 100,00.');
       expect(input(root, '#param-tax').getAttribute('aria-invalid')).toBe('true');
       expect(root.ownerDocument.activeElement).toBe(rate);
     });
