@@ -6,12 +6,15 @@ import { MAX_IMAGE_PROMPT_CHARS } from './image-generation';
  * Intenção de gerar imagem no texto do compositor (#152), detectada no
  * navegador, sem chamar modelo:
  *
- * - `clear`: imperativo direto de geração no início da frase ou da oração
- *   ("gere uma imagem de…", "desenhe um gato"), no máximo depois de cortesia
- *   da lista fechada (`COURTESY_PREFIX`: "por favor", "você pode", "quero
- *   que você", "agora"…); a tela liga o chip "Gerar imagem", que o usuário
- *   pode recusar no ×. Qualquer outra coisa antes do verbo rebaixa: recusa
- *   ou pergunta de como fazer viram `none`, o resto `ambiguous`;
+ * - `clear`: imperativo direto de geração no início da frase ("gere uma
+ *   imagem de…", "desenhe um gato"), no máximo depois de cortesia da lista
+ *   fechada (`COURTESY_PREFIX`: "por favor", "você pode", "quero que você",
+ *   "agora"…), e sem recusa, pergunta de como fazer ou termo técnico em
+ *   nenhum ponto antes do verbo, nem em outra frase; a tela liga o chip
+ *   "Gerar imagem", que o usuário pode recusar no ×. Qualquer outra coisa
+ *   antes do verbo rebaixa: recusa ou pergunta colada ao verbo (sem vírgula,
+ *   ";" ou fim de frase entre eles; ":", travessão e quebra de linha não
+ *   separam) vira `none`, o resto `ambiguous`;
  * - `ambiguous`: fala de imagem sem pedir para gerar ("foto de um pôr do
  *   sol", "me mostre uma foto"); o envio pergunta antes, no cartão da conversa;
  * - `none`: o resto, inclusive perguntas sobre imagens, análise da imagem
@@ -59,8 +62,13 @@ const REFUSAL_PREFIX =
 const HOW_PREFIX =
   /\b(?:como|qual|quais|onde|posso|possivel|da pra|tem como|de que forma|maneira|jeito|melhor|ensin\w*|explic\w*)\b/;
 
-/** Separa orações; o `normalize` troca pontuação de fim de oração por `|`. */
-const CLAUSE_BREAK = /[|?:]/;
+/**
+ * Fim de frase: o `normalize` troca "." e "!" por `|` e mantém o "?". Só ele
+ * abre frase nova para a cortesia; a recusa de antes continua valendo.
+ */
+const SENTENCE_BREAK = /[|?]/;
+/** Vírgula e ";" (o `normalize` troca por `,`) ou fim de frase. */
+const CLAUSE_BREAK = /[|?,]/;
 const POLITE = '(?:(?:voce|vc)\\s+)?(?:pode|poderia|podia|consegue|conseguiria|da pra|tem como)';
 
 /** Começa pelo substantivo e segue com a descrição: "imagem de um gato". */
@@ -124,13 +132,15 @@ function normalize(text: string): string {
       .normalize('NFD')
       .replace(/[\u0300-\u036f]/g, '')
       .toLowerCase()
-      // Vírgula, ponto e afins separam orações: o pedido conta no início de cada uma.
-      .replace(/[.,;!]+/g, ' | ')
-      .replace(/[^\p{L}\p{N}\s?:|]/gu, ' ')
+      // Ponto e "!" fecham a frase; vírgula e ";" separam orações. Dois-pontos,
+      // travessão e quebra de linha não separam a instrução do verbo.
+      .replace(/[.!]+/g, ' | ')
+      .replace(/[,;]+/g, ' , ')
+      .replace(/[^\p{L}\p{N}\s?|,]/gu, ' ')
       .replace(/\s+/g, ' ')
       .trim()
-      .replace(/^(?:\|\s*)+/, '')
-      .replace(/^(?:por favor|ola|oi)(?:\s*\|)?\s+/, '')
+      .replace(/^(?:[|,]\s*)+/, '')
+      .replace(/^(?:por favor|ola|oi)(?:\s*[|,])?\s+/, '')
   );
 }
 
@@ -145,10 +155,10 @@ function vetoes(filter: RegExp, text: string, explicitAt: number | null): boolea
   return found !== null && (explicitAt === null || found.index < explicitAt);
 }
 
-/** Pedido explícito no texto: onde começa, o que vem antes dele na oração e o objeto de "desenhe". */
+/** Pedido explícito no texto: onde começa, o que vem antes dele e o objeto de "desenhe". */
 interface Explicit {
   index: number;
-  prefix: string;
+  before: string;
   drawn: string | null;
 }
 
@@ -157,11 +167,29 @@ function explicitRequests(text: string): Explicit[] {
     ...[...text.matchAll(CREATE_NOUN)].map((m) => ({ index: m.index, drawn: null })),
     ...[...text.matchAll(DRAW_OBJECT)].map((m) => ({ index: m.index, drawn: m[1] ?? '' })),
   ].sort((a, b) => a.index - b.index);
-  return found.map(({ index, drawn }) => ({
-    index,
-    drawn,
-    prefix: (text.slice(0, index).split(CLAUSE_BREAK).at(-1) ?? '').trim(),
-  }));
+  return found.map(({ index, drawn }) => ({ index, drawn, before: text.slice(0, index) }));
+}
+
+/** O trecho depois da última quebra (`breaks`) antes do verbo. */
+function lastSegment(before: string, breaks: RegExp): string {
+  return (before.split(breaks).at(-1) ?? '').trim();
+}
+
+/** Recusa ou pergunta de como fazer no trecho, em qualquer ponto. */
+function refusesOrAsks(segment: string): boolean {
+  return REFUSAL_PREFIX.test(segment) || HOW_PREFIX.test(segment);
+}
+
+/**
+ * Imperativo direto (#152, QA da Lupa): só cortesia entre o início da frase e
+ * o verbo, e nenhuma recusa ou pergunta de como fazer antes dele no texto
+ * inteiro. Frase anterior com recusa ou pergunta não deixa a nova ser `clear`.
+ */
+function isDirect(request: Explicit): boolean {
+  const sentence = lastSegment(request.before, SENTENCE_BREAK)
+    .replace(/\s*,\s*/g, ' ')
+    .trim();
+  return COURTESY_PREFIX.test(`${sentence} `.trimStart()) && !refusesOrAsks(request.before);
 }
 
 /** Intenção do texto sem negação (já tirada por `detectImageIntent`). */
@@ -170,8 +198,8 @@ function affirmedIntent(text: string): ImageIntent {
   const polite = new RegExp(`^${POLITE}\\s+(?:me\\s+)?(?:${CREATE}|${DRAW})\\b`).test(text);
   if (!polite && TEXT_START.test(text)) return 'none';
   const requests = explicitRequests(text);
-  // Clear só com o imperativo no início da oração, no máximo depois de cortesia.
-  const direct = requests.find((request) => COURTESY_PREFIX.test(`${request.prefix} `.trimStart()));
+  // Clear só com o imperativo no início da frase, no máximo depois de cortesia.
+  const direct = requests.find(isDirect);
   if (direct) {
     // O verbo explícito vence os filtros que vêm depois dele (#152, QA da Lupa).
     if (vetoes(TECHNICAL, text, direct.index) || vetoes(TEXT_ABOUT, text, direct.index)) {
@@ -179,17 +207,23 @@ function affirmedIntent(text: string): ImageIntent {
     }
     return direct.drawn !== null && ABSTRACT.test(direct.drawn) ? 'ambiguous' : 'clear';
   }
-  const [indirect] = requests;
-  if (indirect) {
-    // Algo antes do verbo: recusa, pergunta de como fazer ou filtro dão `none`;
-    // o resto é duvidoso, e o cartão pergunta antes, sem cobrar.
+  if (requests.length > 0) {
+    // Algo antes do verbo: filtro, ou recusa e pergunta coladas a ele, dão
+    // `none`; o resto é duvidoso, e o cartão pergunta antes, sem cobrar.
     if (TECHNICAL.test(text) || TEXT_ABOUT.test(text)) return 'none';
-    if (REFUSAL_PREFIX.test(indirect.prefix) || HOW_PREFIX.test(indirect.prefix)) return 'none';
-    return 'ambiguous';
+    const doubtful = requests.some(
+      (request) => !refusesOrAsks(lastSegment(request.before, CLAUSE_BREAK)),
+    );
+    return doubtful ? 'ambiguous' : 'none';
   }
   if (vetoes(TECHNICAL, text, null) || vetoes(TEXT_ABOUT, text, null)) return 'none';
   if (NOUN_FIRST.test(text) || SHOW.test(text)) return 'ambiguous';
   return 'none';
+}
+
+/** O padrão seguido do resto da oração, até a próxima quebra. */
+function withClause(pattern: RegExp): RegExp {
+  return new RegExp(`${pattern.source}[^|?,]*`, 'g');
 }
 
 export function detectImageIntent(prompt: string): ImageIntent {
@@ -197,8 +231,11 @@ export function detectImageIntent(prompt: string): ImageIntent {
   const text = normalize(prompt);
   if (text === '' || text.length > MAX_IMAGE_PROMPT_CHARS) return 'none';
   // Negação nunca liga a geração: sem outro pedido explícito, `none`; com ele
-  // ("gere um gato, não uma foto"), é duvidoso e o cartão pergunta antes.
-  const affirmed = text.replace(NEGATED_ACTION, ' ').replace(NEGATED_NOUN, ' ');
+  // ("gere um gato, não uma foto"), é duvidoso e o cartão pergunta antes. A
+  // negação leva junto o resto da sua oração, até a vírgula ou o fim da frase.
+  const affirmed = text
+    .replace(withClause(NEGATED_ACTION), ' ')
+    .replace(withClause(NEGATED_NOUN), ' ');
   if (affirmed !== text) return affirmedIntent(affirmed) === 'clear' ? 'ambiguous' : 'none';
   return affirmedIntent(text);
 }

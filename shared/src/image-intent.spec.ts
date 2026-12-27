@@ -101,7 +101,9 @@ describe('detectImageIntent (#152)', () => {
       ['Gere uma imagem com o texto Feliz Natal', 'clear'],
       ['Desenhe um gato com uma legenda engraçada', 'clear'],
       // Negação dentro de outra frase não é recusa do pedido.
-      ['Não sei desenhar, desenhe um gato pra mim', 'clear'],
+      // Desde o QA do head 39532a1: o "não" antes do verbo, mesmo em outra
+      // oração, impede o clear; a vírgula deixa duvidoso.
+      ['Não sei desenhar, desenhe um gato pra mim', 'ambiguous'],
       ['Desenhe um gato sem chapéu', 'clear'],
       ['Gere uma imagem de um gato que não tem rabo', 'clear'],
       // Negações: nunca geram.
@@ -180,6 +182,50 @@ describe('detectImageIntent (#152)', () => {
       ['por favor, desenhe um gato', 'clear'],
       ['Você pode desenhar um gato?', 'clear'],
       ['Li o artigo. Gere uma imagem do resumo visual', 'clear'],
+    ])('"%s" → %s', (prompt, expected) => {
+      expect(detectImageIntent(prompt)).toBe(expected);
+    });
+  });
+
+  describe('recusa ou pergunta em outra oração antes do verbo (QA da Lupa, head 39532a1)', () => {
+    // Recusa, pergunta de como fazer ou filtro em qualquer ponto antes do verbo
+    // impedem o clear. ":", "—", "-" e a quebra de linha não separam a recusa do
+    // verbo (`none`); vírgula, ";", ponto, "!" e "?" separam, e o caso fica
+    // duvidoso (`ambiguous`). Só "." "!" "?" abrem frase nova sem cortesia, e
+    // ainda assim sem recusa nem pergunta antes.
+    it.each<[string, 'clear' | 'ambiguous' | 'none']>([
+      // As 10 divergências do adversarial.log.
+      ['Não, gere uma imagem de gato', 'ambiguous'],
+      ['Evite: gerar uma imagem de gato', 'none'],
+      ['É proibido: gere uma imagem de gato', 'none'],
+      ['Não quero que faça isso: gere uma imagem de gato', 'none'],
+      ['Jamais: gere uma imagem de gato', 'none'],
+      ['Sem gerar: desenhe um gato', 'none'],
+      ['Para ensinar, gere uma imagem de gato', 'ambiguous'],
+      ['talvez, gere uma imagem de gato', 'ambiguous'],
+      ['Se puder, gere uma imagem de gato', 'ambiguous'],
+      ['Evite gerar imagem, por favor gere uma imagem de gato', 'ambiguous'],
+      // Exemplos do coordenador e separadores entre a recusa e o verbo.
+      ['Proibido: gerar imagem de gato', 'none'],
+      ['Não faça isso: gere uma imagem de gato', 'none'],
+      ['Evite, gerar uma imagem de gato', 'ambiguous'],
+      ['Evite; gerar uma imagem de gato', 'ambiguous'],
+      ['Evite — gerar uma imagem de gato', 'none'],
+      ['Evite - gerar uma imagem de gato', 'none'],
+      ['Evite\ngerar uma imagem de gato', 'none'],
+      ['Proibido:\ngere uma imagem de gato', 'none'],
+      ['Nunca — desenhe um gato', 'none'],
+      ['Não gere imagens. Gere uma imagem de gato', 'ambiguous'],
+      ['Não gere imagens! Gere uma imagem de gato', 'ambiguous'],
+      // Abre com pergunta: o texto todo é pergunta (`TEXT_START`), como em "Explique como:".
+      ['Como faço? Gere uma imagem de gato', 'none'],
+      ['Posso pedir? Gere uma imagem de gato', 'ambiguous'],
+      ['Me explique como, depois gere uma imagem de gato', 'ambiguous'],
+      ['Crie um Dockerfile. Depois gere uma imagem de gato', 'none'],
+      // Frase nova limpa continua clear.
+      ['Olá! Gere uma imagem de gato', 'clear'],
+      ['Obrigado pela ajuda. Agora gere uma imagem de gato', 'clear'],
+      ['por favor, gere uma imagem de gato', 'clear'],
     ])('"%s" → %s', (prompt, expected) => {
       expect(detectImageIntent(prompt)).toBe(expected);
     });
