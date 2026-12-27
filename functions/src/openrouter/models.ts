@@ -30,7 +30,14 @@ export interface OpenRouterModel {
    * ausente quando o item não traz ou traz `0`.
    */
   imageOutputNanoUsdPerMTokens?: number;
+  /**
+   * Preços de imagem que vieram `0` explícito (#134): omitidos acima, como os
+   * ausentes, mas o alerta de preço precisa distinguir os dois.
+   */
+  zeroPriceFields?: ImagePriceField[];
 }
+
+type ImagePriceField = 'imageNanoUsdPerImage' | 'imageOutputNanoUsdPerMTokens';
 
 export type ModelsResult =
   /** `invalidIds`: slugs de itens presentes, mas inválidos (ignorados). */
@@ -103,6 +110,12 @@ function parseItem(raw: unknown): OpenRouterModel | null {
     return null;
   }
   const outputModalities = architecture.output_modalities;
+  const zeroPriceFields: ImagePriceField[] = [
+    ...(pricing.image != null && image === 0 ? (['imageNanoUsdPerImage'] as const) : []),
+    ...(pricing.image_output != null && imageOutput === 0
+      ? (['imageOutputNanoUsdPerMTokens'] as const)
+      : []),
+  ];
   return {
     openrouterId: id,
     contextTokens: context_length,
@@ -112,6 +125,7 @@ function parseItem(raw: unknown): OpenRouterModel | null {
     ...(outputModalities ? { outputModalities } : {}),
     ...(image > 0 ? { imageNanoUsdPerImage: image } : {}),
     ...(imageOutput > 0 ? { imageOutputNanoUsdPerMTokens: imageOutput } : {}),
+    ...(zeroPriceFields.length > 0 ? { zeroPriceFields } : {}),
   };
 }
 
