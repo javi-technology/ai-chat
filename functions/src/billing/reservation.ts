@@ -7,7 +7,13 @@ import {
   tooManyStreamsError,
   planUnavailableError,
 } from '../errors';
-import { writeWallet, readWalletInTransaction, availableBalance, freeQuotaBalance } from './wallet';
+import {
+  writeWallet,
+  readWalletInTransaction,
+  availableBalance,
+  freeQuotaBalance,
+  paidBalance,
+} from './wallet';
 import { nanoUsdToMicropoints } from './conversion';
 import { readCurrentConversionRate } from './conversion-rate';
 import { applyExpirations } from './expiration';
@@ -52,6 +58,16 @@ export interface Reservation {
    * sem o campo (anterior à cota) nunca toca a cota.
    */
   freeQuotaAllowed?: boolean;
+  /**
+   * Conta Free atendida no nível 1 do limite diário (#132): o acerto só debita
+   * saldo pago, nunca a franquia grátis. Ausente fora desse caso.
+   */
+  paidOnly?: boolean;
+  /**
+   * Pior caso somado ao gasto global do dia enquanto o custo real não chega
+   * (#132); o acerto o troca pelo custo real. Ausente fora de `pending_cost`.
+   */
+  provisionalSpendNanoUsd?: number;
   attempts: number;
   expiresAt: Timestamp;
 }
@@ -62,6 +78,25 @@ const CHAT_TIMEOUT_MS = 900_000;
 const EXPIRATION_MARGIN_MS = 120_000;
 /** Respostas simultâneas por usuário (ADR 0001): reservas `open` no prazo. */
 export const MAX_OPEN_STREAMS = 2;
+
+/**
+ * Instante da reserva: o gasto global (#132) conta no dia em que a mensagem
+ * começou, também quando o custo só chega na reconciliação do dia seguinte.
+ */
+export function reservedAt({ expiresAt }: Pick<Reservation, 'expiresAt'>): Date {
+  return new Date(expiresAt.toMillis() - CHAT_TIMEOUT_MS - EXPIRATION_MARGIN_MS);
+}
+
+/**
+ * Pior caso do que a OpenRouter pode cobrar: a parte do usuário e a absorvida,
+ * esta no preço do mais caro entre o modelo pedido e os reserva (#131).
+ */
+export function worstCaseSpendNanoUsd(
+  reservation: Pick<Reservation, 'worstCaseNanoUsd' | 'absorbedNanoUsd' | 'fallbacks'>,
+): number {
+  const absorbed = (reservation.fallbacks ?? []).map((fallback) => fallback.absorbedNanoUsd);
+  return reservation.worstCaseNanoUsd + Math.max(reservation.absorbedNanoUsd ?? 0, ...absorbed);
+}
 
 export function reservationRef(db: Firestore, uid: string, requestId: string) {
   return db.doc(`reservations/${uid}_${requestId}`);
@@ -129,6 +164,8 @@ export interface ReservationInput {
      */
     eligibilityUnknown?: boolean;
   };
+  /** Só o saldo pago cobre e paga a mensagem, sem a franquia grátis (#132). */
+  paidOnly?: boolean;
   /** Recarga à venda (`BILLING_ENABLED`, #10): o `402` avisa que ela existe. */
   topupAvailable?: boolean;
   now: Date;
@@ -187,6 +224,7 @@ export async function reserve(db: Firestore, input: ReservationInput): Promise<R
     throw insufficientBalanceError({
       alternativeModels,
       topupAvailable: input.topupAvailable ?? false,
+      ...(input.paidOnly === true ? { paidOnly: true } : {}),
     });
   }
 }
@@ -220,7 +258,8 @@ async function reserveInTransaction(db: Firestore, input: ReservationInput): Pro
     const worstCase = nanoUsdToMicropoints(input.worstCaseNanoUsd, rate.pointsPerUsd);
     // A cota do Free só entra para modelo do Free: modelo de fora dele usa só
     // o saldo pago, com ou sem marca e em qualquer dia.
-    const paid = availableBalance(wallet);
+    const paidOnly = input.paidOnly === true;
+    const paid = paidOnly ? paidBalance(wallet) : availableBalance(wallet);
     const quota = Math.max(freeQuotaBalance(wallet), 0);
     const freeQuotaAllowed = input.freeQuota?.modelAllowed === true;
     const budget = paid + (freeQuotaAllowed ? quota : 0);
@@ -253,6 +292,7 @@ async function reserveInTransaction(db: Firestore, input: ReservationInput): Pro
       generationId: null,
       deliveredText: null,
       freeQuotaAllowed,
+      ...(paidOnly ? { paidOnly } : {}),
       attempts: 0,
       expiresAt: Timestamp.fromMillis(now.getTime() + CHAT_TIMEOUT_MS + EXPIRATION_MARGIN_MS),
     };

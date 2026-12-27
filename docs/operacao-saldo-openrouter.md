@@ -14,8 +14,8 @@ aplicado pelo repositório. As decisões estão no bloco 8 das
 | --- | --- | --- | --- |
 | Alerta de saldo | US$ 50, por e-mail | OpenRouter, Notifications | a configurar |
 | Recarga automática | ligada, junto com o limite diário | OpenRouter, Credits | a configurar, depois da #132 |
-| Limite diário, nível 1 | US$ 10: param só a franquia grátis do Free e a imagem grátis; quem usa pontos pagos continua, inclusive conta do plano Free com saldo pago | nosso sistema | em desenvolvimento (#132) |
-| Limite diário, nível 2 | US$ 30: param todos | nosso sistema | em desenvolvimento (#132) |
+| Limite diário, nível 1 | US$ 10: param só a franquia grátis do Free e a imagem grátis; quem usa pontos pagos continua, inclusive conta do plano Free com saldo pago | nosso sistema | no código, com a #132 ([limite diário](limite-diario-de-gasto.md)) |
+| Limite diário, nível 2 | US$ 30: param todos | nosso sistema | no código, com a #132 ([limite diário](limite-diario-de-gasto.md)) |
 | Limite da chave principal | US$ 40 por dia | OpenRouter, API Keys | a configurar; já liberado pelo deploy do PR #129 |
 | Limite da chave do classificador | US$ 10 por dia (#57) | OpenRouter, API Keys | ver [guardrails](guardrails-seguranca.md) |
 
@@ -125,8 +125,9 @@ O limite da chave esgotado segue os mesmos caminhos:
 | Principal, `402` ou `403` | `SERVICE_UNAVAILABLE`, como na tabela acima, com o log `openrouter.spend_limit_reached` e `limitSource: openrouter_key_limit` | `402`: igual ao saldo zerado. `403`: no texto, `422 CONTENT_BLOCKED`, "Sua mensagem foi bloqueada pela moderação do provedor. Reformule e tente de novo."; na imagem, `200` + evento `IMAGE_NOT_GENERATED`, "Não foi possível gerar esta imagem. Tente descrever de outro jeito. Nada foi cobrado."; sem log próprio | 21h de Brasília, ou ao subir o limite |
 | Classificador, `402` ou `403` | `SAFETY_UNAVAILABLE`, como na tabela acima | igual | 21h de Brasília |
 
-Os limites diários do nosso sistema (#132) ainda não estão no ar; o `code`, o
-status e o log serão definidos lá. Os dois renovam à meia-noite de Brasília:
+Os [limites diários do nosso sistema](limite-diario-de-gasto.md) (#132) recusam o
+envio com `429 SERVICE_PAUSED`, antes de reservar ou cobrar, e avisam a equipe pelo
+log `spend.limit_alert`. Os dois renovam à meia-noite de Brasília:
 
 - **Nível 1, US$ 10:** param só a franquia grátis do Free e a imagem grátis.
   Quem usa pontos pagos continua no texto e na imagem até o nível 2, inclusive

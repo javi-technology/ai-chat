@@ -17,6 +17,14 @@ describe('generateImageRequestSchema (#126)', () => {
     ).toEqual({ requestId: REQUEST_ID, prompt: 'um gato' });
   });
 
+  it('aceita dizer se a tela anunciou a imagem como grátis (#132)', () => {
+    const request = { requestId: REQUEST_ID, prompt: 'um gato', announcedFree: true };
+    expect(generateImageRequestSchema.parse(request)).toEqual(request);
+    expect(generateImageRequestSchema.safeParse({ ...request, announcedFree: 1 }).success).toBe(
+      false,
+    );
+  });
+
   it('recusa descrição vazia, longa demais, requestId inválido e campo a mais', () => {
     const base = { requestId: REQUEST_ID, prompt: 'um gato' };
     expect(generateImageRequestSchema.safeParse({ ...base, prompt: '   ' }).success).toBe(false);

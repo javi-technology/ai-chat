@@ -139,12 +139,42 @@ describe('FirestoreChatData', () => {
     expect(await firstValueFrom(new FirestoreChatData(reads).balance('ana'))).toBe(2_000);
   });
 
+  it('saldo pago (#132): sem a franquia do dia, em tempo real', async () => {
+    const reads = fakeReads();
+    reads.watchDoc.mockImplementation((path, next) => {
+      expect(path).toBe('wallets/ana');
+      next(undefined);
+      next({
+        franchiseMicropoints: 1_000,
+        topupMicropoints: 700,
+        heldMicropoints: 0,
+        franchiseLots: [
+          {
+            id: 'hoje',
+            kind: 'daily',
+            micropoints: 1_000,
+            expiresAt: { toDate: () => new Date('2099-01-01') },
+            writeOffs: 0,
+          },
+        ],
+      });
+      return () => undefined;
+    });
+
+    const values = await firstValueFrom(
+      new FirestoreChatData(reads).paidBalance('ana').pipe(take(2), toArray()),
+    );
+
+    expect(values).toEqual([null, 700]);
+  });
+
   it('saldo, expiração e cota do Free dividem uma única leitura da carteira', () => {
     const reads = fakeReads();
     const data = new FirestoreChatData(reads);
 
     const subscriptions = [
       data.balance('ana').subscribe(),
+      data.paidBalance('ana').subscribe(),
       data.nextExpiration('ana').subscribe(),
       data.freeQuotaDay('ana').subscribe(),
     ];

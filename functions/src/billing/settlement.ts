@@ -4,6 +4,7 @@ import {
   writeWallet,
   readWalletInTransaction,
   freeQuotaBalance,
+  isFreeAllowanceLot,
   walletLots,
   withLots,
   type Wallet,
@@ -12,8 +13,14 @@ import { applyExpirations } from './expiration';
 import { addDeficit, debitLots, type FranchiseLot } from './lots';
 import { nanoUsdToMicropoints } from './conversion';
 import { createLedgerEntry, type LedgerEntry } from './ledger';
+import { addSpend } from '../spend/counter';
 import { isServedBy } from '../openrouter/served-model';
-import { readReservationInTransaction, reservationRef, type Reservation } from './reservation';
+import {
+  readReservationInTransaction,
+  reservationRef,
+  reservedAt,
+  type Reservation,
+} from './reservation';
 
 export interface SettlementInput {
   uid: string;
@@ -57,13 +64,25 @@ function negate(value: number): number {
  * Free (expira no dia); depois os pacotes de franquia em FIFO (no Free, a
  * franquia do dia vence antes dos pacotes mensais que sobraram de um plano
  * pago, regra (b)) e por último a recarga. O excesso negativa a cota (modelo
- * do Free) ou a franquia. Reserva de outro modelo nunca toca a cota.
+ * do Free) ou a franquia. Reserva de outro modelo nunca toca a cota. Reserva
+ * `paidOnly` (#132) pula a franquia grátis do Free.
  */
-function splitDebit(wallet: Wallet, micropoints: number, freeQuotaAllowed: boolean) {
+function splitDebit(
+  wallet: Wallet,
+  micropoints: number,
+  {
+    freeQuotaAllowed = false,
+    paidOnly = false,
+  }: Pick<Reservation, 'freeQuotaAllowed' | 'paidOnly'>,
+) {
   const fromQuota = freeQuotaAllowed
     ? Math.min(micropoints, Math.max(freeQuotaBalance(wallet), 0))
     : 0;
-  const fromLots = debitLots(walletLots(wallet), micropoints - fromQuota);
+  const fromLots = debitLots(
+    walletLots(wallet),
+    micropoints - fromQuota,
+    (lot) => !paidOnly || !isFreeAllowanceLot(lot),
+  );
   const fromTopUp = Math.min(
     micropoints - fromQuota - fromLots.debited,
     Math.max(wallet.topupMicropoints, 0),
@@ -112,7 +131,7 @@ export async function settle(db: Firestore, input: SettlementInput): Promise<voi
     // o custo real e a parte absorvida; o usuário paga só o resto, com piso zero.
     const absorbed = Math.min(absorbedLimit(reservation, input.model), costNanoUsd);
     const micropoints = nanoUsdToMicropoints(costNanoUsd - absorbed, reservation.pointsPerUsd);
-    const debit = splitDebit(wallet, micropoints, reservation.freeQuotaAllowed === true);
+    const debit = splitDebit(wallet, micropoints, reservation);
     const base: Omit<
       LedgerEntry,
       'type' | 'amountMicropoints' | 'franchiseMicropoints' | 'topupMicropoints'
@@ -173,6 +192,10 @@ export async function settle(db: Firestore, input: SettlementInput): Promise<voi
     };
     // Regra (a): com o bloqueio liberado, o pacote vencido dá baixa na sobra.
     writeWallet(tx, db, uid, applyExpirations(tx, db, uid, released, now) ?? released);
+    // Gasto global (#132): o custo real inteiro, mesmo estornado ou absorvido,
+    // no lugar do pior caso provisório da mensagem interrompida.
+    const provisional = reservation.provisionalSpendNanoUsd ?? 0;
+    addSpend(tx, db, reservedAt(reservation), costNanoUsd - provisional);
     tx.update(reservationRef(db, uid, requestId), {
       status: 'settled',
       costNanoUsd,

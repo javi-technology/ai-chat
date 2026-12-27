@@ -33,6 +33,7 @@ const CATALOG: CatalogResponse = {
   balance: { availableMicropoints: BALANCE, nextExpiration: null },
   freeModels: null,
   imageGeneration: null,
+  pause: null,
   models: (['claude', 'gpt', 'gemini'] as const).flatMap((brand) =>
     [1_234_560_000, 20_500_000, 350_000].map((indicativeMicropoints, index) => ({
       id: `${brand}-${String(index)}`,
@@ -1126,5 +1127,150 @@ describe.each(VIEWPORTS)('gerar imagem em $width px (#126)', (viewport) => {
       expectTouchTarget('Fechar', close);
       expectAaText({ 'legenda Gerada por IA': required(dialog.querySelector('p')) });
     });
+  });
+});
+
+describe.each(VIEWPORTS)('limite diário atingido em $width px (#132)', (viewport) => {
+  beforeEach(async () => {
+    localStorage.clear();
+    await useViewport(viewport);
+  });
+  afterEach(async () => {
+    localStorage.clear();
+    await useTheme('light');
+  });
+
+  it('sem pausa, a região live vazia não ocupa altura no compositor', async () => {
+    const { root } = await render();
+    expect(query(root, '[data-testid="service-pause-region"]').offsetHeight).toBe(0);
+  });
+
+  describe.each(THEMES)('tema %s', (theme) => {
+    const pause = {
+      scope: 'free',
+      paidBalance: true,
+      resumesAt: new Date(Date.now() + 3_600_000).toISOString(),
+    } as const;
+
+    async function sendFromOpenPage() {
+      await useTheme(theme);
+      const ctl = controlledSend();
+      const page = await render(FREE_BILLING, undefined, undefined, ctl.sendMessage);
+      buttonByText(page.root, LONG_TITLE).click();
+      await page.update();
+      const box = query(page.root, 'textarea') as HTMLTextAreaElement;
+      box.value = 'Oi';
+      box.dispatchEvent(new Event('input'));
+      await page.update();
+      buttonByText(page.root, 'Enviar').click();
+      await page.update();
+      return { ...page, ctl };
+    }
+
+    it('aviso do envio recusado: contraste AA, na largura, e a região vazia não ocupa lugar', async () => {
+      const { root, update, ctl } = await sendFromOpenPage();
+      const region = query(root, '[data-testid="chat-notice-region"]');
+      const above = required(region.previousElementSibling);
+      expect(region.offsetHeight).toBe(0);
+      expect(
+        region.getBoundingClientRect().bottom - above.getBoundingClientRect().bottom,
+        'espaço da região vazia',
+      ).toBeLessThanOrEqual(0.5);
+
+      ctl.fail(
+        new ApiRequestError('SERVICE_PAUSED', 'x', 429, { ...pause, retryAfterSeconds: 60 }),
+      );
+      await update();
+      const notice = query(root, '[data-testid="chat-notice"]');
+      expect(notice.textContent).toContain('voltou para o campo');
+      expectAaText({ aviso: notice });
+      expectNoHorizontalOverflow({ aviso: notice });
+      expectInsideViewport({ aviso: notice });
+    });
+
+    it('aviso de resposta cobrada do saldo pago: contraste AA, na largura, sem mover o texto', async () => {
+      const { data, root, update, ctl } = await sendFromOpenPage();
+      ctl.emit({
+        type: 'start',
+        conversationId: 'c1',
+        userMessageId: 'u1',
+        assistantMessageId: 'a1',
+        pause,
+      });
+      await update();
+      // A faixa entra no `start`, antes do texto; a folga do log segue a altura
+      // do compositor pelo ResizeObserver, que é assíncrono.
+      const log = query(root, '[role="log"]');
+      await expect
+        .poll(async () => {
+          await update();
+          return parseFloat(getComputedStyle(logContent(log)).paddingBottom);
+        })
+        .toBeGreaterThanOrEqual(query(root, 'main > form').offsetHeight);
+      ctl.emit({ type: 'delta', text: 'Olá, tudo bem?' });
+      await update();
+      // Posição dentro do conteúdo: na tela baixa, quem acompanha o fim rola até
+      // o aviso, e essa rolagem não é salto de layout.
+      const top = () =>
+        query(root, 'app-markdown-view[data-testid="message-text"]').getBoundingClientRect().top +
+        log.scrollTop;
+      const toEnd = () => log.scrollHeight - log.scrollTop - log.clientHeight;
+      const before = top();
+      ctl.emit({ type: 'done', emptyResponse: false });
+      await update();
+      const notice = () => query(root, '[data-testid="paid-notice"]');
+      expect(notice().getBoundingClientRect().top + log.scrollTop).toBeGreaterThan(before);
+      expect(toEnd(), 'fim da conversa à vista no done').toBeLessThanOrEqual(1);
+      expect(Math.abs(top() - before), 'salto no done').toBeLessThanOrEqual(1);
+      expectAaText({ aviso: notice() });
+      expectNoHorizontalOverflow({ aviso: notice() });
+      expectInsideViewport({ aviso: notice() });
+
+      required(data.messages$.get('c1')).next([
+        message('u1', 'user', 'Oi'),
+        message('a1', 'assistant', 'Olá, tudo bem?'),
+      ]);
+      await update();
+      expect(root.querySelectorAll('[data-testid="paid-notice"]')).toHaveLength(1);
+      expect(Math.abs(top() - before), 'salto na mensagem gravada').toBeLessThanOrEqual(1);
+    });
+
+    it.each(['free', 'all'] as const)(
+      'faixa %s inteira no compositor, legível, sem cobrir a conversa',
+      async (scope) => {
+        await useTheme(theme);
+        const pause = { scope, resumesAt: new Date(Date.now() + 3_600_000).toISOString() };
+        const { data, root, update } = await render(BILLING, undefined, () =>
+          Promise.resolve({ ...CATALOG, pause }),
+        );
+        buttonByText(root, LONG_TITLE).click();
+        await update();
+        required(data.messages$.get('c1')).next(LONG_CONVERSATION);
+        const box = query(root, 'textarea') as HTMLTextAreaElement;
+        box.value = 'Uma pergunta que fica esperando a volta do serviço.';
+        box.dispatchEvent(new Event('input'));
+        await update();
+
+        const banner = query(root, '[data-testid="service-pause"]');
+        expectNoHorizontalOverflow({ ...containers(root), faixa: banner });
+        expectInsideViewport({ ...controls(root), faixa: banner });
+        expectAaText({ faixa: banner });
+
+        const log = query(root, '[role="log"]');
+        const composer = query(root, 'main > form').getBoundingClientRect();
+        expect(composer.top, 'compositor abaixo do cabeçalho').toBeGreaterThan(
+          query(root, 'main > header').getBoundingClientRect().bottom,
+        );
+        expect(composer.bottom, 'compositor na tela').toBeLessThanOrEqual(window.innerHeight + 0.5);
+        const last = required(logContent(log).lastElementChild);
+        // A folga do log segue a altura medida pelo ResizeObserver, que é assíncrona.
+        await expect
+          .poll(async () => {
+            await update();
+            return last.getBoundingClientRect().bottom;
+          })
+          .toBeLessThanOrEqual(composer.top + 0.5);
+      },
+    );
   });
 });

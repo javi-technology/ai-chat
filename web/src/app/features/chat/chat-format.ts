@@ -1,4 +1,9 @@
-import { BRAND_LABELS, type CatalogModel, type ModelFallback } from '@ai-chat/shared';
+import {
+  BRAND_LABELS,
+  type CatalogModel,
+  type ModelFallback,
+  type ServicePause,
+} from '@ai-chat/shared';
 import { ApiRequestError } from '../../core/api/account-api';
 
 const MICROPOINTS_PER_POINT = 1_000_000;
@@ -98,12 +103,36 @@ export function formatDate(date: Date): string {
   return SAO_PAULO_DATE.format(date);
 }
 
+/** Faixa da pausa pelo limite diário (#132), sem valor nem motivo interno. */
+export function servicePauseText({ scope, paidBalance }: ServicePause): string {
+  // Só um aviso: a conta Free segue com o saldo pago.
+  if (paidBalance) {
+    return (
+      'A franquia grátis do plano Free atingiu o limite de hoje e volta à meia-noite (horário de Brasília). ' +
+      'Seu saldo pago continua funcionando.'
+    );
+  }
+  const paused =
+    scope === 'free'
+      ? 'O uso grátis do plano Free atingiu o limite de hoje e volta'
+      : 'O javi-chat atingiu o limite de uso de hoje e volta a funcionar';
+  return (
+    `${paused} à meia-noite (horário de Brasília). ` +
+    (scope === 'free' ? 'Com saldo pago você continua usando. ' : '') +
+    'Seu texto fica no campo enquanto esta página estiver aberta.'
+  );
+}
+
 /** Aviso de que outro modelo respondeu no lugar do escolhido (#131), só pela marca. */
 export function fallbackNotice({ requested, served }: ModelFallback): string {
   const chosen = BRAND_LABELS[requested];
   const answer = served === requested ? `de outro modelo ${chosen}` : `do ${BRAND_LABELS[served]}`;
   return `O modelo que você escolheu (${chosen}) não respondeu. Esta resposta é ${answer} e foi cobrada pelo preço dele.`;
 }
+
+/** Resposta de uma página aberta antes de a franquia do Free parar (#132). */
+export const PAID_REPLY_NOTICE =
+  'Esta resposta foi cobrada do seu saldo pago, porque a franquia grátis do plano Free atingiu o limite de hoje.';
 
 const UNAVAILABLE = 'O chat está indisponível no momento. Tente de novo em alguns minutos.';
 const SERVICE_BUSY =
@@ -135,10 +164,16 @@ function insufficientBalanceText(
   const names = (Array.isArray(ids) ? ids : [])
     .map((id) => (typeof id === 'string' ? modelNames.get(id) : undefined))
     .filter((name) => name !== undefined);
+  const topup = error.details['topupAvailable'] === true;
+  // Franquia do Free parada (#132): só o saldo pago contava.
+  if (error.details['paidOnly'] === true) {
+    const paid = 'Seu saldo pago não cobre esta mensagem.';
+    if (names.length > 0) return `${paid} Escolha um modelo mais barato: ${names.join(', ')}.`;
+    return topup ? `${paid} Faça uma recarga para continuar.` : paid;
+  }
   if (names.length > 0) {
     return `Saldo insuficiente para esta mensagem. Escolha um modelo mais barato: ${names.join(', ')}.`;
   }
-  const topup = error.details['topupAvailable'] === true;
   return topup
     ? 'Nenhum modelo cabe no seu saldo agora. Faça uma recarga para continuar.'
     : 'Nenhum modelo cabe no seu saldo agora.';
@@ -205,7 +240,9 @@ const IMAGE_UNCONFIRMED =
 export function imageErrorMessage(error: unknown, modelNames: ReadonlyMap<string, string>): string {
   if (!(error instanceof ApiRequestError) || error.status === 0) return IMAGE_UNCONFIRMED;
   if (IMAGE_MODERATION_CODES.has(error.code)) return withNothingCharged(IMAGE_MODERATION);
-  if (IMAGE_USER_MESSAGES.has(error.code)) return withNothingCharged(error.message);
+  if (IMAGE_USER_MESSAGES.has(error.code) || error.details['paidOnly'] === true) {
+    return withNothingCharged(error.message);
+  }
   return withNothingCharged(chatErrorMessage(error, modelNames));
 }
 

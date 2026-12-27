@@ -19,6 +19,7 @@ import {
   type ConversationSummary,
   freeQuotaDayOf,
   nextExpirationOf,
+  paidMicropoints,
   type NextExpiration,
 } from './chat-data';
 
@@ -120,6 +121,10 @@ export class FirestoreChatData extends ChatData {
 
   balance(uid: string): Observable<number | null> {
     return this.wallet(uid).pipe(map((data) => availableMicropoints(data, Date.now())));
+  }
+
+  paidBalance(uid: string): Observable<number | null> {
+    return this.wallet(uid).pipe(map((data) => paidMicropoints(data, Date.now())));
   }
 
   nextExpiration(uid: string): Observable<NextExpiration | null> {

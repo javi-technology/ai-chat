@@ -73,16 +73,18 @@ function isExpired(lot: FranchiseLot, nowMs: number): boolean {
 /**
  * Debita até `amount` dos saldos positivos em FIFO. Regra (a): pacote vencido
  * que ainda tem saldo retido (coberto por reserva aberta) é debitado como os
- * outros, e primeiro, porque venceu antes.
+ * outros, e primeiro, porque venceu antes. Com `usable`, só os pacotes aceitos
+ * por ela são debitados.
  */
 export function debitLots(
   lots: readonly FranchiseLot[],
   amount: number,
+  usable: (lot: FranchiseLot) => boolean = () => true,
 ): { lots: FranchiseLot[]; debited: number } {
   // Debita em FIFO; o resultado mantém a ordem original.
   let rest = amount;
   const takeById = new Map<string, number>();
-  for (const lot of fifo(lots)) {
+  for (const lot of fifo(lots.filter(usable))) {
     const take = Math.min(rest, Math.max(lot.micropoints, 0));
     rest -= take;
     takeById.set(lot.id, take);

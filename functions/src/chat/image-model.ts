@@ -60,13 +60,14 @@ const TYPICAL_PROMPT_TOKENS = promptTokens('x'.repeat(300));
 /**
  * Custo da imagem no `GET /catalog`: o indicativo (imagem típica) e o pior
  * caso da maior descrição aceita, que é o teto da reserva. No Free, o estado
- * da imagem grátis do dia e o limite de uma por conversa.
+ * da imagem grátis do dia (`null` com ela parada pelo limite diário, #132) e
+ * o limite de uma por conversa.
  */
 export function imageGenerationCatalog(
   model: ImageModel | null,
   pointsPerUsd: number,
   planId: PlanId,
-  dailyFree: DailyFreeState,
+  dailyFree: DailyFreeState | null,
 ): ImageGeneration | null {
   if (!model) return null;
   const price = imagePrice(model);
@@ -87,7 +88,7 @@ export function imageGenerationCatalog(
       }),
       pointsPerUsd,
     ),
-    dailyFree: free ? dailyFree : null,
+    dailyFree,
     onePerConversation: free,
   };
 }

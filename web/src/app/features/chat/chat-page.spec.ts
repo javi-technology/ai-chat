@@ -30,6 +30,7 @@ const CATALOG: CatalogResponse = {
   balance: { availableMicropoints: 0, nextExpiration: null },
   freeModels: null,
   imageGeneration: null,
+  pause: null,
   models: [
     {
       id: 'm1',
@@ -2062,7 +2063,7 @@ describe('ChatPage', () => {
       expect(others).toEqual([]);
     });
 
-    it('o aviso de estorno também é anunciado só pelo log', async () => {
+    it('o aviso de estorno é anunciado pela região de status, dentro do log (#132)', async () => {
       const { api, root, update } = await render();
       api.sendMessage.mockImplementation((_id, _request, onEvent) => {
         onEvent({
@@ -2079,9 +2080,16 @@ describe('ChatPage', () => {
       pressKey(root, { key: 'Enter' });
       await update();
 
-      expect(liveRegionsOf(query(root, '[data-testid="chat-notice"]'))).toEqual([
+      // A mais próxima é quem anuncia; nenhuma fora do log repete o texto.
+      const notice = query(root, '[data-testid="chat-notice"]');
+      expect(liveRegionsOf(notice)).toEqual([
+        query(root, '[data-testid="chat-notice-region"]'),
         query(root, '[aria-label="Mensagens"]'),
       ]);
+      const others = Array.from(
+        root.querySelectorAll('[aria-live], [role="alert"], [role="status"]'),
+      ).filter((el) => !el.contains(notice) && el.textContent.includes(notice.textContent.trim()));
+      expect(others).toEqual([]);
     });
 
     it('um erro novo fecha a lista de conversas no celular (B3)', async () => {
@@ -4013,6 +4021,32 @@ describe('ChatPage: gerar imagem (#126)', () => {
       'Você já usou a imagem grátis de hoje. Uma nova imagem custa até ~2,5 pts e você tem 1 pts. Volte amanhã ou faça uma recarga.',
     );
     expect(text(query(notice, 'a'))).toBe('Ver recarga');
+  });
+
+  it('Free com a imagem grátis pausada (#132) e sem saldo: não diz que a grátis já foi usada', async () => {
+    const { root, update } = await renderImage(
+      { ...FREE, dailyFree: null },
+      { planId: 'free', balance: 1_000_000 },
+    );
+    const button = toggle(root);
+    expect(button.getAttribute('aria-label')).toBe('Gerar imagem');
+    button.click();
+    await update();
+
+    const notice = text(query(root, '[data-testid="image-notice"]'));
+    expect(notice).toContain('Saldo insuficiente para gerar uma imagem');
+    expect(notice).not.toContain('Você já usou a imagem grátis');
+  });
+
+  it('conversa com imagem, a grátis pausada (#132) e sem saldo: não diz que a de hoje já foi usada', async () => {
+    const page = await renderImage({ ...FREE, dailyFree: null }, { planId: 'free', balance: 0 });
+    await openWithImage(page);
+    toggle(page.root).click();
+    await page.update();
+
+    const notice = text(query(page.root, '[data-testid="image-notice"]'));
+    expect(notice).toContain('No plano Free, cada conversa gera uma imagem.');
+    expect(notice).not.toContain('a de hoje já foi usada');
   });
 
   it('saldo que cai a zero com o modo ligado aparece como "saldo 0 pts" (zero é dado)', async () => {
