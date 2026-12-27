@@ -48,5 +48,13 @@ export const adminGuard: CanActivateFn = async () => {
   const user = await currentUser(auth);
   if (!user) return router.parseUrl('/login');
   if (!user.emailVerified) return router.parseUrl('/verify-email');
-  return (await auth.staffRole()) === 'admin' ? true : router.parseUrl('/');
+  let role: Awaited<ReturnType<AuthGateway['staffRole']>>;
+  try {
+    role = await auth.staffRole();
+  } catch {
+    return router.parseUrl('/');
+  }
+  // A conta trocou enquanto o papel era lido: o papel pode ser de outra pessoa.
+  if (auth.user()?.uid !== user.uid) return router.parseUrl('/');
+  return role === 'admin' ? true : router.parseUrl('/');
 };

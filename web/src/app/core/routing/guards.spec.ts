@@ -154,4 +154,23 @@ describe('adminGuard (#136)', () => {
 
     expect(url(await run(adminGuard))).toBe(true);
   });
+
+  it('falha ao ler o papel manda para o início', async () => {
+    const { run, url } = setup(VERIFIED_USER, 'admin');
+    const auth = TestBed.inject(AuthGateway) as unknown as FakeAuthGateway;
+    auth.staffRole.mockRejectedValue(new Error('sem rede'));
+
+    expect(url(await run(adminGuard))).toBe('/');
+  });
+
+  it('troca de conta enquanto lê o papel manda para o início', async () => {
+    const { run, url } = setup(VERIFIED_USER, 'admin');
+    const auth = TestBed.inject(AuthGateway) as unknown as FakeAuthGateway;
+    auth.staffRole.mockImplementation(() => {
+      auth.state.set({ ...VERIFIED_USER, uid: 'bia' });
+      return Promise.resolve('admin');
+    });
+
+    expect(url(await run(adminGuard))).toBe('/');
+  });
 });
