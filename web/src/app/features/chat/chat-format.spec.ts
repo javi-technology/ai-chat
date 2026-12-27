@@ -85,7 +85,9 @@ describe('chatErrorMessage', () => {
       topupAvailable: true,
       paidOnly: true,
     });
-    expect(imageErrorMessage(error, names)).toBe(`A imagem não foi gerada e nada foi cobrado. ${message}`);
+    expect(imageErrorMessage(error, names)).toBe(
+      `A imagem não foi gerada e nada foi cobrado. ${message}`,
+    );
   });
 
   it('usa a mensagem da API nos 4xx (ex.: RATE_LIMITED)', () => {
