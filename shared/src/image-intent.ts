@@ -4,26 +4,24 @@ import { MAX_IMAGE_PROMPT_CHARS } from './image-generation';
 
 /**
  * Intenção de gerar imagem no texto do compositor (#152), detectada no
- * navegador, sem chamar modelo:
+ * navegador, sem chamar modelo. Só decide se a tela mostra a sugestão "Gerar
+ * imagem?" (`clear` ou `ambiguous`); nada é gerado sem o clique nela ou na
+ * faísca, e o envio sem clique vai sempre como texto.
  *
  * - `clear`: imperativo direto de geração no início da frase ("gere uma
  *   imagem de…", "desenhe um gato"), no máximo depois de cortesia da lista
  *   fechada (`COURTESY_PREFIX`: "por favor", "você pode", "quero que você",
- *   "agora"…), e sem recusa, pergunta de como fazer ou termo técnico em
- *   nenhum ponto antes do verbo, nem em outra frase; a tela liga o chip
- *   "Gerar imagem", que o usuário pode recusar no ×. Qualquer outra coisa
- *   antes do verbo rebaixa: recusa ou pergunta colada ao verbo (sem vírgula,
- *   ";" ou fim de frase entre eles; ":", travessão e quebra de linha não
- *   separam) vira `none`, o resto `ambiguous`;
+ *   "agora"…), e sem recusa, pergunta de como fazer ou termo técnico antes;
  * - `ambiguous`: fala de imagem sem pedir para gerar ("foto de um pôr do
- *   sol", "me mostre uma foto"); o envio pergunta antes, no cartão da conversa;
+ *   sol", "me mostre uma foto"), outro texto antes do verbo ("talvez gere")
+ *   ou negação seguida de outro pedido explícito;
  * - `none`: o resto, inclusive perguntas sobre imagens, análise da imagem
- *   anexada, os sentidos técnicos (imagem Docker, ISO) e as negações ("não
- *   gere uma imagem", "sem imagem"); negação com outro pedido explícito é
- *   `ambiguous`, nunca `clear`.
+ *   anexada, os sentidos técnicos (imagem Docker, ISO), as negações ("não
+ *   gere uma imagem", "sem imagem") e a recusa ou a pergunta de como fazer em
+ *   qualquer ponto antes do verbo, mesmo em outra frase ("Evite: gerar…",
+ *   "Posso pedir? Gere…").
  *
- * Erra para o lado do `none`: um falso positivo pergunta ou cobra sem motivo;
- * a faísca segue como atalho para o que escapar.
+ * Erra para o lado do `none`: a faísca segue como atalho para o que escapar.
  */
 export type ImageIntent = 'clear' | 'ambiguous' | 'none';
 
@@ -67,8 +65,6 @@ const HOW_PREFIX =
  * abre frase nova para a cortesia; a recusa de antes continua valendo.
  */
 const SENTENCE_BREAK = /[|?]/;
-/** Vírgula e ";" (o `normalize` troca por `,`) ou fim de frase. */
-const CLAUSE_BREAK = /[|?,]/;
 const POLITE = '(?:(?:voce|vc)\\s+)?(?:pode|poderia|podia|consegue|conseguiria|da pra|tem como)';
 
 /** Começa pelo substantivo e segue com a descrição: "imagem de um gato". */
@@ -132,8 +128,9 @@ function normalize(text: string): string {
       .normalize('NFD')
       .replace(/[\u0300-\u036f]/g, '')
       .toLowerCase()
-      // Ponto e "!" fecham a frase; vírgula e ";" separam orações. Dois-pontos,
-      // travessão e quebra de linha não separam a instrução do verbo.
+      // Ponto e "!" fecham a frase; vírgula e ";" separam orações (a negação
+      // leva junto só a sua). Dois-pontos, travessão e quebra de linha não
+      // separam nada.
       .replace(/[.!]+/g, ' | ')
       .replace(/[,;]+/g, ' , ')
       .replace(/[^\p{L}\p{N}\s?|,]/gu, ' ')
@@ -170,11 +167,6 @@ function explicitRequests(text: string): Explicit[] {
   return found.map(({ index, drawn }) => ({ index, drawn, before: text.slice(0, index) }));
 }
 
-/** O trecho depois da última quebra (`breaks`) antes do verbo. */
-function lastSegment(before: string, breaks: RegExp): string {
-  return (before.split(breaks).at(-1) ?? '').trim();
-}
-
 /** Recusa ou pergunta de como fazer no trecho, em qualquer ponto. */
 function refusesOrAsks(segment: string): boolean {
   return REFUSAL_PREFIX.test(segment) || HOW_PREFIX.test(segment);
@@ -186,7 +178,7 @@ function refusesOrAsks(segment: string): boolean {
  * inteiro. Frase anterior com recusa ou pergunta não deixa a nova ser `clear`.
  */
 function isDirect(request: Explicit): boolean {
-  const sentence = lastSegment(request.before, SENTENCE_BREAK)
+  const sentence = (request.before.split(SENTENCE_BREAK).at(-1) ?? '')
     .replace(/\s*,\s*/g, ' ')
     .trim();
   return COURTESY_PREFIX.test(`${sentence} `.trimStart()) && !refusesOrAsks(request.before);
@@ -207,14 +199,12 @@ function affirmedIntent(text: string): ImageIntent {
     }
     return direct.drawn !== null && ABSTRACT.test(direct.drawn) ? 'ambiguous' : 'clear';
   }
-  if (requests.length > 0) {
-    // Algo antes do verbo: filtro, ou recusa e pergunta coladas a ele, dão
-    // `none`; o resto é duvidoso, e o cartão pergunta antes, sem cobrar.
+  const [first] = requests;
+  if (first) {
+    // Algo antes do verbo: filtro, recusa ou pergunta de como fazer, em
+    // qualquer oração, dão `none`; o resto só sugere.
     if (TECHNICAL.test(text) || TEXT_ABOUT.test(text)) return 'none';
-    const doubtful = requests.some(
-      (request) => !refusesOrAsks(lastSegment(request.before, CLAUSE_BREAK)),
-    );
-    return doubtful ? 'ambiguous' : 'none';
+    return refusesOrAsks(first.before) ? 'none' : 'ambiguous';
   }
   if (vetoes(TECHNICAL, text, null) || vetoes(TEXT_ABOUT, text, null)) return 'none';
   if (NOUN_FIRST.test(text) || SHOW.test(text)) return 'ambiguous';
@@ -230,9 +220,9 @@ export function detectImageIntent(prompt: string): ImageIntent {
   if (prompt.includes('```')) return 'none';
   const text = normalize(prompt);
   if (text === '' || text.length > MAX_IMAGE_PROMPT_CHARS) return 'none';
-  // Negação nunca liga a geração: sem outro pedido explícito, `none`; com ele
-  // ("gere um gato, não uma foto"), é duvidoso e o cartão pergunta antes. A
-  // negação leva junto o resto da sua oração, até a vírgula ou o fim da frase.
+  // Negação nunca é `clear`: sem outro pedido explícito, `none`; com ele
+  // ("gere um gato, não uma foto"), só sugere. A negação leva junto o resto
+  // da sua oração, até a vírgula ou o fim da frase.
   const affirmed = text
     .replace(withClause(NEGATED_ACTION), ' ')
     .replace(withClause(NEGATED_NOUN), ' ');
