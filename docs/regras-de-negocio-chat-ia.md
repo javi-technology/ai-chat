@@ -178,22 +178,33 @@ Cada uma tem custo próprio: upload de arquivos e imagens, busca na web, geraç�
 
 Procedimento e configuração em [`operacao-saldo-openrouter.md`](operacao-saldo-openrouter.md).
 
-- [x] Saldo da OpenRouter: alerta, recarga automática e o que acontece se zerar (todos os usuários caem juntos).
+**Bloco concluído (#11):** todos os itens abaixo estão atendidos. PRs: #129 (limite de
+gasto distinto da moderação), #137 (#133, alerta e saldo zerado), #138 (#134, preço),
+#139 (#130, plano nos lançamentos de custo), #141 (#131, modelo reserva), #142 (#132,
+limite diário), #147 (#146, faixas dos modelos reserva), #148 (#135, API do relatório
+mensal) e #153 (#136, tela do relatório mensal).
+
+- [x] Saldo da OpenRouter: alerta, recarga automática e o que acontece se zerar (todos os usuários caem juntos). **Atendido:** PRs #129 e #137.
   - **Decisão (#133, alerta):** e-mail nativo da OpenRouter quando o saldo chegar a **US$ 50**.
   - **Decisão (#133, recarga):** recarga automática ligada na OpenRouter, junto com o limite diário, que impede um erro nosso de gastar o cartão sem parar. Saldo de disparo e valor de cada recarga ainda não definidos; os mínimos estão a confirmar na tela da OpenRouter.
   - **Conta única:** a chave do chat e a do classificador são da mesma conta da OpenRouter; saldo, alerta e recarga valem para as duas.
   - **Limite do alerta:** ele cobre o saldo da conta, não o limite de cada chave, e a OpenRouter não informa o prazo de envio do e-mail.
   - **Se zerar:** antes do `start` do stream, a API responde `503`: `SERVICE_UNAVAILABLE` no texto, quando a chave principal é recusada, ou `SAFETY_UNAVAILABLE` no texto marcado e na geração de imagem, quando a recusa é na chave do classificador. Depois do `start`, a resposta é `HTTP 200` com um evento `error` no SSE: `SERVICE_UNAVAILABLE` na geração de imagem (chave principal) ou `SAFETY_UNAVAILABLE` na verificação da resposta de texto (classificador). O usuário não é cobrado, com uma exceção: a resposta de texto já gerada e retida porque o classificador falhou na saída segue a cobrança normal (#57). O serviço volta quando o crédito entra, e a equipe segue o procedimento.
-- [x] Fallback quando um provedor ou modelo fica indisponível.
+- [x] Fallback quando um provedor ou modelo fica indisponível. **Atendido:** PRs #141 e #147.
+  - **Decisão (#146):** o Gemini 3.1 Flash Lite passa à faixa `basic`, como reserva do Free junto com Haiku e Nano, e o GPT-6 Luna substitui o GPT-4.1 Mini no Plus (desativado pela OpenRouter em 14/01/2027).
   - **Decisão (#131):** a troca de provedor é da OpenRouter. Para o modelo, o envio leva até 2 reservas que o usuário já acessa, da mesma faixa, com contexto e visão quando precisar. A reserva pode custar um pouco mais que o escolhido; o usuário paga o custo do modelo que respondeu, e a tela avisa a troca. Reserva que não cabe no saldo fica de fora, sem recusar a mensagem. Sempre com ZDR e sem coleta de dados.
-- [x] Mudança de preço dos modelos: como repassar sem quebrar a margem.
+- [x] Mudança de preço dos modelos: como repassar sem quebrar a margem. **Atendido:** PR #138; o aviso ao assinante segue na #140.
   - **Decisão (#134, Vinicius, preço do modelo):** o preço novo da OpenRouter, na alta ou na queda, **entra sozinho** na `sincronizarModelos` diária e passa a valer em pontos: a cobrança é pelo custo real, então a mensagem custa mais ou menos pontos e a margem do plano não muda. Não há retenção nem aprovação antes de valer.
   - **Decisão (#134, Vinicius, alerta):** variação **acima de 20%** em qualquer preço do modelo gera um alerta por modelo no log (`catalog.sync_price_alert`, com o preço antigo e o novo) e **revisão** pela equipe. O percentual fica em `config/catalog.priceAlertPercent` e muda sem deploy; sem ele, valem os 20%. Exatamente 20% não alerta, e preço ausente é "sem dado", não zero. Como revisar: README, "Sincronização do catálogo".
   - **Decisão (#134, Vinicius, plano e franquia):** o preço do plano e a franquia só mudam com **30 dias de aviso** ao assinante; no **plano anual, só na renovação**.
   - **Pendente (revisão jurídica, #12, não decidido):** o prazo de 30 dias e a forma do aviso ainda passam pela revisão jurídica. O aviso ao assinante ainda não está implementado: fica na #140, fora da #134.
-- [x] Limite de gasto diário global, como freio de emergência.
+- [x] Limite de gasto diário global, como freio de emergência. **Atendido:** PRs #129 e #142.
   - **Decisão (#132):** dois níveis por dia de Brasília. Em US$ 10 para só o uso grátis do Free, a franquia do dia e a imagem grátis; a conta Free com saldo pago segue, cobrada só dele. Em US$ 30 param todos. O texto e a imagem dos planos pagos continuam até o nível 2. Avisos em 50%, 80% e 100%, valores em `config/spendLimits`. Mensagens em andamento terminam, então o gasto pode passar um pouco do limite. Ver [limite diário de gasto](limite-diario-de-gasto.md).
   - **Decisão (#133, chave):** limite de **US$ 40 por dia** na chave principal da OpenRouter, como última barreira. Só depois do merge e do deploy do PR #129, que separa o limite de gasto da moderação.
+- [x] Painel mensal de custo de inferência, receita e margem por plano (adicionado na #11). **Atendido:** PRs #139, #148 e #153.
+  - **Decisão (#130):** o plano do usuário no momento da operação fica na reserva, nos lançamentos de custo, nas chamadas do classificador e na imagem grátis; registro antigo sem plano é "sem dado", nunca Free suposto.
+  - **Decisão (#135):** relatório por mês de São Paulo, com as linhas Free, Plus, Pro, sem plano e recargas, só para o papel `admin` (o suporte recebe `403`). Câmbio e taxas (OpenRouter sobre o custo, Stripe e impostos sobre a receita) são lançados à mão por mês; zero vale zero e ausência é "sem dado", que deixa sem dado a margem e o que depende do campo. Regras de custo, receita e arredondamento no README, "Relatório mensal de custo, receita e margem".
+  - **Decisão (#136, Vinicius):** o painel é uma página restrita dentro do próprio javi-chat (`/admin/relatorio-mensal`), com o atalho em Minha conta só para o admin. A tela mostra "sem dado" por extenso, sinaliza a margem incompleta, traduz os avisos com a contagem, sem ids nem dado pessoal, e pede confirmação antes de sobrescrever câmbio e taxas já lançados.
 
 ## 9. Jurídico
 
