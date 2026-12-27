@@ -579,8 +579,9 @@ describe('GET /admin/reports/monthly/:month (#135)', () => {
     });
 
     describe('cada documento tem um destino só: soma do seu mês ou invalid_document', () => {
-      /** Último milissegundo de dezembro de 2099 em São Paulo. */
-      const CEILING = Date.parse('2100-01-01T03:00:00Z') - 1;
+      /** Fim, excluído, de dezembro de 2099 em São Paulo; o teto é o milissegundo anterior. */
+      const END_MS = Date.parse('2100-01-01T03:00:00Z');
+      const CEILING = END_MS - 1;
       const LATER = new Date('2100-02-01T12:00:00Z');
       const MONTHS = ['2041-02', MONTH, '2099-11', '2099-12'];
       const mid = MID.getTime();
@@ -595,7 +596,7 @@ describe('GET /admin/reports/monthly/:month (#135)', () => {
         ['virada de 2100 em UTC + 1 ms', Date.UTC(2100, 0, 1) + 1, '2099-12'],
         ['teto - 1', CEILING - 1, '2099-12'],
         ['teto', CEILING, '2099-12'],
-        ['teto + 1', CEILING + 1, null],
+        ['teto + 1, o fim exato', END_MS, null],
         ['zero', 0, 'fora'],
         ['-1', -1, null],
       ];
@@ -667,6 +668,27 @@ describe('GET /admin/reports/monthly/:month (#135)', () => {
             : [[name, value, null]],
         ),
       )('data da imagem: %s', async (_, value, target) => {
+        errors();
+        await malformed('imageCosts/a', IMAGE, { createdAt: value, month: DEL });
+        expect(await outcomes((body) => body.images?.free.count ?? 0)).toEqual(
+          expected(target, 1, 0),
+        );
+      });
+
+      const lastSecond = END_MS / 1000 - 1;
+      it.each([
+        ['teto + 1 ns', new Timestamp(lastSecond, 999_000_001), '2099-12'],
+        ['teto + 1 µs', new Timestamp(lastSecond, 999_001_000), '2099-12'],
+        ['último nanossegundo de 2099', new Timestamp(lastSecond, 999_999_999), '2099-12'],
+        ['fim exato', new Timestamp(lastSecond + 1, 0), null],
+        ['piso - 1 µs', new Timestamp(-1, 999_999_000), null],
+        ['piso - 1 ns', new Timestamp(-1, 999_999_999), null],
+        [
+          'último microssegundo de março',
+          new Timestamp(Date.parse('2041-04-01T03:00:00Z') / 1000 - 1, 999_999_000),
+          MONTH,
+        ],
+      ])('data da imagem abaixo do milissegundo: %s', async (_, value, target) => {
         errors();
         await malformed('imageCosts/a', IMAGE, { createdAt: value, month: DEL });
         expect(await outcomes((body) => body.images?.free.count ?? 0)).toEqual(

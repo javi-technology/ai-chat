@@ -3,13 +3,12 @@ import { saoPauloDate } from '../billing/period';
 import { dayStart, monthRange } from './month';
 
 /**
- * Intervalo das datas que o relatório aceita (#135), com as pontas. O teto é
- * fixo, no fim do último mês do `reportMonthSchema` (`20AA`) em São Paulo: toda
- * data aceita cabe num mês, e somar as 12 parcelas do anual nunca passa do
- * limite do `Date`.
+ * Intervalo `[0, END_MS)` das datas que o relatório aceita (#135). O fim é fixo,
+ * o do último mês do `reportMonthSchema` (`20AA`) em São Paulo, e cai num segundo
+ * inteiro: toda data aceita cabe num mês, e somar as 12 parcelas do anual nunca
+ * passa do limite do `Date`.
  */
-const EARLIEST_INSTANT_MS = 0;
-const LATEST_INSTANT_MS = monthRange('2099-12').endMs - 1;
+const END_MS = monthRange('2099-12').endMs;
 
 /** Como o campo é gravado: milissegundos ou `Timestamp`. */
 type StoredInstant = 'number' | 'timestamp';
@@ -20,13 +19,14 @@ type StoredInstant = 'number' | 'timestamp';
  * `null`, e nenhuma conta de data é feita com ele.
  */
 export function instantOrNull(value: unknown, storedAs: StoredInstant): number | null {
-  let ms = value;
-  if (storedAs === 'timestamp') ms = value instanceof Timestamp ? value.toMillis() : null;
-  return typeof ms === 'number' &&
-    Number.isSafeInteger(ms) &&
-    ms >= EARLIEST_INSTANT_MS &&
-    ms <= LATEST_INSTANT_MS
-    ? ms
+  if (storedAs === 'timestamp') {
+    // Comparado em segundos, antes da conversão: os nanossegundos não mudam o intervalo.
+    return value instanceof Timestamp && value.seconds >= 0 && value.seconds < END_MS / 1000
+      ? value.toMillis()
+      : null;
+  }
+  return typeof value === 'number' && Number.isInteger(value) && value >= 0 && value < END_MS
+    ? value
     : null;
 }
 
