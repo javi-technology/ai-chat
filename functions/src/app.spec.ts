@@ -22,12 +22,15 @@ describe('createApp', () => {
     expect(healthResponseSchema.parse(response.body)).toEqual({ status: 'ok' });
   });
 
-  it('publica as rotas de cobrança e de concessão manual, que exigem login (#10)', async () => {
+  it('publica as rotas de cobrança e da equipe, que exigem login (#10, #135)', async () => {
     for (const [method, path] of [
       ['get', '/billing'],
       ['post', '/billing/checkout'],
       ['post', '/admin/grants/plan'],
       ['post', '/admin/grants/credits'],
+      ['get', '/admin/reports/monthly/2026-12'],
+      ['get', '/admin/reports/monthly/2026-12/parameters'],
+      ['put', '/admin/reports/monthly/2026-12/parameters'],
     ] as const) {
       const response = await request(createApp(deps))[method](path);
       expect(response.status).toBe(401);

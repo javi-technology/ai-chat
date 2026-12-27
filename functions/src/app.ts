@@ -12,6 +12,7 @@ import { adminRoutes } from './payments/admin-routes';
 import type { StripeGateway } from './payments/gateway';
 import { cancelSubscriptionOnDeletion, reviewAccount } from './payments/accounts';
 import { billingRoutes } from './payments/routes';
+import { reportRoutes } from './reports/routes';
 import { stripeWebhookRoutes, type VerifyStripeEvent } from './payments/webhook-app';
 import { getStorage } from 'firebase-admin/storage';
 import { bucketImageStore, type ImageStore } from './storage/image-store';
@@ -180,6 +181,7 @@ export function createApp({
     }),
   );
   app.use(adminRoutes({ db, verifyIdToken, now, gateway: billing.gateway }));
+  app.use(reportRoutes({ db, verifyIdToken, now }));
 
   app.use((_req, res) => {
     res.status(404).json({ code: 'ROUTE_NOT_FOUND', message: 'Rota não encontrada.' });

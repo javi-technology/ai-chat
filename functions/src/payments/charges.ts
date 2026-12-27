@@ -39,8 +39,11 @@ export interface StripePayment {
 /** Prazo do arrependimento (CDC, art. 49): 7 dias corridos do pagamento. */
 export const REFUND_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 
+/** Coleção das cobranças pagas; o relatório mensal (#135) também lê. */
+export const STRIPE_PAYMENTS = 'stripePayments';
+
 export function stripePaymentRef(db: Firestore, paymentIntentId: string) {
-  return db.doc(`stripePayments/${paymentIntentId}`);
+  return db.doc(`${STRIPE_PAYMENTS}/${paymentIntentId}`);
 }
 
 export async function readStripePayment(

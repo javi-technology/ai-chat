@@ -307,3 +307,18 @@ async function reserveInTransaction(db: Firestore, input: ReservationInput): Pro
     return reservation;
   });
 }
+
+/**
+ * Data de criação, como gravada, das reservas que aguardam o acerto, em
+ * andamento ou à espera da reconciliação: aviso do relatório mensal (#135). A
+ * consulta é só por `status` (índice automático), porque são poucas.
+ */
+export async function unsettledCreationDates(db: Firestore): Promise<unknown[]> {
+  const unsettled: ReservationStatus[] = ['open', 'pending_cost'];
+  const { docs } = await db
+    .collection('reservations')
+    .where('status', 'in', unsettled)
+    .select('createdAt')
+    .get();
+  return docs.map((doc): unknown => doc.get('createdAt'));
+}

@@ -408,6 +408,11 @@ export function forbiddenError(): HttpError {
   return new HttpError(403, 'FORBIDDEN', 'Acesso restrito à equipe do javi-chat.');
 }
 
+/** Rota só para o papel `admin` (#135); o suporte também é recusado. */
+export function adminOnlyError(): HttpError {
+  return new HttpError(403, 'FORBIDDEN', 'Acesso restrito a administradores do javi-chat.');
+}
+
 const SERVER_ERROR_MESSAGE = 'Serviço temporariamente indisponível. Tente novamente.';
 
 /**
