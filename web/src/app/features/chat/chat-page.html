@@ -511,6 +511,12 @@
               conversa, então segue por ela sem redigitar. Foco no primeiro botão.
             -->
             @if (failedImage()) {
+              @let retryBlocked = imageUnavailableReason();
+              @if (retryBlocked) {
+                <span id="failed-image-reason" class="mt-2 block text-text-muted">
+                  {{ retryBlocked }}
+                </span>
+              }
               <span class="mt-2 flex flex-wrap gap-2">
                 <button
                   #failureFirstAction
@@ -522,7 +528,9 @@
                 </button>
                 <button
                   type="button"
-                  class="inline-flex min-h-11 items-center rounded-lg border border-border bg-surface px-3 text-sm font-medium text-text hover:bg-surface-raised focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+                  class="inline-flex min-h-11 items-center rounded-lg border border-border bg-surface px-3 text-sm font-medium text-text hover:bg-surface-raised focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
+                  [attr.aria-disabled]="retryBlocked ? 'true' : null"
+                  [attr.aria-describedby]="retryBlocked ? 'failed-image-reason' : null"
                   (click)="retryFailedImage()"
                 >
                   Tentar de novo

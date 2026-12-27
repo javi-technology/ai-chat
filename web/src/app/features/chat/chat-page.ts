@@ -179,6 +179,8 @@ interface IntentPick {
   prompt: string;
   intentId?: string;
   retryOf?: string;
+  /** Nova tentativa (#152): o aviso da falha volta se ela for recusada antes do `start`. */
+  failed?: FailedImage;
 }
 
 /** Descrição gravada de uma imagem que falhou depois do `start` (#152). */
@@ -851,6 +853,7 @@ export class ChatPage {
     this.following = true;
     this.pending.set(null);
     this.clearFeedback();
+    this.closeCostConfirm();
     this.cancelAttaching();
     this.setImageMode(false);
     this.activeId.set(id);
@@ -862,15 +865,12 @@ export class ChatPage {
     this.conversationsOpen.set(false);
     this.pending.set(null);
     this.clearFeedback();
+    this.closeCostConfirm();
     this.cancelAttaching();
     this.setImageMode(false);
     this.activeId.set(null);
   }
 
-  /**
-   * "Novo chat" do aviso do limite por conversa (#126): o rascunho fica, o
-   * modo imagem segue ligado (a intenção era gerar outra) e o foco vai ao campo.
-   */
   /** Botão "Gerar imagem": indisponível, explica em vez de ligar. */
   protected toggleImageMode(): void {
     if (this.imageMode()) {
@@ -1003,7 +1003,7 @@ export class ChatPage {
   }
 
   private retryPick(failed: FailedImage): IntentPick {
-    return { prompt: failed.prompt, retryOf: failed.userMessageId };
+    return { prompt: failed.prompt, retryOf: failed.userMessageId, failed };
   }
 
   /** "Responder em texto" no aviso da falha: a descrição gravada vira a pergunta. */
@@ -1020,7 +1020,8 @@ export class ChatPage {
    */
   protected async retryFailedImage(): Promise<void> {
     const failed = this.failedImage();
-    if (!failed || this.sending()) return;
+    // Na pausa ou com saldo curto, o botão fica aria-disabled e o motivo aparece.
+    if (!failed || this.sending() || this.imageUnavailableReason() !== null) return;
     if (!this.dailyFreeAvailable()) {
       this.costConfirmRetry.set(failed);
       this.costConfirmOpen.set(true);
@@ -1232,6 +1233,8 @@ export class ChatPage {
     if (this.imageMode()) {
       // Ligado pelo texto e pago (#152): confirma a cobrança antes; a faísca não pede.
       if (this.imageModeSource() === 'detected' && !this.dailyFreeAvailable()) {
+        // O cartão agora é deste envio: a nova tentativa que ele confirmava sai.
+        this.costConfirmRetry.set(null);
         this.costConfirmOpen.set(true);
         afterNextRender(
           () => {
@@ -1273,7 +1276,8 @@ export class ChatPage {
       idempotencyKey: this.idempotencyKeyFor(draft, image, conversationId),
     };
     // Sem `start`, a escolha não valeu: o cartão volta; o texto do campo não muda.
-    const restore = () => (intent ? this.releaseIntent(intent) : this.restoreUnsent(unsent));
+    const restore = (error?: unknown) =>
+      intent ? this.releaseIntent(intent, error) : this.restoreUnsent(unsent);
     this.following = true;
     this.conversationsOpen.set(false);
     this.sending.set(true);
@@ -1340,11 +1344,11 @@ export class ChatPage {
       }
       const pause = hasStarted() ? null : servicePauseOf(error);
       if (pause !== null) {
-        this.pauseService(pause, restore());
+        this.pauseService(pause, restore(error));
         return;
       }
       const message = chatErrorMessage(error, this.modelNames());
-      this.error.set(hasStarted() ? message : sentences(message, restore()));
+      this.error.set(hasStarted() ? message : sentences(message, restore(error)));
       // O conjunto muda quando o saldo acaba (#102): na cota diária valem só os
       // do Free, e com crédito ou recarga volta o conjunto do plano.
       if (error instanceof ApiRequestError && error.code === 'MODEL_NOT_IN_PLAN') {
@@ -1406,7 +1410,8 @@ export class ChatPage {
       idempotencyKey: crypto.randomUUID(),
     };
     // Sem `start`, a escolha do cartão não valeu (#152): ele volta.
-    const restore = () => (intent ? this.releaseIntent(intent) : this.restoreImagePrompt(unsent));
+    const restore = (error?: unknown) =>
+      intent ? this.releaseIntent(intent, error) : this.restoreImagePrompt(unsent);
     try {
       await this.api.generateImage(
         conversationId,
@@ -1463,7 +1468,7 @@ export class ChatPage {
       this.pending.set(null);
       const pause = startedIn() === null ? servicePauseOf(error) : null;
       if (pause !== null) {
-        const restored = restore();
+        const restored = restore(error);
         // Era a grátis do dia: gerar de novo, com o custo à vista, é escolha do usuário.
         this.pauseService(
           pause,
@@ -1475,7 +1480,7 @@ export class ChatPage {
         this.error.set(chatErrorMessage(error, this.modelNames()));
       } else {
         this.errorIsAlert.set(true);
-        this.error.set(sentences(imageErrorMessage(error, this.modelNames()), restore()));
+        this.error.set(sentences(imageErrorMessage(error, this.modelNames()), restore(error)));
         await this.refreshIfFreePaused(error);
       }
     } finally {
@@ -1490,9 +1495,15 @@ export class ChatPage {
     }
   }
 
-  /** Escolha que não chegou ao `start` (#152): o cartão volta a aparecer; nada volta ao campo. */
-  private releaseIntent(intent: IntentPick): string {
+  /**
+   * Escolha que não chegou ao `start` (#152): o cartão volta a aparecer; nada
+   * volta ao campo. Na nova tentativa, o aviso da falha volta com as ações,
+   * menos quando a descrição já não vale (`409 MESSAGE_NOT_RETRYABLE`).
+   */
+  private releaseIntent(intent: IntentPick, error?: unknown): string {
     if (intent.intentId !== undefined) this.markIntent(intent.intentId, false);
+    const lost = error instanceof ApiRequestError && error.code === 'MESSAGE_NOT_RETRYABLE';
+    if (intent.failed && !lost) this.failedImage.set(intent.failed);
     return '';
   }
 
@@ -1593,6 +1604,8 @@ export class ChatPage {
 
   private clearFeedback(): void {
     this.failedImage.set(null);
+    // A nova tentativa à espera do cartão de cobrança é do aviso que saiu.
+    if (this.costConfirmRetry() !== null) this.closeCostConfirm();
     this.error.set(null);
     this.errorIsAlert.set(false);
     this.notice.set(null);

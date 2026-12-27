@@ -770,6 +770,124 @@ describe('ChatPage: depois da falha da imagem (#152, ajuste da Ateliê)', () => 
     expect(request).toMatchObject({ prompt: 'Um gato laranja', retryOf: 'u9' });
   });
 
+  describe('a nova tentativa paga não vaza para outra conversa (revisão do Prumo)', () => {
+    /** Abre o cartão da nova tentativa paga e sai dele trocando de conversa. */
+    async function leaveRetry(page: Page, leave: () => Promise<void>) {
+      buttonByText(alertOf(page.root), 'Tentar de novo').click();
+      await page.update();
+      expect(page.root.querySelector('[data-testid="image-cost-confirm"]')).not.toBeNull();
+      await leave();
+      expect(page.root.querySelector('[data-testid="image-cost-confirm"]')).toBeNull();
+    }
+
+    /** Envio pago comum, pelo chip detectado e confirmado no cartão. */
+    async function paidSend(page: Page) {
+      await typeDraft(page, CLEAR);
+      await send(page);
+      buttonByText(
+        query(page.root, '[data-testid="image-cost-confirm"]'),
+        'Gerar por até ~2,5 pts',
+      ).click();
+      await page.update();
+      return required(page.api.generateImage.mock.calls[1]);
+    }
+
+    it('trocar de conversa: o próximo envio pago vai com o prompt dele, sem retryOf', async () => {
+      const page = await failedImage();
+      await leaveRetry(page, () => openConversation(page, []));
+
+      const [conversationId, request] = await paidSend(page);
+
+      expect(conversationId).toBe('c1');
+      expect(request.prompt).toBe(CLEAR);
+      expect(request.retryOf).toBeUndefined();
+    });
+
+    it('Novo chat: o próximo envio pago vai com o prompt dele, sem retryOf', async () => {
+      const page = await failedImage();
+      await leaveRetry(page, async () => {
+        buttonByText(page.root, 'Novo chat').click();
+        await page.update();
+      });
+
+      const [conversationId, request] = await paidSend(page);
+
+      expect(conversationId).toBeNull();
+      expect(request.prompt).toBe(CLEAR);
+      expect(request.retryOf).toBeUndefined();
+    });
+
+    it('envio comum que abre o cartão descarta a nova tentativa pendente', async () => {
+      const page = await failedImage();
+      buttonByText(alertOf(page.root), 'Tentar de novo').click();
+      await page.update();
+
+      const [, request] = await paidSend(page);
+
+      expect(request.prompt).toBe(CLEAR);
+      expect(request.retryOf).toBeUndefined();
+    });
+  });
+
+  it('sem saldo para a imagem, "Tentar de novo" fica aria-disabled com o motivo; o texto segue ativo', async () => {
+    const page = await failedImage();
+    page.data.balance$.next(1_000_000);
+    await page.update();
+
+    const alert = alertOf(page.root);
+    const retry = buttonByText(alert, 'Tentar de novo');
+    expect(retry.getAttribute('aria-disabled')).toBe('true');
+    const reason = query(page.root, `#${required(retry.getAttribute('aria-describedby'))}`);
+    expect(text(reason)).toContain('Saldo insuficiente para gerar uma imagem');
+    expect(buttonByText(alert, 'Responder em texto').getAttribute('aria-disabled')).toBeNull();
+
+    retry.click();
+    await page.update();
+    expect(page.root.querySelector('[data-testid="image-cost-confirm"]')).toBeNull();
+    expect(page.api.generateImage).toHaveBeenCalledTimes(1);
+  });
+
+  it('nova tentativa recusada antes do start: os botões voltam com o erro novo', async () => {
+    const page = await failedImage(FREE, 'free');
+    page.api.generateImage.mockRejectedValueOnce(
+      new ApiRequestError('SERVICE_BUSY', 'Serviço ocupado. Tente de novo.', 503),
+    );
+
+    buttonByText(alertOf(page.root), 'Tentar de novo').click();
+    await page.update();
+
+    expect(page.api.generateImage).toHaveBeenCalledTimes(2);
+    const alert = alertOf(page.root);
+    expect([...alert.querySelectorAll('button')].map((b) => text(b))).toEqual([
+      'Responder em texto',
+      'Tentar de novo',
+    ]);
+  });
+
+  it('"Responder em texto" recusado antes do start: os botões voltam', async () => {
+    const page = await failedImage();
+    page.api.sendMessage.mockRejectedValueOnce(
+      new ApiRequestError('SERVICE_BUSY', 'Serviço ocupado. Tente de novo.', 503),
+    );
+
+    buttonByText(alertOf(page.root), 'Responder em texto').click();
+    await page.update();
+
+    expect(alertOf(page.root).querySelectorAll('button')).toHaveLength(2);
+  });
+
+  it('nova tentativa que já não vale (409 MESSAGE_NOT_RETRYABLE): sem botões', async () => {
+    const page = await failedImage(FREE, 'free');
+    page.api.generateImage.mockRejectedValueOnce(
+      new ApiRequestError('MESSAGE_NOT_RETRYABLE', 'Essa mensagem já foi respondida.', 409),
+    );
+
+    buttonByText(alertOf(page.root), 'Tentar de novo').click();
+    await page.update();
+
+    expect(alertOf(page.root).querySelectorAll('button')).toHaveLength(0);
+  });
+
   it('recusa antes do start não tem ação: a descrição volta ao campo e o foco fica nele', async () => {
     const page = await render();
     page.api.generateImage.mockRejectedValue(
