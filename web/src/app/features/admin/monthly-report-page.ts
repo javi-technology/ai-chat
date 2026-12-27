@@ -161,11 +161,12 @@ export class MonthlyReportPage {
   protected readonly state = signal<ReportState>({ kind: 'loading' });
   protected readonly texts = signal<FieldTexts>(EMPTY_TEXTS);
   protected readonly errors = signal<FieldErrors>({});
-  /** Mês com gravação em voo; o "Salvando" só vale para ele, não para o mês aberto depois. */
-  private readonly savingMonth = signal<string | null>(null);
-  protected readonly saving = computed(() => this.savingMonth() === this.month());
-  /** Sobe a cada gravação: só a mais recente solta o `savingMonth`. */
-  private saveRequest = 0;
+  /**
+   * Meses com gravação em voo, recarga incluída. Cada mês fica bloqueado até a
+   * própria operação terminar; o "Salvando" vale só para o mês exibido.
+   */
+  private readonly savingMonths = signal<ReadonlySet<string>>(new Set());
+  protected readonly saving = computed(() => this.savingMonths().has(this.month()));
   protected readonly saveError = signal<string | null>(null);
   protected readonly saveStatus = signal<string | null>(null);
   protected readonly confirming = signal(false);
@@ -300,10 +301,9 @@ export class MonthlyReportPage {
 
   private async save(parameters: MonthlyParameters): Promise<void> {
     const month = this.month();
-    const request = ++this.saveRequest;
     // Texto enviado: o que o admin mudar depois disso não é sobrescrito pela recarga.
     const sent = this.texts();
-    this.savingMonth.set(month);
+    this.savingMonths.update((months) => new Set(months).add(month));
     try {
       await this.api.saveParameters(month, parameters);
       if (month !== this.month()) return;
@@ -313,7 +313,11 @@ export class MonthlyReportPage {
     } catch (error) {
       if (month === this.month()) this.saveError.set(apiErrorMessage(error));
     } finally {
-      if (request === this.saveRequest) this.savingMonth.set(null);
+      this.savingMonths.update((months) => {
+        const next = new Set(months);
+        next.delete(month);
+        return next;
+      });
     }
   }
 

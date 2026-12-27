@@ -391,6 +391,49 @@ describe('MonthlyReportPage (#136)', () => {
       return { promise, resolve };
     }
 
+    it('cada mês fica bloqueado até a própria gravação terminar, com sucesso ou erro (Lupa)', async () => {
+      const december = deferred<MonthlyParameters>();
+      let failNovember: (error: Error) => void = () => {};
+      const november = new Promise<MonthlyParameters>((_ok, fail) => {
+        failNovember = fail;
+      });
+      const { api, fixture, root } = await render();
+      api.saveParameters.mockImplementation((month) =>
+        month === '2026-12' ? december.promise : november,
+      );
+      const saveButton = () =>
+        required(root.querySelector<HTMLButtonElement>('form button[type="submit"]'));
+
+      type(root, '#param-brlPerUsd', '5,40');
+      await submit(fixture, root);
+      await chooseMonth(fixture, root, '2026-11');
+      type(root, '#param-brlPerUsd', '5,10');
+      await submit(fixture, root);
+      await chooseMonth(fixture, root, '2026-12');
+
+      // Dezembro continua pendente: bloqueado, sem gravação concorrente.
+      expect(saveButton().getAttribute('aria-disabled')).toBe('true');
+      expect(text(saveButton())).toBe('Salvando…');
+      saveButton().click();
+      await settle(fixture);
+      expect(api.saveParameters).toHaveBeenCalledTimes(2);
+
+      // Novembro falha: só ele é liberado.
+      failNovember(new ApiRequestError('NETWORK_ERROR', 'x', 0));
+      await settle(fixture);
+      expect(saveButton().getAttribute('aria-disabled')).toBe('true');
+      await chooseMonth(fixture, root, '2026-11');
+      expect(saveButton().getAttribute('aria-disabled')).toBeNull();
+      await chooseMonth(fixture, root, '2026-12');
+      expect(saveButton().getAttribute('aria-disabled')).toBe('true');
+
+      // Dezembro termina (gravação e recarga): liberado.
+      december.resolve(PARTIAL_REPORT.parameters);
+      await settle(fixture);
+      expect(saveButton().getAttribute('aria-disabled')).toBeNull();
+      expect(text(saveButton())).toBe('Salvar câmbio e taxas');
+    });
+
     it('segue salvando até a recarga voltar e não apaga o que foi digitado nela', async () => {
       const reload = deferred<MonthlyReport>();
       const report = vi
