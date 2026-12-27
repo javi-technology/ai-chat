@@ -103,6 +103,10 @@ export function createLedgerEntry(tx: Transaction, db: Firestore, entry: LedgerE
   });
 }
 
+function isAmount(value: unknown): value is number {
+  return Number.isSafeInteger(value) && (value as number) >= 0;
+}
+
 /** Custo de um lançamento, sem usuário nem pedido, para o relatório mensal (#135). */
 export interface UsageCost {
   type: 'usage' | 'refund';
@@ -133,11 +137,13 @@ export async function* usageCostsBetween(
     const { type, planId, costNanoUsd, absorbedNanoUsd } = entry.data() as Partial<LedgerEntry>;
     if (type !== 'usage' && type !== 'refund') continue;
     const plan = planIdSchema.safeParse(planId);
+    const absorbed: unknown = absorbedNanoUsd ?? 0;
     yield {
       type,
       planId: plan.success ? plan.data : null,
-      costNanoUsd: Number.isSafeInteger(costNanoUsd) ? (costNanoUsd as number) : null,
-      absorbedNanoUsd: absorbedNanoUsd ?? 0,
+      // Parte absorvida ilegível também deixa o lançamento sem custo confiável.
+      costNanoUsd: isAmount(costNanoUsd) && isAmount(absorbed) ? costNanoUsd : null,
+      absorbedNanoUsd: isAmount(absorbed) ? absorbed : 0,
     };
   }
 }

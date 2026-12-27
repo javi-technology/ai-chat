@@ -12,8 +12,11 @@ const bpsSchema = z.number().int().min(0).max(10_000);
  * também fica `null` no relatório, nunca zero. Zero digitado vale zero.
  */
 export const monthlyParametersSchema = z.strictObject({
-  /** Reais por dólar, em décimos de milésimo: R$ 5,40 = 54.000. */
-  brlPerUsdE4: z.number().int().min(1).max(1_000_000).nullable(),
+  /**
+   * Reais por dólar, em décimos de milésimo: R$ 5,40 = 54.000. O mínimo
+   * (R$ 1,00) recusa valor digitado sem a escala.
+   */
+  brlPerUsdE4: z.number().int().min(10_000).max(1_000_000).nullable(),
   /** Taxa da OpenRouter na compra de créditos, somada ao custo: 5,5% = 550. */
   openrouterFeeBps: bpsSchema.nullable(),
   /** Taxa efetiva da Stripe no mês sobre a receita, já com o valor fixo por cobrança. */
@@ -77,8 +80,9 @@ export const reportAmountsSchema = z.object({
   /** Margem sobre a receita, em pontos-base; `null` também sem receita positiva. */
   marginBps: amountOrNoData,
   /**
-   * Falta registro de custo ou de receita: a margem fica `null` ou, só com o
-   * classificador estimado pelo pior caso, é uma estimativa. Câmbio e taxas por
+   * Falta registro de custo ou de receita: a margem fica `null` ou, só com
+   * custo contado pelo pior caso (classificador sem custo informado ou consumo
+   * aguardando o acerto), é uma estimativa. Câmbio e taxas por
    * lançar não contam aqui (ver `parameters`).
    */
   marginIncomplete: z.boolean(),
@@ -89,7 +93,7 @@ export const reportRowSchema = reportAmountsSchema.extend({ bucket: reportBucket
 export type ReportRow = z.infer<typeof reportRowSchema>;
 
 /** Por que o mês pode estar incompleto. */
-export const reportWarningSchema = z.enum([
+export const reportWarningCodeSchema = z.enum([
   /** O mês ainda não terminou. */
   'month_in_progress',
   /** Mês anterior ao registro de classificador e imagem: custo e margem sem dado. */
@@ -98,6 +102,8 @@ export const reportWarningSchema = z.enum([
   'cost_partially_recorded',
   /** Há chamada do classificador sem custo informado, contada pelo pior caso. */
   'classifier_cost_estimated',
+  /** Há consumo aguardando o acerto, contado pelo pior caso no mês em que foi feito. */
+  'usage_cost_pending',
   /** Há lançamento de consumo sem custo: `usageNanoUsd` sem dado. */
   'usage_without_cost',
   /** Há estorno sem custo: só o `refundedNanoUsd` fica sem dado. */
@@ -108,7 +114,16 @@ export const reportWarningSchema = z.enum([
   'paid_image_without_cost',
   /** Há pagamento sem valor em reais: receita sem dado. */
   'payment_without_amount',
+  /** Há registro malformado (o id vai no log): o valor da linha dele fica sem dado. */
+  'invalid_document',
 ]);
+export type ReportWarningCode = z.infer<typeof reportWarningCodeSchema>;
+
+export const reportWarningSchema = z.object({
+  code: reportWarningCodeSchema,
+  /** Quantos registros causaram o aviso; `null` no aviso que é do mês inteiro. */
+  count: z.number().int().positive().nullable(),
+});
 export type ReportWarning = z.infer<typeof reportWarningSchema>;
 
 const imageCountSchema = z.object({

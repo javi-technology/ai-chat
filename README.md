@@ -257,7 +257,15 @@ aparece aqui.
 depende dele, na linha e no total: consumo, imagem grátis ou paga sem custo, e
 pagamento sem valor. A margem fica `null`, a linha e o total saem com
 `marginIncomplete: true`, e `warnings` traz um código por tipo. O estorno sem
-custo só afeta o valor informativo. Câmbio ou taxa por lançar também deixa a
+custo só afeta o valor informativo. Documento malformado não derruba o
+relatório: campo ausente vale como sem valor e, se não der para saber o mês ou o
+tipo, sai o aviso `invalid_document`; o log (`reports.invalid_document`) leva só a
+coleção e o id. Cada aviso traz a contagem dos registros.
+
+**Consumo aguardando acerto:** a reserva sem custo definitivo (`open` ou
+`pending_cost`) conta pelo pior caso no mês em que foi feita, com
+`marginIncomplete: true` e o aviso `usage_cost_pending`. Quando a reconciliação
+acerta, o custo real passa a contar no mês do acerto, como todo lançamento. Câmbio ou taxa por lançar também deixa a
 margem `null`, mas sem `marginIncomplete`: ali falta digitar, não registrar.
 
 **Arredondamento:** tudo em inteiros. Custo em reais, taxas e impostos para

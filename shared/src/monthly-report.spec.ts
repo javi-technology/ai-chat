@@ -31,6 +31,7 @@ describe('monthlyParametersSchema', () => {
 
   it.each([
     ['câmbio zero', { brlPerUsdE4: 0 }],
+    ['câmbio digitado sem a escala', { brlPerUsdE4: 5 }],
     ['câmbio fracionário', { brlPerUsdE4: 5.4 }],
     ['câmbio absurdo', { brlPerUsdE4: 1_000_001 }],
     ['taxa negativa', { openrouterFeeBps: -1 }],
@@ -66,7 +67,10 @@ describe('monthlyReportSchema', () => {
     rows: [row],
     total,
     images: null,
-    warnings: ['cost_not_recorded'],
+    warnings: [
+      { code: 'cost_not_recorded', count: null },
+      { code: 'invalid_document', count: 2 },
+    ],
   };
 
   it('representa "sem dado" com null', () => {

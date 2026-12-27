@@ -1,11 +1,12 @@
 import express from 'express';
+import { logger } from 'firebase-functions';
 import request from 'supertest';
 import { FieldValue, Timestamp } from 'firebase-admin/firestore';
 import { monthlyReportSchema, type MonthlyReport, type ReportBucket } from '@ai-chat/shared';
 import { errorHandler } from '../errors';
 import { recordPayment, type StripePayment } from '../payments/charges';
 import { fakeIdToken, fakeVerifyIdToken } from '../testing/auth';
-import { testDb, testUid } from '../testing/firestore';
+import { clearReservations, testDb, testUid } from '../testing/firestore';
 import { CLASSIFIER_COSTS, IMAGE_COSTS, recordImageCost } from './cost-records';
 import { reportRoutes } from './routes';
 
@@ -22,6 +23,7 @@ beforeEach(async () => {
   for (const name of [CLASSIFIER_COSTS, IMAGE_COSTS, 'stripePayments', 'monthlyParameters']) {
     await db.recursiveDelete(db.collection(name));
   }
+  await clearReservations(db);
   const ledger = await db
     .collectionGroup('ledger')
     .where('createdAt', '>=', new Date('2041-01-01T00:00:00Z'))
@@ -94,6 +96,10 @@ async function pay(id: string, change: Partial<StripePayment> = {}) {
 /** Registro de classificador antes do mês: o mês inteiro foi coberto. */
 const recordingSinceBefore = () => classifier('2041-02-10', 'free', 5);
 
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
 describe('acesso ao relatório (#135)', () => {
   const calls = [
     ['GET', REPORT],
@@ -128,7 +134,11 @@ describe('câmbio e taxas do mês (#135)', () => {
       request(app()).put(PARAMETERS).set('Authorization', as('admin')).send(body);
     expect((await put(FULL)).body).toEqual({ month: MONTH, parameters: FULL });
     const changed = { ...FULL, taxBps: null };
+    const info = vi.spyOn(logger, 'info').mockImplementation(() => undefined);
     expect((await put(changed)).status).toBe(200);
+    // O ator fica só na auditoria: log não leva dado pessoal.
+    expect(info).toHaveBeenCalledWith('reports.parameters_set', { month: MONTH });
+    expect(JSON.stringify(info.mock.calls)).not.toContain('staff-1');
 
     const read = await request(app()).get(PARAMETERS).set('Authorization', as('admin'));
     expect(read.body).toEqual({ month: MONTH, parameters: changed });
@@ -281,7 +291,7 @@ describe('GET /admin/reports/monthly/:month (#135)', () => {
     });
     expect(body.total.totalCostNanoUsd).toBeNull();
     expect(body.images).toBeNull();
-    expect(body.warnings).toEqual(['cost_not_recorded']);
+    expect(body.warnings).toEqual([{ code: 'cost_not_recorded', count: null }]);
   });
 
   describe('dado faltante nunca vira zero: fica sem dado e a margem sai incompleta', () => {
@@ -319,7 +329,7 @@ describe('GET /admin/reports/monthly/:month (#135)', () => {
       expect(rowOf(body, 'free')).toMatchObject({ ...missing, ...INCOMPLETE });
       expect(body.total).toMatchObject({ ...missing, ...INCOMPLETE });
       expect(rowOf(body, 'plus')).toMatchObject({ marginBrlCents: 0, marginIncomplete: false });
-      expect(body.warnings).toEqual(['free_image_without_cost']);
+      expect(body.warnings).toEqual([{ code: 'free_image_without_cost', count: 1 }]);
     });
 
     it.each([
@@ -338,7 +348,7 @@ describe('GET /admin/reports/monthly/:month (#135)', () => {
       expect(rowOf(body, bucket)).toMatchObject({ ...missing, ...INCOMPLETE });
       expect(body.total).toMatchObject({ ...missing, ...INCOMPLETE });
       expect(rowOf(body, 'pro')).toMatchObject({ revenueBrlCents: 0, marginIncomplete: false });
-      expect(body.warnings).toEqual(['payment_without_amount']);
+      expect(body.warnings).toEqual([{ code: 'payment_without_amount', count: 1 }]);
     });
 
     it.each([
@@ -354,7 +364,7 @@ describe('GET /admin/reports/monthly/:month (#135)', () => {
       const missing = { usageNanoUsd: null, totalCostNanoUsd: null };
       expect(rowOf(body, 'plus')).toMatchObject({ ...missing, ...INCOMPLETE });
       expect(body.total).toMatchObject({ ...missing, ...INCOMPLETE });
-      expect(body.warnings).toEqual(['usage_without_cost']);
+      expect(body.warnings).toEqual([{ code: 'usage_without_cost', count: 1 }]);
     });
 
     it('estorno sem custo: só o valor informativo fica sem dado, com aviso próprio', async () => {
@@ -365,7 +375,7 @@ describe('GET /admin/reports/monthly/:month (#135)', () => {
         marginBrlCents: 0,
         marginIncomplete: false,
       });
-      expect(body.warnings).toEqual(['refund_without_cost']);
+      expect(body.warnings).toEqual([{ code: 'refund_without_cost', count: 1 }]);
     });
 
     it('imagem paga sem custo e sem geração para reconciliar: o ledger nunca terá o custo', async () => {
@@ -378,7 +388,7 @@ describe('GET /admin/reports/monthly/:month (#135)', () => {
       await recordImageCost(db, { ...paid, reconcilable: false, now: MID });
       const lost = await report();
       expect(rowOf(lost, 'plus')).toMatchObject({ usageNanoUsd: null, ...INCOMPLETE });
-      expect(lost.warnings).toEqual(['paid_image_without_cost']);
+      expect(lost.warnings).toEqual([{ code: 'paid_image_without_cost', count: 1 }]);
     });
 
     it('classificador sem custo conta pelo pior caso, e a margem sai marcada', async () => {
@@ -391,7 +401,202 @@ describe('GET /admin/reports/monthly/:month (#135)', () => {
       });
       expect(body.total.marginIncomplete).toBe(true);
       expect(rowOf(body, 'pro').marginIncomplete).toBe(false);
-      expect(body.warnings).toEqual(['classifier_cost_estimated']);
+      expect(body.warnings).toEqual([{ code: 'classifier_cost_estimated', count: 1 }]);
+    });
+  });
+
+  describe('documento malformado não derruba o relatório', () => {
+    const INCOMPLETE = { marginBrlCents: null, marginIncomplete: true };
+    const IMAGE = {
+      planId: 'free',
+      costNanoUsd: 10,
+      paidBy: 'product',
+      model: 'm',
+      reconcilable: true,
+      month: MONTH,
+      createdAt: Timestamp.fromDate(MID),
+    };
+    const PAYMENT = {
+      uid: 'uid-secreto',
+      kind: 'subscription',
+      objectId: 'in_x',
+      subscriptionId: 'sub_1',
+      planId: 'plus',
+      interval: 'month',
+      periodStartMs: MID.getTime(),
+      periodEndMs: null,
+      firstCharge: true,
+      paidAtMs: MID.getTime(),
+      amountBrlCents: 3_000,
+      reversal: null,
+    };
+    const DEL = FieldValue.delete();
+    const errors = () => vi.spyOn(logger, 'error').mockImplementation(() => undefined);
+
+    async function malformed(path: string, base: object, change: object) {
+      await db.doc(path).set(base);
+      await db.doc(path).update(change);
+    }
+
+    beforeEach(async () => {
+      await db.doc(`monthlyParameters/${MONTH}`).set(FULL);
+      await recordingSinceBefore();
+    });
+
+    it.each([
+      ['custo ausente', { costNanoUsd: DEL }, 'free_image_without_cost'],
+      ['custo em texto', { costNanoUsd: '10' }, 'free_image_without_cost'],
+      ['custo negativo', { costNanoUsd: -1 }, 'free_image_without_cost'],
+      ['sem quem paga', { paidBy: DEL }, 'invalid_document'],
+      ['sem nenhuma data', { createdAt: DEL, month: DEL }, 'invalid_document'],
+      ['data nula e sem mês', { createdAt: null, month: DEL }, 'invalid_document'],
+    ])('imagem com %s', async (_, change, code) => {
+      const error = errors();
+      await malformed('imageCosts/ruim', IMAGE, change);
+      const body = await report();
+      expect(rowOf(body, 'free')).toMatchObject({ freeImageNanoUsd: null, ...INCOMPLETE });
+      expect(body.total).toMatchObject(INCOMPLETE);
+      expect(body.warnings).toEqual([{ code, count: 1 }]);
+      expect(error.mock.calls).toEqual([
+        ['reports.invalid_document', { collection: 'imageCosts', documentId: 'ruim' }],
+      ]);
+    });
+
+    it('imagem sem o mês ou sem a data de criação ainda é achada pela outra', async () => {
+      errors();
+      await malformed('imageCosts/a', IMAGE, { month: DEL });
+      await malformed('imageCosts/b', IMAGE, { createdAt: DEL });
+      await malformed('imageCosts/c', { ...IMAGE, month: '2041-02' }, { createdAt: DEL });
+      const body = await report();
+      expect(rowOf(body, 'free').freeImageNanoUsd).toBe(20);
+      expect(body.warnings).toEqual([]);
+    });
+
+    it('imagem sem plano fica em "sem plano"', async () => {
+      await malformed('imageCosts/a', IMAGE, { planId: DEL });
+      expect(rowOf(await report(), 'no_plan').freeImageNanoUsd).toBe(10);
+    });
+
+    it.each([
+      ['valor ausente', { amountBrlCents: DEL }, 'plus', 'payment_without_amount'],
+      ['valor em texto', { amountBrlCents: '3000' }, 'plus', 'payment_without_amount'],
+      ['tipo ausente', { kind: DEL }, 'plus', 'invalid_document'],
+      ['intervalo ausente', { interval: DEL }, 'plus', 'invalid_document'],
+      ['reversão ilegível', { reversal: { cause: 'refund' } }, 'plus', 'invalid_document'],
+      ['nenhuma data', { periodStartMs: DEL, paidAtMs: DEL }, 'plus', 'invalid_document'],
+      ['plano desconhecido', { planId: 'max', amountBrlCents: null }, 'no_plan', null],
+    ] as const)('pagamento com %s', async (_, change, bucket, code) => {
+      const error = errors();
+      await malformed('stripePayments/pi_ruim', PAYMENT, change);
+      const body = await report();
+      expect(rowOf(body, bucket)).toMatchObject({ revenueBrlCents: null, ...INCOMPLETE });
+      expect(body.total).toMatchObject(INCOMPLETE);
+      expect(body.warnings).toEqual([{ code: code ?? 'payment_without_amount', count: 1 }]);
+      if (code === null) return;
+      expect(error.mock.calls).toEqual([
+        ['reports.invalid_document', { collection: 'stripePayments', documentId: 'pi_ruim' }],
+      ]);
+    });
+
+    it('recarga sem data de pagamento não some do relatório', async () => {
+      errors();
+      const topUp = { ...PAYMENT, kind: 'top_up', planId: null, periodStartMs: null };
+      await malformed('stripePayments/pi_r', topUp, { paidAtMs: DEL });
+      const body = await report();
+      expect(rowOf(body, 'top_ups')).toMatchObject({ revenueBrlCents: null, ...INCOMPLETE });
+    });
+
+    it('pagamento sem a chave da reversão conta como não revertido', async () => {
+      await malformed('stripePayments/pi_a', PAYMENT, { reversal: DEL });
+      const body = await report();
+      expect(rowOf(body, 'plus').revenueBrlCents).toBe(3_000);
+      expect(body.warnings).toEqual([]);
+    });
+
+    it('intervalo ausente só afeta os meses que o pagamento poderia cobrir', async () => {
+      const error = errors();
+      const old = { ...PAYMENT, periodStartMs: Date.parse('2040-03-10T12:00:00Z') };
+      await malformed('stripePayments/pi_a', old, { interval: DEL });
+      expect((await report()).warnings).toEqual([]);
+      expect(error).not.toHaveBeenCalled();
+    });
+
+    it('total do classificador com custo ilegível', async () => {
+      const error = errors();
+      await malformed(`${CLASSIFIER_COSTS}/2041-03-10_plus`, { planId: 'plus' }, { month: DEL });
+      const body = await report();
+      expect(rowOf(body, 'plus')).toMatchObject({ classifierNanoUsd: null, ...INCOMPLETE });
+      expect(body.warnings).toEqual([{ code: 'invalid_document', count: 1 }]);
+      expect(error).toHaveBeenCalledTimes(1);
+    });
+
+    it('conta os documentos de cada tipo', async () => {
+      errors();
+      for (const id of ['a', 'b']) {
+        await malformed(`imageCosts/${id}`, IMAGE, { costNanoUsd: DEL });
+        await malformed(`stripePayments/pi_${id}`, PAYMENT, { amountBrlCents: DEL });
+      }
+      expect((await report()).warnings).toEqual([
+        { code: 'free_image_without_cost', count: 2 },
+        { code: 'payment_without_amount', count: 2 },
+      ]);
+    });
+  });
+
+  describe('custo provisório: reserva ainda sem acerto', () => {
+    async function reservation(status: string, change: object = {}) {
+      next += 1;
+      await db.doc(`reservations/u_r${String(next)}`).set({
+        planId: 'plus',
+        status,
+        worstCaseNanoUsd: 1_000_000_000,
+        absorbedNanoUsd: 500,
+        fallbacks: [{ model: 'm', absorbedNanoUsd: 700 }],
+        createdAt: Timestamp.fromDate(MID),
+        ...change,
+      });
+    }
+
+    beforeEach(async () => {
+      await db.doc(`monthlyParameters/${MONTH}`).set(FULL);
+      await recordingSinceBefore();
+      await ledger('usage', 10, { planId: 'plus' });
+    });
+
+    it.each(['pending_cost', 'open'])(
+      '%s conta pelo pior caso e marca plano e mês',
+      async (status) => {
+        await reservation(status);
+        const body = await report();
+        expect(rowOf(body, 'plus')).toMatchObject({
+          usageNanoUsd: 1_000_000_710,
+          marginIncomplete: true,
+        });
+        expect(rowOf(body, 'plus').marginBrlCents).toBeLessThan(0);
+        expect(body.total.marginIncomplete).toBe(true);
+        expect(rowOf(body, 'pro').marginIncomplete).toBe(false);
+        expect(body.warnings).toEqual([{ code: 'usage_cost_pending', count: 1 }]);
+      },
+    );
+
+    it('acertada, liberada ou de outro mês não conta', async () => {
+      await reservation('settled');
+      await reservation('released');
+      await reservation('pending_cost', {
+        createdAt: Timestamp.fromDate(new Date('2041-02-10T12:00:00Z')),
+      });
+      const body = await report();
+      expect(rowOf(body, 'plus')).toMatchObject({ usageNanoUsd: 10, marginIncomplete: false });
+      expect(body.warnings).toEqual([]);
+    });
+
+    it('sem pior caso legível, o consumo fica sem dado; sem plano, vai para "sem plano"', async () => {
+      await reservation('pending_cost', { worstCaseNanoUsd: 'x' });
+      await reservation('pending_cost', { planId: null });
+      const body = await report();
+      expect(rowOf(body, 'plus')).toMatchObject({ usageNanoUsd: null, marginBrlCents: null });
+      expect(rowOf(body, 'no_plan').usageNanoUsd).toBe(1_000_000_700);
+      expect(body.warnings).toEqual([{ code: 'usage_cost_pending', count: 2 }]);
     });
   });
 
@@ -407,7 +612,7 @@ describe('GET /admin/reports/monthly/:month (#135)', () => {
       marginIncomplete: true,
     });
     expect(rowOf(body, 'top_ups').marginIncomplete).toBe(false);
-    expect(body.warnings).toEqual(['cost_partially_recorded']);
+    expect(body.warnings).toEqual([{ code: 'cost_partially_recorded', count: null }]);
   });
 
   it('pagamento sem início do período conta pela data do pagamento, em todas as parcelas', async () => {
@@ -441,11 +646,11 @@ describe('GET /admin/reports/monthly/:month (#135)', () => {
     expect(body.recordingStartedAt).toBe('2041-03-05T12:00:00.000Z');
     expect(body.images?.free).toEqual({ count: 1, withoutCost: 1, costNanoUsd: 0 });
     expect(body.warnings).toEqual([
-      'month_in_progress',
-      'cost_partially_recorded',
-      'classifier_cost_estimated',
-      'free_image_without_cost',
-      'payment_without_amount',
+      { code: 'month_in_progress', count: null },
+      { code: 'cost_partially_recorded', count: null },
+      { code: 'classifier_cost_estimated', count: 1 },
+      { code: 'free_image_without_cost', count: 1 },
+      { code: 'payment_without_amount', count: 1 },
     ]);
   });
 

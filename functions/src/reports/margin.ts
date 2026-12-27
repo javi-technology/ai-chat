@@ -10,7 +10,7 @@ export type RowInputs = Pick<
   | 'classifierNanoUsd'
   | 'freeImageNanoUsd'
 > & {
-  /** Parte do custo é estimativa (classificador sem custo informado). */
+  /** Parte do custo é contada pelo pior caso, sem o valor real. */
   estimated: boolean;
 };
 
