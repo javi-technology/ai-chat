@@ -6,6 +6,9 @@ import {
   apiErrorSchema,
   catalogResponseSchema,
   generatedImageFileName,
+  imageIntentResponseSchema,
+  type ImageIntentRequest,
+  type ImageIntentResponse,
   type CatalogResponse,
   type GenerateImageRequest,
   type SendMessageRequest,
@@ -108,6 +111,22 @@ export class ChatApi {
     signal: AbortSignal,
   ): Promise<void> {
     await this.stream(this.chatPath(conversationId, 'images'), request, onEvent, signal);
+  }
+
+  /**
+   * Grava o cartão de desambiguação (#152) do prompt ambíguo na conversa (ou
+   * num chat novo, que nasce com ele). Nada é cobrado; a escolha vai depois
+   * pelo `sendMessage` ou pelo `generateImage`, com o `intentId`.
+   */
+  async createImageIntent(
+    conversationId: string | null,
+    request: ImageIntentRequest,
+  ): Promise<ImageIntentResponse> {
+    const path =
+      conversationId === null
+        ? '/image-intents'
+        : `/conversations/${encodeURIComponent(conversationId)}/image-intents`;
+    return imageIntentResponseSchema.parse(await this.request('POST', path, request));
   }
 
   /** Baixa a imagem gerada com o ID token (o Storage não é lido pelo cliente). */

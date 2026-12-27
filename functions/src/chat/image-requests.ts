@@ -142,6 +142,8 @@ export interface ImageRequestInput {
   planId: PlanId;
   /** Usa a imagem grátis do dia (só no Free). */
   dailyFree: boolean;
+  /** "Gerar imagem" no cartão de desambiguação (#152): marcado na mesma transação. */
+  intentId?: string;
   now: Date;
 }
 
@@ -166,7 +168,14 @@ export async function claimImageRequest(
     db,
     uid,
     input.conversationId,
-    { content: input.prompt, requestId, modelId: input.modelId },
+    {
+      content: input.prompt,
+      requestId,
+      modelId: input.modelId,
+      ...(input.intentId === undefined
+        ? {}
+        : { intent: { id: input.intentId, choice: 'image' as const } }),
+    },
     now,
     async (tx, existing) => {
       const quota = freePlan ? await tx.get(quotaRef(db, uid)) : null;

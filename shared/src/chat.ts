@@ -60,6 +60,11 @@ export const sendMessageRequestSchema = z
     modelId: z.string().min(1),
     content: z.string().trim(),
     images: z.array(imageInputSchema).max(MAX_IMAGES_PER_MESSAGE).optional(),
+    /**
+     * "Responder em texto" no cartão de desambiguação (#152): o texto é o do
+     * cartão e a imagem guardada nele vai junto; a mensagem não manda `images`.
+     */
+    intentId: z.string().min(1).optional(),
   })
   .refine((body) => body.content !== '' || (body.images?.length ?? 0) > 0, {
     path: ['content'],

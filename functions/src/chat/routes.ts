@@ -1,4 +1,4 @@
-import { Router } from 'express';
+import { Router, type Request, type Response } from 'express';
 import type { Firestore } from 'firebase-admin/firestore';
 import { conversationTitleRequestSchema, summarizeBalance } from '@ai-chat/shared';
 import { MemoryRateLimiter } from '../abuse/memory-limiter';
@@ -21,6 +21,7 @@ import { generateImage } from './generate-image';
 import { readGeneratedImage } from './image-file';
 import { asImageModel, IMAGE_MODEL_ID, imageGenerationCatalog } from './image-model';
 import { dailyFreeState } from './image-requests';
+import { createImageIntent, parseImageIntent } from './image-intents';
 import type { ImageStore } from '../storage/image-store';
 
 export interface ChatRoutesDeps extends Omit<SendMessageDeps, 'db' | 'now'> {
@@ -142,6 +143,24 @@ export function chatRoutes({
   ];
   router.post('/images', ...generate);
   router.post('/conversations/:id/images', ...generate);
+  // Cartão de desambiguação (#152): sem custo, mas grava na conversa; o mesmo limite de envio.
+  const intent = [
+    ...chatUser,
+    rateLimitMessages({ db, ipHashSecret, now, memory }),
+    async (req: Request, res: Response) => {
+      const param: unknown = req.params['id'];
+      const body = parseImageIntent(req.body);
+      const created = await createImageIntent(db, {
+        uid: currentUser(res).uid,
+        conversationId: typeof param === 'string' ? param : null,
+        ...body,
+        now: now(),
+      });
+      res.status(201).json(created);
+    },
+  ];
+  router.post('/image-intents', ...intent);
+  router.post('/conversations/:id/image-intents', ...intent);
   router.get('/conversations/:id/images/:aid', ...chatUser, readGeneratedImage({ db, images }));
 
   return router;

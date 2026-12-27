@@ -1,5 +1,6 @@
 import type { Observable } from 'rxjs';
 import {
+  IMAGE_INTENT_KIND,
   modelFallbackSchema,
   parseWallet,
   summarizeBalance,
@@ -34,6 +35,8 @@ export interface ChatMessageView {
   attachments?: AttachmentView[];
   /** Outro modelo respondeu no lugar do escolhido (#131). */
   fallback?: ModelFallback;
+  /** Cartão de desambiguação pendente (#152): o prompt com "Gerar imagem" e "Responder em texto". */
+  intent?: 'pending';
 }
 
 type Data = Readonly<Record<string, unknown>>;
@@ -76,6 +79,9 @@ export function toMessage(id: string, data: Data): ChatMessageView | null {
   const fallback = modelFallbackSchema.safeParse(data['fallback']);
   if (role !== 'user' && role !== 'assistant') return null;
   if (typeof content !== 'string') return null;
+  // Cartão de desambiguação (#152): só o pendente aparece; escolhido ou descartado some.
+  const card = data['kind'] === IMAGE_INTENT_KIND;
+  if (card && data['intent'] !== 'pending') return null;
   const images = Array.isArray(attachments)
     ? attachments.map(toAttachment).filter((attachment) => attachment !== null)
     : [];
@@ -89,6 +95,7 @@ export function toMessage(id: string, data: Data): ChatMessageView | null {
         : 'complete',
     ...(images.length > 0 ? { attachments: images } : {}),
     ...(fallback.success ? { fallback: fallback.data } : {}),
+    ...(card ? { intent: 'pending' as const } : {}),
   };
 }
 

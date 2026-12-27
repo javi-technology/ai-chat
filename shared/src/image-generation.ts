@@ -32,6 +32,8 @@ export const generateImageRequestSchema = z.strictObject({
    * parada pelo limite diário, a API recusa em vez de cobrar o saldo pago.
    */
   announcedFree: z.boolean().optional(),
+  /** "Gerar imagem" no cartão de desambiguação (#152): a descrição é a do cartão. */
+  intentId: z.string().min(1).optional(),
 });
 
 export type GenerateImageRequest = z.infer<typeof generateImageRequestSchema>;

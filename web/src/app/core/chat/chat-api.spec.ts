@@ -101,6 +101,28 @@ describe('ChatApi (REST)', () => {
   });
 });
 
+describe('ChatApi.createImageIntent (#152)', () => {
+  it('grava o cartão na conversa ou no chat novo e devolve os ids', async () => {
+    const { api, http } = setup();
+    const body = { requestId: 'r1', prompt: 'foto de um gato' };
+
+    const inConversation = api.createImageIntent('c1', body);
+    await flushMicrotasks();
+    const req = http.expectOne('https://api.test/conversations/c1/image-intents');
+    expect(req.request.method).toBe('POST');
+    expect(req.request.body).toEqual(body);
+    req.flush({ conversationId: 'c1', intentId: 'i1' });
+    expect(await inConversation).toEqual({ conversationId: 'c1', intentId: 'i1' });
+
+    const fresh = api.createImageIntent(null, body);
+    await flushMicrotasks();
+    http
+      .expectOne('https://api.test/image-intents')
+      .flush({ conversationId: 'c2', intentId: 'i2' });
+    expect(await fresh).toEqual({ conversationId: 'c2', intentId: 'i2' });
+  });
+});
+
 describe('ChatApi.sendMessage', () => {
   const REQUEST = {
     requestId: '0b6f8a52-3c1d-4e0f-9a7b-2d5c6e7f8a9b',

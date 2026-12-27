@@ -50,6 +50,7 @@ import { isServedBy } from '../openrouter/served-model';
 import { checkInputUnitLimit } from '../safety/context-limit';
 import { inspectInput, inspectOutput, type SafetyDeps } from '../safety/guard';
 import { GENERATOR_POLICY } from '../safety/policy';
+import { readPendingIntent } from './image-intents';
 import { requireServiceOpen } from './service-gate';
 import { effectiveContextTokens } from './catalog-response';
 import {
@@ -328,8 +329,18 @@ export function sendMessage({
     // transação que grava a mensagem do usuário, depois de todas as checagens.
     const param: unknown = req.params['id'];
     const conversationId = typeof param === 'string' ? param : null;
-    const body = parseBody(req.body);
+    const parsed = parseBody(req.body);
     if (conversationId !== null) await requireOwnConversation(db, uid, conversationId);
+    // "Responder em texto" no cartão (#152): o texto e a imagem são os do cartão.
+    const intent =
+      parsed.intentId === undefined ? undefined : { id: parsed.intentId, choice: 'text' as const };
+    const body = intent
+      ? {
+          ...parsed,
+          attachments: (await readPendingIntent(db, conversationId, intent.id, parsed.content))
+            .images,
+        }
+      : parsed;
     // Reenvio de mensagem já gravada (#123): antes de franquia, saldo,
     // verificação e reserva, para não cobrar nem chamar nada de novo.
     await requireUnsentMessage(db, uid, conversationId, body.idempotencyKey);
@@ -466,6 +477,7 @@ export function sendMessage({
           modelId: model.id,
           images: body.attachments,
           ...(body.idempotencyKey === undefined ? {} : { idempotencyKey: body.idempotencyKey }),
+          ...(intent ? { intent } : {}),
         },
         now(),
       );

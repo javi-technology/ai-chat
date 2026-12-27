@@ -25,6 +25,7 @@ import { recordImageCost } from '../reports/cost-records';
 import { inspectInput, type SafetyDeps } from '../safety/guard';
 import { recordSpend } from '../spend/counter';
 import { safetyDay } from '../safety/day';
+import { readPendingIntent } from './image-intents';
 import { requireServiceOpen } from './service-gate';
 import { generatedImagePath, type ImageStore } from '../storage/image-store';
 import { ensureAllowance } from './allowance';
@@ -230,6 +231,10 @@ export function generateImage(deps: GenerateImageDeps): RequestHandler {
     const conversationId = typeof param === 'string' ? param : null;
     const body = parseBody(req.body);
     if (conversationId !== null) await requireOwnConversation(db, uid, conversationId);
+    // "Gerar imagem" no cartão (#152): antes de tudo que custa, o cartão segue pendente.
+    if (body.intentId !== undefined) {
+      await readPendingIntent(db, conversationId, body.intentId, body.prompt);
+    }
 
     const { planId, source } = await readPlanAssignment(db, uid);
     const at = now();
@@ -272,6 +277,7 @@ export function generateImage(deps: GenerateImageDeps): RequestHandler {
       prompt: body.prompt,
       modelId: model.id,
       planId,
+      ...(body.intentId === undefined ? {} : { intentId: body.intentId }),
     };
     // No nível 1 (#132), a grátis do dia fica guardada e a imagem sai do saldo pago.
     let dailyFree = freePlan && !paidOnly && (await dailyFreeState(db, uid, now())) === 'available';
